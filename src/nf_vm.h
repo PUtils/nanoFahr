@@ -1,0 +1,81 @@
+/* The nanoFahr VM. theories/Step.v is the specification of nf_step.
+
+   The specification keeps code, memory, registers and the capability table apart
+   by construction. In C they are pointers, so that separation is the caller's
+   job, and it is a security requirement. If memory overlaps the capability table,
+   a program with no capabilities can grant itself one. If it overlaps nf_state or
+   nf_prog, a program can rewrite the VM's own bookkeeping.
+
+   Rules for the caller, all required before the first nf_step:
+
+   1. code, mem, granted, the nf_prog and the nf_state must not overlap.
+   2. Each pointer must be valid for its stated length. Exact lengths: code_len * 8
+      bytes of code, mem_size bytes of mem, granted_len bytes of granted.
+   3. Pointers may be NULL only when their length is 0.
+   4. host must not be NULL when granted_len is above 0.
+   5. code_len must be at most 2^61, so that pc * 8 cannot overflow.
+   6. None of this may change while the program runs. A host function must not
+      touch the program's memory or VM state; the specification gives it no access.
+
+   nf_check tests what can be tested. It cannot see whether a length is truthful,
+   nor anything a host function does later, so passing it is not sufficient. */
+#ifndef NF_VM_H
+#define NF_VM_H
+
+#include <stdint.h>
+
+enum {
+    NF_RUNNING = 0,
+    NF_HALTED = 1,
+    NF_TRAP_BAD_PC = 2,
+    NF_TRAP_ILLEGAL = 3,
+    NF_TRAP_MEM_FAULT = 4,
+    NF_TRAP_DIV_ZERO = 5,
+    NF_TRAP_BAD_CAP = 6,
+    NF_OUT_OF_FUEL = 7
+};
+
+enum {
+    NF_CHECK_OK = 0,
+    NF_CHECK_NULL = 1,     /* a NULL pointer with a non-zero length, or no host */
+    NF_CHECK_SIZE = 2,     /* code_len too large, or a range wraps the address space */
+    NF_CHECK_OVERLAP = 3   /* two of the regions overlap */
+};
+
+#define NF_NUM_REGS 16
+#define NF_INSTR_BYTES 8
+
+/* The host sees the capability number and two argument words, and answers with
+   one word. It gets no pointer into the instance's registers or memory. */
+typedef uint64_t (*nf_host_fn)(void *ctx, uint32_t cap, uint64_t a0, uint64_t a1);
+
+/* Everything the running program cannot change. The bytes behind mem change, but
+   the pointer and size do not, so nf_step takes this as const. */
+typedef struct {
+    const uint8_t *code;
+    uint64_t code_len;      /* in instructions */
+    uint8_t *mem;
+    uint64_t mem_size;      /* in bytes */
+    const uint8_t *granted; /* granted[cap] != 0 means the capability is held */
+    uint64_t granted_len;
+    nf_host_fn host;
+    void *host_ctx;
+} nf_prog;
+
+typedef struct {
+    uint64_t regs[NF_NUM_REGS];
+    uint64_t pc;
+    uint64_t fuel;
+    uint64_t halt_code;
+    uint32_t status;
+} nf_state;
+
+/* Advances one step. Does nothing once status is not NF_RUNNING. */
+void nf_step(const nf_prog *p, nf_state *s);
+
+/* Tests the rules above as far as possible. Returns an NF_CHECK_ value.
+   Lives apart from nf_step: it compares addresses, which the specification has no
+   notion of, so it is a defensive check and not part of what is being proved. */
+int nf_check(const nf_prog *p, const nf_state *s);
+
+#endif

@@ -1,0 +1,151 @@
+(* The nanoFahr semantics. step is a total Rocq function, so every state has
+   exactly one successor: the machine has no undefined behaviour to reason about. *)
+
+From Stdlib Require Import ZArith Bool.
+From NanoFahr Require Import Machine.
+Open Scope Z_scope.
+
+Definition sext32 (imm : Z) : Z :=
+  if imm <? 2147483648 then imm else imm - 4294967296.
+
+Definition set_reg (r : Z -> Z) (n v : Z) : Z -> Z :=
+  fun x => if x =? n then wrap v else r x.
+
+Definition width_bytes (w : width) : Z :=
+  match w with W8 => 1 | W64 => 8 end.
+
+Definition width_nat (w : width) : nat :=
+  match w with W8 => 1 | W64 => 8 end.
+
+Fixpoint load_le (m : Z -> Z) (a : Z) (n : nat) : Z :=
+  match n with
+  | O => 0
+  | S k => m a + 256 * load_le m (a + 1) k
+  end.
+
+Definition mem_write (m : Z -> Z) (a n v : Z) : Z -> Z :=
+  fun x =>
+    if (a <=? x) && (x <? a + n)
+    then (v / 2 ^ (8 * (x - a))) mod 256
+    else m x.
+
+Definition in_bounds (p : Prog) (a n : Z) : bool :=
+  (0 <=? a) && (a + n <=? mem_size p).
+
+Definition with_stat (s : State) (t : status) : State :=
+  mkState (regs s) (mem s) (pc s) (fuel s) t.
+
+(* Control transfers are checked here, so a Running state always has a valid pc. *)
+Definition goto (p : Prog) (r m : Z -> Z) (s : State) (t : Z) : State :=
+  if (0 <=? t) && (t <? code_len p)
+  then mkState r m t (fuel s) Running
+  else mkState r m (pc s) (fuel s) (Trapped BadPc).
+
+Definition alu_eval (f : alu) (x y : Z) : Z :=
+  match f with
+  | Add => x + y
+  | Sub => x - y
+  | Mul => x * y
+  | And => Z.land x y
+  | Or => Z.lor x y
+  | Xor => Z.lxor x y
+  | Shl => Z.shiftl x (y mod 64)
+  | Shr => Z.shiftr x (y mod 64)
+  | Ltu => if x <? y then 1 else 0
+  | Eq => if x =? y then 1 else 0
+  end.
+
+Section Semantics.
+
+Variable W : Type.
+
+(* The host sees the capability number and two argument words, and answers with
+   one word. It is given no access to this instance's registers or memory. *)
+Variable host : Z -> Z -> Z -> W -> Z * W.
+
+Definition exec (p : Prog) (s : State) (w : W) (i : instr) : State * W :=
+  let r := regs s in
+  let m := mem s in
+  let next rd v := goto p (set_reg r rd v) m s (pc s + 1) in
+  match i with
+  | Halt a => (with_stat s (Halted (r a)), w)
+  | Li a imm => (next a (sext32 imm), w)
+  | Mov a b => (next a (r b), w)
+  | Alu f a b c => (next a (alu_eval f (r b) (r c)), w)
+  | Divu a b c =>
+      if r c =? 0 then (with_stat s (Trapped DivZero), w)
+      else (next a (r b / r c), w)
+  | Remu a b c =>
+      if r c =? 0 then (with_stat s (Trapped DivZero), w)
+      else (next a (r b mod r c), w)
+  | Load wd a b imm =>
+      let ea := wrap (r b + sext32 imm) in
+      if in_bounds p ea (width_bytes wd)
+      then (next a (load_le m ea (width_nat wd)), w)
+      else (with_stat s (Trapped MemFault), w)
+  | Store wd a b imm =>
+      let ea := wrap (r b + sext32 imm) in
+      if in_bounds p ea (width_bytes wd)
+      then (goto p r (mem_write m ea (width_bytes wd) (r a)) s (pc s + 1), w)
+      else (with_stat s (Trapped MemFault), w)
+  | Jmp t => (goto p r m s t, w)
+  | Bnz a t =>
+      (goto p r m s (if r a =? 0 then pc s + 1 else t), w)
+  | Jal a t => (goto p (set_reg r a (pc s + 1)) m s t, w)
+  | Jr a => (goto p r m s (r a), w)
+  | Host cap =>
+      if granted p cap
+      then
+        let (ret, w') := host cap (r 1) (r 2) w in
+        (goto p (set_reg r 0 ret) m s (pc s + 1), w')
+      else (with_stat s (Trapped BadCap), w)
+  end.
+
+(* Every executed step costs one unit of fuel, including one that traps. *)
+Definition step (p : Prog) (s : State) (w : W) : State * W :=
+  match stat s with
+  | Running =>
+      if fuel s <=? 0 then (with_stat s OutOfFuel, w)
+      else
+        let s1 := mkState (regs s) (mem s) (pc s) (fuel s - 1) Running in
+        if negb ((0 <=? pc s) && (pc s <? code_len p))
+        then (with_stat s1 (Trapped BadPc), w)
+        else
+          match fetch p (pc s) with
+          | None => (with_stat s1 (Trapped Illegal), w)
+          | Some i => exec p s1 w i
+          end
+  | _ => (s, w)
+  end.
+
+Fixpoint run (n : nat) (p : Prog) (s : State) (w : W) : State * W :=
+  match n with
+  | O => (s, w)
+  | S k => let (s', w') := step p s w in run k p s' w'
+  end.
+
+(* A machine holding several instances. Which instance moves next is chosen by
+   the schedule; the only thing instances share is the host's world W. *)
+Definition sys_states := Z -> State.
+
+Definition sys_step (progs : Z -> Prog) (ss : sys_states) (w : W) (i : Z)
+  : sys_states * W :=
+  let (s', w') := step (progs i) (ss i) w in
+  (fun j => if j =? i then s' else ss j, w').
+
+Fixpoint sys_run (progs : Z -> Prog) (sched : list Z) (ss : sys_states) (w : W)
+  : sys_states * W :=
+  match sched with
+  | nil => (ss, w)
+  | cons i rest =>
+      let (ss', w') := sys_step progs ss w i in
+      sys_run progs rest ss' w'
+  end.
+
+End Semantics.
+
+Arguments exec {W}.
+Arguments step {W}.
+Arguments run {W}.
+Arguments sys_step {W}.
+Arguments sys_run {W}.

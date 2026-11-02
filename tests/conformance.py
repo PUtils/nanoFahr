@@ -1,0 +1,348 @@
+#!/usr/bin/env python3
+"""Checks the C VM against the specification on generated programs.
+
+Every implementation must print the same final state as the OCaml extracted from
+theories/Step.v. The run fails if the vectors did not do real work: every opcode
+must finish without trapping, every ending must occur, and programs must run for a
+meaningful number of instructions. Agreement on code never reached proves nothing.
+
+usage: conformance.py --ref BIN --vm BIN [--vm BIN ...] [--interp OUT.c]
+"""
+
+import argparse
+import random
+import statistics
+import struct
+import subprocess
+import sys
+
+ALU = list(range(16, 26))
+ALL_OPCODES = {1, 2, 3, *ALU, 26, 27, 32, 33, 34, 35, 48, 49, 50, 51, 64}
+ALL_ENDINGS = set(range(1, 8))
+INTERESTING = [0, 1, 2, 7, 8, 63, 64, 255, 256, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF]
+ALL_CAPS = 2**64 - 1
+
+# Floors for the checks on the vectors themselves. MIN_LOOP_MEDIAN is well below
+# what the generator produces, and exists to fail if it stops producing long runs.
+MIN_RANDOM = 1000
+MIN_LOOP_MEDIAN = 200
+MIN_HOST_CALLS = 200
+
+# Vectors above these sizes stay out of the interpreter build, which embeds them.
+INTERP_MAX_CODE = 4096
+INTERP_MAX_MEM = 4096
+
+
+def ins(op, a=0, b=0, c=0, imm=0):
+    return struct.pack("<BBBBI", op, a, b, c, imm & 0xFFFFFFFF)
+
+
+def li(a, imm):
+    return ins(2, a, imm=imm)
+
+
+def set_bit(reg, bit, scratch=15):
+    """reg := 1 << bit, reaching bits an immediate cannot."""
+    return li(reg, 1) + li(scratch, bit) + ins(22, reg, reg, scratch)
+
+
+def directed():
+    """Each boundary the theorems talk about, stated exactly once."""
+    halt = ins(1, 0)
+    out = [
+        (16, 10, 0, b""),                                     # no code at all
+        (16, 0, 0, halt),                                     # no fuel
+        (16, 1, 0, halt),                                     # exactly enough fuel
+        (16, 10, 0, ins(0)),                                  # opcode 0 is illegal
+        (16, 10, 0, b"\xff" * 8),                             # unknown opcode
+        (16, 10, 0, ins(1, 16)),                              # register out of range
+        (16, 10, 0, ins(1, 0, 1)),                            # unused field set
+        (16, 10, 0, ins(2, 0)),                               # li runs off the end
+        (16, 10, 0, ins(48, imm=7)),                          # jump out of the code
+        (16, 10, 0, ins(48, imm=0)),                          # loop until out of fuel
+        (16, 10, 0, li(1, 5) + ins(51, 1)),                   # jr out of the code
+        (16, 10, 0, li(1, -1) + ins(51, 1)),                  # jr to the top address
+        (16, 10, 0, ins(50, 3, imm=9)),                       # jal sets reg, then traps
+        (16, 10, 0, ins(50, 3, imm=1) + ins(1, 3)),           # jal returns pc + 1
+        (16, 10, 0, li(1, 2) + ins(51, 1) + halt),            # jr that lands somewhere
+        (16, 10, 0, li(1, 7) + ins(27, 2, 1, 0) + halt),      # remu by zero
+        (16, 10, 0, li(1, 7) + ins(26, 2, 1, 0) + halt),      # divu by zero
+        (16, 10, 0, li(1, -1) + li(2, 3) + ins(26, 3, 1, 2) + ins(27, 4, 1, 2) + halt),
+        (16, 10, 0, li(1, -1) + li(2, 1) + ins(16, 3, 1, 2) + ins(17, 4, 0, 2) + halt),
+        (16, 10, 0, li(1, -1) + li(2, 65) + ins(22, 3, 1, 2) + ins(23, 4, 1, 2) + halt),
+        (16, 20, 0, li(1, -1) + ins(24, 2, 0, 1) + ins(24, 3, 1, 0) + ins(25, 4, 1, 1) + halt),
+    ]
+    # Every opcode with every field set to a value that may not be legal there,
+    # so that accepting a non-canonical encoding cannot go unnoticed.
+    for op in sorted(ALL_OPCODES):
+        for value in [1, 15, 16, 255]:
+            out += [
+                (16, 5, ALL_CAPS, ins(op, a=value) + halt),
+                (16, 5, ALL_CAPS, ins(op, b=value) + halt),
+                (16, 5, ALL_CAPS, ins(op, c=value) + halt),
+                (16, 5, ALL_CAPS, ins(op, imm=value) + halt),
+            ]
+    # Memory bounds on both sides of the last valid address, for both widths.
+    for size in [0, 1, 7, 8, 9, 16]:
+        for base in [-9, -8, -1, 0, 1, size - 8, size - 7, size - 1, size, size + 1]:
+            for op in [32, 33, 34, 35]:
+                out.append((size, 20, 0, li(1, -2) + li(2, base) + ins(op, 1, 2) + halt))
+    # An address that only lands in bounds because the addition wraps.
+    out.append((16, 20, 0, li(2, -1) + ins(34, 2, 2, imm=1) + ins(33, 3, 2, imm=1) + halt))
+    out.append((16, 20, 0, li(2, 0x7FFFFFFF) + li(3, 2) + ins(18, 2, 2, 3)
+                + ins(34, 2, 2, imm=0xFFFFFFFF) + halt))
+    # Writing on the last instruction takes effect, then the pc traps.
+    out.append((16, 10, 0, li(1, 77) + ins(34, 1, 0)))
+    # Capabilities: held, not held, past the end of the table, and the world.
+    host = li(1, 11) + li(2, 13)
+    out += [
+        (16, 20, 0b1, host + ins(64, imm=0) + ins(64, imm=0) + halt),
+        (16, 20, 0b0, host + ins(64, imm=0) + halt),
+        (16, 20, 1 << 63, host + ins(64, imm=63) + halt),
+        (16, 20, 1 << 63, host + ins(64, imm=64) + halt),
+        (16, 20, ALL_CAPS, host + ins(64, imm=0xFFFFFFFF) + halt),
+        (16, 20, 0b1, ins(64, imm=0)),
+    ]
+    # High address bits: each is out of bounds unless something truncates it.
+    for bit in [8, 16, 31, 32, 40, 48, 56, 63]:
+        for op in [32, 33, 34, 35]:
+            out.append((16, 20, 0, set_bit(2, bit) + ins(op, 1, 2) + halt))
+            out.append((16, 20, 0, set_bit(2, bit) + li(3, 3) + ins(16, 2, 2, 3) + ins(op, 1, 2) + halt))
+        out.append((16, 20, 0, set_bit(2, bit) + ins(51, 2) + halt))  # jr
+    # All 64 bits of a value survive a store and a load.
+    for bit in [7, 8, 31, 32, 55, 56, 63]:
+        out.append((16, 20, 0, set_bit(1, bit) + li(2, 0) + ins(35, 1, 2) + ins(33, 3, 2) + ins(1, 3)))
+    out.append((16, 20, 0, li(1, -1) + li(2, 0) + ins(35, 1, 2) + ins(33, 3, 2) + ins(1, 3)))
+    # Halt codes above 32 bits.
+    out.append((16, 20, 0, set_bit(4, 63) + ins(1, 4)))
+    # Large memory: both sides of the end of a block past 16-bit sizes.
+    for size in [65535, 65536, 65540, 70000]:
+        for base in [size - 9, size - 8, size - 1, size]:
+            for op in [32, 33, 34, 35]:
+                out.append((size, 20, 0, li(1, -2) + li(2, base) + ins(op, 1, 2) + halt))
+    # Long code: pc and jump targets past 8 and 16 bits.
+    out.append((16, 400, 0, li(1, 1) * 300 + halt))
+    long_code = bytearray(8 * 70001)
+    long_code[0:8] = ins(48, imm=70000)
+    long_code[8 * 70000:8 * 70001] = halt
+    out.append((16, 10, 0, bytes(long_code)))
+    long_jump_out = bytearray(long_code)
+    long_jump_out[0:8] = ins(48, imm=70001)
+    out.append((16, 10, 0, bytes(long_jump_out)))
+    return out
+
+
+def random_instr(rng, length, mem_size):
+    reg = lambda: rng.randrange(16)
+    roll = rng.random()
+    target = rng.randrange(length + 1)
+    if roll < 0.28:
+        return li(reg(), rng.choice([rng.randrange(mem_size + 16), *INTERESTING, -rng.randrange(16)]))
+    if roll < 0.55:
+        return ins(rng.choice(ALU + [26, 27]), reg(), reg(), reg())
+    if roll < 0.75:
+        return ins(rng.choice([32, 33, 34, 35]), reg(), reg(), imm=rng.choice([0, 1, 8, -1, -8, rng.randrange(mem_size + 8)]))
+    if roll < 0.85:
+        op = rng.choice([48, 49, 50])
+        return ins(op, 0 if op == 48 else reg(), imm=target)
+    if roll < 0.89:
+        return ins(51, reg())
+    if roll < 0.95:
+        return ins(64, imm=rng.choice([0, 1, 2, 63, 64, 0xFFFFFFFF]))
+    if roll < 0.97:
+        return ins(3, reg(), reg())
+    if roll < 0.99:
+        return bytes(rng.randrange(256) for _ in range(8))  # usually illegal
+    return ins(1, reg())
+
+
+def random_vector(rng):
+    """Mostly dies young, and is what reaches strange states."""
+    length = rng.randrange(1, 40)
+    mem_size = rng.choice([0, 1, 8, 16, 64, 256])
+    code = b"".join(random_instr(rng, length, mem_size) for _ in range(length))
+    return (mem_size, rng.choice([1, 20, 100, 400]), rng.getrandbits(64), code)
+
+
+def loop_vector(rng):
+    """Stays alive: a counted loop over in-bounds memory, with host calls. r13 holds
+    the addressable size, r14 the counter, r15 the constant 1, none written by the body."""
+    mem_size = rng.choice([16, 64, 256, 1024])
+    code = []
+    for r in range(13):
+        code.append(li(r, rng.choice([rng.randrange(1, 1000), -rng.randrange(1, 1000), *INTERESTING])))
+    code.append(li(13, mem_size - 7))
+    code.append(li(14, rng.randrange(5, 40)))
+    code.append(li(15, 1))
+    start = len(code)
+    for _ in range(rng.randrange(8, 30)):
+        pc = len(code)
+        roll = rng.random()
+        if roll < 0.35:
+            code.append(ins(rng.choice(ALU), rng.randrange(13), rng.randrange(16), rng.randrange(16)))
+        elif roll < 0.65:
+            code.append(ins(27, 12, rng.randrange(16), 13))  # r12 := in-bounds address
+            op = rng.choice([32, 33, 34, 35])
+            code.append(ins(op, rng.randrange(12), 12))
+        elif roll < 0.75:
+            code.append(ins(64, imm=rng.randrange(4)))
+        elif roll < 0.82:
+            code.append(ins(rng.choice([26, 27]), rng.randrange(13), rng.randrange(16), 15))
+        elif roll < 0.90:
+            code.append(ins(49, rng.randrange(16), imm=pc + 2))  # bnz over one
+            code.append(li(rng.randrange(13), rng.randrange(100)))
+        elif roll < 0.95:
+            code.append(ins(50, 11, imm=pc + 2))  # jal over one
+            code.append(ins(3, rng.randrange(13), rng.randrange(16)))
+        else:
+            code.append(li(11, pc + 2))  # jr to the instruction after next
+            code.append(ins(51, 11))
+    code.append(ins(17, 14, 14, 15))
+    code.append(ins(49, 14, imm=start))
+    code.append(ins(1, 0))
+    return (mem_size, rng.choice([3000, 3000, 500]), 0b1011, b"".join(code))
+
+
+def generate(count, loops, seed):
+    rng = random.Random(seed)
+    return (list(directed()),
+            [random_vector(rng) for _ in range(count)],
+            [loop_vector(rng) for _ in range(loops)])
+
+
+def to_line(vec):
+    mem_size, fuel, mask, code = vec
+    return f"{mem_size} {fuel} {mask} {code.hex() or '-'}"
+
+
+def run_bin(binary, text, extra=()):
+    return subprocess.run([binary, *extra], input=text, capture_output=True, text=True)
+
+
+def write_interp(path, vectors):
+    """A C program with the vectors built in, because CompCert's interpreter has no
+    files. Each vector gets a memory block of exactly its size, so going past the end
+    is undefined behaviour, where the interpreter stops."""
+    with open(path, "w") as f:
+        f.write('#include "nf_vm.c"\n#include "harness.h"\n')
+        for i, (mem_size, _, _, code) in enumerate(vectors):
+            f.write(f"static const uint8_t c{i}[] = {{{','.join(map(str, code)) or '0'}}};\n")
+            if mem_size:
+                f.write(f"static uint8_t m{i}[{mem_size}];\n")
+        f.write("int main(void) {\n")
+        for i, (mem_size, fuel, mask, code) in enumerate(vectors):
+            mem = f"m{i}" if mem_size else "0"
+            f.write(f"  run_vector(c{i}, {len(code) // 8}ULL, {mem}, {mem_size}ULL, {fuel}ULL, {mask}ULL);\n")
+        f.write("  return 0;\n}\n")
+
+
+def compare(name, got, want, lines):
+    got_lines, want_lines = got.splitlines(), want.splitlines()
+    if got_lines == want_lines:
+        print(f"PASS {name}: {len(want_lines)} vectors match the specification")
+        return True
+    print(f"FAIL {name}: {len(got_lines)} lines, expected {len(want_lines)}")
+    for i, (g, w) in enumerate(zip(got_lines, want_lines)):
+        if g != w:
+            print(f"  first difference at vector {i}: {lines[i][:200]}\n    got  {g}\n    want {w}")
+            break
+    return False
+
+
+def check_vectors(stderr, ref_lines, vectors, n_directed, n_random):
+    """The tests themselves are under test here."""
+    ok = True
+
+    def fail(message):
+        nonlocal ok
+        print(f"FAIL coverage: {message}")
+        ok = False
+
+    if n_random < MIN_RANDOM:
+        fail(f"only {n_random} random vectors, need {MIN_RANDOM}")
+
+    completed = {}
+    for l in stderr.splitlines():
+        if l.startswith("op "):
+            _, op, _, done = l.split()
+            completed[int(op)] = int(done)
+    never = sorted(op for op in ALL_OPCODES if completed.get(op, 0) == 0)
+    if never:
+        fail(f"opcodes that never finished without trapping: {never}")
+
+    endings = {}
+    used = []
+    for vec, l in zip(vectors, ref_lines):
+        fields = l.split()
+        code = int(fields[0])
+        endings[code] = endings.get(code, 0) + 1
+        used.append(vec[1] - int(fields[3]))
+    missing = sorted(ALL_ENDINGS - set(endings))
+    if missing:
+        fail(f"endings never seen: {missing}")
+
+    loop_used = used[n_directed + n_random:]
+    median = statistics.median(loop_used) if loop_used else 0
+    if median < MIN_LOOP_MEDIAN:
+        fail(f"loop programs ran a median of {median} instructions, need {MIN_LOOP_MEDIAN}")
+    host_calls = completed.get(64, 0)
+    if host_calls < MIN_HOST_CALLS:
+        fail(f"only {host_calls} successful host calls, need {MIN_HOST_CALLS}")
+
+    print(f"endings {dict(sorted(endings.items()))}")
+    print(f"instructions run: {sum(used)} total, loop programs median {median:.0f}, "
+          f"{host_calls} successful host calls")
+    if ok:
+        print(f"PASS coverage: all {len(ALL_OPCODES)} opcodes finished, all {len(ALL_ENDINGS)} endings reached")
+    return ok
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ref", required=True)
+    ap.add_argument("--vm", action="append", required=True)
+    ap.add_argument("--interp", help="write the interpreter program here")
+    ap.add_argument("--count", type=int, default=3000)
+    ap.add_argument("--loops", type=int, default=300)
+    ap.add_argument("--seed", type=int, default=20261102)
+    args = ap.parse_args()
+
+    dirs, rand, loops = generate(args.count, args.loops, args.seed)
+    vectors = dirs + rand + loops
+    lines = [to_line(v) for v in vectors]
+    text = "\n".join(lines) + "\n"
+
+    ref = run_bin(args.ref, text)
+    if ref.returncode != 0:
+        print(f"FAIL reference runner exited {ref.returncode}\n{ref.stderr[:2000]}")
+        return 1
+
+    ok = True
+    coverage = None
+    for binary in args.vm:
+        got = run_bin(binary, text, ["-c"])
+        if got.returncode != 0:
+            print(f"FAIL {binary} exited {got.returncode}\n{got.stderr[:2000]}")
+            ok = False
+            continue
+        ok = compare(binary, got.stdout, ref.stdout, lines) and ok
+        if coverage is None:
+            coverage = got.stderr
+
+    if coverage is None:
+        print("FAIL coverage: no VM ran to completion")
+        return 1
+    ok = check_vectors(coverage, ref.stdout.splitlines(), vectors, len(dirs), len(rand)) and ok
+
+    if args.interp:
+        small = lambda v: len(v[3]) <= INTERP_MAX_CODE and v[0] <= INTERP_MAX_MEM
+        subset = [v for v in dirs if small(v)] + rand[:150] + loops[:30]
+        write_interp(args.interp, subset)
+        with open(args.interp + ".lines", "w") as f:
+            f.write("\n".join(to_line(v) for v in subset) + "\n")
+
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

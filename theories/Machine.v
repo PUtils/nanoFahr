@@ -1,0 +1,156 @@
+(* The nanoFahr machine: state, instructions and binary encoding.
+
+   This file and Step.v are the specification. Where a document or the C VM
+   disagrees with them, the document or the VM is wrong. *)
+
+From Stdlib Require Import ZArith Bool.
+Open Scope Z_scope.
+
+Definition word_mod : Z := 2 ^ 64.
+Definition wrap (v : Z) : Z := v mod word_mod.
+
+Inductive trap : Type :=
+  | BadPc
+  | Illegal
+  | MemFault
+  | DivZero
+  | BadCap.
+
+Inductive status : Type :=
+  | Running
+  | Halted (code : Z)
+  | Trapped (t : trap)
+  | OutOfFuel.
+
+(* Everything a running program cannot change. Code is not addressable and the
+   capability table is not part of State, so no instruction can reach either. *)
+Record Prog : Type := mkProg {
+  code_byte : Z -> Z;
+  code_len : Z;  (* in instructions; each instruction is 8 bytes *)
+  mem_size : Z;  (* in bytes *)
+  granted : Z -> bool
+}.
+
+Record State : Type := mkState {
+  regs : Z -> Z;
+  mem : Z -> Z;
+  pc : Z;
+  fuel : Z;
+  stat : status
+}.
+
+Inductive alu : Type :=
+  | Add | Sub | Mul | And | Or | Xor | Shl | Shr | Ltu | Eq.
+
+Inductive width : Type := W8 | W64.
+
+Inductive instr : Type :=
+  | Halt (a : Z)
+  | Li (a imm : Z)
+  | Mov (a b : Z)
+  | Alu (op : alu) (a b c : Z)
+  | Divu (a b c : Z)
+  | Remu (a b c : Z)
+  | Load (w : width) (a b imm : Z)
+  | Store (w : width) (a b imm : Z)
+  | Jmp (target : Z)
+  | Bnz (a target : Z)
+  | Jal (a target : Z)
+  | Jr (a : Z)
+  | Host (cap : Z).
+
+Definition alu_opcode (op : alu) : Z :=
+  match op with
+  | Add => 16 | Sub => 17 | Mul => 18 | And => 19 | Or => 20
+  | Xor => 21 | Shl => 22 | Shr => 23 | Ltu => 24 | Eq => 25
+  end.
+
+Definition alu_of_opcode (n : Z) : option alu :=
+  if n =? 16 then Some Add
+  else if n =? 17 then Some Sub
+  else if n =? 18 then Some Mul
+  else if n =? 19 then Some And
+  else if n =? 20 then Some Or
+  else if n =? 21 then Some Xor
+  else if n =? 22 then Some Shl
+  else if n =? 23 then Some Shr
+  else if n =? 24 then Some Ltu
+  else if n =? 25 then Some Eq
+  else None.
+
+Definition is_reg (r : Z) : bool := (0 <=? r) && (r <? 16).
+Definition is_zero (x : Z) : bool := x =? 0.
+
+Definition regs3 (a b c : Z) : bool := is_reg a && is_reg b && is_reg c.
+
+(* Every instruction has exactly one encoding: fields an instruction does not
+   use must be zero, and opcode 0 is illegal, so zeroed code traps. *)
+Definition decode (op a b c imm : Z) : option instr :=
+  if op =? 1 then
+    if is_reg a && is_zero b && is_zero c && is_zero imm then Some (Halt a) else None
+  else if op =? 2 then
+    if is_reg a && is_zero b && is_zero c then Some (Li a imm) else None
+  else if op =? 3 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (Mov a b) else None
+  else if op =? 26 then
+    if regs3 a b c && is_zero imm then Some (Divu a b c) else None
+  else if op =? 27 then
+    if regs3 a b c && is_zero imm then Some (Remu a b c) else None
+  else if op =? 32 then
+    if is_reg a && is_reg b && is_zero c then Some (Load W8 a b imm) else None
+  else if op =? 33 then
+    if is_reg a && is_reg b && is_zero c then Some (Load W64 a b imm) else None
+  else if op =? 34 then
+    if is_reg a && is_reg b && is_zero c then Some (Store W8 a b imm) else None
+  else if op =? 35 then
+    if is_reg a && is_reg b && is_zero c then Some (Store W64 a b imm) else None
+  else if op =? 48 then
+    if is_zero a && is_zero b && is_zero c then Some (Jmp imm) else None
+  else if op =? 49 then
+    if is_reg a && is_zero b && is_zero c then Some (Bnz a imm) else None
+  else if op =? 50 then
+    if is_reg a && is_zero b && is_zero c then Some (Jal a imm) else None
+  else if op =? 51 then
+    if is_reg a && is_zero b && is_zero c && is_zero imm then Some (Jr a) else None
+  else if op =? 64 then
+    if is_zero a && is_zero b && is_zero c then Some (Host imm) else None
+  else
+    match alu_of_opcode op with
+    | Some f => if regs3 a b c && is_zero imm then Some (Alu f a b c) else None
+    | None => None
+    end.
+
+Definition imm_of_bytes (b4 b5 b6 b7 : Z) : Z :=
+  b4 + 256 * b5 + 65536 * b6 + 16777216 * b7.
+
+Definition fetch (p : Prog) (i : Z) : option instr :=
+  let b k := code_byte p (i * 8 + k) in
+  decode (b 0) (b 1) (b 2) (b 3) (imm_of_bytes (b 4) (b 5) (b 6) (b 7)).
+
+(* The inverse of decode, used to state that the encoding is unambiguous. *)
+Definition encode (i : instr) : Z * Z * Z * Z * Z :=
+  match i with
+  | Halt a => (1, a, 0, 0, 0)
+  | Li a imm => (2, a, 0, 0, imm)
+  | Mov a b => (3, a, b, 0, 0)
+  | Alu f a b c => (alu_opcode f, a, b, c, 0)
+  | Divu a b c => (26, a, b, c, 0)
+  | Remu a b c => (27, a, b, c, 0)
+  | Load W8 a b imm => (32, a, b, 0, imm)
+  | Load W64 a b imm => (33, a, b, 0, imm)
+  | Store W8 a b imm => (34, a, b, 0, imm)
+  | Store W64 a b imm => (35, a, b, 0, imm)
+  | Jmp t => (48, 0, 0, 0, t)
+  | Bnz a t => (49, a, 0, 0, t)
+  | Jal a t => (50, a, 0, 0, t)
+  | Jr a => (51, a, 0, 0, 0)
+  | Host cap => (64, 0, 0, 0, cap)
+  end.
+
+Definition instr_wf (i : instr) : bool :=
+  match i with
+  | Halt a | Li a _ | Bnz a _ | Jal a _ | Jr a => is_reg a
+  | Mov a b | Load _ a b _ | Store _ a b _ => is_reg a && is_reg b
+  | Alu _ a b c | Divu a b c | Remu a b c => regs3 a b c
+  | Jmp _ | Host _ => true
+  end.

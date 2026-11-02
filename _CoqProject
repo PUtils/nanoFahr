@@ -1,0 +1,9 @@
+-Q theories NanoFahr
+theories/Machine.v
+theories/Step.v
+theories/Theorems.v
+theories/Isolation.v
+theories/Invariants.v
+theories/Encoding.v
+theories/Examples.v
+theories/Assumptions.v

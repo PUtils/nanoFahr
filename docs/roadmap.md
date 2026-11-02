@@ -1,0 +1,57 @@
+# Roadmap
+
+Security comes first. Speed is a later upgrade to the same machine, and it may never
+weaken a security theorem: a speedup that would break one gets dropped.
+
+## 1. Security (in progress)
+
+- [x] Machine, semantics and encoding in Rocq
+- [x] Security theorems, with no axioms
+- [x] C VM and startup check, built with CompCert
+- [x] Conformance tests against the extracted specification
+- [x] Mutation tests of the VM, the proofs and the checks themselves
+- [ ] Prove the C VM implements the specification, and has no undefined behaviour,
+      probably with VST. **Until this is done the theorems do not cover the binary.**
+- [ ] Multi-instance layer in C, so `non_interference` describes something that runs
+- [ ] Assembler, file format and a real example program
+- [ ] Decide how host calls exchange data with instance memory
+
+## 2. Speed
+
+Fuel already charges every instruction a flat 1. This milestone gives instructions
+real costs. `fuel_decreases` says exactly 1 today, so it will be restated in terms of
+the instruction's cost; `termination` should carry over as long as every instruction
+costs at least 1.
+
+- [ ] A cost for each instruction, separate from what it does
+- [ ] A theorem that a run's fuel use is the sum of its instruction costs
+- [ ] Proven cost bounds for programs
+- [ ] Exhaustive search for the shortest sequence, up to a stated length, for small
+      hot paths
+
+The labels to use are "cost-bounded" and "locally optimal up to length K under cost
+model M". Nothing here proves code is the fastest possible on real hardware, which
+cannot be proved. Only benchmarks can show real speed.
+
+## 3. Above nanoFahr
+
+- microFahr, then Fahr. Each compiler needs its own proof that it preserves
+  behaviour. Self-hosting does not provide that.
+- The ENOUGH! sandbox. Code compiled to nanoFahr inherits its isolation even if the
+  compiler has bugs, so this does not have to wait for a verified compiler.
+
+## Portability
+
+The machine assumes no operating system, so the same bytecode can run anywhere it is
+implemented. Today it is implemented and tested on macOS on Apple Silicon only. The
+guarantee available elsewhere differs:
+
+| Tier | Targets | What could be claimed |
+|---|---|---|
+| CompCert supports it | macOS and Linux on AArch64 or x86-64, RISC-V Linux | Proof down to assembly, once the VM proof exists |
+| To be checked | Windows through Cygwin | Unknown |
+| CompCert does not | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
+
+There is one instruction set and no subset profiles. Memory size is a parameter, and
+a program that goes past the memory it was given traps. Once there is a file format,
+a program should declare what it needs so a host can refuse it up front.

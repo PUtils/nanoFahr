@@ -1,0 +1,206 @@
+(* What a program can read: the host, and memory. Theorems.v bounds what a
+   program can change; these bound what it can learn, which is a separate claim. *)
+
+From Stdlib Require Import ZArith Bool Lia.
+From NanoFahr Require Import Machine Step.
+Open Scope Z_scope.
+
+Ltac split_ifs :=
+  repeat match goal with
+  | |- context [if ?c then _ else _] => destruct c eqn:?
+  end.
+
+Definition charged (s : State) : State :=
+  mkState (regs s) (mem s) (pc s) (fuel s - 1) Running.
+
+Lemma step_running : forall W (host : Z -> Z -> Z -> W -> Z * W) p s w,
+  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  step host p s w =
+    match fetch p (pc s) with
+    | None => (with_stat (charged s) (Trapped Illegal), w)
+    | Some i => exec host p (charged s) w i
+    end.
+Proof.
+  intros W host p s w HR HF HP. unfold step. rewrite HR.
+  assert (E1 : (fuel s <=? 0) = false) by (apply Z.leb_gt; lia).
+  assert (E2 : negb ((0 <=? pc s) && (pc s <? code_len p)) = false).
+  { apply negb_false_iff, andb_true_iff. split; [apply Z.leb_le | apply Z.ltb_lt]; lia. }
+  rewrite E1, E2. reflexivity.
+Qed.
+
+(* ---- The host ------------------------------------------------------------- *)
+
+Definition granted_host_call (p : Prog) (s : State) : Prop :=
+  exists cap, fetch p (pc s) = Some (Host cap) /\ granted p cap = true.
+
+(* Unless the current instruction is a granted host call, the result does not
+   depend on the host in any way: swap in a different host and nothing changes.
+   This is what rules out a program reading the host without a capability. *)
+Theorem host_unreachable_without_capability :
+  forall W (h1 h2 : Z -> Z -> Z -> W -> Z * W) p s w,
+  ~ granted_host_call p s ->
+  step h1 p s w = step h2 p s w.
+Proof.
+  intros W h1 h2 p s w H. unfold step.
+  destruct (stat s); try reflexivity.
+  destruct (fuel s <=? 0); [reflexivity|].
+  destruct (negb _); [reflexivity|].
+  destruct (fetch p (pc s)) as [i|] eqn:F; [|reflexivity].
+  destruct i; try reflexivity.
+  cbn. destruct (granted p cap) eqn:G; [|reflexivity].
+  exfalso. apply H. exists cap. auto.
+Qed.
+
+(* The same over a whole run, for a program holding no capabilities at all. *)
+Theorem run_host_independent :
+  forall W (h1 h2 : Z -> Z -> Z -> W -> Z * W) n p s w,
+  (forall c, granted p c = false) ->
+  run h1 n p s w = run h2 n p s w.
+Proof.
+  intros W h1 h2 n p. induction n as [|n IH]; intros s w G; [reflexivity|].
+  cbn [run].
+  rewrite (host_unreachable_without_capability W h1 h2 p s w).
+  - destruct (step h2 p s w) as [s' w']. apply IH. exact G.
+  - intros [c [_ E]]. rewrite G in E. discriminate.
+Qed.
+
+(* A granted call invokes exactly the capability named, with r1 and r2, and its
+   only effects are r0 and the world. *)
+Theorem granted_call_is_exact :
+  forall W (host : Z -> Z -> Z -> W -> Z * W) p s w cap,
+  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  fetch p (pc s) = Some (Host cap) -> granted p cap = true ->
+  step host p s w =
+    let (ret, w') := host cap (regs s 1) (regs s 2) w in
+    (goto p (set_reg (regs s) 0 ret) (mem s) (charged s) (pc s + 1), w').
+Proof.
+  intros W host p s w cap HR HF HP HI HG.
+  rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
+Qed.
+
+(* An ungranted call traps and changes nothing else. *)
+Theorem ungranted_call_traps :
+  forall W (host : Z -> Z -> Z -> W -> Z * W) p s w cap,
+  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  fetch p (pc s) = Some (Host cap) -> granted p cap = false ->
+  step host p s w = (with_stat (charged s) (Trapped BadCap), w).
+Proof.
+  intros W host p s w cap HR HF HP HI HG.
+  rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
+Qed.
+
+(* ---- Memory reads --------------------------------------------------------- *)
+
+(* Two states the program cannot tell apart: everything equal, except possibly
+   what lies outside its memory block. *)
+Definition agree (p : Prog) (s1 s2 : State) : Prop :=
+  (forall x, regs s1 x = regs s2 x) /\
+  (forall x, 0 <= x < mem_size p -> mem s1 x = mem s2 x) /\
+  pc s1 = pc s2 /\ fuel s1 = fuel s2 /\ stat s1 = stat s2.
+
+Lemma load_le_agree : forall n m1 m2 a,
+  (forall k, a <= k < a + Z.of_nat n -> m1 k = m2 k) ->
+  load_le m1 a n = load_le m2 a n.
+Proof.
+  induction n as [|n IH]; intros m1 m2 a H; [reflexivity|].
+  cbn [load_le]. rewrite H by lia.
+  rewrite (IH m1 m2 (a + 1)); [reflexivity|].
+  intros k Hk. apply H. lia.
+Qed.
+
+Lemma width_agrees : forall wd, Z.of_nat (width_nat wd) = width_bytes wd.
+Proof. destruct wd; reflexivity. Qed.
+
+Lemma set_reg_agree : forall r1 r2 n v x,
+  (forall y, r1 y = r2 y) -> set_reg r1 n v x = set_reg r2 n v x.
+Proof. intros. unfold set_reg. destruct (x =? n); auto. Qed.
+
+Lemma mem_write_agree : forall p m1 m2 a n v x,
+  (forall y, 0 <= y < mem_size p -> m1 y = m2 y) ->
+  0 <= x < mem_size p ->
+  mem_write m1 a n v x = mem_write m2 a n v x.
+Proof. intros. unfold mem_write. destruct (_ && _); auto. Qed.
+
+Lemma goto_agree : forall p r1 r2 m1 m2 s1 s2 t,
+  (forall x, r1 x = r2 x) ->
+  (forall x, 0 <= x < mem_size p -> m1 x = m2 x) ->
+  pc s1 = pc s2 -> fuel s1 = fuel s2 ->
+  agree p (goto p r1 m1 s1 t) (goto p r2 m2 s2 t).
+Proof.
+  intros. unfold goto. destruct (_ && _); repeat split; cbn; auto.
+Qed.
+
+Lemma with_stat_agree : forall p s1 s2 t,
+  agree p s1 s2 -> agree p (with_stat s1 t) (with_stat s2 t).
+Proof.
+  intros p s1 s2 t [A [B [C [D _]]]]. repeat split; cbn; auto.
+Qed.
+
+Lemma exec_agree : forall W (host : Z -> Z -> Z -> W -> Z * W) p s1 s2 w i,
+  agree p s1 s2 ->
+  agree p (fst (exec host p s1 w i)) (fst (exec host p s2 w i)) /\
+  snd (exec host p s1 w i) = snd (exec host p s2 w i).
+Proof.
+  intros W host p s1 s2 w i Ag.
+  pose proof Ag as Ag'. destruct Ag' as [HR [HM [HP [HF HS]]]].
+  assert (Hset : forall n v x, set_reg (regs s1) n v x = set_reg (regs s2) n v x)
+    by (intros; apply set_reg_agree; exact HR).
+  destruct i; unfold exec; cbn zeta; repeat rewrite HR; rewrite ?HP;
+    split_ifs; cbn [fst snd]; try (split; [|reflexivity]);
+    try (apply with_stat_agree; exact Ag);
+    try (apply goto_agree; auto; fail).
+  - (* load, in bounds: the bytes read are all inside the block *)
+    assert (E : load_le (mem s1) (wrap (regs s2 b + sext32 imm)) (width_nat w0)
+              = load_le (mem s2) (wrap (regs s2 b + sext32 imm)) (width_nat w0)).
+    { apply load_le_agree. rewrite width_agrees. intros k Hk. apply HM.
+      unfold in_bounds in Heqb0. apply andb_true_iff in Heqb0. destruct Heqb0 as [B1 B2].
+      apply Z.leb_le in B1. apply Z.leb_le in B2. lia. }
+    rewrite E. apply goto_agree; auto.
+  - (* store, in bounds *)
+    apply goto_agree; auto.
+    intros x Hx. apply (mem_write_agree p); auto.
+  - (* host, granted *)
+    destruct (host cap (regs s2 1) (regs s2 2) w) as [ret w'].
+    cbn. split; [apply goto_agree; auto|reflexivity].
+Qed.
+
+(* A program cannot observe anything outside its own memory block: start it on
+   two states that differ only out there and each step stays indistinguishable. *)
+Theorem read_confinement : forall W (host : Z -> Z -> Z -> W -> Z * W) p s1 s2 w,
+  agree p s1 s2 ->
+  agree p (fst (step host p s1 w)) (fst (step host p s2 w)) /\
+  snd (step host p s1 w) = snd (step host p s2 w).
+Proof.
+  intros W host p s1 s2 w Ag.
+  pose proof Ag as Ag'. destruct Ag' as [HR [HM [HP [HF HS]]]].
+  unfold step. rewrite <- HS. rewrite <- HF, <- HP.
+  destruct (stat s1).
+  - destruct (fuel s1 <=? 0).
+    + split; [apply with_stat_agree; exact Ag|reflexivity].
+    + assert (Ag1 : agree p (mkState (regs s1) (mem s1) (pc s1) (fuel s1 - 1) Running)
+                            (mkState (regs s2) (mem s2) (pc s1) (fuel s1 - 1) Running))
+        by (repeat split; cbn; auto).
+      destruct (negb _).
+      * split; [apply with_stat_agree; exact Ag1|reflexivity].
+      * destruct (fetch p (pc s1)) as [i|].
+        -- apply exec_agree. exact Ag1.
+        -- split; [apply with_stat_agree; exact Ag1|reflexivity].
+  - split; [exact Ag|reflexivity].
+  - split; [exact Ag|reflexivity].
+  - split; [exact Ag|reflexivity].
+Qed.
+
+Theorem run_read_confinement :
+  forall W (host : Z -> Z -> Z -> W -> Z * W) n p s1 s2 w,
+  agree p s1 s2 ->
+  agree p (fst (run host n p s1 w)) (fst (run host n p s2 w)) /\
+  snd (run host n p s1 w) = snd (run host n p s2 w).
+Proof.
+  intros W host n p. induction n as [|n IH]; intros s1 s2 w Ag.
+  - cbn. auto.
+  - cbn [run].
+    pose proof (read_confinement W host p s1 s2 w Ag) as [A B].
+    destruct (step host p s1 w) as [s1' w1].
+    destruct (step host p s2 w) as [s2' w2].
+    cbn [fst snd] in A, B. subst w2. apply IH. exact A.
+Qed.
