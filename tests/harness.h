@@ -21,6 +21,37 @@ static uint64_t test_host(void *ctx, uint32_t cap, uint64_t a0, uint64_t a1)
    mem is untouched zero pages, or a smaller mapping than mem_size says, for testing
    sizes that cannot exist. Those vectors only touch what is really mapped, and memory
    is neither cleared nor hashed, so the hash field prints as 0. */
+/* The buffer hostio copies through, exactly its size so overruns are caught. */
+#define NF_TEST_IO_CAP 32
+#define NF_TEST_LYING_CAP 7
+
+/* The test byte host. ref/main.ml implements the same function. It answers with each
+   input byte plus one, as far as the limit allows, except one capability that claims
+   more than it was allowed. */
+static uint64_t test_host_io(void *ctx, uint32_t cap, uint64_t arg, uint8_t *buf,
+                             uint64_t in_len, uint64_t out_limit, uint64_t *out_len)
+{
+    uint64_t *world = (uint64_t *)ctx;
+    uint64_t ret = arg + 3 * in_len + *world + (uint64_t)cap;
+    uint64_t n = in_len;
+    uint64_t i;
+    *world = *world + 1;
+    if (cap == NF_TEST_LYING_CAP) {
+        *out_len = out_limit + 1;
+        return ret;
+    }
+    if (n > out_limit) {
+        n = out_limit;
+    }
+    for (i = 0; i < n; i = i + 1) {
+        buf[i] = (uint8_t)(buf[i] + 1);
+    }
+    *out_len = n;
+    return ret;
+}
+
+static uint8_t test_io_buf[NF_TEST_IO_CAP];
+
 static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
                       uint64_t mem_size, uint64_t fuel, uint64_t mask, int sparse)
 {
@@ -51,6 +82,9 @@ static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
     p.granted_len = 64;
     p.host = test_host;
     p.host_ctx = &world;
+    p.host_io = test_host_io;
+    p.io_buf = test_io_buf;
+    p.io_cap = NF_TEST_IO_CAP;
     s.pc = 0;
     s.fuel = fuel;
     s.halt_code = 0;

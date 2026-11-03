@@ -54,6 +54,26 @@ static void nf_store(const nf_prog *p, uint64_t ea, uint64_t n, uint64_t v)
     }
 }
 
+static void nf_copy_in(const nf_prog *p, uint64_t ea, uint64_t n)
+{
+    uint64_t i = 0;
+    while (i < n) {
+        uint8_t b = p->mem[ea + i];
+        p->io_buf[i] = b;
+        i = i + 1;
+    }
+}
+
+static void nf_copy_out(const nf_prog *p, uint64_t ea, uint64_t n)
+{
+    uint64_t i = 0;
+    while (i < n) {
+        uint8_t b = p->io_buf[i];
+        p->mem[ea + i] = b;
+        i = i + 1;
+    }
+}
+
 static int nf_is_reg(uint8_t r)
 {
     return r < NF_NUM_REGS;
@@ -139,6 +159,7 @@ static int nf_canonical(uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t im
         return nf_shape_ab_imm(a, b, c);
     case 48: /* jmp */
     case 64: /* host */
+    case 65: /* hostio */
         return nf_shape_imm(a, b, c);
     default:
         return 0;
@@ -295,6 +316,69 @@ static void nf_exec_host(const nf_prog *p, nf_state *s, uint32_t imm)
     nf_goto(p, s, next);
 }
 
+/* Everything that can be refused is refused before the host runs. */
+static void nf_exec_hostio(const nf_prog *p, nf_state *s, uint32_t imm)
+{
+    uint64_t next = s->pc + 1;
+    uint64_t glen = p->granted_len;
+    const uint8_t *table = p->granted;
+    uint64_t in_addr = s->regs[1];
+    uint64_t in_len = s->regs[2];
+    uint64_t out_addr = s->regs[3];
+    uint64_t out_limit = s->regs[4];
+    uint64_t arg = s->regs[5];
+    uint64_t io_cap = p->io_cap;
+    uint8_t held;
+    int ok;
+    nf_host_io_fn host;
+    void *ctx;
+    uint8_t *buf;
+    uint64_t out_len;
+    uint64_t r;
+    uint64_t n;
+    if ((uint64_t)imm >= glen) {
+        s->status = NF_TRAP_BAD_CAP;
+        return;
+    }
+    held = table[imm];
+    if (held == 0) {
+        s->status = NF_TRAP_BAD_CAP;
+        return;
+    }
+    ok = nf_in_bounds(p, in_addr, in_len);
+    if (!ok) {
+        s->status = NF_TRAP_MEM_FAULT;
+        return;
+    }
+    ok = nf_in_bounds(p, out_addr, out_limit);
+    if (!ok) {
+        s->status = NF_TRAP_MEM_FAULT;
+        return;
+    }
+    if (in_len > io_cap) {
+        s->status = NF_TRAP_IO_TOO_LARGE;
+        return;
+    }
+    if (out_limit > io_cap) {
+        s->status = NF_TRAP_IO_TOO_LARGE;
+        return;
+    }
+    nf_copy_in(p, in_addr, in_len);
+    host = p->host_io;
+    ctx = p->host_ctx;
+    buf = p->io_buf;
+    r = host(ctx, imm, arg, buf, in_len, out_limit, &out_len);
+    n = out_len;
+    if (n > out_limit) {
+        s->status = NF_TRAP_HOST_FAULT;
+        return;
+    }
+    nf_copy_out(p, out_addr, n);
+    s->regs[0] = r;
+    s->regs[1] = n;
+    nf_goto(p, s, next);
+}
+
 static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
 {
     switch (op) {
@@ -337,6 +421,9 @@ static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uin
         return;
     case 64: /* host */
         nf_exec_host(p, s, imm);
+        return;
+    case 65: /* hostio */
+        nf_exec_hostio(p, s, imm);
         return;
     default: /* alu, 16 to 25 */
         nf_exec_alu(p, s, op, a, b, c);

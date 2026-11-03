@@ -3,14 +3,14 @@
 Require Import VST.floyd.proofauto.
 Require Import NanoFahrC.nf_vm_clight.
 Require Import NanoFahr.vst.Rep NanoFahr.vst.Simple NanoFahr.vst.Arith NanoFahr.vst.Memory
-               NanoFahr.vst.Host.
+               NanoFahr.vst.Host NanoFahr.vst.Io.
 Require NanoFahr.Encoding.
 Import NanoFahr.Machine (Prog, State).
 
 Section Dispatch.
 
 Variable W : Type.
-Variable host : Z -> Z -> Z -> W -> Z * W.
+Variable host : S.Hosts W.
 Variable world_rep : val -> W -> mpred.
 
 Definition execute_spec :=
@@ -27,7 +27,9 @@ Definition execute_spec :=
             Vint (Int.repr imm))
     SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st; mem_rep p (l_mem l) st;
          data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
-         func_ptr' (host_fn_spec W host world_rep) (l_host l); world_rep (l_ctx l) w)
+         func_ptr' (host_fn_spec W host world_rep) (l_host l);
+         data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
+         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) w)
   POST [ tvoid ]
     PROP ()
     RETURN ()
@@ -36,38 +38,41 @@ Definition execute_spec :=
          mem_rep p (l_mem l) (fst (S.exec host p st w i));
          data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
          func_ptr' (host_fn_spec W host world_rep) (l_host l);
-         world_rep (l_ctx l) (snd (S.exec host p st w i))).
+         data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
+         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) (snd (S.exec host p st w i))).
 
 Definition Gprog6 : funspecs :=
   ltac:(with_library prog [goto_spec; li_spec; mov_spec; bnz_spec; jal_spec; jr_spec; halt_spec;
                            exec_alu_spec; exec_div_spec; exec_load_spec; exec_store_spec;
-                           exec_host_spec W host world_rep; execute_spec]).
+                           exec_host_spec W host world_rep; exec_hostio_spec W host world_rep; execute_spec]).
 
 (* Every instruction but a host call ignores the host and keeps the world. *)
-Lemma exec_not_host : forall p st w i, (forall c, i <> M.Host c) ->
+Lemma exec_not_host : forall p st w i, (forall c, i <> M.Host c) -> (forall c, i <> M.HostIo c) ->
   S.exec host p st w i = (after p st i, w).
 Proof.
-  intros p st w i N. destruct i; try reflexivity.
+  intros p st w i N N2. destruct i; try reflexivity.
   - unfold after. cbn. destruct (M.regs st c =? 0); reflexivity.
   - unfold after. cbn. destruct (M.regs st c =? 0); reflexivity.
   - unfold after. cbn. destruct (S.in_bounds _ _ _); reflexivity.
   - unfold after. cbn. destruct (S.in_bounds _ _ _); reflexivity.
   - exfalso. apply (N cap). reflexivity.
+  - exfalso. apply (N2 cap). reflexivity.
 Qed.
 
 (* Only a store changes memory. *)
 Lemma after_keeps_mem : forall p st i,
-  (forall wd a b imm, i <> M.Store wd a b imm) -> M.mem (after p st i) = M.mem st.
+  (forall wd a b imm, i <> M.Store wd a b imm) -> (forall c, i <> M.HostIo c) ->
+  M.mem (after p st i) = M.mem st.
 Proof.
-  intros p st i N. unfold after. destruct i; cbn;
+  intros p st i N N2. unfold after.
+  destruct i; try (exfalso; first [ eapply N; reflexivity | eapply N2; reflexivity ]); cbn;
     repeat match goal with
     | |- context [if ?c then _ else _] => destruct c
-    end; cbn; rewrite ?goto_mem; try reflexivity.
-  all: exfalso; eapply N; reflexivity.
+    end; cbn; rewrite ?goto_mem; reflexivity.
 Qed.
 
 Lemma mem_rep_after : forall p memp st i,
-  (forall wd a b imm, i <> M.Store wd a b imm) ->
+  (forall wd a b imm, i <> M.Store wd a b imm) -> (forall c, i <> M.HostIo c) ->
   mem_rep p memp (after p st i) = mem_rep p memp st.
 Proof.
   intros. unfold mem_rep. rewrite after_keeps_mem by assumption. reflexivity.
@@ -80,7 +85,7 @@ Lemma exec_host_mem : forall p st w imm,
   M.mem (fst (S.exec host p st w (M.Host imm))) = M.mem st.
 Proof.
   intros. cbn. destruct (M.granted p imm); [|reflexivity].
-  destruct (host imm (M.regs st 1) (M.regs st 2) w). cbn. apply goto_mem.
+  destruct (S.h_word host imm (M.regs st 1) (M.regs st 2) w). cbn. apply goto_mem.
 Qed.
 
 Ltac close_simple :=
@@ -104,7 +109,7 @@ Proof.
   match goal with E : M.encode _ = _ |- _ => rename E into Enc end.
   match goal with E : M.instr_wf _ = true |- _ => rename E into WF end.
   destruct i;
-    [ | | | destruct op0 | | | destruct w0 | destruct w0 | | | | | ];
+    [ | | | destruct op0 | | | destruct w0 | destruct w0 | | | | | | ];
     cbn in Enc; inversion Enc; subst; clear Enc; regs_of WF;
     forward_if; try (exfalso; lia); clear_ne.
   - (* halt *) forward_call (s, p, st, a). close_simple.
@@ -141,6 +146,9 @@ Proof.
   - forward_call (pp, sh, shg, p, l, s, st, imm, w).
     forward.
     unfold mem_rep. rewrite exec_host_mem. entailer!.
+  - forward_call (pp, sh, shg, p, l, s, st, imm, w).
+    forward.
+    entailer!.
 Qed.
 
 End Dispatch.

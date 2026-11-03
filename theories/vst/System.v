@@ -3,13 +3,13 @@
 
 Require Import VST.floyd.proofauto.
 Require Import NanoFahrC.nf_vm_clight.
-Require Import NanoFahr.vst.Rep NanoFahr.vst.Host NanoFahr.vst.VmStep.
+Require Import NanoFahr.vst.Rep NanoFahr.vst.Host NanoFahr.vst.Io NanoFahr.vst.VmStep.
 Import NanoFahr.Machine (Prog, State).
 
 Section System.
 
 Variable W : Type.
-Variable host : Z -> Z -> Z -> W -> Z * W.
+Variable host : S.Hosts W.
 Variable world_rep : val -> W -> mpred.
 
 Definition t_instance := Tstruct _nf_instance noattr.
@@ -34,7 +34,9 @@ Definition sys_step_spec :=
               mem_rep p (l_mem l) st *
               data_at shc (tarray tuchar (M.code_len p * 8)) (code_vals p) (l_code l) *
               data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l) *
-              func_ptr' (host_fn_spec W host world_rep) (l_host l) * world_rep (l_ctx l) w
+              func_ptr' (host_fn_spec W host world_rep) (l_host l) *
+              data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l) *
+              func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l) * world_rep (l_ctx l) w
          else emp)
   POST [ tint ]
     PROP ()
@@ -45,6 +47,8 @@ Definition sys_step_spec :=
               data_at shc (tarray tuchar (M.code_len p * 8)) (code_vals p) (l_code l) *
               data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l) *
               func_ptr' (host_fn_spec W host world_rep) (l_host l) *
+              data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l) *
+              func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l) *
               world_rep (l_ctx l) (snd (S.step host p st w))
          else emp).
 
@@ -87,7 +91,7 @@ Proof.
     fold (state_rep (offset_val (sizeof t_prog) e) st).
     forward_call (e, Tsh, shc, shg, p, l, offset_val (sizeof t_prog) e, st, w).
     { entailer!. unfold e, element, t_instance. simpl.
-      destruct insts; try contradiction. simpl. rewrite ?Ptrofs.add_zero. rewrite (Z.mul_comm i 224). reflexivity. }
+      destruct insts; try contradiction. simpl. rewrite ?Ptrofs.add_zero. rewrite (Z.mul_comm i). reflexivity. }
     forward.
     rewrite !if_true by lia.
     unfold instance_vals. fold e.

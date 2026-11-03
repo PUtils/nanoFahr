@@ -21,6 +21,32 @@ static uint64_t test_host(void *ctx, uint32_t cap, uint64_t a0, uint64_t a1)
     return ret;
 }
 
+#define NF_TEST_IO_CAP 32
+#define NF_TEST_LYING_CAP 7
+
+/* Must match test_host_io in harness.h, with the world shared across instances. */
+static uint64_t test_host_io(void *ctx, uint32_t cap, uint64_t arg, uint8_t *buf,
+                             uint64_t in_len, uint64_t out_limit, uint64_t *out_len)
+{
+    uint64_t ret = arg + 3 * in_len + world + (uint64_t)cap;
+    uint64_t n = in_len;
+    uint64_t i;
+    (void)ctx;
+    world = world + 1;
+    if (cap == NF_TEST_LYING_CAP) {
+        *out_len = out_limit + 1;
+        return ret;
+    }
+    if (n > out_limit) {
+        n = out_limit;
+    }
+    for (i = 0; i < n; i = i + 1) {
+        buf[i] = (uint8_t)(buf[i] + 1);
+    }
+    *out_len = n;
+    return ret;
+}
+
 static int hex_value(char c)
 {
     if (c >= '0' && c <= '9') {
@@ -50,6 +76,7 @@ int main(void)
     while (fgets(line, MAX_LINE, stdin) != NULL) {
         static nf_instance insts[MAX_INSTANCES];
         static uint8_t granted[MAX_INSTANCES][64];
+        static uint8_t io_bufs[MAX_INSTANCES][NF_TEST_IO_CAP];
         uint64_t count = 0;
         uint64_t k;
         char *sched = line;
@@ -101,6 +128,9 @@ int main(void)
             in->prog.granted = granted[count];
             in->prog.granted_len = 64;
             in->prog.host = test_host;
+            in->prog.host_io = test_host_io;
+            in->prog.io_buf = io_bufs[count];
+            in->prog.io_cap = NF_TEST_IO_CAP;
             in->state.fuel = fuel;
             count = count + 1;
             rest = next;

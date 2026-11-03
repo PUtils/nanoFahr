@@ -15,6 +15,15 @@ static uint64_t count_host(void *ctx, uint32_t cap, uint64_t a0, uint64_t a1)
     return 42;
 }
 
+static uint64_t count_host_io(void *ctx, uint32_t cap, uint64_t arg, uint8_t *buf,
+                              uint64_t in_len, uint64_t out_limit, uint64_t *out_len)
+{
+    (void)ctx; (void)cap; (void)arg; (void)buf; (void)in_len; (void)out_limit;
+    *out_len = 0;
+    return 0;
+}
+
+static uint8_t io_buf[16];
 static uint8_t code[64];
 static uint8_t mem[64];
 static uint8_t granted[8];
@@ -35,6 +44,7 @@ static void good(nf_prog *p)
     p->mem = mem; p->mem_size = sizeof mem;
     p->granted = granted; p->granted_len = sizeof granted;
     p->host = count_host; p->host_ctx = NULL;
+    p->host_io = count_host_io; p->io_buf = io_buf; p->io_cap = sizeof io_buf;
 }
 
 static void expect(const char *name, int got, int want)
@@ -82,8 +92,16 @@ int main(void)
     good(&p); p.host = NULL; expect("capabilities with no host", nf_check(&p, &state), NF_CHECK_NULL);
     good(&p); p.code_len = 0x2000000000000001ULL; expect("code too long", nf_check(&p, &state), NF_CHECK_SIZE);
     good(&p); p.mem_size = 0xFFFFFFFFFFFFFFFFULL; expect("memory wraps the address space", nf_check(&p, &state), NF_CHECK_SIZE);
+    good(&p); p.mem = io_buf; p.mem_size = sizeof io_buf; expect("memory over the I/O buffer", nf_check(&p, &state), NF_CHECK_OVERLAP);
+    good(&p); p.io_buf = (uint8_t *)&state; p.io_cap = sizeof state; expect("I/O buffer over state", nf_check(&p, &state), NF_CHECK_OVERLAP);
+    good(&p); p.io_buf = (uint8_t *)code; expect("I/O buffer over code", nf_check(&p, &state), NF_CHECK_OVERLAP);
+    good(&p); p.io_buf = NULL; expect("null I/O buffer with a size", nf_check(&p, &state), NF_CHECK_NULL);
+    good(&p); p.io_cap = 0xFFFFFFFFFFFFFFFFULL; expect("I/O buffer wraps the address space", nf_check(&p, &state), NF_CHECK_SIZE);
+    good(&p); p.host_io = NULL; expect("capabilities with no byte host", nf_check(&p, &state), NF_CHECK_NULL);
+    good(&p); p.io_buf = NULL; p.io_cap = 0; expect("no I/O buffer at all is fine", nf_check(&p, &state), NF_CHECK_OK);
+    cases = cases + 7;
     good(&p); p.mem = NULL; p.mem_size = 0; expect("no memory at all is fine", nf_check(&p, &state), NF_CHECK_OK);
-    good(&p); p.granted = NULL; p.granted_len = 0; p.host = NULL; expect("no capabilities and no host is fine", nf_check(&p, &state), NF_CHECK_OK);
+    good(&p); p.granted = NULL; p.granted_len = 0; p.host = NULL; p.host_io = NULL; expect("no capabilities and no host is fine", nf_check(&p, &state), NF_CHECK_OK);
     cases = cases + 14;
 
     /* Systems: shared code and tables are fine, shared memory or state is not. */
@@ -96,6 +114,8 @@ int main(void)
             good(&two[k].prog);
             memset(&two[k].state, 0, sizeof two[k].state);
         }
+        static uint8_t io_a[8];
+        two[0].prog.io_buf = io_a; two[0].prog.io_cap = sizeof io_a;
         two[0].prog.mem = mem_a; two[0].prog.mem_size = sizeof mem_a;
         two[1].prog.mem = mem_b; two[1].prog.mem_size = sizeof mem_b;
         expect("two separate instances sharing code and table", nf_check_system(two, 2), NF_CHECK_OK);
@@ -114,6 +134,10 @@ int main(void)
         two[1].prog.host = NULL;
         expect("a single bad instance fails the system", nf_check_system(two, 2), NF_CHECK_NULL);
         two[1].prog.host = count_host;
+        two[1].prog.io_buf = io_a; two[1].prog.io_cap = sizeof io_a;
+        expect("two instances sharing an I/O buffer", nf_check_system(two, 2), NF_CHECK_OVERLAP);
+        two[1].prog.io_buf = io_buf; two[1].prog.io_cap = sizeof io_buf;
+        cases = cases + 1;
         expect("a schedule naming a missing instance is refused", nf_sys_step(two, 2, 2), 1);
         expect("stepping a present instance succeeds", nf_sys_step(two, 2, 1), 0);
         cases = cases + 8;

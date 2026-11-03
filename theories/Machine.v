@@ -14,7 +14,9 @@ Inductive trap : Type :=
   | Illegal
   | MemFault
   | DivZero
-  | BadCap.
+  | BadCap
+  | IoTooLarge
+  | HostFault.
 
 Inductive status : Type :=
   | Running
@@ -28,7 +30,8 @@ Record Prog : Type := mkProg {
   code_byte : Z -> Z;
   code_len : Z;  (* in instructions; each instruction is 8 bytes *)
   mem_size : Z;  (* in bytes *)
-  granted : Z -> bool
+  granted : Z -> bool;
+  io_cap : Z     (* size in bytes of the buffer hostio copies through *)
 }.
 
 Record State : Type := mkState {
@@ -57,7 +60,8 @@ Inductive instr : Type :=
   | Bnz (a target : Z)
   | Jal (a target : Z)
   | Jr (a : Z)
-  | Host (cap : Z).
+  | Host (cap : Z)
+  | HostIo (cap : Z).
 
 Definition alu_opcode (op : alu) : Z :=
   match op with
@@ -114,6 +118,8 @@ Definition decode (op a b c imm : Z) : option instr :=
     if is_reg a && is_zero b && is_zero c && is_zero imm then Some (Jr a) else None
   else if op =? 64 then
     if is_zero a && is_zero b && is_zero c then Some (Host imm) else None
+  else if op =? 65 then
+    if is_zero a && is_zero b && is_zero c then Some (HostIo imm) else None
   else
     match alu_of_opcode op with
     | Some f => if regs3 a b c && is_zero imm then Some (Alu f a b c) else None
@@ -145,6 +151,7 @@ Definition encode (i : instr) : Z * Z * Z * Z * Z :=
   | Jal a t => (50, a, 0, 0, t)
   | Jr a => (51, a, 0, 0, 0)
   | Host cap => (64, 0, 0, 0, cap)
+  | HostIo cap => (65, 0, 0, 0, cap)
   end.
 
 Definition instr_wf (i : instr) : bool :=
@@ -152,5 +159,5 @@ Definition instr_wf (i : instr) : bool :=
   | Halt a | Li a _ | Bnz a _ | Jal a _ | Jr a => is_reg a
   | Mov a b | Load _ a b _ | Store _ a b _ => is_reg a && is_reg b
   | Alu _ a b c | Divu a b c | Remu a b c => regs3 a b c
-  | Jmp _ | Host _ => true
+  | Jmp _ | Host _ | HostIo _ => true
   end.

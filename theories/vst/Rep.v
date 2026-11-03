@@ -27,6 +27,8 @@ Definition status_code (t : M.status) : Z :=
   | M.Trapped M.DivZero => 5
   | M.Trapped M.BadCap => 6
   | M.OutOfFuel => 7
+  | M.Trapped M.IoTooLarge => 8
+  | M.Trapped M.HostFault => 9
   end.
 
 Definition halt_code (t : M.status) : Z :=
@@ -64,7 +66,9 @@ Record layout : Type := mkLayout {
   l_granted_len : Z;
   l_table : list Z;
   l_host : val;
-  l_ctx : val
+  l_ctx : val;
+  l_host_io : val;
+  l_io_buf : val
 }.
 
 Definition prog_vals (p : M.Prog) (l : layout) : reptype t_prog :=
@@ -74,7 +78,8 @@ Definition prog_vals (p : M.Prog) (l : layout) : reptype t_prog :=
      (Vlong (Int64.repr (M.mem_size p)),
       (l_granted l,
        (Vlong (Int64.repr (l_granted_len l)),
-        (l_host l, l_ctx l))))))).
+        (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l,
+         Vlong (Int64.repr (M.io_cap p)))))))))))).
 
 (* What the model must satisfy for the C to represent it. *)
 Definition prog_ok (p : M.Prog) (l : layout) : Prop :=
@@ -86,7 +91,8 @@ Definition prog_ok (p : M.Prog) (l : layout) : Prop :=
   Forall (fun x => 0 <= x <= Byte.max_unsigned) (l_table l) /\
   (forall c, M.granted p c =
      if andb (0 <=? c) (c <? l_granted_len l)
-     then negb (Znth c (l_table l) =? 0) else false).
+     then negb (Znth c (l_table l) =? 0) else false) /\
+  0 <= M.io_cap p <= Ptrofs.max_signed.
 
 Definition running_ok (p : M.Prog) (st : M.State) : Prop :=
   Invariants.state_wf st /\ M.stat st = M.Running /\
@@ -141,7 +147,8 @@ Proof.
   destruct (zlt x y); symmetry; [apply Z.ltb_lt | apply Z.ltb_ge]; lia.
 Qed.
 
-Definition no_host (_ _ _ : Z) (u : unit) : Z * unit := (0, u).
+Definition no_host : S.Hosts unit :=
+  S.mkHosts (fun _ _ _ u => (0, u)) (fun _ _ _ _ u => (0, nil, u)).
 
 (* What a register-only instruction leaves behind, with the fuel already charged. *)
 Definition after (p : M.Prog) (st : M.State) (i : M.instr) : M.State :=

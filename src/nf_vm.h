@@ -8,11 +8,12 @@
 
    Rules for the caller, all required before the first nf_step:
 
-   1. code, mem, granted, the nf_prog and the nf_state must not overlap.
+   1. code, mem, granted, io_buf, the nf_prog and the nf_state must not overlap.
    2. Each pointer must be valid for its stated length. Exact lengths: code_len * 8
-      bytes of code, mem_size bytes of mem, granted_len bytes of granted.
+      bytes of code, mem_size bytes of mem, granted_len bytes of granted, io_cap bytes
+      of io_buf.
    3. Pointers may be NULL only when their length is 0.
-   4. host must not be NULL when granted_len is above 0.
+   4. host and host_io must not be NULL when granted_len is above 0.
    5. code_len must be at most 2^61, so that pc * 8 cannot overflow.
    6. None of this may change while the program runs. A host function must not
       touch the program's memory or VM state; the specification gives it no access.
@@ -32,7 +33,9 @@ enum {
     NF_TRAP_MEM_FAULT = 4,
     NF_TRAP_DIV_ZERO = 5,
     NF_TRAP_BAD_CAP = 6,
-    NF_OUT_OF_FUEL = 7
+    NF_OUT_OF_FUEL = 7,
+    NF_TRAP_IO_TOO_LARGE = 8,
+    NF_TRAP_HOST_FAULT = 9
 };
 
 enum {
@@ -49,6 +52,13 @@ enum {
    one word. It gets no pointer into the instance's registers or memory. */
 typedef uint64_t (*nf_host_fn)(void *ctx, uint32_t cap, uint64_t a0, uint64_t a1);
 
+/* The byte form, for hostio. buf is io_buf, not the instance's memory: its first in_len
+   bytes are the input, and the host leaves its output at the start of it. The host sets
+   *out_len and returns one word. Claiming more than out_limit traps NF_TRAP_HOST_FAULT
+   and writes nothing to the instance. It may use all io_cap bytes of buf, and no more. */
+typedef uint64_t (*nf_host_io_fn)(void *ctx, uint32_t cap, uint64_t arg, uint8_t *buf,
+                                  uint64_t in_len, uint64_t out_limit, uint64_t *out_len);
+
 /* Everything the running program cannot change. The bytes behind mem change, but
    the pointer and size do not, so nf_step takes this as const. */
 typedef struct nf_prog {
@@ -60,6 +70,9 @@ typedef struct nf_prog {
     uint64_t granted_len;
     nf_host_fn host;
     void *host_ctx;
+    nf_host_io_fn host_io;
+    uint8_t *io_buf;        /* the only memory a byte call shares with the host */
+    uint64_t io_cap;        /* the largest input or output of one hostio, in bytes */
 } nf_prog;
 
 typedef struct nf_state {

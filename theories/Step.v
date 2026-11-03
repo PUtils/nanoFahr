@@ -1,7 +1,7 @@
 (* The nanoFahr semantics. step is a total Rocq function, so every state has
    exactly one successor: the machine has no undefined behaviour to reason about. *)
 
-From Stdlib Require Import ZArith Bool.
+From Stdlib Require Import ZArith Bool List.
 From NanoFahr Require Import Machine.
 Open Scope Z_scope.
 
@@ -27,6 +27,20 @@ Definition mem_write (m : Z -> Z) (a n v : Z) : Z -> Z :=
   fun x =>
     if (a <=? x) && (x <? a + n)
     then (v / 2 ^ (8 * (x - a))) mod 256
+    else m x.
+
+(* The bytes of a range, in order. This is all a host ever sees of an instance. *)
+Fixpoint read_bytes (m : Z -> Z) (a : Z) (n : nat) : list Z :=
+  match n with
+  | O => nil
+  | S k => m a :: read_bytes m (a + 1) k
+  end.
+
+(* Memory with bytes written from a, each reduced to a byte, and nothing else changed. *)
+Definition write_bytes (m : Z -> Z) (a : Z) (bs : list Z) : Z -> Z :=
+  fun x =>
+    if (a <=? x) && (x <? a + Z.of_nat (length bs))
+    then nth (Z.to_nat (x - a)) bs 0 mod 256
     else m x.
 
 Definition in_bounds (p : Prog) (a n : Z) : bool :=
@@ -59,9 +73,16 @@ Section Semantics.
 
 Variable W : Type.
 
-(* The host sees the capability number and two argument words, and answers with
-   one word. It is given no access to this instance's registers or memory. *)
-Variable host : Z -> Z -> Z -> W -> Z * W.
+(* What the embedder provides. A word call sees the capability number and two words,
+   and answers with one word. A byte call sees the capability number, one word, the
+   input bytes and the output limit, and answers with a word and some bytes. Neither is
+   given any access to this instance's registers or memory. *)
+Record Hosts : Type := mkHosts {
+  h_word : Z -> Z -> Z -> W -> Z * W;
+  h_bytes : Z -> Z -> list Z -> Z -> W -> (Z * list Z) * W
+}.
+
+Variable host : Hosts.
 
 Definition exec (p : Prog) (s : State) (w : W) (i : instr) : State * W :=
   let r := regs s in
@@ -96,9 +117,23 @@ Definition exec (p : Prog) (s : State) (w : W) (i : instr) : State * W :=
   | Host cap =>
       if granted p cap
       then
-        let (ret, w') := host cap (r 1) (r 2) w in
+        let (ret, w') := h_word host cap (r 1) (r 2) w in
         (goto p (set_reg r 0 ret) m s (pc s + 1), w')
       else (with_stat s (Trapped BadCap), w)
+  | HostIo cap =>
+      (* Everything that can be refused is refused before the host runs. *)
+      if negb (granted p cap) then (with_stat s (Trapped BadCap), w)
+      else if negb (in_bounds p (r 1) (r 2) && in_bounds p (r 3) (r 4))
+      then (with_stat s (Trapped MemFault), w)
+      else if negb ((r 2 <=? io_cap p) && (r 4 <=? io_cap p))
+      then (with_stat s (Trapped IoTooLarge), w)
+      else
+        let (res, w') := h_bytes host cap (r 5) (read_bytes m (r 1) (Z.to_nat (r 2))) (r 4) w in
+        let (ret, out) := res in
+        let n := Z.of_nat (length out) in
+        if r 4 <? n then (with_stat s (Trapped HostFault), w')
+        else
+          (goto p (set_reg (set_reg r 0 ret) 1 n) (write_bytes m (r 3) out) s (pc s + 1), w')
   end.
 
 (* Every executed step costs one unit of fuel, including one that traps. *)
@@ -144,6 +179,9 @@ Fixpoint sys_run (progs : Z -> Prog) (sched : list Z) (ss : sys_states) (w : W)
 
 End Semantics.
 
+Arguments mkHosts {W}.
+Arguments h_word {W}.
+Arguments h_bytes {W}.
 Arguments exec {W}.
 Arguments step {W}.
 Arguments run {W}.

@@ -2,7 +2,7 @@
 #include <stddef.h>
 #include "nf_vm.h"
 
-#define NF_NUM_REGIONS 5
+#define NF_NUM_REGIONS 6
 #define NF_MAX_CODE_LEN 0x2000000000000000ULL
 
 typedef struct {
@@ -35,7 +35,9 @@ int nf_check(const nf_prog *p, const nf_state *s)
     if ((p->code == NULL && p->code_len != 0) ||
         (p->mem == NULL && p->mem_size != 0) ||
         (p->granted == NULL && p->granted_len != 0) ||
-        (p->host == NULL && p->granted_len != 0)) {
+        (p->io_buf == NULL && p->io_cap != 0) ||
+        (p->host == NULL && p->granted_len != 0) ||
+        (p->host_io == NULL && p->granted_len != 0)) {
         return NF_CHECK_NULL;
     }
     if (p->code_len > NF_MAX_CODE_LEN) {
@@ -45,7 +47,8 @@ int nf_check(const nf_prog *p, const nf_state *s)
         !nf_region_of(p->mem, p->mem_size, &regions[1]) ||
         !nf_region_of(p->granted, p->granted_len, &regions[2]) ||
         !nf_region_of(p, sizeof(nf_prog), &regions[3]) ||
-        !nf_region_of(s, sizeof(nf_state), &regions[4])) {
+        !nf_region_of(s, sizeof(nf_state), &regions[4]) ||
+        !nf_region_of(p->io_buf, p->io_cap, &regions[5])) {
         return NF_CHECK_SIZE;
     }
     for (i = 0; i < NF_NUM_REGIONS; i = i + 1) {
@@ -58,15 +61,16 @@ int nf_check(const nf_prog *p, const nf_state *s)
     return NF_CHECK_OK;
 }
 
-/* The regions of an instance that the program can change, then those it can only read.
+/* The regions of an instance that a step can change, then those it only reads.
    The ranges were already checked by nf_check, so none of these wrap. */
 static void nf_instance_regions(const nf_instance *in, nf_region *r)
 {
     nf_region_of(in->prog.mem, in->prog.mem_size, &r[0]);
     nf_region_of(&in->state, sizeof(nf_state), &r[1]);
-    nf_region_of(in->prog.code, in->prog.code_len * NF_INSTR_BYTES, &r[2]);
-    nf_region_of(in->prog.granted, in->prog.granted_len, &r[3]);
-    nf_region_of(&in->prog, sizeof(nf_prog), &r[4]);
+    nf_region_of(in->prog.io_buf, in->prog.io_cap, &r[2]);
+    nf_region_of(in->prog.code, in->prog.code_len * NF_INSTR_BYTES, &r[3]);
+    nf_region_of(in->prog.granted, in->prog.granted_len, &r[4]);
+    nf_region_of(&in->prog, sizeof(nf_prog), &r[5]);
 }
 
 int nf_check_system(const nf_instance *insts, uint64_t count)
@@ -95,7 +99,7 @@ int nf_check_system(const nf_instance *insts, uint64_t count)
             nf_instance_regions(&insts[a], ra);
             nf_instance_regions(&insts[b], rb);
             /* What a can write must not touch anything of b's. */
-            for (x = 0; x < 2; x = x + 1) {
+            for (x = 0; x < 3; x = x + 1) {
                 for (y = 0; y < NF_NUM_REGIONS; y = y + 1) {
                     if (!nf_disjoint(&ra[x], &rb[y])) {
                         return NF_CHECK_OVERLAP;

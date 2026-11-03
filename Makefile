@@ -15,7 +15,7 @@ BUILD      = build
 VOS = theories/Machine.vo theories/Step.vo theories/Theorems.vo theories/Isolation.vo \
       theories/Invariants.vo theories/Encoding.vo theories/Examples.vo
 VST = theories/vst/Rep.vo theories/vst/Simple.vo theories/vst/Arith.vo theories/vst/Memory.vo \
-      theories/vst/Decode.vo theories/vst/Host.vo theories/vst/Dispatch.vo theories/vst/VmStep.vo \
+      theories/vst/Decode.vo theories/vst/Host.vo theories/vst/Io.vo theories/vst/Dispatch.vo theories/vst/VmStep.vo \
       theories/vst/System.vo theories/vst/Verif.vo
 VM_SRC = src/nf_vm.c src/nf_vm.h
 CHECK_SRC = src/nf_check.c
@@ -43,7 +43,8 @@ theories/vst/Arith.vo: theories/vst/Arith.v theories/vst/Simple.vo
 theories/vst/Memory.vo: theories/vst/Memory.v theories/vst/Simple.vo
 theories/vst/Decode.vo: theories/vst/Decode.v theories/vst/Simple.vo
 theories/vst/Host.vo: theories/vst/Host.v theories/vst/Simple.vo
-theories/vst/Dispatch.vo: theories/vst/Dispatch.v theories/vst/Arith.vo theories/vst/Memory.vo theories/vst/Host.vo theories/Encoding.vo
+theories/vst/Io.vo: theories/vst/Io.v theories/vst/Memory.vo theories/vst/Host.vo
+theories/vst/Dispatch.vo: theories/vst/Dispatch.v theories/vst/Arith.vo theories/vst/Io.vo theories/Encoding.vo
 theories/vst/VmStep.vo: theories/vst/VmStep.v theories/vst/Decode.vo theories/vst/Dispatch.vo theories/Isolation.vo
 theories/vst/System.vo: theories/vst/System.v theories/vst/VmStep.vo
 theories/vst/Verif.vo: theories/vst/Verif.v theories/vst/System.vo

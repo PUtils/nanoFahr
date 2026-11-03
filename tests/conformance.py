@@ -17,8 +17,10 @@ import subprocess
 import sys
 
 ALU = list(range(16, 26))
-ALL_OPCODES = {1, 2, 3, *ALU, 26, 27, 32, 33, 34, 35, 48, 49, 50, 51, 64}
-ALL_ENDINGS = set(range(1, 8))
+ALL_OPCODES = {1, 2, 3, *ALU, 26, 27, 32, 33, 34, 35, 48, 49, 50, 51, 64, 65}
+ALL_ENDINGS = set(range(1, 10))
+IO_CAP = 32  # NF_TEST_IO_CAP in tests/harness.h
+LYING_CAP = 7  # NF_TEST_LYING_CAP in tests/harness.h
 INTERESTING = [0, 1, 2, 7, 8, 63, 64, 255, 256, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF]
 ALL_CAPS = 2**64 - 1
 
@@ -27,6 +29,7 @@ ALL_CAPS = 2**64 - 1
 MIN_RANDOM = 1000
 MIN_LOOP_MEDIAN = 200
 MIN_HOST_CALLS = 200
+MIN_BYTE_CALLS = 100
 
 # Vectors above these sizes stay out of the interpreter build, which embeds them.
 INTERP_MAX_CODE = 4096
@@ -52,6 +55,13 @@ def load_constant(reg, value, scratch=14, shift=15):
     for piece in [(value >> s) & 0xFFFF for s in (48, 32, 16, 0)]:
         code += ins(22, reg, reg, shift) + li(scratch, piece) + ins(20, reg, reg, scratch)
     return code
+
+
+def hostio(in_addr, in_len, out_addr, out_limit, cap=0, arg=5, big=False):
+    """Sets up and makes one byte call. big builds values an immediate cannot hold."""
+    load = load_constant if big else li
+    regs = load(1, in_addr) + load(2, in_len) + load(3, out_addr) + load(4, out_limit) + load(5, arg)
+    return regs + ins(65, imm=cap)
 
 
 def directed():
@@ -143,6 +153,32 @@ def directed():
             if base + width <= size and base + width > 2**36:
                 continue
             out.append((size, 40, 0, load_constant(2, base) + li(1, -2) + ins(op, 1, 2) + ins(1, 1)))
+    # Byte calls. Fill memory first, so what crosses the boundary can be seen.
+    fill = b"".join(li(7, 0x10 + k) + li(8, k) + ins(34, 7, 8) for k in range(16))
+    after = ins(1, 0)
+    for args in [
+        (0, 4, 8, 4), (0, 4, 8, 2), (0, 2, 8, 4), (0, 0, 8, 4), (0, 4, 8, 0), (0, 0, 0, 0),
+        (0, 8, 0, 8), (0, 8, 4, 8),                         # overlapping ranges
+        (12, 4, 0, 4), (0, 4, 12, 4),                       # right at the end
+        (12, 5, 0, 4), (0, 4, 12, 5),                       # one past the end
+        (16, 0, 16, 0), (17, 0, 0, 0), (0, 0, 17, 0),       # empty, at and past the end
+        (-1, 1, 0, 1), (0, 1, -1, 1), (-1, -1, 0, 1),       # top of the address space
+    ]:
+        out.append((16, 300, 1, fill + hostio(*args) + after))
+    # Capability checks come first, whatever the ranges say.
+    out.append((16, 300, 0, fill + hostio(0, 4, 8, 4) + after))
+    out.append((16, 300, 0, fill + hostio(-1, 4, 8, 4) + after))
+    out.append((16, 300, ALL_CAPS, fill + hostio(0, 4, 8, 4, cap=64) + after))
+    # The buffer's limit, on memory large enough to be inside bounds.
+    for in_len, limit in [(IO_CAP, IO_CAP), (IO_CAP + 1, 0), (0, IO_CAP + 1), (IO_CAP, IO_CAP + 1), (4096, 4096)]:
+        out.append((8192, 40, 1, hostio(0, in_len, 4096, limit) + after))
+    # A host that claims too much: nothing is written, and the world still moved.
+    out.append((16, 300, 1 << LYING_CAP, fill + hostio(0, 4, 8, 4, cap=LYING_CAP) + after))
+    out.append((16, 300, 1 << LYING_CAP, fill + hostio(0, 0, 8, 0, cap=LYING_CAP) + after))
+    # Lengths that would wrap if added carelessly, and 64-bit arguments.
+    out.append((16, 80, 1, hostio(8, 2**64 - 4, 0, 1, big=True) + after))
+    out.append((16, 80, 1, hostio(0, 1, 8, 2**64 - 4, big=True) + after))
+    out.append((16, 80, 1, hostio(0, 1, 8, 1, arg=2**63 + 9, big=True) + after))
     # Long code: pc and jump targets past 8 and 16 bits.
     out.append((16, 400, 0, li(1, 1) * 300 + halt))
     long_code = bytearray(8 * 70001)
@@ -170,8 +206,10 @@ def random_instr(rng, length, mem_size):
         return ins(op, 0 if op == 48 else reg(), imm=target)
     if roll < 0.89:
         return ins(51, reg())
-    if roll < 0.95:
+    if roll < 0.92:
         return ins(64, imm=rng.choice([0, 1, 2, 63, 64, 0xFFFFFFFF]))
+    if roll < 0.95:
+        return ins(65, imm=rng.choice([0, 1, 7, 63, 64, 0xFFFFFFFF]))
     if roll < 0.97:
         return ins(3, reg(), reg())
     if roll < 0.99:
@@ -207,8 +245,17 @@ def loop_vector(rng):
             code.append(ins(27, 12, rng.randrange(16), 13))  # r12 := in-bounds address
             op = rng.choice([32, 33, 34, 35])
             code.append(ins(op, rng.randrange(12), 12))
-        elif roll < 0.75:
+        elif roll < 0.70:
             code.append(ins(64, imm=rng.randrange(4)))
+        elif roll < 0.75:
+            # a byte call that usually succeeds: r12 is a valid address below size - 7
+            code.append(ins(27, 12, rng.randrange(16), 13))
+            code.append(ins(3, 1, 12))
+            code.append(li(2, rng.randrange(8)))
+            code.append(ins(27, 12, rng.randrange(16), 13))
+            code.append(ins(3, 3, 12))
+            code.append(li(4, rng.randrange(8)))
+            code.append(ins(65, imm=rng.randrange(2)))
         elif roll < 0.82:
             code.append(ins(rng.choice([26, 27]), rng.randrange(13), rng.randrange(16), 15))
         elif roll < 0.90:
@@ -312,9 +359,13 @@ def check_vectors(stderr, ref_lines, vectors, n_directed, n_random):
     if host_calls < MIN_HOST_CALLS:
         fail(f"only {host_calls} successful host calls, need {MIN_HOST_CALLS}")
 
+    byte_calls = completed.get(65, 0)
+    if byte_calls < MIN_BYTE_CALLS:
+        fail(f"only {byte_calls} successful byte calls, need {MIN_BYTE_CALLS}")
+
     print(f"endings {dict(sorted(endings.items()))}")
     print(f"instructions run: {sum(used)} total, loop programs median {median:.0f}, "
-          f"{host_calls} successful host calls")
+          f"{host_calls} successful host calls, {byte_calls} byte calls")
     if ok:
         print(f"PASS coverage: all {len(ALL_OPCODES)} opcodes finished, all {len(ALL_ENDINGS)} endings reached")
     return ok

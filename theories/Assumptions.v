@@ -17,6 +17,13 @@ Print Assumptions granted_call_is_exact.
 Print Assumptions ungranted_call_traps.
 Print Assumptions read_confinement.
 Print Assumptions run_read_confinement.
+Print Assumptions hostio_exact.
+Print Assumptions hostio_denied.
+Print Assumptions hostio_out_of_bounds.
+Print Assumptions hostio_too_large.
+Print Assumptions hostio_bad_host_writes_nothing.
+Print Assumptions hostio_write_confined.
+Print Assumptions read_bytes_exact.
 Print Assumptions initial_state_wf.
 Print Assumptions step_preserves_wf.
 Print Assumptions run_preserves_wf.

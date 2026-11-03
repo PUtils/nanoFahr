@@ -415,8 +415,15 @@ Proof.
   destruct (andb (andb (M.is_zero a) (M.is_zero b)) (M.is_zero c)); reflexivity.
 Qed.
 
+Lemma canon_65 : forall a b c imm, canonical_ok 65 a b c imm = (andb (andb (M.is_zero a) (M.is_zero b)) (M.is_zero c)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (M.is_zero a) (M.is_zero b)) (M.is_zero c)); reflexivity.
+Qed.
+
 Lemma canon_other : forall op a b c imm,
-  ~ In op [1; 51; 2; 49; 50; 3; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 26; 27; 32; 33; 34; 35; 48; 64] ->
+  ~ In op [1; 51; 2; 49; 50; 3; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 26; 27; 32; 33; 34; 35; 48; 64; 65] ->
   canonical_ok op a b c imm = false.
 Proof.
   intros op a b c imm N. unfold canonical_ok, M.decode, M.alu_of_opcode.
@@ -463,6 +470,7 @@ Proof.
   - clear_ne. to_call (a, b, c). forward. rewrite canon_35. entailer!.
   - clear_ne. to_call (a, b, c). forward. rewrite canon_48. entailer!.
   - clear_ne. to_call (a, b, c). forward. rewrite canon_64. entailer!.
+  - clear_ne. to_call (a, b, c). forward. rewrite canon_65. entailer!.
   - assert (E : canonical_ok op a b c imm = false).
     { apply canon_other. intro Hin. simpl in Hin.
       repeat (destruct Hin as [<- | Hin]; [ congruence | ]).

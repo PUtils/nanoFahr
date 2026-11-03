@@ -2,7 +2,7 @@
    would hold of a machine whose add subtracts; these pin down what each operation
    computes, by running the definition inside Rocq. *)
 
-From Stdlib Require Import ZArith.
+From Stdlib Require Import ZArith List.
 From NanoFahr Require Import Machine Step.
 Open Scope Z_scope.
 
@@ -38,9 +38,10 @@ Definition sample_code (i : Z) : Z :=
   else if i =? 16 then 16 else if i =? 18 then 1 else if i =? 19 then 2
   else if i =? 24 then 1 else 0.
 
-Definition sample_prog : Prog := mkProg sample_code 4 16 (fun _ => false).
+Definition sample_prog : Prog := mkProg sample_code 4 16 (fun _ => false) 16.
 Definition sample_start : State := mkState (fun _ => 0) (fun _ => 0) 0 100 Running.
-Definition no_host (_ _ _ : Z) (u : unit) : Z * unit := (0, u).
+Definition no_host : Hosts unit :=
+  mkHosts (fun _ _ _ u => (0, u)) (fun _ _ _ _ u => (0, nil, u)).
 
 Example sample_halts :
   stat (fst (run no_host 4 sample_prog sample_start tt)) = Halted 12.
@@ -48,4 +49,13 @@ Proof. vm_compute. reflexivity. Qed.
 
 Example sample_costs_one_fuel_per_instruction :
   fuel (fst (run no_host 4 sample_prog sample_start tt)) = 96.
+Proof. vm_compute. reflexivity. Qed.
+
+Example read_two_bytes : read_bytes (fun x => x + 10) 3 2 = (13 :: 14 :: nil).
+Proof. vm_compute. reflexivity. Qed.
+
+Example write_inside : write_bytes (fun _ => 9) 3 (7 :: 300 :: nil) 4 = 44.
+Proof. vm_compute. reflexivity. Qed.
+
+Example write_outside : write_bytes (fun _ => 9) 3 (7 :: nil) 4 = 9.
 Proof. vm_compute. reflexivity. Qed.

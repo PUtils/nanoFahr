@@ -8,7 +8,7 @@ Open Scope Z_scope.
 Section Theorems.
 
 Variable W : Type.
-Variable host : Z -> Z -> Z -> W -> Z * W.
+Variable host : Hosts W.
 
 Local Abbreviation step := (step host).
 Local Abbreviation exec := (exec host).
@@ -53,14 +53,34 @@ Proof.
   apply Z.leb_le in E1. apply Z.ltb_lt in E2. lia.
 Qed.
 
+(* hostio writes only inside the block: its output range was checked against the
+   limit, and what it writes is no longer than the limit. *)
+Lemma write_bytes_outside : forall p m a lim bs x,
+  in_bounds p a lim = true -> Z.of_nat (length bs) <= lim ->
+  (x < 0 \/ x >= mem_size p) ->
+  write_bytes m a bs x = m x.
+Proof.
+  intros p m a lim bs x B Hn Hx. unfold write_bytes, in_bounds in *.
+  apply andb_true_iff in B. destruct B as [B1 B2].
+  apply Z.leb_le in B1. apply Z.leb_le in B2.
+  destruct ((a <=? x) && (x <? a + Z.of_nat (length bs))) eqn:E; [|reflexivity].
+  apply andb_true_iff in E. destruct E as [E1 E2].
+  apply Z.leb_le in E1. apply Z.ltb_lt in E2. lia.
+Qed.
+
 Lemma exec_mem_outside : forall p s w i x,
   (x < 0 \/ x >= mem_size p) ->
   mem (fst (exec p s w i)) x = mem s x.
 Proof.
   intros p s w i x Hx. destruct i; unfold exec; cbn zeta;
     split_ifs; cbn [fst]; try rewrite goto_mem; try reflexivity.
-  (* the two Store cases *)
-  all: eapply mem_write_outside; eauto; destruct w0; cbn; lia.
+  (* the two Store cases, then the hostio write *)
+  - eapply mem_write_outside; eauto; destruct w0; cbn; lia.
+  - match goal with
+    | H : negb (in_bounds _ _ _ && in_bounds _ _ _) = false |- _ =>
+        apply negb_false_iff, andb_true_iff in H; destruct H as [_ Bo]
+    end.
+    eapply write_bytes_outside; [ exact Bo | apply Z.ltb_ge; assumption | exact Hx ].
 Qed.
 
 Theorem memory_confinement : forall p s w x,
@@ -131,16 +151,18 @@ Qed.
 
 Lemma exec_world : forall p s w i,
   snd (exec p s w i) = w \/
-  exists cap, i = Host cap /\ granted p cap = true.
+  exists cap, (i = Host cap \/ i = HostIo cap) /\ granted p cap = true.
 Proof.
   intros p s w i. destruct i; unfold exec; cbn zeta; split_ifs; cbn [snd]; auto.
-  right. eexists. split; [reflexivity|assumption].
+  all: right; eexists; split; [ first [left; reflexivity | right; reflexivity]
+                              | first [ assumption | apply negb_false_iff; assumption ] ].
 Qed.
 
 Theorem capability_safety : forall p s w,
   snd (step p s w) = w \/
   (stat s = Running /\ fuel s > 0 /\ 0 <= pc s < code_len p /\
-   exists cap, fetch p (pc s) = Some (Host cap) /\ granted p cap = true).
+   exists cap, (fetch p (pc s) = Some (Host cap) \/ fetch p (pc s) = Some (HostIo cap)) /\
+               granted p cap = true).
 Proof.
   intros p s w. unfold step.
   destruct (stat s) eqn:ES; cbn [snd]; auto.
@@ -152,7 +174,7 @@ Proof.
   destruct (exec_world p (mkState (regs s) (mem s) (pc s) (fuel s - 1) Running) w i)
     as [H|[cap [H1 H2]]]; auto.
   right. repeat split; try lia; try reflexivity.
-  exists cap. subst. auto.
+  exists cap. split; [ destruct H1; subst; auto | exact H2 ].
 Qed.
 
 (* ---- Termination ----------------------------------------------------------

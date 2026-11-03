@@ -40,6 +40,8 @@ let status_line = function
   | Trapped DivZero -> (5, 0L)
   | Trapped BadCap -> (6, 0L)
   | OutOfFuel -> (7, 0L)
+  | Trapped IoTooLarge -> (8, 0L)
+  | Trapped HostFault -> (9, 0L)
 
 (* The same test host as tests/harness.h. The world is an integer. *)
 let test_host cap a0 a1 world =
@@ -49,6 +51,29 @@ let test_host cap a0 a1 world =
     add (add (add (int64_of_z a0) (mul 3L (int64_of_z a1))) w) (int64_of_z cap)
   in
   (z_of_int64 ret, z_of_int64 (add w 1L))
+
+(* The same test byte host as tests/harness.h. *)
+let lying_cap = 7L
+
+let test_host_io cap arg input limit world =
+  let w = int64_of_z world in
+  let open Int64 in
+  let len = of_int (List.length input) in
+  let lim = int64_of_z limit in
+  let ret =
+    add (add (add (int64_of_z arg) (mul 3L len)) w) (int64_of_z cap)
+  in
+  let out =
+    if int64_of_z cap = lying_cap then List.init (to_int lim + 1) (fun _ -> Z0)
+    else
+      List.filteri (fun i _ -> of_int i < lim) input
+      |> List.map (fun b -> z_of_int (to_int (rem (add (int64_of_z b) 1L) 256L)))
+  in
+  (((z_of_int64 ret, out), z_of_int64 (add w 1L)))
+
+let test_hosts = { h_word = test_host; h_bytes = test_host_io }
+
+let io_cap_for_tests = 32
 
 let parse_hex s =
   if s = "-" then Bytes.empty
@@ -79,6 +104,7 @@ let parse_prog mem_size mask hex =
         let k = int64_of_z c in
         Int64.unsigned_compare k 64L < 0
         && Int64.logand (Int64.shift_right_logical mask (Int64.to_int k)) 1L = 1L);
+    io_cap = z_of_int io_cap_for_tests;
   }
 
 let initial_state mem_size fuel =
@@ -118,7 +144,7 @@ let run_system line =
         (fun t tok ->
           let i = int_of_string tok in
           let ss', w' =
-            sys_step test_host
+            sys_step test_hosts
               (fun j -> progs.(int_of_z j))
               (fun j -> states.(int_of_z j))
               !w (z_of_int i)
@@ -156,27 +182,14 @@ let () =
     while true do
       let line = input_line stdin in
       Scanf.sscanf line "%Lu %Lu %Lu %s" (fun mem_size fuel mask hex ->
-          let code = parse_hex hex in
           (* The same threshold as SPARSE_ABOVE in tests/nf_run.c. *)
           let sparse = Int64.unsigned_compare mem_size 16777216L > 0 in
           let size = if sparse then 0 else Int64.to_int mem_size in
-          let prog =
-            {
-              code_byte =
-                (fun i -> byte_table.(Char.code (Bytes.get code (int_of_z i))));
-              code_len = z_of_int (Bytes.length code / 8);
-              mem_size = z_of_int64 mem_size;
-              granted =
-                (fun c ->
-                  let k = int64_of_z c in
-                  Int64.unsigned_compare k 64L < 0
-                  && Int64.logand (Int64.shift_right_logical mask (Int64.to_int k)) 1L = 1L);
-            }
-          in
+          let prog = parse_prog mem_size mask hex in
           let rec go n s w =
             match s.stat with
             | Running ->
-                let s', w' = step test_host prog s w in
+                let s', w' = step test_hosts prog s w in
                 let s' = flatten_regs s' in
                 let s' =
                   if (not sparse) && n land 127 = 127 then flatten_mem size s' else s'

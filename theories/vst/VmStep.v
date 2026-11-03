@@ -4,14 +4,14 @@
 Require Import VST.floyd.proofauto.
 Require Import NanoFahrC.nf_vm_clight.
 Require Import NanoFahr.vst.Rep NanoFahr.vst.Simple NanoFahr.vst.Decode NanoFahr.vst.Host
-               NanoFahr.vst.Dispatch.
+               NanoFahr.vst.Io NanoFahr.vst.Dispatch.
 Require NanoFahr.Encoding NanoFahr.Isolation.
 Import NanoFahr.Machine (Prog, State).
 
 Section VmStep.
 
 Variable W : Type.
-Variable host : Z -> Z -> Z -> W -> Z * W.
+Variable host : S.Hosts W.
 Variable world_rep : val -> W -> mpred.
 
 Definition vm_step_pre (st : State) : Prop :=
@@ -27,7 +27,9 @@ Definition step_spec :=
     SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st; mem_rep p (l_mem l) st;
          data_at shc (tarray tuchar (M.code_len p * 8)) (code_vals p) (l_code l);
          data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
-         func_ptr' (host_fn_spec W host world_rep) (l_host l); world_rep (l_ctx l) w)
+         func_ptr' (host_fn_spec W host world_rep) (l_host l);
+         data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
+         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) w)
   POST [ tvoid ]
     PROP ()
     RETURN ()
@@ -37,13 +39,14 @@ Definition step_spec :=
          data_at shc (tarray tuchar (M.code_len p * 8)) (code_vals p) (l_code l);
          data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
          func_ptr' (host_fn_spec W host world_rep) (l_host l);
-         world_rep (l_ctx l) (snd (S.step host p st w))).
+         data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
+         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) (snd (S.step host p st w))).
 
 Definition Gprog7 : funspecs :=
   ltac:(with_library prog [canonical_spec; execute_spec W host world_rep; step_spec]).
 
 Lemma status_cases : forall t,
-  (t = M.Running /\ status_code t = 0) \/ (t <> M.Running /\ 0 < status_code t <= 7).
+  (t = M.Running /\ status_code t = 0) \/ (t <> M.Running /\ 0 < status_code t <= 9).
 Proof.
   destruct t as [|c|[]|]; cbn;
     first [ left; split; reflexivity | right; split; [discriminate | lia] ].
@@ -85,7 +88,7 @@ Proof.
   pose proof Wf as [W1 [W2 [W3 W4]]].
   assert (Hf : 0 <= M.fuel st < two64) by lia.
   pose proof H as Hprog.
-  destruct H as [C0 [C1 [C2 [C3 [C4 [C5 C6]]]]]].
+  destruct H as [C0 [C1 [C2 [C3 [C4 [C5 [C6 C7]]]]]]].
   assert (Hlen : 0 <= M.code_len p < two64) by (unfold two64; lia).
   destruct (status_cases (M.stat st)) as [[Rn Sc] | [Rn Sc]].
   - unfold state_rep, state_vals, prog_vals. rewrite Rn. cbn [halt_code status_code].
@@ -194,7 +197,7 @@ Proof.
                 unfold Invariants.state_wf. cbn [M.regs M.mem M.fuel M.stat].
                 refine (conj W1 (conj W2 (conj _ _))); [lia | intros c' E; discriminate E]. }
               change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)),
-                      (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, l_ctx l)))))))
+                      (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, Vlong (Int64.repr (M.io_cap p))))))))))))
                 with (prog_vals p l).
               change (regs_vals (M.regs st), (Vlong (Int64.repr (M.pc st)), (Vlong (Int64.repr (M.fuel st - 1)),
                       (Vlong (Int64.repr 0), Vint (Int.repr 0)))))

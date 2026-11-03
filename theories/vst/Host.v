@@ -14,7 +14,7 @@ Section Host.
 Variable W : Type.
 
 (* What the embedder supplies: the model's host function, and how its world looks in C. *)
-Variable host : Z -> Z -> Z -> W -> Z * W.
+Variable host : S.Hosts W.
 Variable world_rep : val -> W -> mpred.
 
 (* The contract a C host function must meet. It sees only its world, the capability
@@ -27,8 +27,8 @@ Definition host_fn_spec : funspec :=
     SEP (world_rep ctx w)
   POST [ tulong ]
     PROP ()
-    RETURN (Vlong (Int64.repr (fst (host cap a0 a1 w))))
-    SEP (world_rep ctx (snd (host cap a0 a1 w))).
+    RETURN (Vlong (Int64.repr (fst (S.h_word host cap a0 a1 w))))
+    SEP (world_rep ctx (snd (S.h_word host cap a0 a1 w))).
 
 Definition exec_host_spec :=
   DECLARE _nf_exec_host
@@ -54,7 +54,7 @@ Definition Gprog5 : funspecs := ltac:(with_library prog [goto_spec; exec_host_sp
 
 Lemma exec_host_granted : forall p st w imm, M.granted p imm = true ->
   S.exec host p st w (M.Host imm) =
-    let (ret, w') := host imm (M.regs st 1) (M.regs st 2) w in
+    let (ret, w') := S.h_word host imm (M.regs st 1) (M.regs st 2) w in
     (S.goto p (S.set_reg (M.regs st) 0 ret) (M.mem st) st (M.pc st + 1), w').
 Proof. intros p st w imm G. cbn. rewrite G. reflexivity. Qed.
 
@@ -75,7 +75,7 @@ Proof.
   pose proof (running_next p l st H Hr) as Hn.
   pose proof (reg_range st 1 W0) as R1.
   pose proof (reg_range st 2 W0) as R2.
-  pose proof H as Hok. destruct H as [_ [_ [G0 [G1 [_ [G2 G3]]]]]].
+  pose proof H as Hok. destruct H as [_ [_ [G0 [G1 [_ [G2 [G3 _]]]]]]].
   rewrite ptrofs_signed_bound in G0.
   assert (Hi : 0 <= imm < two64) by (apply imm_range64; assumption).
   assert (Hg : 0 <= l_granted_len l < two64) by (unfold two64; lia).
@@ -129,12 +129,12 @@ Proof.
       forward_call (l_ctx l, imm, M.regs st 1, M.regs st 2, w).
       forward.
       change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)),
-              (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, l_ctx l)))))))
+              (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, Vlong (Int64.repr (M.io_cap p))))))))))))
         with (prog_vals p l).
       assert (H00 : 0 <= 0 < 16) by lia.
-      finish_write pp sh p l s st 0 (fst (host imm (M.regs st 1) (M.regs st 2) w)) (M.pc st + 1).
+      finish_write pp sh p l s st 0 (fst (S.h_word host imm (M.regs st 1) (M.regs st 2) w)) (M.pc st + 1).
       rewrite exec_host_granted by assumption.
-      destruct (host imm (M.regs st 1) (M.regs st 2) w) as [ret w'].
+      destruct (S.h_word host imm (M.regs st 1) (M.regs st 2) w) as [ret w'].
       cbn [fst snd]. rewrite goto_with_regs. entailer!.
 Qed.
 

@@ -34,6 +34,13 @@ Proof.
   apply Z.mod_pos_bound. lia.
 Qed.
 
+Lemma write_bytes_range : forall m a bs,
+  (forall x, 0 <= m x < 256) -> forall x, 0 <= write_bytes m a bs x < 256.
+Proof.
+  intros m a bs H x. unfold write_bytes. destruct (_ && _); [|apply H].
+  apply Z.mod_pos_bound. lia.
+Qed.
+
 Lemma goto_wf : forall p r m s t,
   (forall x, 0 <= r x < word_mod) -> (forall x, 0 <= m x < 256) -> fuel s >= 0 ->
   state_wf (goto p r m s t).
@@ -49,7 +56,7 @@ Proof.
   intros s t [A [B [C _]]] H. unfold state_wf, with_stat. cbn. auto.
 Qed.
 
-Lemma exec_wf : forall W (host : Z -> Z -> Z -> W -> Z * W) p s w i,
+Lemma exec_wf : forall W (host : Hosts W) p s w i,
   state_wf s -> state_wf (fst (exec host p s w i)).
 Proof.
   intros W host p s w i Hs.
@@ -60,14 +67,14 @@ Proof.
     | |- context [let (_, _) := ?e in _] => destruct e eqn:?
     end;
     cbn [fst];
-    try (apply goto_wf; auto using set_reg_range, mem_write_range; fail);
+    try (apply goto_wf; auto using set_reg_range, mem_write_range, write_bytes_range; fail);
     apply with_stat_wf; auto; intros ? E; try discriminate E.
   (* halt reports a register *)
   inversion E. subst. apply A.
 Qed.
 
 (* Holds for any code, including malformed code. *)
-Theorem step_preserves_wf : forall W (host : Z -> Z -> Z -> W -> Z * W) p s w,
+Theorem step_preserves_wf : forall W (host : Hosts W) p s w,
   state_wf s -> state_wf (fst (step host p s w)).
 Proof.
   intros W host p s w Hs. pose proof Hs as Hs'. destruct Hs' as [A [B [C D]]].
@@ -85,7 +92,7 @@ Proof.
       * apply with_stat_wf; auto. intros c' E; discriminate E.
 Qed.
 
-Theorem run_preserves_wf : forall W (host : Z -> Z -> Z -> W -> Z * W) n p s w,
+Theorem run_preserves_wf : forall W (host : Hosts W) n p s w,
   state_wf s -> state_wf (fst (run host n p s w)).
 Proof.
   intros W host n p. induction n as [|n IH]; intros s w Hs; [exact Hs|].

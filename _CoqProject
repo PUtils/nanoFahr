@@ -14,6 +14,7 @@ theories/vst/Arith.v
 theories/vst/Memory.v
 theories/vst/Decode.v
 theories/vst/Host.v
+theories/vst/Io.v
 theories/vst/Dispatch.v
 theories/vst/VmStep.v
 theories/vst/System.v

@@ -10,7 +10,7 @@ Definition in_bounds_spec :=
   DECLARE _nf_in_bounds
   WITH pp : val, sh : share, p : Prog, l : layout, ea : Z, n : Z
   PRE [ tptr t_prog, tulong, tulong ]
-    PROP (readable_share sh; prog_ok p l; 0 <= ea < two64; 0 <= n <= 8)
+    PROP (readable_share sh; prog_ok p l; 0 <= ea < two64; 0 <= n < two64)
     PARAMS (pp; Vlong (Int64.repr ea); Vlong (Int64.repr n))
     SEP (data_at sh t_prog (prog_vals p l) pp)
   POST [ tint ]
@@ -83,25 +83,30 @@ Definition Gprog3 : funspecs :=
   ltac:(with_library prog [in_bounds_spec; load_spec; store_spec; sext32_spec; goto_spec;
                            exec_load_spec; exec_store_spec]).
 
+Ltac norm_sub :=
+  match goal with H : Int64.ltu (Int64.sub _ _) _ = _ |- _ => rewrite sub64_repr in H end.
+
 Lemma body_nf_in_bounds : semax_body Vprog Gprog3 f_nf_in_bounds in_bounds_spec.
 Proof.
   start_function.
   pose proof (mem_size_range p l H) as M0.
   assert (Hm : 0 <= M.mem_size p < two64) by (unfold two64; lia).
-  assert (Hn : 0 <= n < two64) by (unfold two64; lia).
+  assert (Hn : 0 <= n < two64) by assumption.
   forward.
   forward_if.
-  - assert (E : S.in_bounds p ea n = false).
+  - use_ltu Hl. apply Z.ltb_lt in Hl.
+    assert (E : S.in_bounds p ea n = false).
     { unfold S.in_bounds. apply andb_false_iff. right. apply Z.leb_gt. lia. }
     forward. rewrite E. entailer!.
-  - forward.
+  - use_ltu Hl. apply Z.ltb_ge in Hl.
+    forward.
     assert (Hd : 0 <= M.mem_size p - n < two64) by lia.
     forward_if.
-    + rewrite sub64_repr in H3. use_ltu Hx. apply Z.ltb_lt in Hx.
+    + norm_sub. use_ltu Hx. apply Z.ltb_lt in Hx.
       assert (E : S.in_bounds p ea n = false).
       { unfold S.in_bounds. apply andb_false_iff. right. apply Z.leb_gt. lia. }
       forward. rewrite E. entailer!.
-    + rewrite sub64_repr in H3. use_ltu Hx. apply Z.ltb_ge in Hx.
+    + norm_sub. use_ltu Hx. apply Z.ltb_ge in Hx.
       assert (E : S.in_bounds p ea n = true).
       { unfold S.in_bounds. apply andb_true_iff. split; [apply Z.leb_le|apply Z.leb_le]; lia. }
       forward. rewrite E. entailer!.
@@ -224,7 +229,7 @@ Proof.
   assert (Eea : Int64.add (Int64.repr (M.regs st b)) (Int64.repr (S.sext32 imm)) = Int64.repr ea).
   { rewrite add64_repr. unfold ea. rewrite repr_wrap. reflexivity. }
   rewrite Eea.
-  assert (Hw8 : 0 <= S.width_bytes wd <= 8) by lia.
+  assert (Hw8 : 0 <= S.width_bytes wd < two64) by (unfold two64; lia).
   forward_call (pp, sh, p, l, ea, S.width_bytes wd).
   destruct (S.in_bounds p ea (S.width_bytes wd)) eqn:B.
   - forward_if.
@@ -274,7 +279,7 @@ Proof.
   assert (Eea : Int64.add (Int64.repr (M.regs st b)) (Int64.repr (S.sext32 imm)) = Int64.repr ea).
   { rewrite add64_repr. unfold ea. rewrite repr_wrap. reflexivity. }
   rewrite Eea.
-  assert (Hw8 : 0 <= S.width_bytes wd <= 8) by lia.
+  assert (Hw8 : 0 <= S.width_bytes wd < two64) by (unfold two64; lia).
   forward_call (pp, sh, p, l, ea, S.width_bytes wd).
   destruct (S.in_bounds p ea (S.width_bytes wd)) eqn:B.
   - forward_if.

@@ -14,7 +14,9 @@ assumes, and there are real gaps: read it before relying on this.
 - Code is separate from memory, and no instruction can read or write it.
 - Defined by a total function: every state has one successor, arithmetic wraps, and
   bad bytecode traps, so there is no validator to trust.
-- The host is reached only through capabilities granted before the program starts.
+- The host is reached only through capabilities granted before the program starts, and
+  never receives a pointer into an instance's memory. Bytes cross through a buffer the
+  VM copies to and from, as described in [the design](docs/design/host-data.md).
 - Every instruction costs one unit of fuel, so every run ends.
 
 Instructions are 8 bytes: `op a b c imm32`, little endian. Fields an instruction does
@@ -37,6 +39,10 @@ including malformed ones, and `make check-axioms` confirms none of them rests on
 | `host_unreachable_without_capability`, `run_host_independent` | Without a granted call, the result does not depend on the host at all, which rules out reads |
 | `granted_call_is_exact` | A granted call invokes exactly the capability named, with r1 and r2 |
 | `ungranted_call_traps` | An ungranted call traps and changes nothing else |
+| `hostio_exact`, `read_bytes_exact` | A byte call gives the host exactly the input range, and its only effects are `r0`, `r1`, the output range and the world |
+| `hostio_denied`, `hostio_out_of_bounds`, `hostio_too_large` | A refused byte call traps before the host runs, with memory, registers and the world unchanged |
+| `hostio_bad_host_writes_nothing` | A host claiming more than the limit traps, and writes nothing to the instance |
+| `hostio_write_confined` | A byte call writes only the bytes it returned |
 | `fuel_decreases` | Every executed step burns exactly one unit of fuel |
 | `termination` | Fuel bounds the length of every run |
 | `initial_state_wf`, `step_preserves_wf`, `run_preserves_wf` | Registers stay in 64 bits and memory holds bytes, at all times |
@@ -51,7 +57,7 @@ the definition inside Rocq.
 
 ## The C VM
 
-`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 29 functions in
+`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 32 functions in
 [nf_vm.c](src/nf_vm.c), proved with [VST](https://vst.cs.princeton.edu/) against the
 specification above. The main result is `step_spec` in
 [VmStep.v](theories/vst/VmStep.v): on memory representing a `State`, `nf_step` is

@@ -16,8 +16,8 @@ weaken a security theorem: a speedup that would break one gets dropped.
 - [ ] A verified `main`, to reach VST's whole-program soundness theorem and join it to
       CompCert's, for one theorem from source to machine code
 - [ ] Report the Apple Silicon stack alignment defect to CompCert upstream
+- [x] Host calls that exchange data: see [the design](design/host-data.md)
 - [ ] Assembler, file format and a real example program
-- [ ] Decide how host calls exchange data with instance memory
 
 ## 2. Speed
 
@@ -40,10 +40,16 @@ cannot be proved. Only benchmarks can show real speed.
 
 - microFahr, then Fahr. Each compiler needs its own proof that it preserves
   behaviour. Self-hosting does not provide that.
+- A proof checker written in Fahr. CompCert would only show it was compiled faithfully,
+  so its soundness needs a proof of its own.
 - The ENOUGH! sandbox. Code compiled to nanoFahr inherits its isolation even if the
   compiler has bugs, so this does not have to wait for a verified compiler.
 
 ## Portability
+
+The goal is the same platform set as OpenDoctrines: verify what can be verified, test
+the rest, and make it work everywhere. Verification is there to avoid CVEs, and is not a
+reason to give up a platform.
 
 The machine assumes no operating system, so the same bytecode can run anywhere it is
 implemented. Today it is implemented and tested on macOS on Apple Silicon only. The
@@ -58,3 +64,8 @@ guarantee available elsewhere differs:
 There is one instruction set and no subset profiles. Memory size is a parameter, and
 a program that goes past the memory it was given traps. Once there is a file format,
 a program should declare what it needs so a host can refuse it up front.
+
+## Deferred to the engine
+
+Spectre-style leaks between plugins in one process are not nanoFahr's to solve. They are
+a decision for the ENOUGH! plugin layer, such as using separate processes where it matters.
