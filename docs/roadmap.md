@@ -19,7 +19,7 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] Mutation tests of the VM, the proofs and the checks themselves
 - [x] Prove the C VM implements the specification, with VST
 - [x] Multi-instance layer in C, proved per step and tested for non-interference
-- [ ] A theorem stating `non_interference` for the C layer directly
+- [x] A theorem stating `non_interference` for the C layer directly
 - [ ] A verified `main`, to reach VST's whole-program soundness theorem and join it to
       CompCert's, for one theorem from source to machine code
 - [ ] Report the Apple Silicon stack alignment defect to CompCert upstream
@@ -59,14 +59,15 @@ the rest, and make it work everywhere. Verification is there to avoid CVEs, and 
 reason to give up a platform.
 
 The machine assumes no operating system, so the same bytecode can run anywhere it is
-implemented. Today it is implemented and tested on macOS on Apple Silicon only. The
-guarantee available elsewhere differs:
+implemented. What is claimed differs by target:
 
-| Tier | Targets | What could be claimed |
+| Tier | Targets | What is claimed today |
 |---|---|---|
-| CompCert supports it | macOS and Linux on AArch64 or x86-64, RISC-V Linux | Proof down to assembly, once the VM proof exists |
-| To be checked | Windows through Cygwin | Unknown |
-| CompCert does not | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
+| Proved and tested | `aarch64-macos` | C proofs were checked against this configuration, and CompCert's theorem applies |
+| Tested with CompCert, 64-bit | `aarch64-linux`, `x86_64-linux`, `rv64-linux`, `x86_64-macos` | Passes the conformance tests, mostly under emulation. The C proofs were not rerun for these |
+| Tested with CompCert, 32-bit | `x86_32-linux`, `arm-linux`, `ppc-linux` (big endian) | Passes, without the vectors above 16 MB. The C proofs assume 64-bit pointers, so they may need real changes |
+| CompCert supports, not run yet | `x86_64-cygwin`, BSD, `rv32-linux`, `armeb-linux`, bare-metal EABI, `ppc-eabi-diab` | Nothing yet: see [ci/README.md](../ci/README.md) |
+| CompCert does not support | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
 
 There is one instruction set and no subset profiles. Memory size is a parameter, and
 a program that goes past the memory it was given traps. A `.nf` file declares the memory,

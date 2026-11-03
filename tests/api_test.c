@@ -140,6 +140,12 @@ int main(void)
         cases = cases + 1;
         expect("a schedule naming a missing instance is refused", nf_sys_step(two, 2, 2), 1);
         expect("stepping a present instance succeeds", nf_sys_step(two, 2, 1), 0);
+        {
+            uint64_t bad[2] = {1, 2};
+            uint64_t good[2] = {0, 1};
+            expect("a whole schedule naming a missing instance is refused", nf_sys_run(two, 2, bad, 2), 1);
+            expect("a whole schedule of present instances succeeds", nf_sys_run(two, 2, good, 2), 0);
+        }
         cases = cases + 8;
     }
 

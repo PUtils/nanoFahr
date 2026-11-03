@@ -16,7 +16,7 @@ VOS = theories/Machine.vo theories/Step.vo theories/Theorems.vo theories/Isolati
       theories/Invariants.vo theories/Encoding.vo theories/Examples.vo theories/File.vo
 VST = theories/vst/Rep.vo theories/vst/Simple.vo theories/vst/Arith.vo theories/vst/Memory.vo \
       theories/vst/Decode.vo theories/vst/Host.vo theories/vst/Io.vo theories/vst/Dispatch.vo theories/vst/VmStep.vo \
-      theories/vst/System.vo theories/vst/Verif.vo theories/vst/FileLoad.vo theories/vst/LoadOk.vo
+      theories/vst/System.vo theories/vst/SysRun.vo theories/vst/Verif.vo theories/vst/FileLoad.vo theories/vst/LoadOk.vo
 VM_SRC = src/nf_vm.c src/nf_vm.h
 CHECK_SRC = src/nf_check.c
 FILE_SRC = src/nf_file.c src/nf_file.h
@@ -57,7 +57,8 @@ theories/vst/Io.vo: theories/vst/Io.v theories/vst/Memory.vo theories/vst/Host.v
 theories/vst/Dispatch.vo: theories/vst/Dispatch.v theories/vst/Arith.vo theories/vst/Io.vo theories/Encoding.vo
 theories/vst/VmStep.vo: theories/vst/VmStep.v theories/vst/Decode.vo theories/vst/Dispatch.vo theories/Isolation.vo
 theories/vst/System.vo: theories/vst/System.v theories/vst/VmStep.vo
-theories/vst/Verif.vo: theories/vst/Verif.v theories/vst/System.vo
+theories/vst/SysRun.vo: theories/vst/SysRun.v theories/vst/System.vo theories/Theorems.vo
+theories/vst/Verif.vo: theories/vst/Verif.v theories/vst/SysRun.vo
 
 theories/Machine.vo: theories/Machine.v
 theories/Step.vo: theories/Step.v theories/Machine.vo

@@ -77,6 +77,8 @@ int main(void)
         static nf_instance insts[MAX_INSTANCES];
         static uint8_t granted[MAX_INSTANCES][64];
         static uint8_t io_bufs[MAX_INSTANCES][NF_TEST_IO_CAP];
+        static uint64_t order[MAX_LINE / 2];
+        uint64_t sched_len;
         uint64_t count = 0;
         uint64_t k;
         char *sched = line;
@@ -140,11 +142,14 @@ int main(void)
             fprintf(stderr, "nf_check_system rejected a valid system\n");
             return 2;
         }
+        sched_len = 0;
         for (tok = strtok(sched, ","); tok != NULL; tok = strtok(NULL, ",")) {
-            if (nf_sys_step(insts, count, strtoull(tok, NULL, 10)) != 0) {
-                fprintf(stderr, "schedule names a missing instance: %s\n", tok);
-                return 2;
-            }
+            order[sched_len] = strtoull(tok, NULL, 10);
+            sched_len = sched_len + 1;
+        }
+        if (nf_sys_run(insts, count, order, sched_len) != 0) {
+            fprintf(stderr, "schedule names a missing instance\n");
+            return 2;
         }
         for (k = 0; k < count; k = k + 1) {
             print_instance(&insts[k]);

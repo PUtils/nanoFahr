@@ -261,6 +261,9 @@ SPEC_MUTANTS = [
 
 
 FILE_MUTANTS = [
+    (VM, "system run drops the last entry", "while (k < sched_len) {", "while (k + 1 < sched_len) {"),
+    (VM, "system run repeats an entry", "uint64_t i = sched[k];", "uint64_t i = sched[0];"),
+    (VM, "system run ignores a missing instance", "if (r != 0) {\n            return 1;\n        }\n        k = k + 1;", "k = k + 1;"),
     (FILE, "loader reads a header that is not there",
      "if (len < NF_HEADER_BYTES) {", "if (0) {"),
     (FILE, "loader ignores the magic",
@@ -310,6 +313,8 @@ FILE_MUTANTS = [
 
 # The same edits as FILE_MUTANTS, for the reason given in main().
 FILE_PROOF_MUTANTS = [
+    ("system run drops the last entry", "while (k < sched_len) {", "while (k + 1 < sched_len) {"),
+    ("system run repeats an entry", "uint64_t i = sched[k];", "uint64_t i = sched[0];"),
     ("loader reads a header that is not there", "if (len < NF_HEADER_BYTES) {", "if (0) {"),
     ("loader ignores the memory limit", "if (limit < m) {", "if (0) {"),
     ("loader allows more data than memory", "if (m < d) {", "if (0) {"),
@@ -461,7 +466,7 @@ def main():
         with open(path, "w", encoding="utf8") as f:
             f.write(original)
     for name, old, new in FILE_PROOF_MUTANTS:
-        path = os.path.join(work, FILE)
+        path = os.path.join(work, VM if name.startswith("system run") else FILE)
         original = apply(path, old, new)
         code, out = run(["make", "-j4", "c-proofs"], work, 900)
         report("file proof", name, code != 0, first_error(out) if code != 0 else "")

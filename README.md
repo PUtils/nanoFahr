@@ -49,7 +49,7 @@ including malformed ones, and `make check-axioms` confirms none of them rests on
 | `decode_encode`, `encode_decode`, `encoding_unique`, `bytes_unique` | Every instruction has exactly one encoding |
 | `imm_range` | An immediate built from bytes fits in 32 bits |
 | `instance_frame` | Running one instance leaves the others untouched. Follows directly from the definition of `sys_step` |
-| `non_interference` | If no other instance holds a capability, other instances cannot affect an instance |
+| `non_interference` | If no other instance holds a capability, other instances cannot affect an instance. `c_non_interference` states this for `nf_sys_run` in C |
 | `parse_accepted` | An accepted file is within the host's limits, its sections fill it exactly, and its data fits in its memory |
 | `parse_serialize`, `serialize_parse` | Writing a file and parsing it round-trips, and an accepted file has exactly one spelling, so a hash of it identifies its meaning |
 | `grant_within_allowed`, `grant_only_requested`, `grant_refused` | A loaded program holds only what it requested and the host allowed, and a refusal names a capability that was not allowed |
@@ -61,7 +61,7 @@ the definition inside Rocq.
 
 ## The C VM
 
-`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 32 functions in
+`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 33 functions in
 [nf_vm.c](src/nf_vm.c), proved with [VST](https://vst.cs.princeton.edu/) against the
 specification above. The main result is `step_spec` in
 [VmStep.v](theories/vst/VmStep.v): on memory representing a `State`, `nf_step` is

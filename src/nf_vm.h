@@ -98,6 +98,10 @@ void nf_step(const nf_prog *p, nf_state *s);
    in Step.v. Returns 0, or 1 without doing anything if i is not below count. */
 int nf_sys_step(nf_instance *insts, uint64_t count, uint64_t i);
 
+/* Runs a whole schedule, as sys_run in Step.v. Returns 0, or 1 at the first entry naming a
+   missing instance, leaving the steps before it done. */
+int nf_sys_run(nf_instance *insts, uint64_t count, const uint64_t *sched, uint64_t sched_len);
+
 /* Tests the rules above as far as possible. Returns an NF_CHECK_ value.
    Lives apart from nf_step: it compares addresses, which the specification has no
    notion of, so it is a defensive check and not part of what is being proved. */

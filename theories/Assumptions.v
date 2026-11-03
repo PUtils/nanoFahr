@@ -44,3 +44,4 @@ Print Assumptions loaded_code_exact.
 Print Assumptions loaded_mem_exact.
 Print Assumptions loaded_sizes.
 Print Assumptions requested_range.
+Print Assumptions step_pc_fuel.

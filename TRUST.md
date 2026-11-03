@@ -9,10 +9,11 @@ what it talks about and what actually runs.
 |---|---|
 | The theorems in the README hold of the machine defined in `theories/` | Machine-checked by Rocq 9.2, with no axioms (`make check-axioms`) |
 | `nf_step` implements `Step.step`: on memory representing a `State`, it is memory-safe, free of undefined behaviour under VST's C semantics, and leaves memory representing exactly the next `State` | Machine-checked with VST 2.17 against the Clight of `src/nf_vm.c`: `theories/vst/VmStep.v`, `Verif.v` |
-| The same for the other 31 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
+| The same for the other 32 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
 | `nf_sys_step` steps one instance and leaves the others alone | `System.v`. The others are not in its precondition, so the frame rule covers them |
 | `nf_parse` is memory-safe on any bytes and answers as `File.parse` does, and `nf_grant` and `nf_init_mem` do what `File.v` says on an accepted file | `theories/vst/FileLoad.v` |
 | What an accepted, granted file loads into meets `prog_ok`, the assumption the VM proofs start from, and its code is the file's code section | `loaded_prog_ok`, `loaded_code_vals` in `theories/vst/LoadOk.v`. These join the statements. Nothing proves your host wires them together correctly, as `tools/nfrun.c` does |
+| `nf_sys_run` leaves every instance exactly as `sys_run` says, so `non_interference` holds of the C: with no other instance holding a capability, what instance i owns and the world come out the same | `body_nf_sys_run`, `c_non_interference` in `theories/vst/SysRun.v`. Same schedule and same host in both runs, and only on a schedule naming existing instances |
 | `hostio` in C gives a host no access to an instance's memory, refuses bad calls before the host runs, and contains a host that lies about its output | `Io.v`. The host's specification mentions only its world, the I/O buffer and the length it reports, so the frame rule covers the rest |
 
 The C proofs are regenerated from the current source on every build, and contain no
@@ -64,6 +65,7 @@ one, the proof says nothing about it.
 | The C proofs are checked against the current source | Each bug in `C_PROOF_MUTANTS` makes them fail | A harmless edit fails them too (a dead assignment in `nf_exec_hostio` did), so this alone says nothing about the specifications |
 | The tests notice bugs | Each bug in `C_MUTANTS` fails a test | Only those bugs |
 | The model proofs use the rules they claim | Removing each rule in `SPEC_MUTANTS` stops the named proof file compiling | Only those rules. Weak evidence: scripts can fail on form alone, and reordering the two `hostio` bounds checks, which changes nothing, also breaks `Theorems`. No mutant comes with a proof that the theorem is false of it |
+| The same source works on other CompCert targets | `ci/run-all.sh` and `ci/run-rosetta.sh`: 6 Linux targets and `x86_64-macos` give the specification's answers, including 32-bit and big endian | Mostly under QEMU or Rosetta rather than real hardware, on the vectors tried. The C proofs were only checked for `aarch64-macos`, so nothing here is proved for those targets |
 | Sizes above 32 bits | Sparse-memory vectors up to `2^64 - 1` | Accesses above 2^36 cannot be backed by real memory, so only their bounds checks are run |
 | The loader agrees with the specification on hostile files | `tests/file.py`: valid, damaged and size-wrapping files, in the CompCert and sanitizer builds, against the extracted `parse` | Only the files tried, and the proof above is the stronger claim |
 | The assembler encodes what it should | `tests/asm.py`, against an encoder written apart from it | It is not proved and does not need to be: a bug makes a wrong program, not an escape |
@@ -75,10 +77,6 @@ one, the proof says nothing about it.
   theorem needs a program with a `main`, and `nf_vm.c` is a library. Today the chain is
   `all_functions_correct` for the Clight, then CompCert's theorem for the compile. An
   embedder who verifies their `main` can join them. Nothing in this repository does.
-- **That the model theorems transfer to multi-instance C automatically.**
-  `non_interference` is about `sys_run` in Rocq, and `nf_sys_step` is proved against one
-  step of one instance. The connection is direct but no theorem states it. The binary is
-  tested for non-interference in `tests/system.py`.
 - **Timing and speculation.** The theorems describe what instructions do, not how long
   they take or what the CPU does speculatively. Spectre-style attacks and timing channels
   are outside them, so two instances in one process could still leak secrets to each
@@ -102,6 +100,7 @@ one, the proof says nothing about it.
   calls are not bounded by it. `hostio` costs one unit of fuel for up to `2 * io_cap` bytes
   of copying, so keep `io_cap` small until instruction costs arrive in the speed milestone.
   Stack use is not proved either.
+- **Other targets.** The C proofs ran against one CompCert configuration, so a build for another target has CompCert's theorem for its compile, but no checked proof about the Clight for that target. Rerunning them needs VST built per target, and 32-bit targets may need proof changes.
 - **Targets CompCert does not support**, including native Windows and WebAssembly. There
   the C proof still describes the source, but no verified compiler carries it down.
 

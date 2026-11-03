@@ -494,3 +494,17 @@ int nf_sys_step(nf_instance *insts, uint64_t count, uint64_t i)
     nf_step(&insts[i].prog, &insts[i].state);
     return 0;
 }
+
+int nf_sys_run(nf_instance *insts, uint64_t count, const uint64_t *sched, uint64_t sched_len)
+{
+    uint64_t k = 0;
+    while (k < sched_len) {
+        uint64_t i = sched[k];
+        int r = nf_sys_step(insts, count, i);
+        if (r != 0) {
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}

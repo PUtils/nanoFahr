@@ -19,6 +19,7 @@ theories/vst/Io.v
 theories/vst/Dispatch.v
 theories/vst/VmStep.v
 theories/vst/System.v
+theories/vst/SysRun.v
 theories/vst/Verif.v
 theories/vst/FileLoad.v
 theories/vst/LoadOk.v

@@ -100,3 +100,43 @@ Proof.
   pose proof (step_preserves_wf W host p s w Hs) as H.
   destruct (step host p s w) as [s' w']. apply IH. exact H.
 Qed.
+
+(* A step moves the pc only to somewhere inside the code, and never adds fuel. So a host's
+   bookkeeping about either stays true over a whole run. *)
+Lemma goto_pc : forall p r m s t,
+  pc (goto p r m s t) = pc s \/ (0 <= pc (goto p r m s t) < code_len p).
+Proof.
+  intros. unfold goto. destruct (_ && _) eqn:E; cbn; [right | left; reflexivity].
+  apply andb_true_iff in E. destruct E as [A B]. apply Z.leb_le in A. apply Z.ltb_lt in B. lia.
+Qed.
+
+Lemma goto_fuel : forall p r m s t, fuel (goto p r m s t) = fuel s.
+Proof. intros. unfold goto. destruct (_ && _); reflexivity. Qed.
+
+Lemma exec_pc_fuel : forall W (host : Hosts W) p s w i,
+  (pc (fst (exec host p s w i)) = pc s \/ 0 <= pc (fst (exec host p s w i)) < code_len p) /\
+  fuel (fst (exec host p s w i)) = fuel s.
+Proof.
+  intros W host p s w i.
+  destruct i; unfold exec; cbn zeta;
+    repeat match goal with
+    | |- context [if ?c then _ else _] => destruct c eqn:?
+    | |- context [let (_, _) := ?e in _] => destruct e eqn:?
+    end;
+    cbn [fst];
+    try (split; [apply goto_pc | apply goto_fuel]; fail);
+    (split; [left; reflexivity | reflexivity]).
+Qed.
+
+Theorem step_pc_fuel : forall W (host : Hosts W) p s w,
+  (pc (fst (step host p s w)) = pc s \/ 0 <= pc (fst (step host p s w)) < code_len p) /\
+  fuel (fst (step host p s w)) <= fuel s.
+Proof.
+  intros W host p s w. unfold step.
+  destruct (stat s); try (cbn [fst]; split; [left; reflexivity | lia]).
+  destruct (fuel s <=? 0); [cbn; split; [left; reflexivity | lia]|].
+  destruct (negb _); [cbn; split; [left; reflexivity | lia]|].
+  destruct (fetch p (pc s)) as [i|]; [|cbn; split; [left; reflexivity | lia]].
+  pose proof (exec_pc_fuel W host p (mkState (regs s) (mem s) (pc s) (fuel s - 1) Running) w i) as [A B].
+  cbn in *. split; [exact A | lia].
+Qed.
