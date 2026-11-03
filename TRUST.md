@@ -11,6 +11,8 @@ what it talks about and what actually runs.
 | `nf_step` implements `Step.step`: on memory representing a `State`, it is memory-safe, free of undefined behaviour under VST's C semantics, and leaves memory representing exactly the next `State` | Machine-checked with VST 2.17 against the Clight of `src/nf_vm.c`: `theories/vst/VmStep.v`, `Verif.v` |
 | The same for the other 31 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
 | `nf_sys_step` steps one instance and leaves the others alone | `System.v`. The others are not in its precondition, so the frame rule covers them |
+| `nf_parse` is memory-safe on any bytes and answers as `File.parse` does, and `nf_grant` and `nf_init_mem` do what `File.v` says on an accepted file | `theories/vst/FileLoad.v` |
+| What an accepted, granted file loads into meets `prog_ok`, the assumption the VM proofs start from, and its code is the file's code section | `loaded_prog_ok`, `loaded_code_vals` in `theories/vst/LoadOk.v`. These join the statements. Nothing proves your host wires them together correctly, as `tools/nfrun.c` does |
 | `hostio` in C gives a host no access to an instance's memory, refuses bad calls before the host runs, and contains a host that lies about its output | `Io.v`. The host's specification mentions only its world, the I/O buffer and the length it reports, so the frame rule covers the rest |
 
 The C proofs are regenerated from the current source on every build, and contain no
@@ -36,6 +38,8 @@ one, the proof says nothing about it.
   footprint, the proof says nothing about what follows. The VM can check a length a host
   claims, but it cannot stop a host writing to memory it should not.
 - **Sizes**: memory and table below 2^63 bytes, code below 2^61 instructions.
+- **A truthful length for the file.** `nf_parse` trusts the length it is passed, as any C
+  function must. It also assumes the file does not change while being read or run.
 
 ## Trusted without evidence
 
@@ -61,6 +65,8 @@ one, the proof says nothing about it.
 | The tests notice bugs | Each bug in `C_MUTANTS` fails a test | Only those bugs |
 | The model proofs use the rules they claim | Removing each rule in `SPEC_MUTANTS` stops the named proof file compiling | Only those rules. Weak evidence: scripts can fail on form alone, and reordering the two `hostio` bounds checks, which changes nothing, also breaks `Theorems`. No mutant comes with a proof that the theorem is false of it |
 | Sizes above 32 bits | Sparse-memory vectors up to `2^64 - 1` | Accesses above 2^36 cannot be backed by real memory, so only their bounds checks are run |
+| The loader agrees with the specification on hostile files | `tests/file.py`: valid, damaged and size-wrapping files, in the CompCert and sanitizer builds, against the extracted `parse` | Only the files tried, and the proof above is the stronger claim |
+| The assembler encodes what it should | `tests/asm.py`, against an encoder written apart from it | It is not proved and does not need to be: a bug makes a wrong program, not an escape |
 | `nf_check` catches overlapping regions | `tests/api_test.c` | Cannot tell whether a stated length is truthful, and it is not proved |
 
 ## Not established
@@ -77,6 +83,11 @@ one, the proof says nothing about it.
   they take or what the CPU does speculatively. Spectre-style attacks and timing channels
   are outside them, so two instances in one process could still leak secrets to each
   other. Separate processes are the mitigation today.
+- **That your host loads a file correctly.** The loader's functions are proved, the steps
+  between them are yours. `tools/nfrun.c` is not proved. In particular, the limits you pass
+  to `nf_parse` decide how much a file can make you allocate.
+- **The assembler and runner.** Both are tested only. The assembler is outside what you have
+  to trust. The runner is an example host, and the same applies to it as to any host.
 - **Host functions.** A capability is exactly as safe as the function behind it, and
   this is the likeliest place for a future CVE: a byte call can carry anything a plugin
   wants into a parser or a file path. The

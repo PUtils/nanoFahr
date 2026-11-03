@@ -50,6 +50,10 @@ including malformed ones, and `make check-axioms` confirms none of them rests on
 | `imm_range` | An immediate built from bytes fits in 32 bits |
 | `instance_frame` | Running one instance leaves the others untouched. Follows directly from the definition of `sys_step` |
 | `non_interference` | If no other instance holds a capability, other instances cannot affect an instance |
+| `parse_accepted` | An accepted file is within the host's limits, its sections fill it exactly, and its data fits in its memory |
+| `parse_serialize`, `serialize_parse` | Writing a file and parsing it round-trips, and an accepted file has exactly one spelling, so a hash of it identifies its meaning |
+| `grant_within_allowed`, `grant_only_requested`, `grant_refused` | A loaded program holds only what it requested and the host allowed, and a refusal names a capability that was not allowed |
+| `loaded_code_exact`, `loaded_mem_exact`, `loaded_state_wf` | A loaded program has the file's code, and memory starts as its data then zeros |
 
 The theorems are about safety, and would hold of a machine whose `add` subtracted.
 [Examples.v](theories/Examples.v) pins down what each operation computes by running
@@ -65,8 +69,30 @@ memory-safe and leaves memory representing exactly what `Step.step` computes. Th
 definition of "representing" is [Rep.v](theories/vst/Rep.v), and it is the file to read
 first when judging these proofs.
 
+`all_file_functions_correct` in [FileLoad.v](theories/vst/FileLoad.v) does the same for all
+7 functions in [nf_file.c](src/nf_file.c): on any bytes, `nf_parse` is memory-safe and gives
+the answer `File.parse` gives. `loaded_prog_ok` in [LoadOk.v](theories/vst/LoadOk.v) shows
+that what a file loads into meets the assumption the VM proofs start from.
+
 The C proofs rest on the axioms VST needs, which the model theorems do not, and on the
 assumptions listed in [TRUST.md](TRUST.md).
+
+## Writing and running programs
+
+```bash
+build/nfas examples/sieve.nfs -o sieve.nf
+```
+
+```bash
+build/nfrun --allow 1 sieve.nf
+```
+
+This prints the primes below 100. Without `--allow 1` the file is refused before it starts.
+[docs/assembly.md](docs/assembly.md) covers the assembly language and the `.nf` format.
+
+A file is untrusted input, so the loader is proved as well. Parsing treats any bytes
+safely, code is not validated because bad bytecode traps, and a file can only request
+capabilities.
 
 ## Using the C API
 
@@ -102,9 +128,11 @@ caught, including by the proofs about the C, and takes much longer.
 |---|---|
 | `theories/` | The specification and the proofs about it |
 | `theories/vst/` | The proofs about the C |
-| `src/` | The C VM and its startup check |
+| `src/` | The C VM, its startup check and the file loader |
+| `tools/` | The assembler and a small runner |
+| `examples/` | Example programs |
 | `ref/` | Runs the specification, extracted to OCaml, as a test oracle |
-| `tests/` | Conformance, multi-instance, API and mutation tests |
+| `tests/` | Conformance, multi-instance, API, loader, assembler and mutation tests |
 | `docs/roadmap.md` | Where this is going |
 
 ## Licence

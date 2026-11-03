@@ -1,7 +1,7 @@
 (* Prints what each theorem depends on. `make check-axioms` fails unless every
    line reports no axioms. *)
 
-From NanoFahr Require Import Machine Step Theorems Isolation Invariants Encoding.
+From NanoFahr Require Import Machine Step Theorems Isolation Invariants Encoding File.
 
 Print Assumptions memory_confinement.
 Print Assumptions out_of_bounds_traps.
@@ -32,3 +32,15 @@ Print Assumptions encode_decode.
 Print Assumptions encoding_unique.
 Print Assumptions imm_range.
 Print Assumptions bytes_unique.
+Print Assumptions parse_accepted.
+Print Assumptions magic_required.
+Print Assumptions parse_serialize.
+Print Assumptions serialize_parse.
+Print Assumptions grant_within_allowed.
+Print Assumptions grant_only_requested.
+Print Assumptions grant_refused.
+Print Assumptions loaded_state_wf.
+Print Assumptions loaded_code_exact.
+Print Assumptions loaded_mem_exact.
+Print Assumptions loaded_sizes.
+Print Assumptions requested_range.

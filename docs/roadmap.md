@@ -3,6 +3,13 @@
 Security comes first. Speed is a later upgrade to the same machine, and it may never
 weaken a security theorem: a speedup that would break one gets dropped.
 
+## Rule: equivalence is a theorem
+
+A language above nanoFahr is equivalent to what it compiles to only once that compiler has
+a proof that it preserves behaviour. Self-hosting and passing tests do not provide that.
+Until the proof exists, say "compiles to", not "equivalent to". Isolation does not depend on
+this: a compiler bug can produce a wrong program, but not an escape from the sandbox.
+
 ## 1. Security (in progress)
 
 - [x] Machine, semantics and encoding in Rocq
@@ -17,7 +24,8 @@ weaken a security theorem: a speedup that would break one gets dropped.
       CompCert's, for one theorem from source to machine code
 - [ ] Report the Apple Silicon stack alignment defect to CompCert upstream
 - [x] Host calls that exchange data: see [the design](design/host-data.md)
-- [ ] Assembler, file format and a real example program
+- [x] Assembler, file format and example programs: see [the guide](assembly.md)
+- [x] The file loader proved in C, and joined to the VM's starting assumption
 
 ## 2. Speed
 
@@ -38,8 +46,7 @@ cannot be proved. Only benchmarks can show real speed.
 
 ## 3. Above nanoFahr
 
-- microFahr, then Fahr. Each compiler needs its own proof that it preserves
-  behaviour. Self-hosting does not provide that.
+- microFahr, then Fahr. See the rule below.
 - A proof checker written in Fahr. CompCert would only show it was compiled faithfully,
   so its soundness needs a proof of its own.
 - The ENOUGH! sandbox. Code compiled to nanoFahr inherits its isolation even if the
@@ -62,8 +69,8 @@ guarantee available elsewhere differs:
 | CompCert does not | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
 
 There is one instruction set and no subset profiles. Memory size is a parameter, and
-a program that goes past the memory it was given traps. Once there is a file format,
-a program should declare what it needs so a host can refuse it up front.
+a program that goes past the memory it was given traps. A `.nf` file declares the memory,
+buffer and capabilities it needs, so a host can refuse it up front.
 
 ## Deferred to the engine
 

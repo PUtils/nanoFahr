@@ -13,17 +13,18 @@ CLIGHTGEN ?= clightgen
 BUILD      = build
 
 VOS = theories/Machine.vo theories/Step.vo theories/Theorems.vo theories/Isolation.vo \
-      theories/Invariants.vo theories/Encoding.vo theories/Examples.vo
+      theories/Invariants.vo theories/Encoding.vo theories/Examples.vo theories/File.vo
 VST = theories/vst/Rep.vo theories/vst/Simple.vo theories/vst/Arith.vo theories/vst/Memory.vo \
       theories/vst/Decode.vo theories/vst/Host.vo theories/vst/Io.vo theories/vst/Dispatch.vo theories/vst/VmStep.vo \
-      theories/vst/System.vo theories/vst/Verif.vo
+      theories/vst/System.vo theories/vst/Verif.vo theories/vst/FileLoad.vo theories/vst/LoadOk.vo
 VM_SRC = src/nf_vm.c src/nf_vm.h
 CHECK_SRC = src/nf_check.c
+FILE_SRC = src/nf_file.c src/nf_file.h
 RUN_SRC = tests/nf_run.c tests/harness.h
 
-.PHONY: all proofs c-proofs check-axioms vm test stack-audit interp mutation clean
+.PHONY: all proofs c-proofs check-axioms vm tools test stack-audit interp mutation clean
 
-all: proofs c-proofs check-axioms vm test
+all: proofs c-proofs check-axioms vm tools test
 
 proofs: $(VOS)
 
@@ -37,6 +38,15 @@ $(BUILD)/cl/nf_vm_clight.v: $(VM_SRC) | $(BUILD)/.dir
 $(BUILD)/cl/nf_vm_clight.vo: $(BUILD)/cl/nf_vm_clight.v
 	$(ROCQ) compile $(ROCQFLAGS) $<
 
+$(BUILD)/cl/nf_file_clight.v: $(FILE_SRC) | $(BUILD)/.dir
+	mkdir -p $(BUILD)/cl
+	$(CLIGHTGEN) -normalize -Isrc -o $@ src/nf_file.c
+
+$(BUILD)/cl/nf_file_clight.vo: $(BUILD)/cl/nf_file_clight.v
+	$(ROCQ) compile $(ROCQFLAGS) $<
+
+theories/vst/FileLoad.vo: theories/vst/FileLoad.v $(BUILD)/cl/nf_file_clight.vo theories/File.vo
+theories/vst/LoadOk.vo: theories/vst/LoadOk.v theories/vst/Rep.vo theories/File.vo
 theories/vst/Rep.vo: theories/vst/Rep.v $(BUILD)/cl/nf_vm_clight.vo theories/Step.vo theories/Invariants.vo
 theories/vst/Simple.vo: theories/vst/Simple.v theories/vst/Rep.vo
 theories/vst/Arith.vo: theories/vst/Arith.v theories/vst/Simple.vo
@@ -56,6 +66,7 @@ theories/Isolation.vo: theories/Isolation.v theories/Step.vo
 theories/Invariants.vo: theories/Invariants.v theories/Step.vo
 theories/Encoding.vo: theories/Encoding.v theories/Machine.vo
 theories/Examples.vo: theories/Examples.v theories/Step.vo
+theories/File.vo: theories/File.v theories/Invariants.vo
 
 %.vo: %.v
 	$(ROCQ) compile $(ROCQFLAGS) $<
@@ -78,6 +89,26 @@ $(BUILD)/.dir:
 
 vm: $(BUILD)/nf_run
 
+tools: $(BUILD)/nfas $(BUILD)/nfrun
+
+$(BUILD)/nfas: tools/nfas.c $(FILE_SRC) | $(BUILD)/.dir
+	$(CCOMP) -O -Isrc -o $@ tools/nfas.c src/nf_file.c
+
+$(BUILD)/nfrun: tools/nfrun.c $(FILE_SRC) $(VM_SRC) $(CHECK_SRC) | $(BUILD)/.dir
+	$(CCOMP) -O -Isrc -o $@ tools/nfrun.c src/nf_file.c src/nf_vm.c src/nf_check.c
+
+$(BUILD)/nfas_asan: tools/nfas.c $(FILE_SRC) | $(BUILD)/.dir
+	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tools/nfas.c src/nf_file.c
+
+$(BUILD)/nfrun_asan: tools/nfrun.c $(FILE_SRC) $(VM_SRC) $(CHECK_SRC) | $(BUILD)/.dir
+	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tools/nfrun.c src/nf_file.c src/nf_vm.c src/nf_check.c
+
+$(BUILD)/nf_file_run: tests/nf_file_run.c $(FILE_SRC) | $(BUILD)/.dir
+	$(CCOMP) -O -Isrc -o $@ tests/nf_file_run.c src/nf_file.c
+
+$(BUILD)/nf_file_run_asan: tests/nf_file_run.c $(FILE_SRC) | $(BUILD)/.dir
+	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/nf_file_run.c src/nf_file.c
+
 $(BUILD)/nf_run: $(VM_SRC) $(CHECK_SRC) $(RUN_SRC) | $(BUILD)/.dir
 	$(CCOMP) -O -Isrc -Itests -o $@ tests/nf_run.c src/nf_vm.c src/nf_check.c
 
@@ -95,7 +126,7 @@ $(BUILD)/nf_run_asan: $(VM_SRC) $(CHECK_SRC) $(RUN_SRC) | $(BUILD)/.dir
 	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -Itests -o $@ tests/nf_run.c src/nf_vm.c src/nf_check.c
 
 # The specification, extracted to OCaml, as the test oracle.
-$(BUILD)/ref/nanofahr.ml: theories/Extract.v theories/Step.vo | $(BUILD)/.dir
+$(BUILD)/ref/nanofahr.ml: theories/Extract.v theories/Step.vo theories/File.vo | $(BUILD)/.dir
 	$(ROCQ) compile $(ROCQFLAGS) theories/Extract.v
 
 $(BUILD)/nf_ref: $(BUILD)/ref/nanofahr.ml ref/main.ml
@@ -104,12 +135,14 @@ $(BUILD)/nf_ref: $(BUILD)/ref/nanofahr.ml ref/main.ml
 
 # CompCert's semantics do not model sp alignment, so this is checked on its output.
 stack-audit:
-	$(PYTHON) tests/stack_audit.py src/nf_vm.c src/nf_check.c tests/nf_run.c tests/nf_sys_run.c tests/api_test.c
+	$(PYTHON) tests/stack_audit.py src/nf_vm.c src/nf_check.c src/nf_file.c tools/nfas.c tools/nfrun.c tests/nf_run.c tests/nf_sys_run.c tests/nf_file_run.c tests/api_test.c
 
-test: $(BUILD)/nf_ref $(BUILD)/nf_run $(BUILD)/nf_run_asan $(BUILD)/nf_sys_run $(BUILD)/nf_sys_run_asan $(BUILD)/api_test stack-audit
+test: $(BUILD)/nf_ref $(BUILD)/nf_run $(BUILD)/nf_run_asan $(BUILD)/nf_sys_run $(BUILD)/nf_sys_run_asan $(BUILD)/api_test $(BUILD)/nf_file_run $(BUILD)/nf_file_run_asan $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/nfas_asan $(BUILD)/nfrun_asan stack-audit
 	$(BUILD)/api_test
 	$(PYTHON) tests/conformance.py --ref $(BUILD)/nf_ref --vm $(BUILD)/nf_run --vm $(BUILD)/nf_run_asan --interp $(BUILD)/interp.c
 	$(PYTHON) tests/system.py --ref $(BUILD)/nf_ref --vm $(BUILD)/nf_sys_run --vm $(BUILD)/nf_sys_run_asan
+	$(PYTHON) tests/file.py --ref $(BUILD)/nf_ref --vm $(BUILD)/nf_file_run --vm $(BUILD)/nf_file_run_asan
+	$(PYTHON) tests/asm.py --nfas $(BUILD)/nfas --nfas $(BUILD)/nfas_asan --nfrun $(BUILD)/nfrun --nfrun $(BUILD)/nfrun_asan
 	@$(MAKE) --no-print-directory interp
 
 # CompCert's interpreter runs the VM by C's own semantics and stops at the first

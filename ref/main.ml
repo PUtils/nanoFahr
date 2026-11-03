@@ -171,7 +171,49 @@ let run_system line =
         states;
       Printf.printf "%Lu\n" (int64_of_z !w)
 
+(* Loader mode: the line format and output are in tests/nf_file_run.c. *)
+let error_code = function
+  | Truncated -> 1 | BadMagic -> 2 | BadVersion -> 3 | TooLarge -> 4
+  | BadData -> 5 | BadLength -> 6 | BadCaps -> 7
+
+let bytes_of_hex hex =
+  List.init (String.length hex / 2) (fun i ->
+      z_of_int (int_of_string ("0x" ^ String.sub hex (2 * i) 2)))
+
+let run_file line =
+  Scanf.sscanf line "%Lu %Lu %Lu %Lu %s %s" (fun mc mm mi mk allow_hex file_hex ->
+      let lim = { max_code = z_of_int64 mc; max_mem = z_of_int64 mm;
+                  max_io = z_of_int64 mi; max_caps = z_of_int64 mk } in
+      let hex s = if s = "-" then "" else s in
+      let f = bytes_of_hex (hex file_hex) in
+      let allow = bytes_of_hex (hex allow_hex) in
+      match parse lim f with
+      | Rejected e -> Printf.printf "%d\n" (error_code e)
+      | Accepted i ->
+          let v = int64_of_z in
+          Printf.printf "0 %Lu %Lu %Lu %Lu %Lu %Lu %Lu" (v i.i_code_len) (v i.i_mem_size)
+            (v i.i_io_cap) (v i.i_cap_count) (v i.i_data_len) (v (code_off i)) (v (data_off i));
+          if grant_ok allow f i then (
+            print_string " 0 ";
+            if allow = [] then print_string "-"
+            else List.iteri (fun c _ ->
+                print_string (if requested f i (z_of_int c) then "01" else "00")) allow)
+          else print_string " 8 -";
+          print_string " ";
+          let m = Int64.to_int (v i.i_mem_size) in
+          if m = 0 then print_string "-"
+          else for x = 0 to m - 1 do
+            Printf.printf "%02Lx" (v (load_mem f i (z_of_int x)))
+          done;
+          print_newline ())
+
 let () =
+  if Array.length Sys.argv > 1 && Sys.argv.(1) = "--file" then (
+    try
+      while true do
+        run_file (input_line stdin)
+      done
+    with End_of_file -> exit 0);
   if Array.length Sys.argv > 1 && Sys.argv.(1) = "--sys" then (
     try
       while true do

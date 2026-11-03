@@ -1,0 +1,19 @@
+; Prints a line through capability 1, which nfrun provides as "write to stdout".
+;   nfrun --allow 1 hello.nf
+
+.mem 64
+.io 64
+
+.data
+msg:    .ascii "Hello from nanoFahr\n"
+end:
+
+.code
+        li r1, msg          ; input address
+        li r2, end          ; input length: msg is at address 0
+        li r3, 0            ; output address, unused
+        li r4, 0            ; output limit: this call returns nothing
+        li r5, 0            ; argument word, unused
+        hostio 1
+        li r0, 0
+        halt r0

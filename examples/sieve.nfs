@@ -1,0 +1,56 @@
+; Prints the primes below 100, one per line, and halts with how many there were.
+;   nfrun --allow 1 sieve.nf
+;
+; Memory: address n holds 1 if n has been crossed out. The text of a number is built
+; backwards from address 140.
+
+.mem 256
+.io 32
+
+.code
+        li r6, 100          ; N
+        li r7, 2            ; candidate
+        li r12, 1           ; the constant 1
+        li r13, 0           ; primes found
+
+outer:  ltu r8, r7, r6
+        bnz r8, body
+        halt r13
+
+body:   load8 r9, r7, 0
+        bnz r9, next
+        add r13, r13, r12
+        jal r15, print
+        mul r10, r7, r7     ; cross out from the square
+
+inner:  ltu r8, r10, r6
+        bnz r8, mark
+        jmp next
+mark:   store8 r12, r10, 0
+        add r10, r10, r7
+        jmp inner
+
+next:   add r7, r7, r12
+        jmp outer
+
+; Writes r7 in decimal and a newline, then returns through r15. Uses r1 to r5, r8 to r11, r14.
+print:  li r10, 140
+        li r11, 10
+        store8 r11, r10, 0
+        mov r11, r7
+        li r14, 10
+digit:  remu r9, r11, r14
+        li r8, 48
+        add r9, r9, r8
+        sub r10, r10, r12
+        store8 r9, r10, 0
+        divu r11, r11, r14
+        bnz r11, digit
+        li r8, 141
+        sub r2, r8, r10     ; length
+        mov r1, r10         ; address
+        li r3, 0
+        li r4, 0
+        li r5, 0
+        hostio 1
+        jr r15

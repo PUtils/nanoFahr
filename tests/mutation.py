@@ -24,7 +24,11 @@ VM = "src/nf_vm.c"
 CHECK = "src/nf_check.c"
 MACHINE = "theories/Machine.v"
 STEP = "theories/Step.v"
-THEORIES = ["Machine", "Step", "Theorems", "Isolation", "Invariants", "Encoding", "Examples"]
+FILE = "src/nf_file.c"
+FILE_SPEC = "theories/File.v"
+NFAS = "tools/nfas.c"
+NFRUN = "tools/nfrun.c"
+THEORIES = ["Machine", "Step", "Theorems", "Isolation", "Invariants", "Encoding", "Examples", "File"]
 
 C_MUTANTS = [
     (VM, "bounds check ignores the access width",
@@ -256,6 +260,85 @@ SPEC_MUTANTS = [
 ]
 
 
+FILE_MUTANTS = [
+    (FILE, "loader reads a header that is not there",
+     "if (len < NF_HEADER_BYTES) {", "if (0) {"),
+    (FILE, "loader ignores the magic",
+     "if (word != NF_FILE_MAGIC) {", "if (0) {"),
+    (FILE, "loader ignores the version",
+     "if (word != NF_FILE_VERSION) {", "if (0) {"),
+    (FILE, "loader ignores the code limit", "if (limit < n) {", "if (0) {"),
+    (FILE, "loader ignores the memory limit", "if (limit < m) {", "if (0) {"),
+    (FILE, "loader ignores the I/O limit", "if (limit < io) {", "if (0) {"),
+    (FILE, "loader ignores the capability limit", "if (limit < c) {", "if (0) {"),
+    (FILE, "loader allows more data than memory", "if (m < d) {", "if (0) {"),
+    (FILE, "capability count multiplied, so it can wrap",
+     "if (body / 4 < c) {", "if (body < 4 * c) {"),
+    (FILE, "code length multiplied, so it can wrap",
+     "if (rest / 8 < n) {", "if (rest < 8 * n) {"),
+    (FILE, "loader allows trailing bytes",
+     "if (d != rest - 8 * n) {", "if (d > rest - 8 * n) {"),
+    (FILE, "loader allows a duplicate capability", "if (a >= b) {", "if (a > b) {"),
+    (FILE, "loader does not check capability order",
+     "sorted = nf_caps_sorted(file, c);", "sorted = 1;"),
+    (FILE, "capabilities read at the wrong stride",
+     "nf_le32(f, NF_HEADER_BYTES + 4 * k)", "nf_le32(f, NF_HEADER_BYTES + 8 * k)"),
+    (FILE, "top byte of a word misread", "16777216 * b3", "65536 * b3"),
+    (FILE, "top half of a size ignored", "lo + 4294967296ULL * hi", "lo"),
+    (FILE, "code offset wrong",
+     "out->code_off = NF_HEADER_BYTES + 4 * c;", "out->code_off = NF_HEADER_BYTES;"),
+    (FILE, "grant ignores what the host allows", "if (held == 0) {", "if (0) {"),
+    (FILE, "grant reads one past the table",
+     "if (cap >= table_len) {", "if (cap > table_len) {"),
+    (FILE, "grant gives every capability", "granted[i] = 0;", "granted[i] = 1;"),
+    (FILE, "grant gives nothing", "granted[cap] = 1;", "granted[cap] = 0;"),
+    (FILE, "memory not cleared after the data", "mem[i] = 0;", "mem[i] = 1;"),
+    (FILE, "data copied from the wrong place",
+     "file[data_off + i]", "file[data_off + i - i]"),
+    (NFAS, "assembler has the wrong opcode for and", '{"and", 19, S_ABC}', '{"and", 20, S_ABC}'),
+    (NFAS, "assembler takes any immediate as signed",
+     "if (neg ? v > (uint64_t)(-MAX_IMM_NEG) : v > (uint64_t)MAX_IMM_POS) {", "if (v > MAX_U32) {"),
+    (NFAS, "assembler does not request capabilities", "note_cap(imm);", ""),
+    (NFAS, "assembler does not sort capabilities", "sort_caps();\n\n", "\n"),
+    (NFAS, "code label is a byte offset, not an instruction",
+     "section == SEC_CODE ? code.len / 8 : data.len", "section == SEC_CODE ? code.len : data.len"),
+    (NFRUN, "runner ignores the host's refusal",
+     "r = nf_grant(file, &img, allow, granted, TABLE_LEN);\n    if (r != NF_FILE_OK) {",
+     "r = nf_grant(file, &img, allow, granted, TABLE_LEN);\n    if (0) {"),
+    (NFRUN, "runner has no memory limit", "lim.max_mem = DEFAULT_MAX_MEM;", "lim.max_mem = ~0ULL;"),
+]
+
+# The same edits as FILE_MUTANTS, for the reason given in main().
+FILE_PROOF_MUTANTS = [
+    ("loader reads a header that is not there", "if (len < NF_HEADER_BYTES) {", "if (0) {"),
+    ("loader ignores the memory limit", "if (limit < m) {", "if (0) {"),
+    ("loader allows more data than memory", "if (m < d) {", "if (0) {"),
+    ("capability count multiplied, so it can wrap", "if (body / 4 < c) {", "if (body < 4 * c) {"),
+    ("loader allows trailing bytes", "if (d != rest - 8 * n) {", "if (d > rest - 8 * n) {"),
+    ("loader allows a duplicate capability", "if (a >= b) {", "if (a > b) {"),
+    ("grant ignores what the host allows", "if (held == 0) {", "if (0) {"),
+    ("grant gives every capability", "granted[i] = 0;", "granted[i] = 1;"),
+    ("memory not cleared after the data", "mem[i] = 0;", "mem[i] = 1;"),
+]
+
+FILE_SPEC_MUTANTS = [
+    (FILE_SPEC, "parse ignores the magic",
+     "  if negb (le32 f 0 =? magic) then Rejected BadMagic else\n", "", "File"),
+    (FILE_SPEC, "parse ignores the memory limit",
+     "  if max_mem l <? m then Rejected TooLarge else\n", "", "File"),
+    (FILE_SPEC, "parse allows more data than memory",
+     "  if m <? d then Rejected BadData else\n", "", "File"),
+    (FILE_SPEC, "parse allows trailing bytes",
+     "  if negb (d =? rest - 8 * n) then Rejected BadLength else\n", "", "File"),
+    (FILE_SPEC, "parse does not check capability order",
+     "  if negb (caps_sorted f c) then Rejected BadCaps else\n", "", "File"),
+    (FILE_SPEC, "a loaded program holds every capability",
+     "(requested f i) (i_io_cap i).", "(fun _ => true) (i_io_cap i).", "File"),
+    (FILE_SPEC, "a loaded program gets the wrong code",
+     "(fun x => byte_at f (code_off i + x))", "(fun x => byte_at f x)", "File"),
+]
+
+
 def run(cmd, cwd, timeout):
     """Returns (exit code or None on timeout, output)."""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -299,8 +382,8 @@ def main():
     # A proof script also fails on a harmless edit, so a C proof failing does not show
     # the theorem would be false. A test failing on the same edit does: the binary and
     # the model disagree on a concrete input, and the specification is an exact next state.
-    behavioural = {(old, new) for _, _, old, new in C_MUTANTS}
-    for name, old, new in C_PROOF_MUTANTS:
+    behavioural = {(old, new) for _, _, old, new in C_MUTANTS + FILE_MUTANTS}
+    for name, old, new in C_PROOF_MUTANTS + FILE_PROOF_MUTANTS:
         if (old, new) not in behavioural:
             print(f"FAIL C proof mutant has no twin in C_MUTANTS: {name}")
             return 1
@@ -351,7 +434,7 @@ def main():
         print("FAIL could not restore the proofs in the scratch copy")
         return 1
 
-    for rel, name, old, new in C_MUTANTS:
+    for rel, name, old, new in C_MUTANTS + FILE_MUTANTS:
         path = os.path.join(work, rel)
         original = apply(path, old, new)
         code, out = run(["make", "test"], work, 180)
@@ -361,7 +444,7 @@ def main():
         with open(path, "w", encoding="utf8") as f:
             f.write(original)
 
-    for rel, name, old, new, expected in SPEC_MUTANTS:
+    for rel, name, old, new, expected in SPEC_MUTANTS + FILE_SPEC_MUTANTS:
         path = os.path.join(work, rel)
         original = apply(path, old, new)
         failed_in = compile_theories(work)
@@ -377,9 +460,16 @@ def main():
         report("c proof", name, code != 0, first_error(out) if code != 0 else "")
         with open(path, "w", encoding="utf8") as f:
             f.write(original)
+    for name, old, new in FILE_PROOF_MUTANTS:
+        path = os.path.join(work, FILE)
+        original = apply(path, old, new)
+        code, out = run(["make", "-j4", "c-proofs"], work, 900)
+        report("file proof", name, code != 0, first_error(out) if code != 0 else "")
+        with open(path, "w", encoding="utf8") as f:
+            f.write(original)
     code, out = run(["make", "-j4", "c-proofs"], work, 900)
     if code != 0:
-        print(f"FAIL C proofs do not pass after restoring the VM: {first_error(out)}")
+        print(f"FAIL C proofs do not pass after restoring the sources: {first_error(out)}")
         return 1
 
     # An unfinished C proof compiles, so only the axiom check can catch it.
@@ -395,6 +485,18 @@ def main():
         print(f"FAIL axiom check does not pass after restoring: {first_error(out)}")
         return 1
 
+    path = os.path.join(work, "theories/vst/FileLoad.v")
+    original = apply(path, "Proof. intro. unfold F.file_len. rewrite Zlength_correct. reflexivity. Qed.",
+                     "Proof. Admitted.")
+    code, _ = run(["make", "-j4", "check-axioms"], work, 900)
+    report("check", "C axiom check rejects an unfinished loader proof", code != 0, "")
+    with open(path, "w", encoding="utf8") as f:
+        f.write(original)
+    code, out = run(["make", "-j4", "check-axioms"], work, 900)
+    if code != 0:
+        print(f"FAIL axiom check does not pass after restoring the loader: {first_error(out)}")
+        return 1
+
     # Everything restored, so the suite must pass again. This also shows the mutants
     # above were not caught merely because something had been left broken.
     if compile_theories(work) is not None:
@@ -406,7 +508,8 @@ def main():
         return 1
     print("control: restored copy passes again")
 
-    total = 5 + len(C_MUTANTS) + len(SPEC_MUTANTS) + len(C_PROOF_MUTANTS)
+    total = (6 + len(C_MUTANTS) + len(FILE_MUTANTS) + len(SPEC_MUTANTS) + len(FILE_SPEC_MUTANTS)
+             + len(C_PROOF_MUTANTS) + len(FILE_PROOF_MUTANTS))
     print(f"{total - len(survived)} of {total} caught")
     if survived:
         print("FAIL survived:\n  " + "\n  ".join(survived))
