@@ -3,6 +3,7 @@
    times it decoded, and how many times it also finished without trapping. */
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 
 #define NF_COVERAGE
 static unsigned long long nf_decoded[256];
@@ -11,6 +12,10 @@ static unsigned long long nf_completed[256];
 #include "harness.h"
 
 #define MAX_LINE (8 << 20)
+
+/* Above this, memory is sparse: see run_vector. */
+#define SPARSE_ABOVE (1ULL << 24)
+#define SPARSE_MAP (1ULL << 36)
 
 static char line[MAX_LINE];
 static char hex[MAX_LINE];
@@ -38,6 +43,8 @@ int main(int argc, char **argv)
         size_t n = 0;
         size_t i;
         uint8_t *mem = NULL;
+        int sparse;
+        unsigned long long mapped = 0;
 
         if (sscanf(line, "%llu %llu %llu %s", &mem_size, &fuel, &mask, hex) != 4) {
             fprintf(stderr, "bad vector: %s", line);
@@ -59,17 +66,31 @@ int main(int argc, char **argv)
             fprintf(stderr, "code is not a whole number of instructions: %s", line);
             return 2;
         }
-        if (mem_size != 0) {
+        sparse = mem_size > SPARSE_ABOVE;
+        if (sparse) {
+            void *m;
+            mapped = mem_size < SPARSE_MAP ? mem_size : SPARSE_MAP;
+            m = mmap(NULL, mapped, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
+            if (m == MAP_FAILED) {
+                fprintf(stderr, "could not map %llu bytes\n", mapped);
+                return 2;
+            }
+            mem = m;
+        } else if (mem_size != 0) {
             mem = malloc(mem_size);
             if (mem == NULL) {
                 fprintf(stderr, "out of memory for %llu bytes\n", mem_size);
                 return 2;
             }
         }
-        if (run_vector(code, n / NF_INSTR_BYTES, mem, mem_size, fuel, mask) != 0) {
+        if (run_vector(code, n / NF_INSTR_BYTES, mem, mem_size, fuel, mask, sparse) != 0) {
             return 2;
         }
-        free(mem);
+        if (sparse) {
+            munmap(mem, mapped);
+        } else {
+            free(mem);
+        }
     }
 
     if (show_coverage) {

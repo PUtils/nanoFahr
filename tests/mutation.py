@@ -37,27 +37,31 @@ C_MUTANTS = [
      "while (i < n) {", "while (i <= n) {"),
     (VM, "memory size truncated to 16 bits",
      "if (ea > p->mem_size - n) {", "if (ea > (p->mem_size & 0xFFFF) - n) {"),
+    (VM, "memory size truncated to 32 bits",
+     "if (ea > p->mem_size - n) {", "if (ea > (p->mem_size & 0xFFFFFFFFULL) - n) {"),
+    (VM, "bounds check overflows at the top of the address space",
+     "if (ea > p->mem_size - n) {", "if (ea + n > p->mem_size) {"),
     (VM, "address truncated to 32 bits",
-     "ea = base + nf_sext32(imm);", "ea = (base + nf_sext32(imm)) & 0xFFFFFFFFULL;"),
+     "uint64_t ea = base + nf_sext32(imm);\n    uint64_t v;", "uint64_t ea = (base + nf_sext32(imm)) & 0xFFFFFFFFULL;\n    uint64_t v;"),
     (VM, "capability table not consulted",
-     "if ((uint64_t)imm >= p->granted_len || p->granted[imm] == 0) {", "if (0) {"),
+     "if (held == 0) {", "if (0) {"),
     (VM, "capability read past the table",
-     "(uint64_t)imm >= p->granted_len || ", ""),
+     "if ((uint64_t)imm >= glen) {", "if (0) {"),
     (VM, "checks one capability, calls another",
-     "s->regs[0] = p->host(p->host_ctx, imm, ", "s->regs[0] = p->host(p->host_ctx, 0, "),
+     "r = host(ctx, imm, a0, a1);", "r = host(ctx, 0, a0, a1);"),
     (VM, "jump target not checked",
      "if (target < p->code_len) {", "if (target < p->code_len || target >= p->code_len) {"),
     (VM, "jump target off by one",
      "if (target < p->code_len) {", "if (target <= p->code_len) {"),
     (VM, "jr target truncated to 32 bits",
-     "nf_goto(p, s, s->regs[a]);", "nf_goto(p, s, s->regs[a] & 0xFFFFFFFFULL);"),
+     "nf_goto(p, s, target);", "nf_goto(p, s, target & 0xFFFFFFFFULL);"),
     (VM, "jmp target truncated to 16 bits",
      "case 48: /* jmp */\n        nf_goto(p, s, (uint64_t)imm);",
      "case 48: /* jmp */\n        nf_goto(p, s, (uint64_t)imm & 0xFFFF);"),
     (VM, "pc truncated to 8 bits",
      "s->pc = target;", "s->pc = target & 0xFF;"),
     (VM, "fuel not charged",
-     "s->fuel = s->fuel - 1;\n", ""),
+     "s->fuel = fuel - 1;\n", ""),
     (VM, "shift amount not masked",
      "return x << (y & 63);", "return x << y;"),
     (VM, "immediate not sign extended",
@@ -67,29 +71,58 @@ C_MUTANTS = [
     (VM, "load loses bit 63",
      "    return v;\n}\n\nstatic void nf_store", "    return v & 0x7FFFFFFFFFFFFFFFULL;\n}\n\nstatic void nf_store"),
     (VM, "divide by zero not trapped",
-     "if (s->regs[c] == 0) {", "if (0) {"),
+     "if (y == 0) {", "if (0) {"),
     (VM, "non-canonical load accepted",
-     "case 32: case 33: case 34: case 35: /* load, store */\n        return nf_is_reg(a) && nf_is_reg(b) && c == 0;",
-     "case 32: case 33: case 34: case 35: /* load, store */\n        return nf_is_reg(a) && nf_is_reg(b);"),
+     "if (!nf_is_reg(b)) { return 0; }\n    return nf_is_zero(c);",
+     "if (!nf_is_reg(b)) { return 0; }\n    return 1;"),
     (VM, "register index not checked",
      "return r < NF_NUM_REGS;", "return r < 255;"),
     (VM, "host arguments swapped",
-     "imm, s->regs[1], s->regs[2])", "imm, s->regs[2], s->regs[1])"),
+     "r = host(ctx, imm, a0, a1);", "r = host(ctx, imm, a1, a0);"),
     (VM, "signed comparison",
      "if (x < y) { return 1; }", "if ((int64_t)x < (int64_t)y) { return 1; }"),
     (VM, "jal saves the wrong return address",
-     "s->regs[a] = next;", "s->regs[a] = s->pc;"),
+     "s->regs[a] = next;", "s->regs[a] = next - 1;"),
     (VM, "store on the last instruction dropped",
-     "nf_store(p, ea, width, s->regs[a]);",
-     "if (next < p->code_len) { nf_store(p, ea, width, s->regs[a]); }"),
+     "nf_store(p, ea, width, v);",
+     "if (next < p->code_len) { nf_store(p, ea, width, v); }"),
+    (VM, "system steps the wrong instance",
+     "nf_step(&insts[i].prog, &insts[i].state);", "nf_step(&insts[0].prog, &insts[0].state);"),
+    (VM, "system runs a missing instance",
+     "if (i >= count) {", "if (i > count) {"),
     (CHECK, "startup check ignores overlaps",
-     "regions[i].start < regions[j].end &&", "0 &&"),
+     "return a->start == a->end || b->start == b->end || a->start >= b->end || b->start >= a->end;", "return 1;"),
+    (CHECK, "system check ignores other instances",
+     "for (x = 0; x < 2; x = x + 1) {", "for (x = 0; x < 0; x = x + 1) {"),
+    (CHECK, "system check skips each instance's own rules",
+     "if (code != NF_CHECK_OK) {", "if (0) {"),
     (CHECK, "startup check allows a missing host",
      "(p->host == NULL && p->granted_len != 0)", "0"),
     (CHECK, "startup check allows wrapped ranges",
      "return r->end >= r->start;", "return 1;"),
     (CHECK, "startup check allows oversized code",
      "if (p->code_len > NF_MAX_CODE_LEN) {", "if (0) {"),
+]
+
+# Bugs in the VM that the proofs about the C must reject. Separate from C_MUTANTS, which
+# the tests must catch, because a proof that still went through with one of these in
+# place would say nothing about the code.
+C_PROOF_MUTANTS = [
+    ("bounds check ignores the access width",
+     "if (ea > p->mem_size - n) {", "if (ea > p->mem_size) {"),
+    ("store writes one byte too many",
+     "while (i < n) {", "while (i <= n) {"),
+    ("capability table not consulted",
+     "if (held == 0) {", "if (0) {"),
+    ("checks one capability, calls another",
+     "r = host(ctx, imm, a0, a1);", "r = host(ctx, 0, a0, a1);"),
+    ("jump target not checked",
+     "if (target < p->code_len) {", "if (target < p->code_len || target >= p->code_len) {"),
+    ("fuel not charged",
+     "s->fuel = fuel - 1;\n", ""),
+    ("decoder accepts a non-canonical load",
+     "if (!nf_is_reg(b)) { return 0; }\n    return nf_is_zero(c);",
+     "if (!nf_is_reg(b)) { return 0; }\n    return 1;"),
 ]
 
 # (file, rule removed, text, replacement, the proof file that must stop compiling)
@@ -202,7 +235,7 @@ def main():
 
     # Without this, proofs that were already broken would make every spec mutant
     # look caught.
-    code, out = run(["make", "all"], work, 600)
+    code, out = run(["make", "-j4", "all"], work, 1500)
     if code != 0:
         print(f"FAIL baseline: proofs and tests must pass first: {first_error(out)}")
         return 1
@@ -259,6 +292,31 @@ def main():
         with open(path, "w", encoding="utf8") as f:
             f.write(original)
 
+    for name, old, new in C_PROOF_MUTANTS:
+        path = os.path.join(work, VM)
+        original = apply(path, old, new)
+        code, out = run(["make", "-j4", "c-proofs"], work, 900)
+        report("c proof", name, code != 0, first_error(out) if code != 0 else "")
+        with open(path, "w", encoding="utf8") as f:
+            f.write(original)
+    code, out = run(["make", "-j4", "c-proofs"], work, 900)
+    if code != 0:
+        print(f"FAIL C proofs do not pass after restoring the VM: {first_error(out)}")
+        return 1
+
+    # An unfinished C proof compiles, so only the axiom check can catch it.
+    path = os.path.join(work, "theories/vst/Rep.v")
+    original = apply(path, "Proof. reflexivity. Qed.\n\nLemma mem_size_range",
+                     "Proof. Admitted.\n\nLemma mem_size_range")
+    code, _ = run(["make", "-j4", "check-axioms"], work, 900)
+    report("check", "C axiom check rejects an unfinished proof", code != 0, "")
+    with open(path, "w", encoding="utf8") as f:
+        f.write(original)
+    code, out = run(["make", "-j4", "check-axioms"], work, 900)
+    if code != 0:
+        print(f"FAIL axiom check does not pass after restoring: {first_error(out)}")
+        return 1
+
     # Everything restored, so the suite must pass again. This also shows the mutants
     # above were not caught merely because something had been left broken.
     if compile_theories(work) is not None:
@@ -270,7 +328,7 @@ def main():
         return 1
     print("control: restored copy passes again")
 
-    total = 4 + len(C_MUTANTS) + len(SPEC_MUTANTS)
+    total = 5 + len(C_MUTANTS) + len(SPEC_MUTANTS) + len(C_PROOF_MUTANTS)
     print(f"{total - len(survived)} of {total} caught")
     if survived:
         print("FAIL survived:\n  " + "\n  ".join(survived))

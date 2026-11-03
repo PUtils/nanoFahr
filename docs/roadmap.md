@@ -10,9 +10,12 @@ weaken a security theorem: a speedup that would break one gets dropped.
 - [x] C VM and startup check, built with CompCert
 - [x] Conformance tests against the extracted specification
 - [x] Mutation tests of the VM, the proofs and the checks themselves
-- [ ] Prove the C VM implements the specification, and has no undefined behaviour,
-      probably with VST. **Until this is done the theorems do not cover the binary.**
-- [ ] Multi-instance layer in C, so `non_interference` describes something that runs
+- [x] Prove the C VM implements the specification, with VST
+- [x] Multi-instance layer in C, proved per step and tested for non-interference
+- [ ] A theorem stating `non_interference` for the C layer directly
+- [ ] A verified `main`, to reach VST's whole-program soundness theorem and join it to
+      CompCert's, for one theorem from source to machine code
+- [ ] Report the Apple Silicon stack alignment defect to CompCert upstream
 - [ ] Assembler, file format and a real example program
 - [ ] Decide how host calls exchange data with instance memory
 

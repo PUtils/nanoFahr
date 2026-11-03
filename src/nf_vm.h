@@ -51,7 +51,7 @@ typedef uint64_t (*nf_host_fn)(void *ctx, uint32_t cap, uint64_t a0, uint64_t a1
 
 /* Everything the running program cannot change. The bytes behind mem change, but
    the pointer and size do not, so nf_step takes this as const. */
-typedef struct {
+typedef struct nf_prog {
     const uint8_t *code;
     uint64_t code_len;      /* in instructions */
     uint8_t *mem;
@@ -62,7 +62,7 @@ typedef struct {
     void *host_ctx;
 } nf_prog;
 
-typedef struct {
+typedef struct nf_state {
     uint64_t regs[NF_NUM_REGS];
     uint64_t pc;
     uint64_t fuel;
@@ -70,12 +70,29 @@ typedef struct {
     uint32_t status;
 } nf_state;
 
+/* One instance of a system. Instances share nothing the VM knows about. They can only
+   affect each other through host functions, so what those functions do with their
+   shared state is the caller's isolation boundary. */
+typedef struct nf_instance {
+    nf_prog prog;
+    nf_state state;
+} nf_instance;
+
 /* Advances one step. Does nothing once status is not NF_RUNNING. */
 void nf_step(const nf_prog *p, nf_state *s);
+
+/* Advances instance i by one step, leaving every other instance untouched, as sys_step
+   in Step.v. Returns 0, or 1 without doing anything if i is not below count. */
+int nf_sys_step(nf_instance *insts, uint64_t count, uint64_t i);
 
 /* Tests the rules above as far as possible. Returns an NF_CHECK_ value.
    Lives apart from nf_step: it compares addresses, which the specification has no
    notion of, so it is a defensive check and not part of what is being proved. */
 int nf_check(const nf_prog *p, const nf_state *s);
+
+/* nf_check for every instance, and additionally that no instance's memory or state
+   overlaps anything belonging to another. Instances may share code and capability
+   tables, which the VM only reads, as long as no memory or state overlaps them. */
+int nf_check_system(const nf_instance *insts, uint64_t count);
 
 #endif

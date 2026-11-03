@@ -17,9 +17,12 @@ static uint64_t test_host(void *ctx, uint32_t cap, uint64_t a0, uint64_t a1)
 }
 
 /* mem must be exactly mem_size bytes, so a VM bug that goes one byte past the end
-   is out of bounds for ASan and for CompCert's interpreter. */
+   is out of bounds for ASan and for CompCert's interpreter. The exception is sparse:
+   mem is untouched zero pages, or a smaller mapping than mem_size says, for testing
+   sizes that cannot exist. Those vectors only touch what is really mapped, and memory
+   is neither cleared nor hashed, so the hash field prints as 0. */
 static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
-                      uint64_t mem_size, uint64_t fuel, uint64_t mask)
+                      uint64_t mem_size, uint64_t fuel, uint64_t mask, int sparse)
 {
     uint8_t granted[64];
     uint64_t world = 0;
@@ -35,8 +38,10 @@ static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
     for (i = 0; i < NF_NUM_REGS; i = i + 1) {
         s.regs[i] = 0;
     }
-    for (j = 0; j < mem_size; j = j + 1) {
-        mem[j] = 0;
+    if (!sparse) {
+        for (j = 0; j < mem_size; j = j + 1) {
+            mem[j] = 0;
+        }
     }
     p.code = code;
     p.code_len = code_len;
@@ -52,7 +57,7 @@ static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
     s.status = NF_RUNNING;
 
 #ifdef NF_COVERAGE
-    if (nf_check(&p, &s) != NF_CHECK_OK) {
+    if (!sparse && nf_check(&p, &s) != NF_CHECK_OK) {
         printf("nf_check rejected a valid vector\n");
         return 1;
     }
@@ -79,8 +84,12 @@ static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
 #endif
     }
 
-    for (j = 0; j < mem_size; j = j + 1) {
-        hash = (hash ^ (uint64_t)mem[j]) * 1099511628211ULL;
+    if (sparse) {
+        hash = 0;
+    } else {
+        for (j = 0; j < mem_size; j = j + 1) {
+            hash = (hash ^ (uint64_t)mem[j]) * 1099511628211ULL;
+        }
     }
     printf("%u %llu %llu %llu %llu", (unsigned)s.status, (unsigned long long)s.halt_code,
            (unsigned long long)s.pc, (unsigned long long)s.fuel, (unsigned long long)world);

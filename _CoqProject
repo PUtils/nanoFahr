@@ -1,4 +1,5 @@
 -Q theories NanoFahr
+-Q build/cl NanoFahrC
 theories/Machine.v
 theories/Step.v
 theories/Theorems.v
@@ -7,3 +8,13 @@ theories/Invariants.v
 theories/Encoding.v
 theories/Examples.v
 theories/Assumptions.v
+theories/vst/Rep.v
+theories/vst/Simple.v
+theories/vst/Arith.v
+theories/vst/Memory.v
+theories/vst/Decode.v
+theories/vst/Host.v
+theories/vst/Dispatch.v
+theories/vst/VmStep.v
+theories/vst/System.v
+theories/vst/Verif.v

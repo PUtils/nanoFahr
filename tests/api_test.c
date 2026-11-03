@@ -86,6 +86,39 @@ int main(void)
     good(&p); p.granted = NULL; p.granted_len = 0; p.host = NULL; expect("no capabilities and no host is fine", nf_check(&p, &state), NF_CHECK_OK);
     cases = cases + 14;
 
+    /* Systems: shared code and tables are fine, shared memory or state is not. */
+    {
+        static uint8_t mem_a[16];
+        static uint8_t mem_b[16];
+        static nf_instance two[2];
+        int k;
+        for (k = 0; k < 2; k = k + 1) {
+            good(&two[k].prog);
+            memset(&two[k].state, 0, sizeof two[k].state);
+        }
+        two[0].prog.mem = mem_a; two[0].prog.mem_size = sizeof mem_a;
+        two[1].prog.mem = mem_b; two[1].prog.mem_size = sizeof mem_b;
+        expect("two separate instances sharing code and table", nf_check_system(two, 2), NF_CHECK_OK);
+        two[1].prog.mem = mem_a;
+        expect("two instances sharing memory", nf_check_system(two, 2), NF_CHECK_OVERLAP);
+        two[1].prog.mem = mem_b;
+        two[1].prog.granted = mem_a; two[1].prog.granted_len = sizeof mem_a;
+        expect("one instance's memory over another's capability table", nf_check_system(two, 2), NF_CHECK_OVERLAP);
+        two[1].prog.granted = granted; two[1].prog.granted_len = sizeof granted;
+        two[1].prog.code = mem_a; two[1].prog.code_len = 1;
+        expect("one instance's memory over another's code", nf_check_system(two, 2), NF_CHECK_OVERLAP);
+        two[1].prog.code = code; two[1].prog.code_len = 8;
+        two[1].prog.mem = (uint8_t *)&two[0].state; two[1].prog.mem_size = sizeof two[0].state;
+        expect("one instance's memory over another's state", nf_check_system(two, 2), NF_CHECK_OVERLAP);
+        two[1].prog.mem = mem_b; two[1].prog.mem_size = sizeof mem_b;
+        two[1].prog.host = NULL;
+        expect("a single bad instance fails the system", nf_check_system(two, 2), NF_CHECK_NULL);
+        two[1].prog.host = count_host;
+        expect("a schedule naming a missing instance is refused", nf_sys_step(two, 2, 2), 1);
+        expect("stepping a present instance succeeds", nf_sys_step(two, 2, 1), 0);
+        cases = cases + 8;
+    }
+
     if (failures != 0) {
         return 1;
     }

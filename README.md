@@ -4,10 +4,9 @@ A small bytecode machine designed to be a sandbox, with its security properties
 proved in [Rocq](https://rocq-prover.org/). It is the foundation for the Fahr
 language and the ENOUGH! engine.
 
-**Status: early.** The machine and its theorems exist and the proofs check. The C
-VM is tested against the specification but **not yet proved to implement it**, so
-the theorems describe the Rocq model and not yet the binary. [TRUST.md](TRUST.md)
-says exactly what is and is not established.
+**Status: early.** The machine's security theorems are proved, and the C VM is proved
+to implement the machine. [TRUST.md](TRUST.md) says exactly what that covers and what it
+assumes, and there are real gaps: read it before relying on this.
 
 ## The machine
 
@@ -25,9 +24,8 @@ authoritative definition is [Machine.v](theories/Machine.v) and
 
 ## What is proved
 
-All of this is about the machine as defined in Rocq. Each theorem holds for every
-program, including malformed ones, and `make check-axioms` confirms none of them
-rests on an axiom.
+These are about the machine as defined in Rocq. Each theorem holds for every program,
+including malformed ones, and `make check-axioms` confirms none of them rests on an axiom.
 
 | Theorem | Statement |
 |---|---|
@@ -45,11 +43,24 @@ rests on an axiom.
 | `decode_encode`, `encode_decode`, `encoding_unique`, `bytes_unique` | Every instruction has exactly one encoding |
 | `imm_range` | An immediate built from bytes fits in 32 bits |
 | `instance_frame` | Running one instance leaves the others untouched. Follows directly from the definition of `sys_step` |
-| `non_interference` | If no other instance holds a capability, other instances cannot affect an instance. The C VM has no multi-instance layer yet, so this describes the design |
+| `non_interference` | If no other instance holds a capability, other instances cannot affect an instance |
 
 The theorems are about safety, and would hold of a machine whose `add` subtracted.
 [Examples.v](theories/Examples.v) pins down what each operation computes by running
 the definition inside Rocq.
+
+## The C VM
+
+`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 29 functions in
+[nf_vm.c](src/nf_vm.c), proved with [VST](https://vst.cs.princeton.edu/) against the
+specification above. The main result is `step_spec` in
+[VmStep.v](theories/vst/VmStep.v): on memory representing a `State`, `nf_step` is
+memory-safe and leaves memory representing exactly what `Step.step` computes. The
+definition of "representing" is [Rep.v](theories/vst/Rep.v), and it is the file to read
+first when judging these proofs.
+
+The C proofs rest on the axioms VST needs, which the model theorems do not, and on the
+assumptions listed in [TRUST.md](TRUST.md).
 
 ## Using the C API
 
@@ -64,7 +75,7 @@ of [nf_vm.h](src/nf_vm.h) and call `nf_check` before running anything.
 See [docs/setup.md](docs/setup.md) for the toolchain.
 
 ```bash
-eval "$(opam env --switch=nanofahr)"
+eval "$(opam env --switch=nanofahr-vst)"
 ```
 
 ```bash
@@ -75,21 +86,22 @@ make all
 make mutation
 ```
 
-`make all` checks the proofs, builds everything in C with CompCert and runs the
-tests. `make mutation` plants bugs one at a time and requires each to be caught. It
-takes several minutes.
+`make all` checks every proof, builds everything in C with CompCert and runs the tests,
+in a few minutes. `make mutation` plants bugs one at a time and requires each to be
+caught, including by the proofs about the C, and takes much longer.
 
 ## Layout
 
 | Path | Contents |
 |---|---|
-| `theories/` | The specification and the proofs |
+| `theories/` | The specification and the proofs about it |
+| `theories/vst/` | The proofs about the C |
 | `src/` | The C VM and its startup check |
 | `ref/` | Runs the specification, extracted to OCaml, as a test oracle |
-| `tests/` | Conformance, API and mutation tests |
+| `tests/` | Conformance, multi-instance, API and mutation tests |
 | `docs/roadmap.md` | Where this is going |
 
 ## Licence
 
-Not chosen yet. CompCert, which builds the VM, has its own terms: see
+MIT: see [LICENSE](LICENSE). CompCert, which builds the VM, has its own terms: see
 [TRUST.md](TRUST.md).

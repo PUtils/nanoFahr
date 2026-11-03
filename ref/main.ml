@@ -68,13 +68,98 @@ let flatten_mem size s =
   let a = Array.init size (fun x -> s.mem (z_of_int x)) in
   { s with mem = (fun x -> a.(int_of_z x)) }
 
+let parse_prog mem_size mask hex =
+  let code = parse_hex hex in
+  {
+    code_byte = (fun i -> byte_table.(Char.code (Bytes.get code (int_of_z i))));
+    code_len = z_of_int (Bytes.length code / 8);
+    mem_size = z_of_int64 mem_size;
+    granted =
+      (fun c ->
+        let k = int64_of_z c in
+        Int64.unsigned_compare k 64L < 0
+        && Int64.logand (Int64.shift_right_logical mask (Int64.to_int k)) 1L = 1L);
+  }
+
+let initial_state mem_size fuel =
+  {
+    regs = (fun _ -> Z0);
+    mem =
+      (fun x ->
+        if Int64.unsigned_compare (int64_of_z x) mem_size < 0 then Z0
+        else failwith "read outside memory");
+    pc = Z0;
+    fuel = z_of_int64 fuel;
+    stat = Running;
+  }
+
+let hash_of s size =
+  let hash = ref 0xcbf29ce484222325L in
+  for j = 0 to size - 1 do
+    let b = int64_of_z (s.mem (z_of_int j)) in
+    hash := Int64.mul (Int64.logxor !hash b) 1099511628211L
+  done;
+  !hash
+
+(* Multi-instance mode: the line format and output are in tests/nf_sys_run.c. *)
+let run_system line =
+  match String.split_on_char ';' line with
+  | [] -> failwith "empty system"
+  | sched :: parts ->
+      let parsed =
+        List.map (fun p -> Scanf.sscanf p "%Lu %Lu %Lu %s" (fun m f k h -> (m, f, k, h))) parts
+      in
+      let insts = Array.of_list parsed in
+      let n = Array.length insts in
+      let progs = Array.map (fun (m, _, k, h) -> parse_prog m k h) insts in
+      let states = Array.map (fun (m, f, _, _) -> initial_state m f) insts in
+      let w = ref Z0 in
+      List.iteri
+        (fun t tok ->
+          let i = int_of_string tok in
+          let ss', w' =
+            sys_step test_host
+              (fun j -> progs.(int_of_z j))
+              (fun j -> states.(int_of_z j))
+              !w (z_of_int i)
+          in
+          (* sys_step answers for every instance: read them all back, so a step that
+             disturbed a neighbour would show. *)
+          for j = 0 to n - 1 do
+            let s = flatten_regs (ss' (z_of_int j)) in
+            let (m, _, _, _) = insts.(j) in
+            states.(j) <-
+              (if t land 127 = 127 then flatten_mem (Int64.to_int m) s else s)
+          done;
+          w := w')
+        (String.split_on_char ',' sched);
+      Array.iteri
+        (fun j s ->
+          let st, halt = status_line s.stat in
+          let (m, _, _, _) = insts.(j) in
+          Printf.printf "%d %Lu %Lu %Lu" st halt (int64_of_z s.pc) (int64_of_z s.fuel);
+          for r = 0 to 15 do
+            Printf.printf " %Lu" (int64_of_z (s.regs (z_of_int r)))
+          done;
+          Printf.printf " %Lu\n" (hash_of s (Int64.to_int m)))
+        states;
+      Printf.printf "%Lu\n" (int64_of_z !w)
+
 let () =
+  if Array.length Sys.argv > 1 && Sys.argv.(1) = "--sys" then (
+    try
+      while true do
+        run_system (input_line stdin)
+      done
+    with End_of_file -> exit 0);
   try
     while true do
       let line = input_line stdin in
       Scanf.sscanf line "%Lu %Lu %Lu %s" (fun mem_size fuel mask hex ->
           let code = parse_hex hex in
-          let size = Int64.to_int mem_size in
+          (* The same threshold as SPARSE_ABOVE in tests/nf_run.c. *)
+          let sparse = Int64.unsigned_compare mem_size 16777216L > 0 in
+          let size = if sparse then 0 else Int64.to_int mem_size in
           let prog =
             {
               code_byte =
@@ -93,14 +178,19 @@ let () =
             | Running ->
                 let s', w' = step test_host prog s w in
                 let s' = flatten_regs s' in
-                let s' = if n land 127 = 127 then flatten_mem size s' else s' in
+                let s' =
+                  if (not sparse) && n land 127 = 127 then flatten_mem size s' else s'
+                in
                 go (n + 1) s' w'
             | _ -> (s, w)
           in
           let init =
             {
               regs = (fun _ -> Z0);
-              mem = (fun x -> if int_of_z x < size then Z0 else failwith "read outside memory");
+              mem =
+                (fun x ->
+                  if Int64.unsigned_compare (int64_of_z x) mem_size < 0 then Z0
+                  else failwith "read outside memory");
               pc = Z0;
               fuel = z_of_int64 fuel;
               stat = Running;
@@ -108,7 +198,7 @@ let () =
           in
           let s, w = go 0 init Z0 in
           let st, halt = status_line s.stat in
-          let hash = ref 0xcbf29ce484222325L in
+          let hash = ref (if sparse then 0L else 0xcbf29ce484222325L) in
           for j = 0 to size - 1 do
             let b = int64_of_z (s.mem (z_of_int j)) in
             hash := Int64.mul (Int64.logxor !hash b) 1099511628211L

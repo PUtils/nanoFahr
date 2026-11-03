@@ -46,6 +46,14 @@ def set_bit(reg, bit, scratch=15):
     return li(reg, 1) + li(scratch, bit) + ins(22, reg, reg, scratch)
 
 
+def load_constant(reg, value, scratch=14, shift=15):
+    """reg := value, for any 64-bit value, built from 16-bit pieces."""
+    code = li(reg, 0) + li(shift, 16)
+    for piece in [(value >> s) & 0xFFFF for s in (48, 32, 16, 0)]:
+        code += ins(22, reg, reg, shift) + li(scratch, piece) + ins(20, reg, reg, scratch)
+    return code
+
+
 def directed():
     """Each boundary the theorems talk about, stated exactly once."""
     halt = ins(1, 0)
@@ -120,6 +128,21 @@ def directed():
         for base in [size - 9, size - 8, size - 1, size]:
             for op in [32, 33, 34, 35]:
                 out.append((size, 20, 0, li(1, -2) + li(2, base) + ins(op, 1, 2) + halt))
+    # Sizes above 32 bits, which the runner gives sparse memory. A truncated size or
+    # address disagrees here. These touch only the mapped low 2^36 bytes, or fault.
+    bit32, bit35 = 2**32, 2**35
+    for size, base in [(bit32, 0), (bit32, bit32 - 1), (bit32, bit32), (bit32 + 16, 0),
+                       (bit32 + 16, bit32 + 8), (bit32 + 16, bit32 + 9), (bit32 + 16, bit32 + 16),
+                       (bit35 + 8, bit35), (bit35 + 8, bit35 + 1), (2**36, 2**36 - 8), (2**36, 2**36 - 7),
+                       (2**40, 16), (2**40, 2**40), (2**40, 2**40 + 1), (2**63, 16), (2**63, 2**63),
+                       (2**64 - 1, 16), (2**64 - 1, 2**64 - 1), (2**64 - 8, 2**64 - 7),
+                       (2**64 - 8, 2**64 - 1)]:
+        for op in [32, 33, 34, 35]:
+            # Skip accesses the runner cannot back: in bounds, but past the mapping.
+            width = 1 if op in (32, 34) else 8
+            if base + width <= size and base + width > 2**36:
+                continue
+            out.append((size, 40, 0, load_constant(2, base) + li(1, -2) + ins(op, 1, 2) + ins(1, 1)))
     # Long code: pc and jump targets past 8 and 16 bits.
     out.append((16, 400, 0, li(1, 1) * 300 + halt))
     long_code = bytearray(8 * 70001)
@@ -232,7 +255,7 @@ def write_interp(path, vectors):
         f.write("int main(void) {\n")
         for i, (mem_size, fuel, mask, code) in enumerate(vectors):
             mem = f"m{i}" if mem_size else "0"
-            f.write(f"  run_vector(c{i}, {len(code) // 8}ULL, {mem}, {mem_size}ULL, {fuel}ULL, {mask}ULL);\n")
+            f.write(f"  run_vector(c{i}, {len(code) // 8}ULL, {mem}, {mem_size}ULL, {fuel}ULL, {mask}ULL, 0);\n")
         f.write("  return 0;\n}\n")
 
 

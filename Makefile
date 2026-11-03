@@ -1,4 +1,4 @@
-# Needs the opam switch from docs/setup.md to be active: eval "$(opam env --switch=nanofahr)"
+# Needs the opam switch from docs/setup.md to be active: eval "$(opam env --switch=nanofahr-vst)"
 #
 # All C that can reach a build is compiled with CompCert. clang appears once, for a
 # sanitizer build of the tests, because CompCert has no sanitizers. It never ships.
@@ -8,20 +8,45 @@ CCOMP     ?= ccomp
 OCAMLOPT  ?= ocamlopt
 PYTHON    ?= python3
 CLANG     ?= clang
-ROCQFLAGS  = -Q theories NanoFahr
+ROCQFLAGS  = -Q theories NanoFahr -Q build/cl NanoFahrC
+CLIGHTGEN ?= clightgen
 BUILD      = build
 
 VOS = theories/Machine.vo theories/Step.vo theories/Theorems.vo theories/Isolation.vo \
       theories/Invariants.vo theories/Encoding.vo theories/Examples.vo
+VST = theories/vst/Rep.vo theories/vst/Simple.vo theories/vst/Arith.vo theories/vst/Memory.vo \
+      theories/vst/Decode.vo theories/vst/Host.vo theories/vst/Dispatch.vo theories/vst/VmStep.vo \
+      theories/vst/System.vo theories/vst/Verif.vo
 VM_SRC = src/nf_vm.c src/nf_vm.h
 CHECK_SRC = src/nf_check.c
 RUN_SRC = tests/nf_run.c tests/harness.h
 
-.PHONY: all proofs check-axioms vm test api interp mutation clean
+.PHONY: all proofs c-proofs check-axioms vm test stack-audit interp mutation clean
 
-all: proofs check-axioms vm test
+all: proofs c-proofs check-axioms vm test
 
 proofs: $(VOS)
+
+c-proofs: $(VST)
+
+# The C proofs are always about the current source: Clight is generated from it.
+$(BUILD)/cl/nf_vm_clight.v: $(VM_SRC) | $(BUILD)/.dir
+	mkdir -p $(BUILD)/cl
+	$(CLIGHTGEN) -normalize -Isrc -o $@ src/nf_vm.c
+
+$(BUILD)/cl/nf_vm_clight.vo: $(BUILD)/cl/nf_vm_clight.v
+	$(ROCQ) compile $(ROCQFLAGS) $<
+
+theories/vst/Rep.vo: theories/vst/Rep.v $(BUILD)/cl/nf_vm_clight.vo theories/Step.vo theories/Invariants.vo
+theories/vst/Simple.vo: theories/vst/Simple.v theories/vst/Rep.vo
+theories/vst/Arith.vo: theories/vst/Arith.v theories/vst/Simple.vo
+theories/vst/Memory.vo: theories/vst/Memory.v theories/vst/Simple.vo
+theories/vst/Decode.vo: theories/vst/Decode.v theories/vst/Simple.vo
+theories/vst/Host.vo: theories/vst/Host.v theories/vst/Simple.vo
+theories/vst/Dispatch.vo: theories/vst/Dispatch.v theories/vst/Arith.vo theories/vst/Memory.vo theories/vst/Host.vo theories/Encoding.vo
+theories/vst/VmStep.vo: theories/vst/VmStep.v theories/vst/Decode.vo theories/vst/Dispatch.vo theories/Isolation.vo
+theories/vst/System.vo: theories/vst/System.v theories/vst/VmStep.vo
+theories/vst/Verif.vo: theories/vst/Verif.v theories/vst/System.vo
 
 theories/Machine.vo: theories/Machine.v
 theories/Step.vo: theories/Step.v theories/Machine.vo
@@ -34,14 +59,17 @@ theories/Examples.vo: theories/Examples.v theories/Step.vo
 %.vo: %.v
 	$(ROCQ) compile $(ROCQFLAGS) $<
 
-# A theorem resting on an axiom would pass the build while proving less.
-check-axioms: $(VOS) | $(BUILD)/.dir
+# A theorem resting on an axiom would pass the build while proving less. The model
+# theorems must use none. VST itself rests on a fixed set, which must not grow.
+check-axioms: $(VOS) $(VST) | $(BUILD)/.dir
 	@$(ROCQ) compile $(ROCQFLAGS) theories/Assumptions.v > $(BUILD)/assumptions.txt 2>&1 || { cat $(BUILD)/assumptions.txt; exit 1; }
 	@n=$$(grep -c 'Closed under the global context' $(BUILD)/assumptions.txt); \
 	 want=$$(grep -c '^Print Assumptions' theories/Assumptions.v); \
 	 if [ "$$want" = 0 ] || [ "$$n" != "$$want" ] || grep -q '^Axioms:' $(BUILD)/assumptions.txt; then \
 	   cat $(BUILD)/assumptions.txt; echo "FAIL check-axioms: $$n of $$want axiom-free"; exit 1; \
-	 fi; echo "PASS check-axioms: $$n of $$want theorems use no axioms"
+	 fi; echo "PASS check-axioms: $$n of $$want model theorems use no axioms"
+	@$(ROCQ) compile $(ROCQFLAGS) theories/vst/Assumptions.v > $(BUILD)/c_assumptions.txt 2>&1 || { cat $(BUILD)/c_assumptions.txt; exit 1; }
+	@$(PYTHON) tests/check_c_axioms.py $(BUILD)/c_assumptions.txt
 
 $(BUILD)/.dir:
 	mkdir -p $(BUILD)/ref
@@ -51,6 +79,12 @@ vm: $(BUILD)/nf_run
 
 $(BUILD)/nf_run: $(VM_SRC) $(CHECK_SRC) $(RUN_SRC) | $(BUILD)/.dir
 	$(CCOMP) -O -Isrc -Itests -o $@ tests/nf_run.c src/nf_vm.c src/nf_check.c
+
+$(BUILD)/nf_sys_run: $(VM_SRC) $(CHECK_SRC) tests/nf_sys_run.c | $(BUILD)/.dir
+	$(CCOMP) -O -Isrc -o $@ tests/nf_sys_run.c src/nf_vm.c src/nf_check.c
+
+$(BUILD)/nf_sys_run_asan: $(VM_SRC) $(CHECK_SRC) tests/nf_sys_run.c | $(BUILD)/.dir
+	$(CLANG) -std=c11 -Wall -Wextra -g -fsanitize=address,undefined -fno-sanitize-recover=all -Isrc -o $@ tests/nf_sys_run.c src/nf_vm.c src/nf_check.c
 
 $(BUILD)/api_test: $(VM_SRC) $(CHECK_SRC) tests/api_test.c | $(BUILD)/.dir
 	$(CCOMP) -O -Isrc -o $@ tests/api_test.c src/nf_vm.c src/nf_check.c
@@ -67,9 +101,14 @@ $(BUILD)/nf_ref: $(BUILD)/ref/nanofahr.ml ref/main.ml
 	cp ref/main.ml $(BUILD)/ref/main.ml
 	cd $(BUILD)/ref && $(OCAMLOPT) -w -a nanofahr.mli nanofahr.ml main.ml -o ../nf_ref
 
-test: $(BUILD)/nf_ref $(BUILD)/nf_run $(BUILD)/nf_run_asan $(BUILD)/api_test
+# CompCert's semantics do not model sp alignment, so this is checked on its output.
+stack-audit:
+	$(PYTHON) tests/stack_audit.py src/nf_vm.c src/nf_check.c tests/nf_run.c tests/nf_sys_run.c tests/api_test.c
+
+test: $(BUILD)/nf_ref $(BUILD)/nf_run $(BUILD)/nf_run_asan $(BUILD)/nf_sys_run $(BUILD)/nf_sys_run_asan $(BUILD)/api_test stack-audit
 	$(BUILD)/api_test
 	$(PYTHON) tests/conformance.py --ref $(BUILD)/nf_ref --vm $(BUILD)/nf_run --vm $(BUILD)/nf_run_asan --interp $(BUILD)/interp.c
+	$(PYTHON) tests/system.py --ref $(BUILD)/nf_ref --vm $(BUILD)/nf_sys_run --vm $(BUILD)/nf_sys_run_asan
 	@$(MAKE) --no-print-directory interp
 
 # CompCert's interpreter runs the VM by C's own semantics and stops at the first

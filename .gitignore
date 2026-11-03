@@ -7,3 +7,4 @@ build/
 .lia.cache
 .DS_Store
 __pycache__/
+.nia.cache

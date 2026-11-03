@@ -18,6 +18,11 @@ static int nf_region_of(const void *ptr, uint64_t len, nf_region *r)
     return r->end >= r->start;
 }
 
+static int nf_disjoint(const nf_region *a, const nf_region *b)
+{
+    return a->start == a->end || b->start == b->end || a->start >= b->end || b->start >= a->end;
+}
+
 int nf_check(const nf_prog *p, const nf_state *s)
 {
     nf_region regions[NF_NUM_REGIONS];
@@ -45,11 +50,57 @@ int nf_check(const nf_prog *p, const nf_state *s)
     }
     for (i = 0; i < NF_NUM_REGIONS; i = i + 1) {
         for (j = i + 1; j < NF_NUM_REGIONS; j = j + 1) {
-            if (regions[i].start != regions[i].end &&
-                regions[j].start != regions[j].end &&
-                regions[i].start < regions[j].end &&
-                regions[j].start < regions[i].end) {
+            if (!nf_disjoint(&regions[i], &regions[j])) {
                 return NF_CHECK_OVERLAP;
+            }
+        }
+    }
+    return NF_CHECK_OK;
+}
+
+/* The regions of an instance that the program can change, then those it can only read.
+   The ranges were already checked by nf_check, so none of these wrap. */
+static void nf_instance_regions(const nf_instance *in, nf_region *r)
+{
+    nf_region_of(in->prog.mem, in->prog.mem_size, &r[0]);
+    nf_region_of(&in->state, sizeof(nf_state), &r[1]);
+    nf_region_of(in->prog.code, in->prog.code_len * NF_INSTR_BYTES, &r[2]);
+    nf_region_of(in->prog.granted, in->prog.granted_len, &r[3]);
+    nf_region_of(&in->prog, sizeof(nf_prog), &r[4]);
+}
+
+int nf_check_system(const nf_instance *insts, uint64_t count)
+{
+    uint64_t a;
+    uint64_t b;
+    int x;
+    int y;
+
+    if (insts == NULL && count != 0) {
+        return NF_CHECK_NULL;
+    }
+    for (a = 0; a < count; a = a + 1) {
+        int code = nf_check(&insts[a].prog, &insts[a].state);
+        if (code != NF_CHECK_OK) {
+            return code;
+        }
+    }
+    for (a = 0; a < count; a = a + 1) {
+        for (b = 0; b < count; b = b + 1) {
+            nf_region ra[NF_NUM_REGIONS];
+            nf_region rb[NF_NUM_REGIONS];
+            if (a == b) {
+                continue;
+            }
+            nf_instance_regions(&insts[a], ra);
+            nf_instance_regions(&insts[b], rb);
+            /* What a can write must not touch anything of b's. */
+            for (x = 0; x < 2; x = x + 1) {
+                for (y = 0; y < NF_NUM_REGIONS; y = y + 1) {
+                    if (!nf_disjoint(&ra[x], &rb[y])) {
+                        return NF_CHECK_OVERLAP;
+                    }
+                }
             }
         }
     }

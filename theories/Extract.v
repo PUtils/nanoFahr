@@ -5,4 +5,4 @@ From Stdlib Require Extraction ExtrOcamlBasic.
 From NanoFahr Require Import Machine Step.
 
 Set Extraction Output Directory "build/ref".
-Extraction "nanofahr.ml" step mkProg mkState.
+Extraction "nanofahr.ml" step sys_step mkProg mkState.

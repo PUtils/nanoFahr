@@ -7,75 +7,101 @@ what it talks about and what actually runs.
 
 | Claim | Evidence |
 |---|---|
-| The theorems in the README hold of the machine defined in `theories/` | Machine-checked by Rocq 9.2, no axioms (`make check-axioms`) |
+| The theorems in the README hold of the machine defined in `theories/` | Machine-checked by Rocq 9.2, with no axioms (`make check-axioms`) |
+| `nf_step` implements `Step.step`: on memory representing a `State`, it is memory-safe, free of undefined behaviour under VST's C semantics, and leaves memory representing exactly the next `State` | Machine-checked with VST 2.17 against the Clight of `src/nf_vm.c`: `theories/vst/VmStep.v`, `Verif.v` |
+| The same for the other 28 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
+| `nf_sys_step` steps one instance and leaves the others alone | `System.v`. The others are not in its precondition, so the frame rule covers them |
 
-## Evidence, not proof
+The C proofs are regenerated from the current source on every build, and contain no
+admitted steps. They rest on the axioms below.
 
-| Claim | Evidence | Gap |
-|---|---|---|
-| The C VM behaves as the specification | Same final state on every generated program, in the CompCert build and a clang sanitizer build | Only shows agreement on the programs tried |
-| The C VM has no undefined behaviour | CompCert's interpreter on a subset of those programs, with each memory block exactly its size, and clang's sanitizers on all of them | Same |
-| The tests notice bugs | Each bug planted in `tests/mutation.py` fails a test | Only the bugs listed there. Sizes near 2^64 cannot be tested, because the harness has to allocate the memory; a bug that truncates a memory size to 32 bits would go unnoticed |
-| The proofs use the rules they claim | Removing each rule listed in `tests/mutation.py` stops the named proof file compiling | Only those rules. It shows a proof used the rule, which is weaker than a theorem saying so |
-| `nf_check` catches overlapping regions | `tests/api_test.c` | Cannot tell whether a stated length is truthful |
+## What the C proof assumes
 
-**The theorems do not yet apply to the running binary.** Closing that gap is the next
-milestone. Until then, a C bug could break any theorem in practice.
+These are hypotheses of the specifications in `theories/vst/`. If your program breaks
+one, the proof says nothing about it.
+
+- **The rules in `nf_vm.h`.** Code, memory, the capability table, `nf_prog` and
+  `nf_state` must not overlap. In the proof this is the separating conjunction in the
+  precondition, so it is assumed and not established. `nf_check` tests it at startup,
+  and is itself not proved.
+- **A faithful `prog_ok`** (`Rep.v`): sizes in range, and the model's `granted` agreeing
+  with the C table.
+- **Valid pointers, including for empty regions.** The proof does not cover `mem == NULL`
+  with `mem_size == 0`, or the same for code and the table, which `nf_vm.h` allows. No
+  such pointer is ever dereferenced, and the tests run the `mem` case, but it is unproved.
+- **A host function meeting `host_fn_spec`** (`Host.v`). It may change only its own world.
+  Whether your host function does is yours to prove or to trust.
+- **Sizes**: memory and table below 2^63 bytes, code below 2^61 instructions.
 
 ## Trusted without evidence
 
 | Component | Why it matters |
 |---|---|
-| Rocq's kernel | It checks the proofs |
-| CompCert 3.17's semantics of C and of the target | The compiler proof is relative to them |
+| Rocq's kernel | It checks every proof here |
+| The axioms VST needs | Classical logic, propositional and functional extensionality, set extensionality, and two used by its reals library. `make check-axioms` fails if any other appears. The model theorems use none of them |
+| VST's soundness proof, and its model of C | The C proofs are relative to it |
+| CompCert 3.18's semantics of C and of the target | Its compiler proof is relative to them |
 | CompCert's unverified parts | Preprocessing, type-checking and elaboration (about 10% of the compiler) |
-| The system assembler and linker | They turn CompCert's assembly into the binary, on this platform as on every other |
+| `clightgen -normalize` matching what `ccomp` compiles | The proof is about normalized Clight from `clightgen`, the binary comes from `ccomp`. They share a front end, but nothing proves the normalization preserves meaning |
+| The system assembler and linker | They turn CompCert's assembly into the binary |
 | The C library | `nf_step` uses none, but the test programs do |
 | The CPU and OS | Below the line this project draws |
-| The host functions you provide | See below |
 
-CompCert's proof also says little about a C program with undefined behaviour, so its
-guarantee for the VM depends on the VM proof that does not exist yet.
+## Evidence, not proof
 
-The tests also rely on clang, OCaml, Python and Rocq's extraction. A mistake there can
-only produce a wrong test result, never a wrong binary: everything in C that can reach
-a build is compiled with CompCert.
+| Claim | Evidence | Gap |
+|---|---|---|
+| The binary behaves as the specification | Same final state on every generated program, in the CompCert build and a clang sanitizer build, single and multi-instance | Covers what the gaps above leave open, only on the programs tried |
+| The specifications say what they appear to | Each VM bug in `tests/mutation.py` under `C_PROOF_MUTANTS` makes the C proofs fail | Only those bugs |
+| The tests notice bugs | Each bug in `C_MUTANTS` fails a test | Only those bugs |
+| The model proofs use the rules they claim | Removing each rule in `SPEC_MUTANTS` stops the named proof file compiling | Only those rules |
+| Sizes above 32 bits | Sparse-memory vectors up to `2^64 - 1` | Accesses above 2^36 cannot be backed by real memory, so only their bounds checks are run |
+| `nf_check` catches overlapping regions | `tests/api_test.c` | Cannot tell whether a stated length is truthful, and it is not proved |
 
-## Not covered at all
+## Not established
 
-- **The separation of code, memory, registers and the capability table in C.** The
-  Rocq model has this by construction. In C it is a rule the caller must follow: see
-  `nf_vm.h`. Breaking it breaks the sandbox.
-- **Timing and speculation.** The theorems describe what instructions do, not how
-  long they take or what the CPU does speculatively. Spectre-style attacks and
-  timing channels are outside them, so two instances in one process could still
-  leak secrets to each other. Separate processes are the mitigation today.
+- **A single theorem from source to machine code.** VST's whole-program soundness
+  theorem needs a program with a `main`, and `nf_vm.c` is a library. Today the chain is
+  `all_functions_correct` for the Clight, then CompCert's theorem for the compile. An
+  embedder who verifies their `main` can join them. Nothing in this repository does.
+- **That the model theorems transfer to multi-instance C automatically.**
+  `non_interference` is about `sys_run` in Rocq, and `nf_sys_step` is proved against one
+  step of one instance. The connection is direct but no theorem states it. The binary is
+  tested for non-interference in `tests/system.py`.
+- **Timing and speculation.** The theorems describe what instructions do, not how long
+  they take or what the CPU does speculatively. Spectre-style attacks and timing channels
+  are outside them, so two instances in one process could still leak secrets to each
+  other. Separate processes are the mitigation today.
 - **Host functions.** A capability is exactly as safe as the function behind it. The
-  theorems show a program reaches only what it was granted, not that what you granted
-  is safe. A host function that touches the program's memory or VM state breaks the
-  rules in `nf_vm.h`.
-- **Instances with capabilities.** `non_interference` requires that the other
-  instances hold no capabilities. Two instances granted capabilities can communicate
-  through the host, which may be what you want. It also fixes the schedule, so a
-  scheduler that reacts to one instance while running another is outside it.
-- **Multiple instances in C.** `instance_frame` and `non_interference` describe a
-  system the C VM does not implement yet. Each `nf_state` is run on its own.
+  theorems show a program reaches only what it was granted, not that what you granted is
+  safe. Instances sharing capabilities can communicate through the host, which may be
+  what you want, and `non_interference` does not apply to them. It also fixes the
+  schedule, so a scheduler that reacts to one instance while running another is outside it.
 - **Whether the specification says what was meant.** Nothing proves the rules are the
-  right rules. `Examples.v` and agreement with an independent C implementation are
-  checks on this, not proofs of it.
+  right rules. `Examples.v` and agreement with an independent C implementation are checks
+  on this, not proofs of it.
 - **Resource use by the VM itself.** Fuel bounds steps, not wall-clock time, and host
-  calls are not bounded by it.
-- **Targets CompCert does not support**, including native Windows and WebAssembly.
+  calls are not bounded by it. Stack use is not proved either.
+- **Targets CompCert does not support**, including native Windows and WebAssembly. There
+  the C proof still describes the source, but no verified compiler carries it down.
 
-## Open question
+## A known CompCert defect on Apple Silicon
 
-During review, one test program built entirely with CompCert crashed with a bus error
-on Apple Silicon, in a function that appeared to leave the stack pointer misaligned. It
-was not reproduced: 52 follow-up builds across stack sizes and optimisation levels ran
-correctly. The cause is unknown, so it stays listed here until it is explained.
+CompCert 3.18 can crash a correct program here, and upstream `master` has the same code.
+In a function with stack arguments and a frame above 512 bytes, the prologue in
+`aarch64/Asmexpand.ml` stores through `sp` between two adjustments while `sp` is not
+16-byte aligned, and the CPU faults (`EXC_BAD_ACCESS`, on `stp x15, x30, [sp]`).
+CompCert's semantics do not model `sp` alignment, so its proof does not exclude this. It
+is a crash, not silently wrong code.
+
+The VM cannot trigger it today: its largest frame is 112 bytes and it has no stack
+arguments. `tests/stack_audit.py` checks the generated assembly on every test run, and
+first confirms it flags a program known to fault. On macOS, `ccomp --version` reports
+3.17 for this release, because upstream's `VERSION` file was not bumped: opam's package
+version is the reliable one.
 
 ## CompCert's licence
 
 CompCert's non-commercial licence covers educational, research and evaluation use.
 Commercial use needs an agreement with AbsInt. Settle this before shipping anything
-commercial built with it.
+commercial built with it. nanoFahr's own licence, MIT, does not change that.
