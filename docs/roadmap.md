@@ -29,6 +29,18 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 
 ## 2. Speed
 
+[The design](design/speed.md) has the measurements. The machine keeps per-instruction fuel,
+`jr` to any instruction and its bounds checks.
+
+- [x] Measure what each part of a step costs, and what each guarantee costs
+- [x] [Integer instruction additions](design/instructions.md): narrower memory, signed
+      operations, extension, multiply-high
+- [ ] [Float instructions](design/instructions.md)
+- [ ] Prove `nf_prepare` and `nf_run` equal to repeating `nf_step`: 5 to 7x measured
+- [ ] Translator from `.nf` to Clight, proved in Rocq, joined to CompCert: 30 to 67x measured
+
+### Costs
+
 Fuel already charges every instruction a flat 1. This milestone gives instructions
 real costs. `fuel_decreases` says exactly 1 today, so it will be restated in terms of
 the instruction's cost; `termination` should carry over as long as every instruction

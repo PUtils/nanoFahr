@@ -43,17 +43,22 @@ Record State : Type := mkState {
 }.
 
 Inductive alu : Type :=
-  | Add | Sub | Mul | And | Or | Xor | Shl | Shr | Ltu | Eq.
+  | Add | Sub | Mul | And | Or | Xor | Shl | Shr | Ltu | Eq | Slt | Sra | Mulhu.
 
-Inductive width : Type := W8 | W64.
+Inductive ext : Type := Sext8 | Sext16 | Sext32 | Zext32.
+
+Inductive width : Type := W8 | W16 | W32 | W64.
 
 Inductive instr : Type :=
   | Halt (a : Z)
   | Li (a imm : Z)
   | Mov (a b : Z)
+  | Ext (f : ext) (a b : Z)
   | Alu (op : alu) (a b c : Z)
   | Divu (a b c : Z)
   | Remu (a b c : Z)
+  | Divs (a b c : Z)
+  | Rems (a b c : Z)
   | Load (w : width) (a b imm : Z)
   | Store (w : width) (a b imm : Z)
   | Jmp (target : Z)
@@ -67,6 +72,7 @@ Definition alu_opcode (op : alu) : Z :=
   match op with
   | Add => 16 | Sub => 17 | Mul => 18 | And => 19 | Or => 20
   | Xor => 21 | Shl => 22 | Shr => 23 | Ltu => 24 | Eq => 25
+  | Slt => 28 | Sra => 29 | Mulhu => 80
   end.
 
 Definition alu_of_opcode (n : Z) : option alu :=
@@ -80,6 +86,9 @@ Definition alu_of_opcode (n : Z) : option alu :=
   else if n =? 23 then Some Shr
   else if n =? 24 then Some Ltu
   else if n =? 25 then Some Eq
+  else if n =? 28 then Some Slt
+  else if n =? 29 then Some Sra
+  else if n =? 80 then Some Mulhu
   else None.
 
 Definition is_reg (r : Z) : bool := (0 <=? r) && (r <? 16).
@@ -96,10 +105,22 @@ Definition decode (op a b c imm : Z) : option instr :=
     if is_reg a && is_zero b && is_zero c then Some (Li a imm) else None
   else if op =? 3 then
     if is_reg a && is_reg b && is_zero c && is_zero imm then Some (Mov a b) else None
+  else if op =? 4 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (Ext Sext8 a b) else None
+  else if op =? 5 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (Ext Sext16 a b) else None
+  else if op =? 6 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (Ext Sext32 a b) else None
+  else if op =? 7 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (Ext Zext32 a b) else None
   else if op =? 26 then
     if regs3 a b c && is_zero imm then Some (Divu a b c) else None
   else if op =? 27 then
     if regs3 a b c && is_zero imm then Some (Remu a b c) else None
+  else if op =? 30 then
+    if regs3 a b c && is_zero imm then Some (Divs a b c) else None
+  else if op =? 31 then
+    if regs3 a b c && is_zero imm then Some (Rems a b c) else None
   else if op =? 32 then
     if is_reg a && is_reg b && is_zero c then Some (Load W8 a b imm) else None
   else if op =? 33 then
@@ -108,6 +129,14 @@ Definition decode (op a b c imm : Z) : option instr :=
     if is_reg a && is_reg b && is_zero c then Some (Store W8 a b imm) else None
   else if op =? 35 then
     if is_reg a && is_reg b && is_zero c then Some (Store W64 a b imm) else None
+  else if op =? 36 then
+    if is_reg a && is_reg b && is_zero c then Some (Load W16 a b imm) else None
+  else if op =? 37 then
+    if is_reg a && is_reg b && is_zero c then Some (Load W32 a b imm) else None
+  else if op =? 38 then
+    if is_reg a && is_reg b && is_zero c then Some (Store W16 a b imm) else None
+  else if op =? 39 then
+    if is_reg a && is_reg b && is_zero c then Some (Store W32 a b imm) else None
   else if op =? 48 then
     if is_zero a && is_zero b && is_zero c then Some (Jmp imm) else None
   else if op =? 49 then
@@ -139,13 +168,23 @@ Definition encode (i : instr) : Z * Z * Z * Z * Z :=
   | Halt a => (1, a, 0, 0, 0)
   | Li a imm => (2, a, 0, 0, imm)
   | Mov a b => (3, a, b, 0, 0)
+  | Ext Sext8 a b => (4, a, b, 0, 0)
+  | Ext Sext16 a b => (5, a, b, 0, 0)
+  | Ext Sext32 a b => (6, a, b, 0, 0)
+  | Ext Zext32 a b => (7, a, b, 0, 0)
   | Alu f a b c => (alu_opcode f, a, b, c, 0)
   | Divu a b c => (26, a, b, c, 0)
   | Remu a b c => (27, a, b, c, 0)
+  | Divs a b c => (30, a, b, c, 0)
+  | Rems a b c => (31, a, b, c, 0)
   | Load W8 a b imm => (32, a, b, 0, imm)
   | Load W64 a b imm => (33, a, b, 0, imm)
+  | Load W16 a b imm => (36, a, b, 0, imm)
+  | Load W32 a b imm => (37, a, b, 0, imm)
   | Store W8 a b imm => (34, a, b, 0, imm)
   | Store W64 a b imm => (35, a, b, 0, imm)
+  | Store W16 a b imm => (38, a, b, 0, imm)
+  | Store W32 a b imm => (39, a, b, 0, imm)
   | Jmp t => (48, 0, 0, 0, t)
   | Bnz a t => (49, a, 0, 0, t)
   | Jal a t => (50, a, 0, 0, t)
@@ -157,7 +196,7 @@ Definition encode (i : instr) : Z * Z * Z * Z * Z :=
 Definition instr_wf (i : instr) : bool :=
   match i with
   | Halt a | Li a _ | Bnz a _ | Jal a _ | Jr a => is_reg a
-  | Mov a b | Load _ a b _ | Store _ a b _ => is_reg a && is_reg b
-  | Alu _ a b c | Divu a b c | Remu a b c => regs3 a b c
+  | Mov a b | Ext _ a b | Load _ a b _ | Store _ a b _ => is_reg a && is_reg b
+  | Alu _ a b c | Divu a b c | Remu a b c | Divs a b c | Rems a b c => regs3 a b c
   | Jmp _ | Host _ | HostIo _ => true
   end.

@@ -1,0 +1,86 @@
+; f64 addition in software, on what the machine has today: r1 + r2 -> r0.
+; Only the path for ordinary numbers with an ordinary, non-zero result. No check for zero,
+; infinity, NaN, subnormal or overflow, so a real routine costs more than this.
+.code
+        li r15, 1
+        li r14, 52
+        li r13, 2047
+        li r12, 63
+        ; the larger magnitude goes in r1
+        shl r11, r1, r15
+        shl r10, r2, r15
+        ltu r8, r11, r10
+        bnz r8, swap
+        jmp sorted
+swap:   mov r8, r1
+        mov r1, r2
+        mov r2, r8
+sorted: shr r3, r1, r14
+        and r3, r3, r13     ; exponent of the larger
+        shr r4, r2, r14
+        and r4, r4, r13     ; exponent of the smaller
+        shr r5, r1, r12
+        shl r5, r5, r12     ; sign of the result
+        xor r9, r1, r2
+        shr r9, r9, r12     ; 1 if the signs differ
+        shl r7, r15, r14    ; the implicit bit
+        sub r8, r7, r15
+        and r1, r1, r8
+        or r1, r1, r7
+        and r2, r2, r8
+        or r2, r2, r7
+        li r8, 3
+        shl r1, r1, r8      ; three extra bits: guard, round, sticky
+        shl r2, r2, r8
+        sub r4, r3, r4      ; exponent difference
+        li r8, 56
+        ltu r8, r4, r8
+        bnz r8, align
+        mov r2, r15         ; too far apart: only the sticky bit is left
+        jmp aligned
+align:  shr r8, r2, r4
+        shl r10, r8, r4
+        eq r10, r10, r2
+        bnz r10, exact
+        or r8, r8, r15
+exact:  mov r2, r8
+aligned: bnz r9, minus
+        add r1, r1, r2
+        li r8, 56
+        shl r10, r15, r8
+        ltu r10, r1, r10
+        bnz r10, round
+        and r8, r1, r15
+        shr r1, r1, r15
+        or r1, r1, r8
+        add r3, r3, r15
+        jmp round
+minus:  sub r1, r1, r2
+        ; no count-leading-zeros instruction: shift one bit at a time
+        li r8, 55
+        shl r10, r15, r8
+normal: ltu r8, r1, r10
+        bnz r8, shift
+        jmp round
+shift:  shl r1, r1, r15
+        sub r3, r3, r15
+        jmp normal
+round:  li r8, 7
+        and r10, r1, r8
+        li r8, 3
+        shr r1, r1, r8
+        li r8, 4
+        ltu r11, r8, r10    ; more than half
+        bnz r11, up
+        eq r11, r8, r10     ; exactly half: to even
+        bnz r11, tie
+        jmp pack
+tie:    and r11, r1, r15
+        bnz r11, up
+        jmp pack
+up:     add r1, r1, r15
+pack:   sub r3, r3, r15
+        shl r3, r3, r14
+        add r0, r3, r1
+        or r0, r0, r5
+        halt r0

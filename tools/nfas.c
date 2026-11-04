@@ -26,11 +26,14 @@ typedef struct {
 
 static const op_info OPS[] = {
     {"halt", 1, S_A}, {"li", 2, S_A_IMM}, {"mov", 3, S_AB},
+    {"sext8", 4, S_AB}, {"sext16", 5, S_AB}, {"sext32", 6, S_AB}, {"zext32", 7, S_AB},
     {"add", 16, S_ABC}, {"sub", 17, S_ABC}, {"mul", 18, S_ABC}, {"and", 19, S_ABC},
     {"or", 20, S_ABC}, {"xor", 21, S_ABC}, {"shl", 22, S_ABC}, {"shr", 23, S_ABC},
     {"ltu", 24, S_ABC}, {"eq", 25, S_ABC}, {"divu", 26, S_ABC}, {"remu", 27, S_ABC},
-    {"load8", 32, S_AB_IMM}, {"load64", 33, S_AB_IMM},
-    {"store8", 34, S_AB_IMM}, {"store64", 35, S_AB_IMM},
+    {"slt", 28, S_ABC}, {"sra", 29, S_ABC}, {"divs", 30, S_ABC}, {"rems", 31, S_ABC},
+    {"mulhu", 80, S_ABC},
+    {"load8", 32, S_AB_IMM}, {"load16", 36, S_AB_IMM}, {"load32", 37, S_AB_IMM}, {"load64", 33, S_AB_IMM},
+    {"store8", 34, S_AB_IMM}, {"store16", 38, S_AB_IMM}, {"store32", 39, S_AB_IMM}, {"store64", 35, S_AB_IMM},
     {"jmp", 48, S_TARGET}, {"bnz", 49, S_A_TARGET}, {"jal", 50, S_A_TARGET},
     {"jr", 51, S_A}, {"host", 64, S_CAP}, {"hostio", 65, S_CAP},
 };

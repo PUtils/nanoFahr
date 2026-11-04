@@ -16,8 +16,12 @@ import struct
 import subprocess
 import sys
 
-ALU = list(range(16, 26))
-ALL_OPCODES = {1, 2, 3, *ALU, 26, 27, 32, 33, 34, 35, 48, 49, 50, 51, 64, 65}
+ALU = [*range(16, 26), 28, 29, 80]
+EXT = [4, 5, 6, 7]
+DIV = [26, 27, 30, 31]
+MEM = [32, 33, 34, 35, 36, 37, 38, 39]
+WIDTH = {32: 1, 34: 1, 36: 2, 38: 2, 37: 4, 39: 4, 33: 8, 35: 8}
+ALL_OPCODES = {1, 2, 3, *EXT, *ALU, *DIV, *MEM, 48, 49, 50, 51, 64, 65}
 ALL_ENDINGS = set(range(1, 10))
 IO_CAP = 32  # NF_TEST_IO_CAP in tests/harness.h
 LYING_CAP = 7  # NF_TEST_LYING_CAP in tests/harness.h
@@ -90,6 +94,16 @@ def directed():
         (16, 10, 0, li(1, -1) + li(2, 65) + ins(22, 3, 1, 2) + ins(23, 4, 1, 2) + halt),
         (16, 20, 0, li(1, -1) + ins(24, 2, 0, 1) + ins(24, 3, 1, 0) + ins(25, 4, 1, 1) + halt),
     ]
+    # Signed operations, multiply-high and extension, on values either side of each edge.
+    edges = [0, 1, 2, 3, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000,
+             0xFFFFFFFF, 0x100000000, 0x123456789ABCDEF0, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 2, 2**64 - 1]
+    for x in edges:
+        for op in EXT:
+            out.append((16, 60, 0, load_constant(1, x) + ins(op, 2, 1) + ins(1, 2)))
+        for y in edges:
+            pair = load_constant(1, x) + load_constant(2, y, scratch=12, shift=13)
+            for op in [28, 29, 30, 31, 80]:
+                out.append((16, 60, 0, pair + ins(op, 3, 1, 2) + ins(1, 3)))
     # Every opcode with every field set to a value that may not be legal there,
     # so that accepting a non-canonical encoding cannot go unnoticed.
     for op in sorted(ALL_OPCODES):
@@ -100,10 +114,10 @@ def directed():
                 (16, 5, ALL_CAPS, ins(op, c=value) + halt),
                 (16, 5, ALL_CAPS, ins(op, imm=value) + halt),
             ]
-    # Memory bounds on both sides of the last valid address, for both widths.
-    for size in [0, 1, 7, 8, 9, 16]:
-        for base in [-9, -8, -1, 0, 1, size - 8, size - 7, size - 1, size, size + 1]:
-            for op in [32, 33, 34, 35]:
+    # Memory bounds on both sides of the last valid address, for every width.
+    for size in [0, 1, 2, 3, 4, 5, 7, 8, 9, 16]:
+        for base in [-9, -8, -4, -2, -1, 0, 1, size - 8, size - 7, size - 4, size - 3, size - 2, size - 1, size, size + 1]:
+            for op in MEM:
                 out.append((size, 20, 0, li(1, -2) + li(2, base) + ins(op, 1, 2) + halt))
     # An address that only lands in bounds because the addition wraps.
     out.append((16, 20, 0, li(2, -1) + ins(34, 2, 2, imm=1) + ins(33, 3, 2, imm=1) + halt))
@@ -123,7 +137,7 @@ def directed():
     ]
     # High address bits: each is out of bounds unless something truncates it.
     for bit in [8, 16, 31, 32, 40, 48, 56, 63]:
-        for op in [32, 33, 34, 35]:
+        for op in MEM:
             out.append((16, 20, 0, set_bit(2, bit) + ins(op, 1, 2) + halt))
             out.append((16, 20, 0, set_bit(2, bit) + li(3, 3) + ins(16, 2, 2, 3) + ins(op, 1, 2) + halt))
         out.append((16, 20, 0, set_bit(2, bit) + ins(51, 2) + halt))  # jr
@@ -131,12 +145,19 @@ def directed():
     for bit in [7, 8, 31, 32, 55, 56, 63]:
         out.append((16, 20, 0, set_bit(1, bit) + li(2, 0) + ins(35, 1, 2) + ins(33, 3, 2) + ins(1, 3)))
     out.append((16, 20, 0, li(1, -1) + li(2, 0) + ins(35, 1, 2) + ins(33, 3, 2) + ins(1, 3)))
+    # Each width writes and reads exactly its own bytes, little endian.
+    word = load_constant(1, 0x8877665544332211)
+    for store, load in [(34, 32), (38, 36), (39, 37), (35, 33)]:
+        for at in [0, 1, 8]:
+            read = b"".join(ins(32, 3, 2, imm=k) + ins(22, 4, 4, 5) + ins(20, 4, 4, 3) for k in range(16))
+            out.append((24, 200, 0, word + li(2, at) + ins(store, 1, 2) + ins(load, 6, 2)
+                        + li(4, 0) + li(5, 8) + li(2, 0) + read + ins(1, 6)))
     # Halt codes above 32 bits.
     out.append((16, 20, 0, set_bit(4, 63) + ins(1, 4)))
     # Large memory: both sides of the end of a block past 16-bit sizes.
     for size in [65535, 65536, 65540, 70000]:
-        for base in [size - 9, size - 8, size - 1, size]:
-            for op in [32, 33, 34, 35]:
+        for base in [size - 9, size - 8, size - 4, size - 3, size - 2, size - 1, size]:
+            for op in MEM:
                 out.append((size, 20, 0, li(1, -2) + li(2, base) + ins(op, 1, 2) + halt))
     # Sizes above 32 bits, which the runner gives sparse memory. A truncated size or
     # address disagrees here. These touch only the mapped low 2^36 bytes, or fault.
@@ -147,9 +168,9 @@ def directed():
                        (2**40, 16), (2**40, 2**40), (2**40, 2**40 + 1), (2**63, 16), (2**63, 2**63),
                        (2**64 - 1, 16), (2**64 - 1, 2**64 - 1), (2**64 - 8, 2**64 - 7),
                        (2**64 - 8, 2**64 - 1)]:
-        for op in [32, 33, 34, 35]:
+        for op in MEM:
             # Skip accesses the runner cannot back: in bounds, but past the mapping.
-            width = 1 if op in (32, 34) else 8
+            width = WIDTH[op]
             if base + width <= size and base + width > 2**36:
                 continue
             out.append((size, 40, 0, load_constant(2, base) + li(1, -2) + ins(op, 1, 2) + ins(1, 1)))
@@ -198,9 +219,9 @@ def random_instr(rng, length, mem_size):
     if roll < 0.28:
         return li(reg(), rng.choice([rng.randrange(mem_size + 16), *INTERESTING, -rng.randrange(16)]))
     if roll < 0.55:
-        return ins(rng.choice(ALU + [26, 27]), reg(), reg(), reg())
+        return ins(rng.choice(ALU + DIV), reg(), reg(), reg())
     if roll < 0.75:
-        return ins(rng.choice([32, 33, 34, 35]), reg(), reg(), imm=rng.choice([0, 1, 8, -1, -8, rng.randrange(mem_size + 8)]))
+        return ins(rng.choice(MEM), reg(), reg(), imm=rng.choice([0, 1, 2, 4, 8, -1, -8, rng.randrange(mem_size + 8)]))
     if roll < 0.85:
         op = rng.choice([48, 49, 50])
         return ins(op, 0 if op == 48 else reg(), imm=target)
@@ -211,7 +232,7 @@ def random_instr(rng, length, mem_size):
     if roll < 0.95:
         return ins(65, imm=rng.choice([0, 1, 7, 63, 64, 0xFFFFFFFF]))
     if roll < 0.97:
-        return ins(3, reg(), reg())
+        return ins(rng.choice([3, *EXT]), reg(), reg())
     if roll < 0.99:
         return bytes(rng.randrange(256) for _ in range(8))  # usually illegal
     return ins(1, reg())
@@ -243,7 +264,7 @@ def loop_vector(rng):
             code.append(ins(rng.choice(ALU), rng.randrange(13), rng.randrange(16), rng.randrange(16)))
         elif roll < 0.65:
             code.append(ins(27, 12, rng.randrange(16), 13))  # r12 := in-bounds address
-            op = rng.choice([32, 33, 34, 35])
+            op = rng.choice(MEM)
             code.append(ins(op, rng.randrange(12), 12))
         elif roll < 0.70:
             code.append(ins(64, imm=rng.randrange(4)))
@@ -257,13 +278,13 @@ def loop_vector(rng):
             code.append(li(4, rng.randrange(8)))
             code.append(ins(65, imm=rng.randrange(2)))
         elif roll < 0.82:
-            code.append(ins(rng.choice([26, 27]), rng.randrange(13), rng.randrange(16), 15))
+            code.append(ins(rng.choice(DIV), rng.randrange(13), rng.randrange(16), 15))
         elif roll < 0.90:
             code.append(ins(49, rng.randrange(16), imm=pc + 2))  # bnz over one
             code.append(li(rng.randrange(13), rng.randrange(100)))
         elif roll < 0.95:
             code.append(ins(50, 11, imm=pc + 2))  # jal over one
-            code.append(ins(3, rng.randrange(13), rng.randrange(16)))
+            code.append(ins(rng.choice([3, *EXT]), rng.randrange(13), rng.randrange(16)))
         else:
             code.append(li(11, pc + 2))  # jr to the instruction after next
             code.append(ins(51, 11))

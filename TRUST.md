@@ -9,7 +9,7 @@ what it talks about and what actually runs.
 |---|---|
 | The theorems in the README hold of the machine defined in `theories/` | Machine-checked by Rocq 9.2, with no axioms (`make check-axioms`) |
 | `nf_step` implements `Step.step`: on memory representing a `State`, it is memory-safe, free of undefined behaviour under VST's C semantics, and leaves memory representing exactly the next `State` | Machine-checked with VST 2.17 against the Clight of `src/nf_vm.c`: `theories/vst/VmStep.v`, `Verif.v` |
-| The same for the other 32 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
+| The same for the other 40 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
 | `nf_sys_step` steps one instance and leaves the others alone | `System.v`. The others are not in its precondition, so the frame rule covers them |
 | `nf_parse` is memory-safe on any bytes and answers as `File.parse` does, and `nf_grant` and `nf_init_mem` do what `File.v` says on an accepted file | `theories/vst/FileLoad.v` |
 | What an accepted, granted file loads into meets `prog_ok`, the assumption the VM proofs start from, and its code is the file's code section | `loaded_prog_ok`, `loaded_code_vals` in `theories/vst/LoadOk.v`. These join the statements. Nothing proves your host wires them together correctly, as `tools/nfrun.c` does |

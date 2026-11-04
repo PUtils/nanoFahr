@@ -12,10 +12,10 @@ Definition set_reg (r : Z -> Z) (n v : Z) : Z -> Z :=
   fun x => if x =? n then wrap v else r x.
 
 Definition width_bytes (w : width) : Z :=
-  match w with W8 => 1 | W64 => 8 end.
+  match w with W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8 end.
 
 Definition width_nat (w : width) : nat :=
-  match w with W8 => 1 | W64 => 8 end.
+  match w with W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8 end.
 
 Fixpoint load_le (m : Z -> Z) (a : Z) (n : nat) : Z :=
   match n with
@@ -55,6 +55,24 @@ Definition goto (p : Prog) (r m : Z -> Z) (s : State) (t : Z) : State :=
   then mkState r m t (fuel s) Running
   else mkState r m (pc s) (fuel s) (Trapped BadPc).
 
+(* A register read as two's complement. The result of a signed operation may be negative,
+   and set_reg wraps it back to a word. *)
+Definition to_signed (x : Z) : Z :=
+  if x <? 2 ^ 63 then x else x - 2 ^ 64.
+
+(* The low n bits, read as two's complement. *)
+Definition sext_low (n x : Z) : Z :=
+  let v := x mod 2 ^ n in
+  if v <? 2 ^ (n - 1) then v else v - 2 ^ n.
+
+Definition ext_eval (f : ext) (x : Z) : Z :=
+  match f with
+  | Sext8 => sext_low 8 x
+  | Sext16 => sext_low 16 x
+  | Sext32 => sext_low 32 x
+  | Zext32 => x mod 2 ^ 32
+  end.
+
 Definition alu_eval (f : alu) (x y : Z) : Z :=
   match f with
   | Add => x + y
@@ -67,6 +85,9 @@ Definition alu_eval (f : alu) (x y : Z) : Z :=
   | Shr => Z.shiftr x (y mod 64)
   | Ltu => if x <? y then 1 else 0
   | Eq => if x =? y then 1 else 0
+  | Slt => if to_signed x <? to_signed y then 1 else 0
+  | Sra => Z.shiftr (to_signed x) (y mod 64)
+  | Mulhu => x * y / 2 ^ 64
   end.
 
 Section Semantics.
@@ -92,6 +113,7 @@ Definition exec (p : Prog) (s : State) (w : W) (i : instr) : State * W :=
   | Halt a => (with_stat s (Halted (r a)), w)
   | Li a imm => (next a (sext32 imm), w)
   | Mov a b => (next a (r b), w)
+  | Ext f a b => (next a (ext_eval f (r b)), w)
   | Alu f a b c => (next a (alu_eval f (r b) (r c)), w)
   | Divu a b c =>
       if r c =? 0 then (with_stat s (Trapped DivZero), w)
@@ -99,6 +121,13 @@ Definition exec (p : Prog) (s : State) (w : W) (i : instr) : State * W :=
   | Remu a b c =>
       if r c =? 0 then (with_stat s (Trapped DivZero), w)
       else (next a (r b mod r c), w)
+  (* The most negative word divided by -1 is 2^63, which wraps back to itself. *)
+  | Divs a b c =>
+      if r c =? 0 then (with_stat s (Trapped DivZero), w)
+      else (next a (Z.quot (to_signed (r b)) (to_signed (r c))), w)
+  | Rems a b c =>
+      if r c =? 0 then (with_stat s (Trapped DivZero), w)
+      else (next a (Z.rem (to_signed (r b)) (to_signed (r c))), w)
   | Load wd a b imm =>
       let ea := wrap (r b + sext32 imm) in
       if in_bounds p ea (width_bytes wd)

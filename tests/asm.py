@@ -20,8 +20,11 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALU = {"add": 16, "sub": 17, "mul": 18, "and": 19, "or": 20, "xor": 21, "shl": 22, "shr": 23,
-       "ltu": 24, "eq": 25, "divu": 26, "remu": 27}
-MEM = {"load8": 32, "load64": 33, "store8": 34, "store64": 35}
+       "ltu": 24, "eq": 25, "divu": 26, "remu": 27, "slt": 28, "sra": 29, "divs": 30, "rems": 31,
+       "mulhu": 80}
+EXT = {"sext8": 4, "sext16": 5, "sext32": 6, "zext32": 7}
+MEM = {"load8": 32, "load64": 33, "store8": 34, "store64": 35,
+       "load16": 36, "load32": 37, "store16": 38, "store32": 39}
 
 PRIMES = [p for p in range(2, 100) if all(p % d for d in range(2, p))]
 
@@ -97,6 +100,10 @@ def check_encoding(t, rng):
     for name, op in {**ALU}.items():
         code, _, out = t.assemble(f"{name} r1, r2, r3\n")
         if code != 0 or out != expect_file(ins(op, 1, 2, 3)):
+            raise SystemExit(f"FAIL encoding of {name}")
+    for name, op in EXT.items():
+        code, _, out = t.assemble(f"{name} r1, r2\n")
+        if code != 0 or out != expect_file(ins(op, 1, 2)):
             raise SystemExit(f"FAIL encoding of {name}")
     for name, op in MEM.items():
         code, _, out = t.assemble(f"{name} r1, r2, -4\n")

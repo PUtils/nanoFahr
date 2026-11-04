@@ -13,6 +13,97 @@ Variable W : Type.
 Variable host : S.Hosts W.
 Variable world_rep : val -> W -> mpred.
 
+Definition in_low (i : M.instr) : bool :=
+  match i with M.Halt _ | M.Li _ _ | M.Mov _ _ | M.Ext _ _ _ => true | _ => false end.
+
+Definition in_arith (i : M.instr) : bool :=
+  match i with M.Alu _ _ _ _ | M.Divu _ _ _ | M.Remu _ _ _ | M.Divs _ _ _ | M.Rems _ _ _ => true | _ => false end.
+
+Definition in_mem (i : M.instr) : bool :=
+  match i with M.Load _ _ _ _ | M.Store _ _ _ _ => true | _ => false end.
+
+Definition in_flow (i : M.instr) : bool :=
+  match i with
+  | M.Jmp _ | M.Bnz _ _ | M.Jal _ _ | M.Jr _ | M.Host _ | M.HostIo _ | M.Alu _ _ _ _ => true
+  | _ => false
+  end.
+
+Definition low_spec :=
+  DECLARE _nf_exec_low
+  WITH pp : val, sh : share, p : Prog, l : layout, s : val, st : State,
+       i : M.instr, op : Z, a : Z, b : Z, c : Z, imm : Z
+  PRE [ tptr t_prog, tptr t_state, tuchar, tuchar, tuchar, tuint ]
+    PROP (readable_share sh; prog_ok p l; running_ok p st; in_low i = true;
+          M.encode i = (op, a, b, c, imm); M.instr_wf i = true;
+          0 <= a <= Byte.max_unsigned; 0 <= b <= Byte.max_unsigned; 0 <= c <= Byte.max_unsigned;
+          0 <= imm <= Int.max_unsigned)
+    PARAMS (pp; s; Vint (Int.repr op); Vint (Int.repr a); Vint (Int.repr b); Vint (Int.repr imm))
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st; mem_rep p (l_mem l) st)
+  POST [ tvoid ]
+    PROP ()
+    RETURN ()
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s (after p st i); mem_rep p (l_mem l) (after p st i)).
+
+Definition arith_spec :=
+  DECLARE _nf_exec_arith
+  WITH pp : val, sh : share, p : Prog, l : layout, s : val, st : State,
+       i : M.instr, op : Z, a : Z, b : Z, c : Z, imm : Z
+  PRE [ tptr t_prog, tptr t_state, tuchar, tuchar, tuchar, tuchar ]
+    PROP (readable_share sh; prog_ok p l; running_ok p st; in_arith i = true;
+          M.encode i = (op, a, b, c, imm); M.instr_wf i = true;
+          0 <= a <= Byte.max_unsigned; 0 <= b <= Byte.max_unsigned; 0 <= c <= Byte.max_unsigned;
+          0 <= imm <= Int.max_unsigned)
+    PARAMS (pp; s; Vint (Int.repr op); Vint (Int.repr a); Vint (Int.repr b); Vint (Int.repr c))
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st; mem_rep p (l_mem l) st)
+  POST [ tvoid ]
+    PROP ()
+    RETURN ()
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s (after p st i); mem_rep p (l_mem l) (after p st i)).
+
+Definition mem_spec :=
+  DECLARE _nf_exec_mem
+  WITH pp : val, sh : share, p : Prog, l : layout, s : val, st : State,
+       i : M.instr, op : Z, a : Z, b : Z, c : Z, imm : Z
+  PRE [ tptr t_prog, tptr t_state, tuchar, tuchar, tuchar, tuint ]
+    PROP (readable_share sh; prog_ok p l; running_ok p st; in_mem i = true;
+          M.encode i = (op, a, b, c, imm); M.instr_wf i = true;
+          0 <= a <= Byte.max_unsigned; 0 <= b <= Byte.max_unsigned; 0 <= c <= Byte.max_unsigned;
+          0 <= imm <= Int.max_unsigned)
+    PARAMS (pp; s; Vint (Int.repr op); Vint (Int.repr a); Vint (Int.repr b); Vint (Int.repr imm))
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st; mem_rep p (l_mem l) st)
+  POST [ tvoid ]
+    PROP ()
+    RETURN ()
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s (after p st i); mem_rep p (l_mem l) (after p st i)).
+
+Definition flow_spec :=
+  DECLARE _nf_exec_flow
+  WITH pp : val, sh : share, shg : share, p : Prog, l : layout, s : val, st : State,
+       i : M.instr, op : Z, a : Z, b : Z, c : Z, imm : Z, w : W
+  PRE [ tptr t_prog, tptr t_state, tuchar, tuchar, tuchar, tuchar, tuint ]
+    PROP (readable_share sh; readable_share shg; prog_ok p l; running_ok p st;
+          is_pointer_or_null (l_ctx l); in_flow i = true;
+          M.encode i = (op, a, b, c, imm); M.instr_wf i = true;
+          0 <= a <= Byte.max_unsigned; 0 <= b <= Byte.max_unsigned; 0 <= c <= Byte.max_unsigned;
+          0 <= imm <= Int.max_unsigned)
+    PARAMS (pp; s; Vint (Int.repr op); Vint (Int.repr a); Vint (Int.repr b); Vint (Int.repr c);
+            Vint (Int.repr imm))
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st; mem_rep p (l_mem l) st;
+         data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
+         func_ptr' (host_fn_spec W host world_rep) (l_host l);
+         data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
+         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) w)
+  POST [ tvoid ]
+    PROP ()
+    RETURN ()
+    SEP (data_at sh t_prog (prog_vals p l) pp;
+         state_rep s (fst (S.exec host p st w i));
+         mem_rep p (l_mem l) (fst (S.exec host p st w i));
+         data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
+         func_ptr' (host_fn_spec W host world_rep) (l_host l);
+         data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
+         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) (snd (S.exec host p st w i))).
+
 Definition execute_spec :=
   DECLARE _nf_execute
   WITH pp : val, sh : share, shg : share, p : Prog, l : layout, s : val, st : State,
@@ -43,14 +134,17 @@ Definition execute_spec :=
 
 Definition Gprog6 : funspecs :=
   ltac:(with_library prog [goto_spec; li_spec; mov_spec; bnz_spec; jal_spec; jr_spec; halt_spec;
-                           exec_alu_spec; exec_div_spec; exec_load_spec; exec_store_spec;
-                           exec_host_spec W host world_rep; exec_hostio_spec W host world_rep; execute_spec]).
+                           exec_ext_spec; exec_alu_spec; exec_div_spec; exec_load_spec; exec_store_spec;
+                           exec_host_spec W host world_rep; exec_hostio_spec W host world_rep;
+                           low_spec; arith_spec; mem_spec; flow_spec; execute_spec]).
 
 (* Every instruction but a host call ignores the host and keeps the world. *)
 Lemma exec_not_host : forall p st w i, (forall c, i <> M.Host c) -> (forall c, i <> M.HostIo c) ->
   S.exec host p st w i = (after p st i, w).
 Proof.
   intros p st w i N N2. destruct i; try reflexivity.
+  - unfold after. cbn. destruct (M.regs st c =? 0); reflexivity.
+  - unfold after. cbn. destruct (M.regs st c =? 0); reflexivity.
   - unfold after. cbn. destruct (M.regs st c =? 0); reflexivity.
   - unfold after. cbn. destruct (M.regs st c =? 0); reflexivity.
   - unfold after. cbn. destruct (S.in_bounds _ _ _); reflexivity.
@@ -103,34 +197,92 @@ Ltac regs_of WF :=
   | H : M.is_reg _ = true |- _ => apply is_reg_range in H
   end.
 
-Lemma body_nf_execute : semax_body Vprog Gprog6 f_nf_execute execute_spec.
+Ltac close_pure :=
+  forward; rewrite ?mem_rep_after by (intros; discriminate); entailer!.
+
+Lemma body_nf_exec_low : semax_body Vprog Gprog6 f_nf_exec_low low_spec.
 Proof.
   start_function.
   match goal with E : M.encode _ = _ |- _ => rename E into Enc end.
   match goal with E : M.instr_wf _ = true |- _ => rename E into WF end.
-  destruct i;
-    [ | | | destruct op0 | | | destruct w0 | destruct w0 | | | | | | ];
+  destruct i; try discriminate; [ | | | destruct f ];
     cbn in Enc; inversion Enc; subst; clear Enc; regs_of WF;
     forward_if; try (exfalso; lia); clear_ne.
-  - (* halt *) forward_call (s, p, st, a). close_simple.
-  - (* li *) forward_call (pp, sh, p, l, s, st, a, imm). close_simple.
-  - (* mov *) forward_call (pp, sh, p, l, s, st, a, b). close_simple.
-  - (* Add *) forward_call (pp, sh, p, l, s, st, M.Add, a, b, c). close_simple.
-  - (* Sub *) forward_call (pp, sh, p, l, s, st, M.Sub, a, b, c). close_simple.
-  - (* Mul *) forward_call (pp, sh, p, l, s, st, M.Mul, a, b, c). close_simple.
-  - (* And *) forward_call (pp, sh, p, l, s, st, M.And, a, b, c). close_simple.
-  - (* Or *) forward_call (pp, sh, p, l, s, st, M.Or, a, b, c). close_simple.
-  - (* Xor *) forward_call (pp, sh, p, l, s, st, M.Xor, a, b, c). close_simple.
-  - (* Shl *) forward_call (pp, sh, p, l, s, st, M.Shl, a, b, c). close_simple.
-  - (* Shr *) forward_call (pp, sh, p, l, s, st, M.Shr, a, b, c). close_simple.
-  - (* Ltu *) forward_call (pp, sh, p, l, s, st, M.Ltu, a, b, c). close_simple.
-  - (* Eq *) forward_call (pp, sh, p, l, s, st, M.Eq, a, b, c). close_simple.
-  - forward_call (pp, sh, p, l, s, st, 26, M.Divu a b c, a, b, c). close_simple.
-  - forward_call (pp, sh, p, l, s, st, 27, M.Remu a b c, a, b, c). close_simple.
-  - forward_call (pp, sh, p, l, s, st, M.W8, a, b, imm). close_simple.
-  - forward_call (pp, sh, p, l, s, st, M.W64, a, b, imm). close_simple.
-  - forward_call (pp, sh, p, l, s, st, M.W8, a, b, imm). close_simple.
-  - forward_call (pp, sh, p, l, s, st, M.W64, a, b, imm). close_simple.
+  - forward_call (s, p, st, a). close_pure.
+  - forward_call (pp, sh, p, l, s, st, a, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, a, b). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Sext8, a, b). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Sext16, a, b). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Sext32, a, b). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Zext32, a, b). close_pure.
+Qed.
+
+Lemma body_nf_exec_arith : semax_body Vprog Gprog6 f_nf_exec_arith arith_spec.
+Proof.
+  start_function.
+  match goal with E : M.encode _ = _ |- _ => rename E into Enc end.
+  match goal with E : M.instr_wf _ = true |- _ => rename E into WF end.
+  destruct i; try discriminate; [ destruct op0 | | | | ];
+    cbn in Enc; inversion Enc; subst; clear Enc; regs_of WF;
+    forward_if; try (exfalso; lia); clear_ne.
+  - forward_call (pp, sh, p, l, s, st, M.Add, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Sub, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Mul, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.And, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Or, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Xor, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Shl, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Shr, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Ltu, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Eq, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Slt, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Sra, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Mulhu, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, 26, M.Divu a b c, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, 27, M.Remu a b c, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, 30, M.Divs a b c, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, 31, M.Rems a b c, a, b, c). close_pure.
+Qed.
+
+Lemma body_nf_exec_mem : semax_body Vprog Gprog6 f_nf_exec_mem mem_spec.
+Proof.
+  start_function.
+  match goal with E : M.encode _ = _ |- _ => rename E into Enc end.
+  match goal with E : M.instr_wf _ = true |- _ => rename E into WF end.
+  destruct i; try discriminate; destruct w;
+    cbn in Enc; inversion Enc; subst; clear Enc; regs_of WF;
+    forward_if; try (exfalso; lia); clear_ne.
+  - forward_call (pp, sh, p, l, s, st, M.W8, a, b, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.W16, a, b, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.W32, a, b, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.W64, a, b, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.W8, a, b, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.W16, a, b, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.W32, a, b, imm). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.W64, a, b, imm). close_pure.
+Qed.
+
+Lemma body_nf_exec_flow : semax_body Vprog Gprog6 f_nf_exec_flow flow_spec.
+Proof.
+  start_function.
+  match goal with E : M.encode _ = _ |- _ => rename E into Enc end.
+  match goal with E : M.instr_wf _ = true |- _ => rename E into WF end.
+  destruct i; try discriminate; [ destruct op0 | | | | | | ];
+    cbn in Enc; inversion Enc; subst; clear Enc; regs_of WF;
+    forward_if; try (exfalso; lia); clear_ne.
+  - forward_call (pp, sh, p, l, s, st, M.Add, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Sub, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Mul, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.And, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Or, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Xor, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Shl, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Shr, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Ltu, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Eq, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Slt, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Sra, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Mulhu, a, b, c). close_simple.
   - forward_call (pp, sh, p, l, s, st, imm).
     { match goal with Hr : running_ok _ _ |- _ => destruct Hr as [_ [Rr [Pr _]]] end.
       split; [apply imm_range64; rep_lia | auto]. }
@@ -149,6 +301,50 @@ Proof.
   - forward_call (pp, sh, shg, p, l, s, st, imm, w).
     forward.
     entailer!.
+Qed.
+
+(* Which range an opcode falls in says which dispatcher can run the instruction. *)
+Lemma family_of : forall i op a b c imm,
+  M.encode i = (op, a, b, c, imm) ->
+  (op < 16 -> in_low i = true) /\
+  (16 <= op < 32 -> in_arith i = true) /\
+  (32 <= op < 48 -> in_mem i = true) /\
+  (48 <= op -> in_flow i = true) /\
+  0 <= op <= Byte.max_unsigned.
+Proof.
+  intros i op a b c imm E.
+  destruct i; try destruct w; try destruct f; try destruct op0; cbn in E; inversion E; subst;
+    rep_lia || (repeat split; try reflexivity; try rep_lia; intros; try reflexivity; try lia).
+Qed.
+
+Lemma exec_pure : forall p st w i,
+  in_low i = true \/ in_arith i = true \/ in_mem i = true ->
+  S.exec host p st w i = (after p st i, w).
+Proof.
+  intros p st w i H. apply exec_not_host; intros c E; subst i; cbn in H; intuition discriminate.
+Qed.
+
+Lemma body_nf_execute : semax_body Vprog Gprog6 f_nf_execute execute_spec.
+Proof.
+  start_function.
+  match goal with E : M.encode _ = _ |- _ => rename E into Enc end.
+  match goal with E : M.instr_wf _ = true |- _ => rename E into WF end.
+  destruct (family_of _ _ _ _ _ _ Enc) as [Fl [Fa [Fm [Ff Rop]]]].
+  forward_if.
+  - rename H into Hlow. assert (Hl : in_low i = true) by (apply Fl; rep_lia).
+    forward_call (pp, sh, p, l, s, st, i, op, a, b, c, imm).
+    rewrite (exec_pure p st w i) by auto. cbn [fst snd]. entailer!.
+  - forward_if.
+    + assert (Ha : in_arith i = true) by (apply Fa; rep_lia).
+      forward_call (pp, sh, p, l, s, st, i, op, a, b, c, imm).
+      rewrite (exec_pure p st w i) by auto. cbn [fst snd]. entailer!.
+    + forward_if.
+      * assert (Hm : in_mem i = true) by (apply Fm; rep_lia).
+        forward_call (pp, sh, p, l, s, st, i, op, a, b, c, imm).
+        rewrite (exec_pure p st w i) by auto. cbn [fst snd]. entailer!.
+      * assert (Hf : in_flow i = true) by (apply Ff; rep_lia).
+        forward_call (pp, sh, shg, p, l, s, st, i, op, a, b, c, imm, w).
+        entailer!.
 Qed.
 
 End Dispatch.

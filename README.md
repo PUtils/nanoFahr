@@ -61,7 +61,7 @@ the definition inside Rocq.
 
 ## The C VM
 
-`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 33 functions in
+`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 41 functions in
 [nf_vm.c](src/nf_vm.c), proved with [VST](https://vst.cs.princeton.edu/) against the
 specification above. The main result is `step_spec` in
 [VmStep.v](theories/vst/VmStep.v): on memory representing a `State`, `nf_step` is

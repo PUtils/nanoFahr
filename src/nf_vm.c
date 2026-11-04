@@ -150,12 +150,15 @@ static int nf_canonical(uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t im
     case 50: /* jal */
         return nf_shape_a_imm(a, b, c);
     case 3: /* mov */
+    case 4: case 5: case 6: case 7: /* extension */
         return nf_shape_ab(a, b, c, imm);
     case 16: case 17: case 18: case 19: case 20:
-    case 21: case 22: case 23: case 24: case 25: /* alu */
-    case 26: case 27: /* divu, remu */
+    case 21: case 22: case 23: case 24: case 25:
+    case 28: case 29: case 80: /* alu */
+    case 26: case 27: case 30: case 31: /* division */
         return nf_shape_abc(a, b, c, imm);
-    case 32: case 33: case 34: case 35: /* load, store */
+    case 32: case 33: case 34: case 35:
+    case 36: case 37: case 38: case 39: /* load, store */
         return nf_shape_ab_imm(a, b, c);
     case 48: /* jmp */
     case 64: /* host */
@@ -163,6 +166,42 @@ static int nf_canonical(uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t im
         return nf_shape_imm(a, b, c);
     default:
         return 0;
+    }
+}
+
+/* The high half of a 64 by 64 product, from 32 by 32 parts: C here has no 128-bit type. */
+static uint64_t nf_mulhu(uint64_t x, uint64_t y)
+{
+    uint64_t x0 = x & 0xFFFFFFFFULL;
+    uint64_t x1 = x >> 32;
+    uint64_t y0 = y & 0xFFFFFFFFULL;
+    uint64_t y1 = y >> 32;
+    uint64_t p00 = x0 * y0;
+    uint64_t p01 = x0 * y1;
+    uint64_t p10 = x1 * y0;
+    uint64_t p11 = x1 * y1;
+    uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFULL) + (p10 & 0xFFFFFFFFULL);
+    return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
+
+static uint64_t nf_ext(uint8_t op, uint64_t x)
+{
+    uint64_t v;
+    switch (op) {
+    case 4:
+        v = x & 0xFFULL;
+        if (v >= 0x80ULL) { return v - 0x100ULL; }
+        return v;
+    case 5:
+        v = x & 0xFFFFULL;
+        if (v >= 0x8000ULL) { return v - 0x10000ULL; }
+        return v;
+    case 6:
+        v = x & 0xFFFFFFFFULL;
+        if (v >= 0x80000000ULL) { return v - 0x100000000ULL; }
+        return v;
+    default: /* 7 */
+        return x & 0xFFFFFFFFULL;
     }
 }
 
@@ -180,9 +219,36 @@ static uint64_t nf_alu(uint8_t op, uint64_t x, uint64_t y)
     case 24:
         if (x < y) { return 1; }
         return 0;
-    default: /* 25, the only other value nf_canonical lets through */
+    case 25:
         if (x == y) { return 1; }
         return 0;
+    case 28:
+        if ((int64_t)x < (int64_t)y) { return 1; }
+        return 0;
+    case 29:
+        return (uint64_t)((int64_t)x >> (y & 63));
+    default: /* 80, the only other value nf_canonical lets through */
+        return nf_mulhu(x, y);
+    }
+}
+
+/* Called with y not zero. C leaves the most negative word divided by -1 undefined, so -1
+   does not reach the signed division. */
+static uint64_t nf_div_eval(uint8_t op, uint64_t x, uint64_t y)
+{
+    int64_t sx = (int64_t)x;
+    int64_t sy = (int64_t)y;
+    switch (op) {
+    case 26:
+        return x / y;
+    case 27:
+        return x % y;
+    case 30:
+        if (y == 0xFFFFFFFFFFFFFFFFULL) { return (uint64_t)0 - x; }
+        return (uint64_t)(sx / sy);
+    default: /* 31 */
+        if (y == 0xFFFFFFFFFFFFFFFFULL) { return 0; }
+        return (uint64_t)(sx % sy);
     }
 }
 
@@ -209,6 +275,15 @@ static void nf_exec_mov(const nf_prog *p, nf_state *s, uint8_t a, uint8_t b)
     nf_goto(p, s, next);
 }
 
+static void nf_exec_ext(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b)
+{
+    uint64_t next = s->pc + 1;
+    uint64_t x = s->regs[b];
+    uint64_t r = nf_ext(op, x);
+    s->regs[a] = r;
+    nf_goto(p, s, next);
+}
+
 static void nf_exec_alu(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c)
 {
     uint64_t next = s->pc + 1;
@@ -224,15 +299,13 @@ static void nf_exec_div(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, ui
     uint64_t next = s->pc + 1;
     uint64_t x = s->regs[b];
     uint64_t y = s->regs[c];
+    uint64_t r;
     if (y == 0) {
         s->status = NF_TRAP_DIV_ZERO;
         return;
     }
-    if (op == 26) {
-        s->regs[a] = x / y;
-    } else {
-        s->regs[a] = x % y;
-    }
+    r = nf_div_eval(op, x, y);
+    s->regs[a] = r;
     nf_goto(p, s, next);
 }
 
@@ -379,7 +452,10 @@ static void nf_exec_hostio(const nf_prog *p, nf_state *s, uint32_t imm)
     nf_goto(p, s, next);
 }
 
-static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
+/* Dispatch is split by opcode range. VST's proof of one switch over every opcode does not
+   fit in memory, and this keeps each switch to the few labels it needs. */
+
+static void nf_exec_low(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint32_t imm)
 {
     switch (op) {
     case 1: /* halt */
@@ -391,10 +467,30 @@ static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uin
     case 3: /* mov */
         nf_exec_mov(p, s, a, b);
         return;
+    default: /* extension, 4 to 7 */
+        nf_exec_ext(p, s, op, a, b);
+        return;
+    }
+}
+
+static void nf_exec_arith(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c)
+{
+    switch (op) {
     case 26: /* divu */
     case 27: /* remu */
+    case 30: /* divs */
+    case 31: /* rems */
         nf_exec_div(p, s, op, a, b, c);
         return;
+    default: /* alu, 16 to 25, 28, 29 */
+        nf_exec_alu(p, s, op, a, b, c);
+        return;
+    }
+}
+
+static void nf_exec_mem(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint32_t imm)
+{
+    switch (op) {
     case 32: /* load8 */
         nf_exec_load(p, s, a, b, imm, 1);
         return;
@@ -407,6 +503,24 @@ static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uin
     case 35: /* store64 */
         nf_exec_store(p, s, a, b, imm, 8);
         return;
+    case 36: /* load16 */
+        nf_exec_load(p, s, a, b, imm, 2);
+        return;
+    case 37: /* load32 */
+        nf_exec_load(p, s, a, b, imm, 4);
+        return;
+    case 38: /* store16 */
+        nf_exec_store(p, s, a, b, imm, 2);
+        return;
+    default: /* store32, 39 */
+        nf_exec_store(p, s, a, b, imm, 4);
+        return;
+    }
+}
+
+static void nf_exec_flow(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
+{
+    switch (op) {
     case 48: /* jmp */
         nf_goto(p, s, (uint64_t)imm);
         return;
@@ -425,9 +539,22 @@ static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uin
     case 65: /* hostio */
         nf_exec_hostio(p, s, imm);
         return;
-    default: /* alu, 16 to 25 */
+    default: /* alu, 80 */
         nf_exec_alu(p, s, op, a, b, c);
         return;
+    }
+}
+
+static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
+{
+    if (op < 16) {
+        nf_exec_low(p, s, op, a, b, imm);
+    } else if (op < 32) {
+        nf_exec_arith(p, s, op, a, b, c);
+    } else if (op < 48) {
+        nf_exec_mem(p, s, op, a, b, imm);
+    } else {
+        nf_exec_flow(p, s, op, a, b, c, imm);
     }
 }
 

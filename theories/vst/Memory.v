@@ -23,7 +23,7 @@ Definition load_spec :=
   WITH pp : val, sh : share, p : Prog, l : layout, st : State, ea : Z, n : Z
   PRE [ tptr t_prog, tulong, tulong ]
     PROP (readable_share sh; prog_ok p l; Invariants.state_wf st;
-          S.in_bounds p ea n = true; n = 1 \/ n = 8)
+          S.in_bounds p ea n = true; n = 1 \/ n = 2 \/ n = 4 \/ n = 8)
     PARAMS (pp; Vlong (Int64.repr ea); Vlong (Int64.repr n))
     SEP (data_at sh t_prog (prog_vals p l) pp; mem_rep p (l_mem l) st)
   POST [ tulong ]
@@ -35,7 +35,7 @@ Definition store_spec :=
   DECLARE _nf_store
   WITH pp : val, sh : share, p : Prog, l : layout, st : State, ea : Z, n : Z, v : Z
   PRE [ tptr t_prog, tulong, tulong, tulong ]
-    PROP (readable_share sh; prog_ok p l; S.in_bounds p ea n = true; n = 1 \/ n = 8;
+    PROP (readable_share sh; prog_ok p l; S.in_bounds p ea n = true; n = 1 \/ n = 2 \/ n = 4 \/ n = 8;
           0 <= v < two64)
     PARAMS (pp; Vlong (Int64.repr ea); Vlong (Int64.repr n); Vlong (Int64.repr v))
     SEP (data_at sh t_prog (prog_vals p l) pp; mem_rep p (l_mem l) st)
@@ -192,7 +192,8 @@ Proof.
   entailer!.
 Qed.
 
-Lemma width_cases : forall wd, S.width_bytes wd = 1 \/ S.width_bytes wd = 8.
+Lemma width_cases : forall wd,
+  S.width_bytes wd = 1 \/ S.width_bytes wd = 2 \/ S.width_bytes wd = 4 \/ S.width_bytes wd = 8.
 Proof. destruct wd; cbn; auto. Qed.
 
 Lemma width_nat_bytes : forall wd, Z.to_nat (S.width_bytes wd) = S.width_nat wd.

@@ -18,7 +18,7 @@ Variable world_rep : val -> W -> mpred.
 (* In the order the functions appear in the C, with a vacuous entry for each of
    CompCert's runtime externals, none of which nf_vm.c calls. *)
 Definition all_specs : funspecs :=
-  ltac:(old_with_library prog [ goto_spec; sext32_spec; in_bounds_spec; load_spec; store_spec; copy_in_spec; copy_out_spec; is_reg_spec; is_zero_spec; shape_a_spec; shape_a_imm_spec; shape_ab_spec; shape_abc_spec; shape_ab_imm_spec; shape_imm_spec; canonical_spec; alu_spec; halt_spec; li_spec; mov_spec; exec_alu_spec; exec_div_spec; exec_load_spec; exec_store_spec; bnz_spec; jal_spec; jr_spec; exec_host_spec W host world_rep; exec_hostio_spec W host world_rep; execute_spec W host world_rep; step_spec W host world_rep; sys_step_spec W host world_rep; sys_run_spec W host world_rep ]).
+  ltac:(old_with_library prog [ goto_spec; sext32_spec; in_bounds_spec; load_spec; store_spec; copy_in_spec; copy_out_spec; is_reg_spec; is_zero_spec; shape_a_spec; shape_a_imm_spec; shape_ab_spec; shape_abc_spec; shape_ab_imm_spec; shape_imm_spec; canonical_spec; mulhu_spec; ext_spec; alu_spec; div_eval_spec; halt_spec; li_spec; mov_spec; exec_ext_spec; exec_alu_spec; exec_div_spec; exec_load_spec; exec_store_spec; bnz_spec; jal_spec; jr_spec; exec_host_spec W host world_rep; exec_hostio_spec W host world_rep; low_spec; arith_spec; mem_spec; flow_spec W host world_rep; execute_spec W host world_rep; step_spec W host world_rep; sys_step_spec W host world_rep; sys_run_spec W host world_rep ]).
 
 Lemma all_functions_correct {Espec : OracleKind} :
   semax_func Vprog all_specs (Genv.globalenv prog) (prog_funct prog) all_specs.
@@ -43,10 +43,14 @@ Proof.
   semax_func_cons (body_nf_shape_ab_imm).
   semax_func_cons (body_nf_shape_imm).
   semax_func_cons (body_nf_canonical).
+  semax_func_cons (body_nf_mulhu).
+  semax_func_cons (body_nf_ext).
   semax_func_cons (body_nf_alu).
+  semax_func_cons (body_nf_div_eval).
   semax_func_cons (body_nf_exec_halt).
   semax_func_cons (body_nf_exec_li).
   semax_func_cons (body_nf_exec_mov).
+  semax_func_cons (body_nf_exec_ext).
   semax_func_cons (body_nf_exec_alu).
   semax_func_cons (body_nf_exec_div).
   semax_func_cons (body_nf_exec_load).
@@ -56,6 +60,10 @@ Proof.
   semax_func_cons (body_nf_exec_jr).
   semax_func_cons (body_nf_exec_host W host world_rep).
   semax_func_cons (body_nf_exec_hostio W host world_rep).
+  semax_func_cons (body_nf_exec_low W host world_rep).
+  semax_func_cons (body_nf_exec_arith W host world_rep).
+  semax_func_cons (body_nf_exec_mem W host world_rep).
+  semax_func_cons (body_nf_exec_flow W host world_rep).
   semax_func_cons (body_nf_execute W host world_rep).
   semax_func_cons (body_nf_step W host world_rep).
   semax_func_cons (body_nf_sys_step W host world_rep).

@@ -22,6 +22,24 @@ Example ltu_false : wrap (alu_eval Ltu top 1) = 0. Proof. vm_compute. reflexivit
 Example eq_true : wrap (alu_eval Eq 5 5) = 1. Proof. vm_compute. reflexivity. Qed.
 Example eq_false : wrap (alu_eval Eq 5 6) = 0. Proof. vm_compute. reflexivity. Qed.
 
+Definition min64 : Z := 9223372036854775808.
+
+Example slt_signed : wrap (alu_eval Slt top 1) = 1. Proof. vm_compute. reflexivity. Qed.
+Example slt_false : wrap (alu_eval Slt 1 top) = 0. Proof. vm_compute. reflexivity. Qed.
+Example slt_positive : wrap (alu_eval Slt 1 2) = 1. Proof. vm_compute. reflexivity. Qed.
+Example sra_keeps_sign : wrap (alu_eval Sra min64 63) = top. Proof. vm_compute. reflexivity. Qed.
+Example sra_positive : wrap (alu_eval Sra 8 1) = 4. Proof. vm_compute. reflexivity. Qed.
+Example sra_masks : wrap (alu_eval Sra 8 65) = 4. Proof. vm_compute. reflexivity. Qed.
+Example mulhu_top : wrap (alu_eval Mulhu top top) = 18446744073709551614. Proof. vm_compute. reflexivity. Qed.
+Example mulhu_small : wrap (alu_eval Mulhu 2 3) = 0. Proof. vm_compute. reflexivity. Qed.
+
+Example sext8_negative : wrap (ext_eval Sext8 128) = 18446744073709551488. Proof. vm_compute. reflexivity. Qed.
+Example sext8_positive : wrap (ext_eval Sext8 127) = 127. Proof. vm_compute. reflexivity. Qed.
+Example sext8_drops_high : wrap (ext_eval Sext8 257) = 1. Proof. vm_compute. reflexivity. Qed.
+Example sext16_negative : wrap (ext_eval Sext16 65535) = top. Proof. vm_compute. reflexivity. Qed.
+Example sext32_negative : wrap (ext_eval Sext32 2147483648) = 18446744071562067968. Proof. vm_compute. reflexivity. Qed.
+Example zext32_drops_high : wrap (ext_eval Zext32 top) = 4294967295. Proof. vm_compute. reflexivity. Qed.
+
 Example sext_positive : sext32 2147483647 = 2147483647. Proof. vm_compute. reflexivity. Qed.
 Example sext_negative : sext32 4294967295 = -1. Proof. vm_compute. reflexivity. Qed.
 
@@ -49,6 +67,26 @@ Proof. vm_compute. reflexivity. Qed.
 
 Example sample_costs_one_fuel_per_instruction :
   fuel (fst (run no_host 4 sample_prog sample_start tt)) = 96.
+Proof. vm_compute. reflexivity. Qed.
+
+(* Division through exec, on registers holding r1 = x and r2 = y. *)
+Definition div_regs (x y : Z) (r : Z) : Z := if r =? 1 then x else if r =? 2 then y else 0.
+Definition div_state (x y : Z) : State := mkState (div_regs x y) (fun _ => 0) 0 100 Running.
+Definition divs_result (x y : Z) : Z :=
+  regs (fst (exec no_host sample_prog (div_state x y) tt (Divs 3 1 2))) 3.
+Definition rems_result (x y : Z) : Z :=
+  regs (fst (exec no_host sample_prog (div_state x y) tt (Rems 3 1 2))) 3.
+
+Example divs_truncates : divs_result (top - 6) 2 = top - 2. Proof. vm_compute. reflexivity. Qed.
+Example divs_positive : divs_result 7 2 = 3. Proof. vm_compute. reflexivity. Qed.
+Example divs_overflow : divs_result min64 top = min64. Proof. vm_compute. reflexivity. Qed.
+Example rems_sign_of_dividend : rems_result (top - 6) 2 = top. Proof. vm_compute. reflexivity. Qed.
+Example rems_overflow : rems_result min64 top = 0. Proof. vm_compute. reflexivity. Qed.
+Example divs_by_zero :
+  stat (fst (exec no_host sample_prog (div_state 7 0) tt (Divs 3 1 2))) = Trapped DivZero.
+Proof. vm_compute. reflexivity. Qed.
+Example rems_by_zero :
+  stat (fst (exec no_host sample_prog (div_state 7 0) tt (Rems 3 1 2))) = Trapped DivZero.
 Proof. vm_compute. reflexivity. Qed.
 
 Example read_two_bytes : read_bytes (fun x => x + 10) 3 2 = (13 :: 14 :: nil).

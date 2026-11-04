@@ -28,7 +28,7 @@ Theorem decode_encode : forall i op a b c imm,
   decode op a b c imm = Some i.
 Proof.
   intros i op a b c imm WF E.
-  destruct i; try destruct w; try destruct op0; cbn in E; inversion E; subst;
+  destruct i; try destruct w; try destruct f; try destruct op0; cbn in E; inversion E; subst;
     cbn in WF; unfold decode, regs3 in *; cbn;
     repeat rewrite andb_true_iff in WF;
     repeat match goal with

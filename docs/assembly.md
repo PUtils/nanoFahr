@@ -34,11 +34,15 @@ The data section loads at address 0, and the rest of memory starts as zeros.
 
 | Instructions | Meaning |
 |---|---|
-| `add sub mul and or xor shl shr ltu eq divu remu rA, rB, rC` | `rA := rB op rC` |
+| `add sub mul and or xor shl shr ltu eq divu remu rA, rB, rC` | `rA := rB op rC`, unsigned |
+| `slt sra divs rems rA, rB, rC` | The signed forms: `rB < rC`, shift keeping the sign, division and remainder |
+| `mulhu rA, rB, rC` | `rA :=` the high 64 bits of the unsigned product |
 | `li rA, imm` | `rA :=` imm, sign-extended |
 | `mov rA, rB` | `rA := rB` |
-| `load8 load64 rA, rB, imm` | `rA :=` memory at `rB + imm` |
-| `store8 store64 rA, rB, imm` | memory at `rB + imm := rA` |
+| `sext8 sext16 sext32 rA, rB` | `rA :=` the low bits of `rB`, sign-extended |
+| `zext32 rA, rB` | `rA :=` the low 32 bits of `rB` |
+| `load8 load16 load32 load64 rA, rB, imm` | `rA :=` memory at `rB + imm`, little endian, zero-extended |
+| `store8 store16 store32 store64 rA, rB, imm` | memory at `rB + imm :=` the low bytes of `rA` |
 | `jmp target` | Jump |
 | `bnz rA, target` | Jump if `rA` is not zero |
 | `jal rA, target` | `rA :=` next instruction, then jump |
@@ -46,6 +50,10 @@ The data section loads at address 0, and the rest of memory starts as zeros.
 | `host cap` | Word call: `r1`, `r2` in and `r0` out |
 | `hostio cap` | Byte call: see [the design](design/host-data.md) |
 | `halt rA` | Stop, with `rA` as the exit code |
+
+Dividing by zero traps, signed or not. `divs` rounds toward zero, and `rems` takes the sign
+of the dividend. The most negative number divided by -1 gives itself, and its remainder is 0.
+Shifts use the low 6 bits of `rC`.
 
 Immediates that sign-extend must fit a signed 32 bits, so `li r1, 4294967295` is an error
 rather than a program that holds -1. Larger constants are built with shifts.

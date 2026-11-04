@@ -119,6 +119,38 @@ C_MUTANTS = [
     (VM, "hostio passes the wrong capability",
      "r = host(ctx, imm, arg, buf, in_len, out_limit, &out_len);",
      "r = host(ctx, 0, arg, buf, in_len, out_limit, &out_len);"),
+    (VM, "slt compares unsigned",
+     "if ((int64_t)x < (int64_t)y) { return 1; }", "if (x < y) { return 1; }"),
+    (VM, "sra is a logical shift",
+     "return (uint64_t)((int64_t)x >> (y & 63));", "return x >> (y & 63);"),
+    (VM, "sra shift amount not masked",
+     "return (uint64_t)((int64_t)x >> (y & 63));", "return (uint64_t)((int64_t)x >> y);"),
+    (VM, "mulhu drops the carry from the middle",
+     "return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);", "return p11 + (p01 >> 32) + (p10 >> 32);"),
+    (VM, "mulhu ignores a middle product",
+     "uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFULL) + (p10 & 0xFFFFFFFFULL);",
+     "uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFULL);"),
+    (VM, "mulhu returns the low half", "return nf_mulhu(x, y);", "return x * y;"),
+    (VM, "divs by -1 reaches the signed division",
+     "if (y == 0xFFFFFFFFFFFFFFFFULL) { return (uint64_t)0 - x; }\n", ""),
+    (VM, "rems by -1 reaches the signed division",
+     "if (y == 0xFFFFFFFFFFFFFFFFULL) { return 0; }\n", ""),
+    (VM, "divs is unsigned", "return (uint64_t)(sx / sy);", "return x / y;"),
+    (VM, "rems is unsigned", "return (uint64_t)(sx % sy);", "return x % y;"),
+    (VM, "divs dispatched as something else", "    case 30: /* divs */\n", ""),
+    (VM, "sext8 does not extend", "if (v >= 0x80ULL) { return v - 0x100ULL; }", ""),
+    (VM, "sext8 threshold off by one", "if (v >= 0x80ULL) {", "if (v > 0x80ULL) {"),
+    (VM, "sext16 does not extend", "if (v >= 0x8000ULL) { return v - 0x10000ULL; }", ""),
+    (VM, "sext32 does not extend", "if (v >= 0x80000000ULL) { return v - 0x100000000ULL; }", ""),
+    (VM, "zext32 keeps the high half", "default: /* 7 */\n        return x & 0xFFFFFFFFULL;", "default: /* 7 */\n        return x;"),
+    (VM, "load16 reads one byte", "nf_exec_load(p, s, a, b, imm, 2);", "nf_exec_load(p, s, a, b, imm, 1);"),
+    (VM, "load32 reads two bytes", "nf_exec_load(p, s, a, b, imm, 4);", "nf_exec_load(p, s, a, b, imm, 2);"),
+    (VM, "store16 writes one byte", "nf_exec_store(p, s, a, b, imm, 2);", "nf_exec_store(p, s, a, b, imm, 1);"),
+    (VM, "store32 writes eight bytes", "nf_exec_store(p, s, a, b, imm, 4);", "nf_exec_store(p, s, a, b, imm, 8);"),
+    (VM, "mulhu not decoded", "case 28: case 29: case 80: /* alu */", "case 28: case 29: /* alu */"),
+    (VM, "narrow memory accepted with an unused field",
+     "case 36: case 37: case 38: case 39: /* load, store */\n        return nf_shape_ab_imm(a, b, c);",
+     "case 36: case 37: case 38: case 39: /* load, store */\n        return nf_is_reg(a) && nf_is_reg(b);"),
     (CHECK, "startup check ignores the I/O buffer",
      "!nf_region_of(p->io_buf, p->io_cap, &regions[5])", "0"),
     (CHECK, "startup check allows a missing byte host",
@@ -170,6 +202,16 @@ C_PROOF_MUTANTS = [
      "if (target < p->code_len) {", "if (target < p->code_len || target >= p->code_len) {"),
     ("fuel not charged",
      "s->fuel = fuel - 1;\n", ""),
+    ("slt compares unsigned",
+     "if ((int64_t)x < (int64_t)y) { return 1; }", "if (x < y) { return 1; }"),
+    ("sra is a logical shift",
+     "return (uint64_t)((int64_t)x >> (y & 63));", "return x >> (y & 63);"),
+    ("mulhu drops the carry from the middle",
+     "return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);", "return p11 + (p01 >> 32) + (p10 >> 32);"),
+    ("divs by -1 reaches the signed division",
+     "if (y == 0xFFFFFFFFFFFFFFFFULL) { return (uint64_t)0 - x; }\n", ""),
+    ("sext8 threshold off by one", "if (v >= 0x80ULL) {", "if (v > 0x80ULL) {"),
+    ("load32 reads two bytes", "nf_exec_load(p, s, a, b, imm, 4);", "nf_exec_load(p, s, a, b, imm, 2);"),
     ("decoder accepts a non-canonical load",
      "if (!nf_is_reg(b)) { return 0; }\n    return nf_is_zero(c);",
      "if (!nf_is_reg(b)) { return 0; }\n    return 1;"),
@@ -233,12 +275,36 @@ SPEC_MUTANTS = [
      "if is_zero a && is_zero b && is_zero c then Some (HostIo imm) else None",
      "if is_zero a && is_zero b then Some (HostIo imm) else None", "Encoding"),
     (STEP, "64-bit load reads 16 bytes",
-     "match w with W8 => 1 | W64 => 8 end.\n\nFixpoint",
-     "match w with W8 => 1 | W64 => 16 end.\n\nFixpoint", "Isolation"),
+     "match w with W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8 end.\n\nFixpoint",
+     "match w with W8 => 1 | W16 => 2 | W32 => 4 | W64 => 16 end.\n\nFixpoint", "Isolation"),
     (STEP, "registers stop wrapping",
      "then wrap v else r x", "then v else r x", "Invariants"),
     (STEP, "memory stops holding bytes",
      "then (v / 2 ^ (8 * (x - a))) mod 256", "then (v / 2 ^ (8 * (x - a)))", "Invariants"),
+    (STEP, "slt compares unsigned",
+     "| Slt => if to_signed x <? to_signed y then 1 else 0", "| Slt => if x <? y then 1 else 0", "Examples"),
+    (STEP, "sra is a logical shift",
+     "| Sra => Z.shiftr (to_signed x) (y mod 64)", "| Sra => Z.shiftr x (y mod 64)", "Examples"),
+    (STEP, "sra shift amount not masked",
+     "| Sra => Z.shiftr (to_signed x) (y mod 64)", "| Sra => Z.shiftr (to_signed x) y", "Examples"),
+    (STEP, "mulhu returns the low half", "| Mulhu => x * y / 2 ^ 64", "| Mulhu => x * y", "Examples"),
+    (STEP, "sign extension does not extend", "if v <? 2 ^ (n - 1) then v else v - 2 ^ n.", "v.", "Examples"),
+    (STEP, "zext32 keeps the high half", "| Zext32 => x mod 2 ^ 32", "| Zext32 => x", "Examples"),
+    (STEP, "divs rounds down",
+     "(next a (Z.quot (to_signed (r b)) (to_signed (r c))), w)", "(next a (to_signed (r b) / to_signed (r c)), w)", "Examples"),
+    (STEP, "rems takes the sign of the divisor",
+     "(next a (Z.rem (to_signed (r b)) (to_signed (r c))), w)", "(next a (to_signed (r b) mod to_signed (r c)), w)", "Examples"),
+    (STEP, "divs does not trap on zero",
+     "| Divs a b c =>\n      if r c =? 0 then", "| Divs a b c =>\n      if false then", "Examples"),
+    (STEP, "32-bit access charged for 8 bytes",
+     "match w with W8 => 1 | W16 => 2 | W32 => 4 | W64 => 8 end.\n\nDefinition width_nat",
+     "match w with W8 => 1 | W16 => 2 | W32 => 8 | W64 => 8 end.\n\nDefinition width_nat", "Isolation"),
+    (MACHINE, "non-canonical load16 accepted",
+     "if is_reg a && is_reg b && is_zero c then Some (Load W16 a b imm) else None",
+     "if is_reg a && is_reg b then Some (Load W16 a b imm) else None", "Encoding"),
+    (MACHINE, "non-canonical extension accepted",
+     "if is_reg a && is_reg b && is_zero c && is_zero imm then Some (Ext Sext8 a b) else None",
+     "if is_reg a && is_reg b && is_zero c then Some (Ext Sext8 a b) else None", "Encoding"),
     (STEP, "add subtracts",
      "| Add => x + y", "| Add => x - y", "Examples"),
     (STEP, "shift amount not masked",
@@ -344,6 +410,11 @@ FILE_SPEC_MUTANTS = [
 ]
 
 
+# A timeout counts as caught, so this must be well above a clean run of the suite, about 5
+# minutes. Below that, a bug only the last test can see would be reported caught by the clock.
+TEST_LIMIT = 1200
+
+
 def run(cmd, cwd, timeout):
     """Returns (exit code or None on timeout, output)."""
     proc = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -442,7 +513,7 @@ def main():
     for rel, name, old, new in C_MUTANTS + FILE_MUTANTS:
         path = os.path.join(work, rel)
         original = apply(path, old, new)
-        code, out = run(["make", "test"], work, 180)
+        code, out = run(["make", "test"], work, TEST_LIMIT)
         caught = code != 0
         why = "" if not caught else ("timed out" if code is None else first_error(out))
         report(os.path.basename(rel), name, caught, why)
@@ -507,7 +578,7 @@ def main():
     if compile_theories(work) is not None:
         print("FAIL proofs do not pass after restoring the scratch copy")
         return 1
-    code, out = run(["make", "test"], work, 300)
+    code, out = run(["make", "test"], work, TEST_LIMIT)
     if code != 0:
         print(f"FAIL tests do not pass after restoring the scratch copy: {first_error(out)}")
         return 1

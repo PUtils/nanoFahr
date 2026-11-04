@@ -5,6 +5,33 @@ Require Import NanoFahrC.nf_vm_clight.
 Require Import NanoFahr.vst.Rep NanoFahr.vst.Simple.
 Import NanoFahr.Machine (Prog, State).
 
+Definition mulhu_spec :=
+  DECLARE _nf_mulhu
+  WITH x : Z, y : Z
+  PRE [ tulong, tulong ]
+    PROP (0 <= x < two64; 0 <= y < two64)
+    PARAMS (Vlong (Int64.repr x); Vlong (Int64.repr y))
+    SEP ()
+  POST [ tulong ]
+    PROP ()
+    RETURN (Vlong (Int64.repr (x * y / 2 ^ 64)))
+    SEP ().
+
+Definition ext_opcode (f : M.ext) : Z :=
+  match f with M.Sext8 => 4 | M.Sext16 => 5 | M.Sext32 => 6 | M.Zext32 => 7 end.
+
+Definition ext_spec :=
+  DECLARE _nf_ext
+  WITH f : M.ext, x : Z
+  PRE [ tuchar, tulong ]
+    PROP (0 <= x < two64)
+    PARAMS (Vint (Int.repr (ext_opcode f)); Vlong (Int64.repr x))
+    SEP ()
+  POST [ tulong ]
+    PROP ()
+    RETURN (Vlong (Int64.repr (S.ext_eval f x)))
+    SEP ().
+
 Definition alu_spec :=
   DECLARE _nf_alu
   WITH f : M.alu, x : Z, y : Z
@@ -31,7 +58,39 @@ Definition exec_alu_spec :=
     RETURN ()
     SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s (after p st (M.Alu f a b c))).
 
-(* op is 26 for divu and 27 for remu. *)
+Definition exec_ext_spec :=
+  DECLARE _nf_exec_ext
+  WITH pp : val, sh : share, p : Prog, l : layout, s : val, st : State,
+       f : M.ext, a : Z, b : Z
+  PRE [ tptr t_prog, tptr t_state, tuchar, tuchar, tuchar ]
+    PROP (readable_share sh; prog_ok p l; running_ok p st; 0 <= a < 16; 0 <= b < 16)
+    PARAMS (pp; s; Vint (Int.repr (ext_opcode f)); Vint (Int.repr a); Vint (Int.repr b))
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st)
+  POST [ tvoid ]
+    PROP ()
+    RETURN ()
+    SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s (after p st (M.Ext f a b))).
+
+(* What each division opcode computes, on registers read as unsigned words. *)
+Definition div_eval (op x y : Z) : Z :=
+  if op =? 26 then x / y
+  else if op =? 27 then x mod y
+  else if op =? 30 then Z.quot (S.to_signed x) (S.to_signed y)
+  else Z.rem (S.to_signed x) (S.to_signed y).
+
+Definition div_eval_spec :=
+  DECLARE _nf_div_eval
+  WITH op : Z, x : Z, y : Z
+  PRE [ tuchar, tulong, tulong ]
+    PROP (op = 26 \/ op = 27 \/ op = 30 \/ op = 31; 0 <= x < two64; 0 < y < two64)
+    PARAMS (Vint (Int.repr op); Vlong (Int64.repr x); Vlong (Int64.repr y))
+    SEP ()
+  POST [ tulong ]
+    PROP ()
+    RETURN (Vlong (Int64.repr (div_eval op x y)))
+    SEP ().
+
+(* op is 26 for divu, 27 for remu, 30 for divs and 31 for rems. *)
 Definition exec_div_spec :=
   DECLARE _nf_exec_div
   WITH pp : val, sh : share, p : Prog, l : layout, s : val, st : State,
@@ -39,7 +98,8 @@ Definition exec_div_spec :=
   PRE [ tptr t_prog, tptr t_state, tuchar, tuchar, tuchar, tuchar ]
     PROP (readable_share sh; prog_ok p l; running_ok p st;
           0 <= a < 16; 0 <= b < 16; 0 <= c < 16;
-          (op = 26 /\ i = M.Divu a b c) \/ (op = 27 /\ i = M.Remu a b c))
+          (op = 26 /\ i = M.Divu a b c) \/ (op = 27 /\ i = M.Remu a b c) \/
+          (op = 30 /\ i = M.Divs a b c) \/ (op = 31 /\ i = M.Rems a b c))
     PARAMS (pp; s; Vint (Int.repr op); Vint (Int.repr a); Vint (Int.repr b); Vint (Int.repr c))
     SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s st)
   POST [ tvoid ]
@@ -48,7 +108,8 @@ Definition exec_div_spec :=
     SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s (after p st i)).
 
 Definition Gprog2 : funspecs :=
-  ltac:(with_library prog [alu_spec; goto_spec; exec_alu_spec; exec_div_spec]).
+  ltac:(with_library prog [mulhu_spec; ext_spec; alu_spec; div_eval_spec; goto_spec;
+                           exec_ext_spec; exec_alu_spec; exec_div_spec]).
 
 Lemma mask63 : forall y, Z.land y 63 = y mod 64.
 Proof. intro y. change 63 with (Z.ones 6). rewrite Z.land_ones by lia. reflexivity. Qed.
@@ -95,6 +156,213 @@ Proof.
   destruct (zeq x y); symmetry; [apply Z.eqb_eq | apply Z.eqb_neq]; assumption.
 Qed.
 
+Lemma signed64 : forall x, 0 <= x < two64 -> Int64.signed (Int64.repr x) = S.to_signed x.
+Proof.
+  intros x Hx. unfold Int64.signed, S.to_signed. rewrite unsigned64 by assumption.
+  change Int64.half_modulus with (2 ^ 63). change Int64.modulus with (2 ^ 64).
+  destruct (zlt x (2 ^ 63)) as [L|L]; destruct (Z.ltb_spec x (2 ^ 63)); try lia; reflexivity.
+Qed.
+
+Lemma lt64 : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  Int64.lt (Int64.repr x) (Int64.repr y) = (S.to_signed x <? S.to_signed y).
+Proof.
+  intros. unfold Int64.lt. rewrite !signed64 by assumption.
+  destruct (zlt (S.to_signed x) (S.to_signed y)); symmetry; [apply Z.ltb_lt | apply Z.ltb_ge]; lia.
+Qed.
+
+Lemma shr64 : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  Int64.shr (Int64.repr x) (Int64.repr (Z.land y 63)) = Int64.repr (Z.shiftr (S.to_signed x) (y mod 64)).
+Proof.
+  intros. unfold Int64.shr. rewrite signed64 by assumption.
+  rewrite unsigned64 by (apply shift_amount). rewrite mask63. reflexivity.
+Qed.
+
+Lemma mulhu_math : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  x / 2 ^ 32 * (y / 2 ^ 32) + x mod 2 ^ 32 * (y / 2 ^ 32) / 2 ^ 32 + x / 2 ^ 32 * (y mod 2 ^ 32) / 2 ^ 32
+    + (x mod 2 ^ 32 * (y mod 2 ^ 32) / 2 ^ 32 + (x mod 2 ^ 32 * (y / 2 ^ 32)) mod 2 ^ 32
+       + (x / 2 ^ 32 * (y mod 2 ^ 32)) mod 2 ^ 32) / 2 ^ 32
+  = x * y / 2 ^ 64.
+Proof.
+  intros x y Hx Hy.
+  change (2 ^ 32) with 4294967296. change (2 ^ 64) with 18446744073709551616.
+  pose proof (Z.div_mod x 4294967296 ltac:(lia)) as Ex.
+  pose proof (Z.div_mod y 4294967296 ltac:(lia)) as Ey.
+  set (x1 := x / 4294967296) in *. set (x0 := x mod 4294967296) in *.
+  set (y1 := y / 4294967296) in *. set (y0 := y mod 4294967296) in *.
+  pose proof (Z.div_mod (x0 * y0) 4294967296 ltac:(lia)) as E00.
+  pose proof (Z.div_mod (x0 * y1) 4294967296 ltac:(lia)) as E01.
+  pose proof (Z.div_mod (x1 * y0) 4294967296 ltac:(lia)) as E10.
+  pose proof (Z.mod_pos_bound (x0 * y0) 4294967296 ltac:(lia)) as R00.
+  set (c := x0 * y0 / 4294967296) in *. set (c' := (x0 * y0) mod 4294967296) in *.
+  set (a := x0 * y1 / 4294967296) in *. set (a' := (x0 * y1) mod 4294967296) in *.
+  set (b := x1 * y0 / 4294967296) in *. set (b' := (x1 * y0) mod 4294967296) in *.
+  pose proof (Z.div_mod (c + a' + b') 4294967296 ltac:(lia)) as Em.
+  pose proof (Z.mod_pos_bound (c + a' + b') 4294967296 ltac:(lia)) as Rm.
+  set (d := (c + a' + b') / 4294967296) in *. set (d' := (c + a' + b') mod 4294967296) in *.
+  apply Z.div_unique with (r := 4294967296 * d' + c').
+  - left. lia.
+  - assert (P : x * y = 18446744073709551616 * (x1 * y1) + 4294967296 * (x0 * y1 + x1 * y0) + x0 * y0).
+    { rewrite Ex at 1. rewrite Ey at 1. ring. }
+    rewrite P. lia.
+Qed.
+
+Lemma shru32 : forall a, 0 <= a < two64 ->
+  Int64.shru (Int64.repr a) (Int64.repr 32) = Int64.repr (a / 2 ^ 32).
+Proof.
+  intros a Ha. unfold Int64.shru. rewrite unsigned64 by assumption.
+  rewrite unsigned64 by (unfold two64; lia). rewrite Z.shiftr_div_pow2 by lia. reflexivity.
+Qed.
+
+Lemma land_low : forall x k, 0 <= k -> Z.land x (2 ^ k - 1) = x mod 2 ^ k.
+Proof. intros x k Hk. change (2 ^ k - 1) with (Z.pred (2 ^ k)). rewrite <- Z.ones_equiv. apply Z.land_ones. lia. Qed.
+
+Lemma and64 : forall a k m, 0 <= a < two64 -> 0 <= k <= 64 -> m = 2 ^ k - 1 ->
+  Int64.and (Int64.repr a) (Int64.repr m) = Int64.repr (a mod 2 ^ k).
+Proof.
+  intros a k m Ha Hk ->. unfold Int64.and. rewrite unsigned64 by assumption.
+  assert (0 < 2 ^ k <= 2 ^ 64) by (split; [apply Z.pow_pos_nonneg; lia | apply Z.pow_le_mono_r; lia]).
+  rewrite unsigned64 by (unfold two64; change (2 ^ 64) with 18446744073709551616 in *; lia).
+  rewrite land_low by lia. reflexivity.
+Qed.
+
+Lemma low32_range : forall x, 0 <= x mod 2 ^ 32 < 2 ^ 32.
+Proof. intro. apply Z.mod_pos_bound. lia. Qed.
+
+Lemma high32_range : forall x, 0 <= x < two64 -> 0 <= x / 2 ^ 32 < 2 ^ 32.
+Proof.
+  intros x Hx. split; [apply Z.div_pos; lia|].
+  apply Z.div_lt_upper_bound; [lia|]. unfold two64 in Hx. change (2 ^ 32 * 2 ^ 32) with 18446744073709551616. lia.
+Qed.
+
+Lemma limb_product : forall a b, 0 <= a < 2 ^ 32 -> 0 <= b < 2 ^ 32 -> 0 <= a * b < two64.
+Proof. intros a b A B. change (2 ^ 32) with 4294967296 in *. unfold two64. nia. Qed.
+
+Lemma body_nf_mulhu : semax_body Vprog Gprog2 f_nf_mulhu mulhu_spec.
+Proof.
+  start_function.
+  forward. forward. forward. forward. forward. forward. forward. forward. forward. forward.
+  entailer!.
+  pose proof (low32_range x) as X0. pose proof (low32_range y) as Y0.
+  pose proof (high32_range x H) as X1. pose proof (high32_range y H0) as Y1.
+  assert (Lx : Z.land x 4294967295 = x mod 2 ^ 32) by (apply land_low with (k := 32); lia).
+  assert (Ly : Z.land y 4294967295 = y mod 2 ^ 32) by (apply land_low with (k := 32); lia).
+  rewrite Lx, Ly, !shru32 by assumption.
+  rewrite !mul64_repr.
+  rewrite !shru32 by (apply limb_product; assumption).
+  rewrite !and64 with (k := 32) by (first [apply limb_product; assumption | lia | reflexivity]).
+  rewrite !add64_repr.
+  assert (Rm : 0 <= x mod 2 ^ 32 * (y mod 2 ^ 32) / 2 ^ 32 + (x mod 2 ^ 32 * (y / 2 ^ 32)) mod 2 ^ 32
+                + (x / 2 ^ 32 * (y mod 2 ^ 32)) mod 2 ^ 32 < two64).
+  { pose proof (limb_product _ _ X0 Y0) as P.
+    pose proof (Z.mod_pos_bound (x mod 2 ^ 32 * (y / 2 ^ 32)) (2 ^ 32) ltac:(lia)).
+    pose proof (Z.mod_pos_bound (x / 2 ^ 32 * (y mod 2 ^ 32)) (2 ^ 32) ltac:(lia)).
+    assert (0 <= x mod 2 ^ 32 * (y mod 2 ^ 32) / 2 ^ 32 < 2 ^ 32).
+    { split; [apply Z.div_pos; lia|]. apply Z.div_lt_upper_bound; [lia|].
+      unfold two64 in P. change (2 ^ 32 * 2 ^ 32) with 18446744073709551616. lia. }
+    change (2 ^ 32) with 4294967296 in *. unfold two64. lia. }
+  rewrite shru32 by exact Rm.
+  rewrite !add64_repr.
+  rewrite mulhu_math by assumption. reflexivity.
+Qed.
+
+Lemma sext_low_cases : forall n x, 0 <= n - 1 ->
+  S.sext_low n x = if x mod 2 ^ n <? 2 ^ (n - 1) then x mod 2 ^ n else x mod 2 ^ n - 2 ^ n.
+Proof. reflexivity. Qed.
+
+Lemma byte_low : forall x k, 0 <= k <= 64 -> 0 <= x mod 2 ^ k < two64.
+Proof.
+  intros x k Hk.
+  assert (L : 2 ^ k <= 2 ^ 64) by (apply Z.pow_le_mono_r; lia).
+  assert (P : 0 < 2 ^ k) by (apply Z.pow_pos_nonneg; lia).
+  pose proof (Z.mod_pos_bound x (2 ^ k) P). unfold two64. change (2 ^ 64) with 18446744073709551616 in L. lia.
+Qed.
+
+Ltac ext_case x n top :=
+  forward;
+  rewrite and64 with (k := n) by (first [assumption | lia | reflexivity]);
+  assert (Hv : 0 <= x mod 2 ^ n < two64) by (apply byte_low; lia);
+  forward_if;
+  [ forward; entailer!; cbn [S.ext_eval]; rewrite sext_low_cases by lia;
+    match goal with H : Int64.ltu _ _ = _ |- _ => rewrite ltu64 in H by (first [exact Hv | unfold two64; lia]) end;
+    change (2 ^ (n - 1)) with top;
+    match goal with H : _ <? top = ?v |- _ => let E := fresh in assert (E : x mod 2 ^ n <? top = v) by exact H; rewrite E end;
+    reflexivity
+  | forward; entailer!; cbn [S.ext_eval]; rewrite sext_low_cases by lia;
+    match goal with H : Int64.ltu _ _ = _ |- _ => rewrite ltu64 in H by (first [exact Hv | unfold two64; lia]) end;
+    change (2 ^ (n - 1)) with top;
+    match goal with H : _ <? top = ?v |- _ => let E := fresh in assert (E : x mod 2 ^ n <? top = v) by exact H; rewrite E end;
+    reflexivity ].
+
+Lemma body_nf_ext : semax_body Vprog Gprog2 f_nf_ext ext_spec.
+Proof.
+  start_function.
+  destruct f; cbn [ext_opcode]; forward_if; try (exfalso; lia).
+  - ext_case x 8 128.
+  - ext_case x 16 32768.
+  - ext_case x 32 2147483648.
+  - forward. entailer!. cbn [S.ext_eval].
+    assert (Lx : Z.land x 4294967295 = x mod 2 ^ 32) by (apply land_low with (k := 32); lia).
+    rewrite Lx. reflexivity.
+Qed.
+
+Lemma divu64 : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  Int64.divu (Int64.repr x) (Int64.repr y) = Int64.repr (x / y).
+Proof. intros. unfold Int64.divu. rewrite !unsigned64 by assumption. reflexivity. Qed.
+
+Lemma modu64 : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  Int64.modu (Int64.repr x) (Int64.repr y) = Int64.repr (x mod y).
+Proof. intros. unfold Int64.modu. rewrite !unsigned64 by assumption. reflexivity. Qed.
+
+Lemma repr_signed : forall x, Int64.repr (S.to_signed x) = Int64.repr x.
+Proof.
+  intro x. unfold S.to_signed. destruct (x <? 2 ^ 63); [reflexivity|].
+  apply Int64.eqm_samerepr. exists (-1). change Int64.modulus with (2 ^ 64). lia.
+Qed.
+
+Lemma to_signed_minus_one : S.to_signed 18446744073709551615 = -1.
+Proof. reflexivity. Qed.
+
+Lemma quot_m1 : forall a, Z.quot a (-1) = - a.
+Proof. intro a. change (-1) with (- (1)). rewrite Z.quot_opp_r by lia. rewrite Z.quot_1_r. reflexivity. Qed.
+
+Lemma rem_m1 : forall a, Z.rem a (-1) = 0.
+Proof. intro a. change (-1) with (- (1)). rewrite Z.rem_opp_r by lia. apply Z.rem_1_r. Qed.
+
+Lemma mone_word : forall y, 0 <= y < two64 -> Int64.eq (Int64.repr y) (Int64.repr (-1)) = true ->
+  y = 18446744073709551615.
+Proof.
+  intros y Hy E. apply Int64.same_if_eq in E.
+  rewrite <- (unsigned64 y Hy), E. reflexivity.
+Qed.
+
+Lemma body_nf_div_eval : semax_body Vprog Gprog2 f_nf_div_eval div_eval_spec.
+Proof.
+  start_function.
+  assert (Hy : Int64.repr y <> Int64.zero) by (intro E0; pose proof (repr64_zero y ltac:(lia) E0); lia).
+  forward.
+  forward.
+  destruct H as [-> | [-> | [-> | ->]]]; forward_if; try (exfalso; lia).
+  - forward. entailer!. rewrite divu64 by (assumption || lia). reflexivity.
+  - forward. entailer!. rewrite modu64 by (assumption || lia). reflexivity.
+  - forward_if.
+    + forward. entailer!.
+      assert (My : y = 18446744073709551615) by (apply mone_word; [lia | assumption]). subst y.
+      change (div_eval 30 x 18446744073709551615) with (Z.quot (S.to_signed x) (S.to_signed 18446744073709551615)).
+      rewrite to_signed_minus_one, quot_m1.
+      rewrite <- !Int64.neg_repr, repr_signed. reflexivity.
+    + forward.
+      { apply prop_right. intros [_ M]. apply H. exact M. }
+      entailer!. unfold Int64.divs. rewrite !signed64 by (assumption || lia). reflexivity.
+  - forward_if.
+    + forward. entailer!.
+      assert (My : y = 18446744073709551615) by (apply mone_word; [lia | assumption]). subst y.
+      change (div_eval 31 x 18446744073709551615) with (Z.rem (S.to_signed x) (S.to_signed 18446744073709551615)).
+      rewrite to_signed_minus_one, rem_m1. reflexivity.
+    + forward.
+      { apply prop_right. intros [_ M]. apply H. exact M. }
+      entailer!. unfold Int64.mods. rewrite !signed64 by (assumption || lia). reflexivity.
+Qed.
+
 Ltac alu_case :=
   forward_if; try (exfalso; lia).
 
@@ -122,6 +390,15 @@ Proof.
     + forward.
       assert (N : x <> y) by (intro Z0; apply H1; rewrite Z0; reflexivity).
       entailer!. cbn [S.alu_eval]. replace (x =? y) with false by (symmetry; apply Z.eqb_neq; exact N). reflexivity.
+  - forward_if.
+    + forward. rewrite lt64 in H1 by assumption.
+      entailer!. cbn [S.alu_eval]. rewrite H1. reflexivity.
+    + forward. rewrite lt64 in H1 by assumption.
+      entailer!. cbn [S.alu_eval]. rewrite H1. reflexivity.
+  - forward.
+    + entailer!. apply alu_case_mask; assumption.
+    + entailer!. cbn [S.alu_eval]. rewrite shr64 by assumption. reflexivity.
+  - forward_call (x, y). forward.
 Qed.
 
 Lemma body_nf_exec_alu : semax_body Vprog Gprog2 f_nf_exec_alu exec_alu_spec.
@@ -141,35 +418,43 @@ Proof.
   finish_write pp sh p l s st a (S.alu_eval f (M.regs st b) (M.regs st c)) (M.pc st + 1).
 Qed.
 
-Lemma divu64 : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
-  Int64.divu (Int64.repr x) (Int64.repr y) = Int64.repr (x / y).
-Proof. intros. unfold Int64.divu. rewrite !unsigned64 by assumption. reflexivity. Qed.
 
-Lemma modu64 : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
-  Int64.modu (Int64.repr x) (Int64.repr y) = Int64.repr (x mod y).
-Proof. intros. unfold Int64.modu. rewrite !unsigned64 by assumption. reflexivity. Qed.
 
-Lemma after_div_zero : forall p st i a b c,
-  (i = M.Divu a b c \/ i = M.Remu a b c) -> M.regs st c = 0 ->
+Lemma body_nf_exec_ext : semax_body Vprog Gprog2 f_nf_exec_ext exec_ext_spec.
+Proof.
+  start_function.
+  pose proof H0 as Hr. destruct H0 as [W [R [P F]]].
+  pose proof (running_next p l st H Hr) as Hn.
+  pose proof (reg_range st b W) as Hb.
+  unfold state_rep, state_vals.
+  forward.
+  forward.
+  read_reg st b.
+  forward_call (f, M.regs st b).
+  forward.
+  finish_write pp sh p l s st a (S.ext_eval f (M.regs st b)) (M.pc st + 1).
+Qed.
+
+Lemma after_div_zero : forall p st op i a b c,
+  ((op = 26 /\ i = M.Divu a b c) \/ (op = 27 /\ i = M.Remu a b c) \/
+   (op = 30 /\ i = M.Divs a b c) \/ (op = 31 /\ i = M.Rems a b c)) -> M.regs st c = 0 ->
   after p st i = S.with_stat st (M.Trapped M.DivZero).
 Proof.
-  intros p st i a b c [-> | ->] Z0; unfold after; cbn; rewrite Z0; reflexivity.
+  intros p st op i a b c H Z0. destruct H as [[_ ->] | [[_ ->] | [[_ ->] | [_ ->]]]];
+    unfold after; cbn; rewrite Z0; reflexivity.
 Qed.
 
-Lemma after_div_nonzero : forall p st a b c, M.regs st c <> 0 ->
-  after p st (M.Divu a b c) =
-    S.goto p (S.set_reg (M.regs st) a (M.regs st b / M.regs st c)) (M.mem st) st (M.pc st + 1).
+Lemma after_div_nonzero : forall p st op i a b c,
+  ((op = 26 /\ i = M.Divu a b c) \/ (op = 27 /\ i = M.Remu a b c) \/
+   (op = 30 /\ i = M.Divs a b c) \/ (op = 31 /\ i = M.Rems a b c)) -> M.regs st c <> 0 ->
+  after p st i =
+    S.goto p (S.set_reg (M.regs st) a (div_eval op (M.regs st b) (M.regs st c))) (M.mem st) st (M.pc st + 1).
 Proof.
-  intros p st a b c N. unfold after; cbn.
-  replace (M.regs st c =? 0) with false by (symmetry; apply Z.eqb_neq; exact N). reflexivity.
-Qed.
-
-Lemma after_rem_nonzero : forall p st a b c, M.regs st c <> 0 ->
-  after p st (M.Remu a b c) =
-    S.goto p (S.set_reg (M.regs st) a (M.regs st b mod M.regs st c)) (M.mem st) st (M.pc st + 1).
-Proof.
-  intros p st a b c N. unfold after; cbn.
-  replace (M.regs st c =? 0) with false by (symmetry; apply Z.eqb_neq; exact N). reflexivity.
+  intros p st op i a b c H N.
+  replace (M.regs st c =? 0) with false in * by (symmetry; apply Z.eqb_neq; exact N).
+  destruct H as [[-> ->] | [[-> ->] | [[-> ->] | [-> ->]]]]; unfold after; cbn;
+    replace (M.regs st c =? 0) with false by (symmetry; apply Z.eqb_neq; exact N);
+    reflexivity.
 Qed.
 
 Lemma body_nf_exec_div : semax_body Vprog Gprog2 f_nf_exec_div exec_div_spec.
@@ -179,6 +464,8 @@ Proof.
   pose proof (running_next p l st H Hr) as Hn.
   pose proof (reg_range st b W) as Hb.
   pose proof (reg_range st c W) as Hc.
+  match goal with Hd : (_ /\ _) \/ _ |- _ => rename Hd into Hk end.
+  assert (Hop : op = 26 \/ op = 27 \/ op = 30 \/ op = 31) by (intuition assumption).
   unfold state_rep, state_vals.
   forward.
   forward.
@@ -189,41 +476,14 @@ Proof.
     forward.
     forward.
     entailer!.
-    rewrite (after_div_zero p st i a b c) by (try assumption; intuition congruence).
+    rewrite (after_div_zero p st op i a b c) by assumption.
     unfold state_rep, state_vals, S.with_stat. cbn [M.regs M.pc M.fuel M.stat fst snd].
     rewrite R. cbn [halt_code status_code]. apply derives_refl.
   - assert (Nc : M.regs st c <> 0)
       by (intro Z0; match goal with Hx : Int64.repr (M.regs st c) <> _ |- _ =>
             apply Hx; rewrite Z0; reflexivity end).
-    assert (Hy : Int64.repr (M.regs st c) <> Int64.zero)
-      by (intro Ez; apply Nc; apply repr64_zero; assumption).
-    match goal with Hd : (_ /\ _) \/ (_ /\ _) |- _ => destruct Hd as [[-> ->] | [-> ->]] end.
-    + forward_if (PROP ()
-        LOCAL (temp _next (Vlong (Int64.add (Int64.repr (M.pc st)) (Int64.repr (Int.signed (Int.repr 1)))));
-               temp _p pp; temp _s s)
-        SEP (data_at sh t_prog (prog_vals p l) pp;
-             data_at Tsh t_state
-               (upd_Znth a (regs_vals (M.regs st)) (Vlong (Int64.repr (M.regs st b / M.regs st c))),
-                (Vlong (Int64.repr (M.pc st)),
-                 (Vlong (Int64.repr (M.fuel st)),
-                  (Vlong (Int64.repr (halt_code (M.stat st))),
-                   Vint (Int.repr (status_code (M.stat st))))))) s)).
-      * forward. rewrite divu64 by assumption. entailer!.
-      * exfalso. lia.
-      * finish_write pp sh p l s st a (M.regs st b / M.regs st c) (M.pc st + 1).
-        rewrite goto_with_regs, after_div_nonzero by assumption. cancel.
-    + forward_if (PROP ()
-        LOCAL (temp _next (Vlong (Int64.add (Int64.repr (M.pc st)) (Int64.repr (Int.signed (Int.repr 1)))));
-               temp _p pp; temp _s s)
-        SEP (data_at sh t_prog (prog_vals p l) pp;
-             data_at Tsh t_state
-               (upd_Znth a (regs_vals (M.regs st)) (Vlong (Int64.repr (M.regs st b mod M.regs st c))),
-                (Vlong (Int64.repr (M.pc st)),
-                 (Vlong (Int64.repr (M.fuel st)),
-                  (Vlong (Int64.repr (halt_code (M.stat st))),
-                   Vint (Int.repr (status_code (M.stat st))))))) s)).
-      * exfalso. lia.
-      * forward. rewrite modu64 by assumption. entailer!.
-      * finish_write pp sh p l s st a (M.regs st b mod M.regs st c) (M.pc st + 1).
-        rewrite goto_with_regs, after_rem_nonzero by assumption. cancel.
+    forward_call (op, M.regs st b, M.regs st c).
+    forward.
+    finish_write pp sh p l s st a (div_eval op (M.regs st b) (M.regs st c)) (M.pc st + 1).
+    rewrite goto_with_regs, (after_div_nonzero p st op i a b c) by assumption. cancel.
 Qed.
