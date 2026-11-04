@@ -583,3 +583,20 @@ Proof.
     forward.
     rewrite E. entailer!.
 Qed.
+
+Definition cost_spec :=
+  DECLARE _nf_cost
+  WITH op : Z
+  PRE [ tuchar ]
+    PROP (0 <= op <= Byte.max_unsigned)
+    PARAMS (Vint (Int.repr op))
+    SEP ()
+  POST [ tulong ]
+    PROP ()
+    RETURN (Vlong (Int64.repr (M.opcode_cost op)))
+    SEP ().
+
+Definition Gprog_cost : funspecs := ltac:(with_library prog [cost_spec]).
+
+Lemma body_nf_cost : semax_body Vprog Gprog_cost f_nf_cost cost_spec.
+Proof. start_function. forward. Qed.

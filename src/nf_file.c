@@ -4,7 +4,7 @@
 
 #define NF_FILE_MAGIC 1212237390ULL
 #define NF_FILE_VERSION 1ULL
-#define NF_HEADER_BYTES 48ULL
+#define NF_HEADER_BYTES 56ULL
 
 static uint64_t nf_le32(const uint8_t *f, uint64_t at)
 {
@@ -50,6 +50,7 @@ int nf_parse(const uint8_t *file, uint64_t len, const nf_limits *lim, nf_image *
     uint64_t io;
     uint64_t c;
     uint64_t d;
+    uint64_t o;
     uint64_t limit;
     uint64_t body;
     uint64_t rest;
@@ -106,6 +107,11 @@ int nf_parse(const uint8_t *file, uint64_t len, const nf_limits *lim, nf_image *
     if (!sorted) {
         return NF_FILE_BAD_CAPS;
     }
+    o = nf_le64(file, 48);
+    limit = lim->allow_modules;
+    if ((o & limit) != o) {
+        return NF_FILE_BAD_MODULES;
+    }
     out->code_len = n;
     out->mem_size = m;
     out->io_cap = io;
@@ -113,6 +119,7 @@ int nf_parse(const uint8_t *file, uint64_t len, const nf_limits *lim, nf_image *
     out->data_len = d;
     out->code_off = NF_HEADER_BYTES + 4 * c;
     out->data_off = NF_HEADER_BYTES + 4 * c + 8 * n;
+    out->modules = o;
     return NF_FILE_OK;
 }
 

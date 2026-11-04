@@ -90,6 +90,19 @@ Definition alu_eval (f : alu) (x y : Z) : Z :=
   | Mulhu => x * y / 2 ^ 64
   end.
 
+(* What the instruction at i costs. With less fuel than this it does not run at all, so the
+   machine stops before an instruction it cannot pay for, with nothing changed. *)
+Definition step_cost (p : Prog) (i : Z) : Z :=
+  if (0 <=? i) && (i <? code_len p)
+  then match fetch p i with Some x => cost x | None => 1 end
+  else 1.
+
+Lemma step_cost_pos : forall p i, 1 <= step_cost p i.
+Proof.
+  intros. unfold step_cost. destruct (_ && _); [|apply Z.le_refl].
+  destruct (fetch p i); [apply opcode_cost_pos | apply Z.le_refl].
+Qed.
+
 Section Semantics.
 
 Variable W : Type.
@@ -165,13 +178,14 @@ Definition exec (p : Prog) (s : State) (w : W) (i : instr) : State * W :=
           (goto p (set_reg (set_reg r 0 ret) 1 n) (write_bytes m (r 3) out) s (pc s + 1), w')
   end.
 
-(* Every executed step costs one unit of fuel, including one that traps. *)
+(* An executed step costs what its instruction costs, including one that traps. A bad pc or
+   an illegal instruction has no instruction to price, and costs 1. *)
 Definition step (p : Prog) (s : State) (w : W) : State * W :=
   match stat s with
   | Running =>
-      if fuel s <=? 0 then (with_stat s OutOfFuel, w)
+      if fuel s <? step_cost p (pc s) then (with_stat s OutOfFuel, w)
       else
-        let s1 := mkState (regs s) (mem s) (pc s) (fuel s - 1) Running in
+        let s1 := mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running in
         if negb ((0 <=? pc s) && (pc s <? code_len p))
         then (with_stat s1 (Trapped BadPc), w)
         else

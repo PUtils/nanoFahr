@@ -79,7 +79,7 @@ Definition prog_vals (p : M.Prog) (l : layout) : reptype t_prog :=
       (l_granted l,
        (Vlong (Int64.repr (l_granted_len l)),
         (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l,
-         Vlong (Int64.repr (M.io_cap p)))))))))))).
+         (Vlong (Int64.repr (M.io_cap p)), Vlong (Int64.repr (M.modules p))))))))))))).
 
 (* What the model must satisfy for the C to represent it. *)
 Definition prog_ok (p : M.Prog) (l : layout) : Prop :=

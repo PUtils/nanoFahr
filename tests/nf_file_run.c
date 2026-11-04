@@ -1,4 +1,4 @@
-/* Reads one vector per line: max_code max_mem max_io max_caps allow_hex file_hex, with "-"
+/* Reads one vector per line: max_code max_mem max_io max_caps allow_modules allow_hex file_hex, with "-"
    for no bytes. Prints the parse code. If the file was accepted it adds the image fields,
    the grant code, the table in hex or "-" if refused, and the memory in hex or "-" if none.
    ref/main.ml --file prints the same line from the specification. */
@@ -62,6 +62,7 @@ int main(void)
         unsigned long long mm;
         unsigned long long mi;
         unsigned long long mk;
+        unsigned long long ao;
         nf_limits lim;
         nf_image img;
         uint64_t len;
@@ -69,7 +70,7 @@ int main(void)
         uint8_t *file;
         uint8_t *allow;
         int r;
-        if (sscanf(line, "%llu %llu %llu %llu %s %s", &mc, &mm, &mi, &mk, allow_hex, file_hex) != 6) {
+        if (sscanf(line, "%llu %llu %llu %llu %llu %s %s", &mc, &mm, &mi, &mk, &ao, allow_hex, file_hex) != 7) {
             fprintf(stderr, "bad vector: %s", line);
             return 2;
         }
@@ -77,6 +78,7 @@ int main(void)
         lim.max_mem = mm;
         lim.max_io = mi;
         lim.max_caps = mk;
+        lim.allow_modules = ao;
         file = from_hex(file_hex, &len);
         allow = from_hex(allow_hex, &table_len);
         r = nf_parse(file, len, &lim, &img);
@@ -88,10 +90,11 @@ int main(void)
             if (granted == NULL || mem == NULL) {
                 return 2;
             }
-            printf(" %llu %llu %llu %llu %llu %llu %llu", (unsigned long long)img.code_len,
+            printf(" %llu %llu %llu %llu %llu %llu %llu %llu", (unsigned long long)img.code_len,
                    (unsigned long long)img.mem_size, (unsigned long long)img.io_cap,
                    (unsigned long long)img.cap_count, (unsigned long long)img.data_len,
-                   (unsigned long long)img.code_off, (unsigned long long)img.data_off);
+                   (unsigned long long)img.code_off, (unsigned long long)img.data_off,
+                   (unsigned long long)img.modules);
             g = nf_grant(file, &img, allow, granted, table_len);
             printf(" %d ", g);
             if (g == NF_FILE_OK) {

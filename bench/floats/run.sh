@@ -24,6 +24,8 @@ for f in probe probe2; do
 done
 clang -O1 -ffp-contract=off -o "$OUT/sf" sf.c -lm
 "$OUT/sf"
+python3 -I rational_growth.py
+python3 -I rational_limbs.py
 
 cd "$OUT/oracle"
 cp "$HERE"/oracle/* .

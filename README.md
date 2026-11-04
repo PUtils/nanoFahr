@@ -17,7 +17,8 @@ assumes, and there are real gaps: read it before relying on this.
 - The host is reached only through capabilities granted before the program starts, and
   never receives a pointer into an instance's memory. Bytes cross through a buffer the
   VM copies to and from, as described in [the design](docs/design/host-data.md).
-- Every instruction costs one unit of fuel, so every run ends.
+- Every instruction costs at least one unit of fuel, so every run ends. Today each costs
+  exactly 1, from a table in [Machine.v](theories/Machine.v).
 
 Instructions are 8 bytes: `op a b c imm32`, little endian. Fields an instruction does
 not use must be zero, which gives each instruction exactly one encoding. The
@@ -43,7 +44,7 @@ including malformed ones, and `make check-axioms` confirms none of them rests on
 | `hostio_denied`, `hostio_out_of_bounds`, `hostio_too_large` | A refused byte call traps before the host runs, with memory, registers and the world unchanged |
 | `hostio_bad_host_writes_nothing` | A host claiming more than the limit traps, and writes nothing to the instance |
 | `hostio_write_confined` | A byte call writes only the bytes it returned |
-| `fuel_decreases` | Every executed step burns exactly one unit of fuel |
+| `fuel_decreases`, `fuel_is_the_sum_of_costs` | Every executed step burns what its instruction costs, and a run's fuel use is the sum of those |
 | `termination` | Fuel bounds the length of every run |
 | `initial_state_wf`, `step_preserves_wf`, `run_preserves_wf` | Registers stay in 64 bits and memory holds bytes, at all times |
 | `decode_encode`, `encode_decode`, `encoding_unique`, `bytes_unique` | Every instruction has exactly one encoding |
@@ -54,6 +55,7 @@ including malformed ones, and `make check-axioms` confirms none of them rests on
 | `parse_serialize`, `serialize_parse` | Writing a file and parsing it round-trips, and an accepted file has exactly one spelling, so a hash of it identifies its meaning |
 | `grant_within_allowed`, `grant_only_requested`, `grant_refused` | A loaded program holds only what it requested and the host allowed, and a refusal names a capability that was not allowed |
 | `loaded_code_exact`, `loaded_mem_exact`, `loaded_state_wf` | A loaded program has the file's code, and memory starts as its data then zeros |
+| `loaded_modules` | A loaded program holds only modules the host offered |
 
 The theorems are about safety, and would hold of a machine whose `add` subtracted.
 [Examples.v](theories/Examples.v) pins down what each operation computes by running
@@ -61,7 +63,7 @@ the definition inside Rocq.
 
 ## The C VM
 
-`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 41 functions in
+`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 42 functions in
 [nf_vm.c](src/nf_vm.c), proved with [VST](https://vst.cs.princeton.edu/) against the
 specification above. The main result is `step_spec` in
 [VmStep.v](theories/vst/VmStep.v): on memory representing a `State`, `nf_step` is

@@ -105,6 +105,7 @@ let parse_prog mem_size mask hex =
         Int64.unsigned_compare k 64L < 0
         && Int64.logand (Int64.shift_right_logical mask (Int64.to_int k)) 1L = 1L);
     io_cap = z_of_int io_cap_for_tests;
+    modules = z_of_int 0;
   }
 
 let initial_state mem_size fuel =
@@ -174,16 +175,17 @@ let run_system line =
 (* Loader mode: the line format and output are in tests/nf_file_run.c. *)
 let error_code = function
   | Truncated -> 1 | BadMagic -> 2 | BadVersion -> 3 | TooLarge -> 4
-  | BadData -> 5 | BadLength -> 6 | BadCaps -> 7
+  | BadData -> 5 | BadLength -> 6 | BadCaps -> 7 | BadModules -> 9
 
 let bytes_of_hex hex =
   List.init (String.length hex / 2) (fun i ->
       z_of_int (int_of_string ("0x" ^ String.sub hex (2 * i) 2)))
 
 let run_file line =
-  Scanf.sscanf line "%Lu %Lu %Lu %Lu %s %s" (fun mc mm mi mk allow_hex file_hex ->
+  Scanf.sscanf line "%Lu %Lu %Lu %Lu %Lu %s %s" (fun mc mm mi mk ao allow_hex file_hex ->
       let lim = { max_code = z_of_int64 mc; max_mem = z_of_int64 mm;
-                  max_io = z_of_int64 mi; max_caps = z_of_int64 mk } in
+                  max_io = z_of_int64 mi; max_caps = z_of_int64 mk;
+                  allow_modules = z_of_int64 ao } in
       let hex s = if s = "-" then "" else s in
       let f = bytes_of_hex (hex file_hex) in
       let allow = bytes_of_hex (hex allow_hex) in
@@ -191,8 +193,8 @@ let run_file line =
       | Rejected e -> Printf.printf "%d\n" (error_code e)
       | Accepted i ->
           let v = int64_of_z in
-          Printf.printf "0 %Lu %Lu %Lu %Lu %Lu %Lu %Lu" (v i.i_code_len) (v i.i_mem_size)
-            (v i.i_io_cap) (v i.i_cap_count) (v i.i_data_len) (v (code_off i)) (v (data_off i));
+          Printf.printf "0 %Lu %Lu %Lu %Lu %Lu %Lu %Lu %Lu" (v i.i_code_len) (v i.i_mem_size)
+            (v i.i_io_cap) (v i.i_cap_count) (v i.i_data_len) (v (code_off i)) (v (data_off i)) (v i.i_modules);
           if grant_ok allow f i then (
             print_string " 0 ";
             if allow = [] then print_string "-"

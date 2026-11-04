@@ -91,14 +91,14 @@ Proof.
   destruct (stat s); try reflexivity.
   split_ifs; try reflexivity.
   destruct (fetch p (pc s)); [|reflexivity].
-  apply exec_mem_outside with (s := mkState (regs s) (mem s) (pc s) (fuel s - 1) Running).
+  apply exec_mem_outside with (s := mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running).
   exact Hx.
 Qed.
 
 (* A memory access at an address outside the block traps, with registers, memory
    and the world all unchanged. *)
 Theorem out_of_bounds_traps : forall p s w wd a b imm,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   (fetch p (pc s) = Some (Load wd a b imm) \/ fetch p (pc s) = Some (Store wd a b imm)) ->
   in_bounds p (wrap (regs s b + sext32 imm)) (width_bytes wd) = false ->
   stat (fst (step p s w)) = Trapped MemFault /\
@@ -107,7 +107,7 @@ Theorem out_of_bounds_traps : forall p s w wd a b imm,
   snd (step p s w) = w.
 Proof.
   intros p s w wd a b imm HR HF HP HI HB. unfold step. rewrite HR.
-  assert (E1 : (fuel s <=? 0) = false) by (apply Z.leb_gt; lia).
+  assert (E1 : (fuel s <? step_cost p (pc s)) = false) by (apply Z.ltb_ge; lia).
   rewrite E1.
   assert (E2 : negb ((0 <=? pc s) && (pc s <? code_len p)) = false).
   { apply negb_false_iff, andb_true_iff. split; [apply Z.leb_le | apply Z.ltb_lt]; lia. }
@@ -136,7 +136,7 @@ Theorem pc_stays_in_code : forall p s w,
 Proof.
   intros p s w. unfold step.
   destruct (stat s) eqn:ES; cbn [fst]; try (intro H; rewrite ES in H; discriminate).
-  destruct (fuel s <=? 0); [cbn; discriminate|].
+  destruct (fuel s <? step_cost p (pc s)); [cbn; discriminate|].
   destruct (negb ((0 <=? pc s) && (pc s <? code_len p))) eqn:E; [cbn; discriminate|].
   apply negb_false_iff, andb_true_iff in E. destruct E as [E1 E2].
   apply Z.leb_le in E1. apply Z.ltb_lt in E2.
@@ -160,25 +160,25 @@ Qed.
 
 Theorem capability_safety : forall p s w,
   snd (step p s w) = w \/
-  (stat s = Running /\ fuel s > 0 /\ 0 <= pc s < code_len p /\
+  (stat s = Running /\ fuel s >= step_cost p (pc s) /\ 0 <= pc s < code_len p /\
    exists cap, (fetch p (pc s) = Some (Host cap) \/ fetch p (pc s) = Some (HostIo cap)) /\
                granted p cap = true).
 Proof.
   intros p s w. unfold step.
   destruct (stat s) eqn:ES; cbn [snd]; auto.
-  destruct (fuel s <=? 0) eqn:F; cbn [snd]; auto.
+  destruct (fuel s <? step_cost p (pc s)) eqn:F; cbn [snd]; auto.
   destruct (negb ((0 <=? pc s) && (pc s <? code_len p))) eqn:E; cbn [snd]; auto.
   apply negb_false_iff, andb_true_iff in E. destruct E as [E1 E2].
-  apply Z.leb_le in E1. apply Z.ltb_lt in E2. apply Z.leb_gt in F.
+  apply Z.leb_le in E1. apply Z.ltb_lt in E2. apply Z.ltb_ge in F.
   destruct (fetch p (pc s)) as [i|] eqn:FE; cbn [snd]; auto.
-  destruct (exec_world p (mkState (regs s) (mem s) (pc s) (fuel s - 1) Running) w i)
+  destruct (exec_world p (mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running) w i)
     as [H|[cap [H1 H2]]]; auto.
   right. repeat split; try lia; try reflexivity.
   exists cap. split; [ destruct H1; subst; auto | exact H2 ].
 Qed.
 
 (* ---- Termination ----------------------------------------------------------
-   Every executed step burns exactly one unit of fuel, and fuel bounds the run. *)
+   Every executed step burns what its instruction costs, and fuel bounds the run. *)
 
 Lemma exec_fuel : forall p s w i, fuel (fst (exec p s w i)) = fuel s.
 Proof.
@@ -187,14 +187,14 @@ Proof.
 Qed.
 
 Theorem fuel_decreases : forall p s w,
-  stat s = Running -> fuel s > 0 ->
-  fuel (fst (step p s w)) = fuel s - 1.
+  stat s = Running -> fuel s >= step_cost p (pc s) ->
+  fuel (fst (step p s w)) = fuel s - step_cost p (pc s).
 Proof.
   intros p s w HR HF. unfold step. rewrite HR.
-  assert (E : (fuel s <=? 0) = false) by (apply Z.leb_gt; lia). rewrite E.
+  assert (E : (fuel s <? step_cost p (pc s)) = false) by (apply Z.ltb_ge; lia). rewrite E.
   split_ifs; try reflexivity.
   destruct (fetch p (pc s)); [|reflexivity].
-  apply exec_fuel with (s := mkState (regs s) (mem s) (pc s) (fuel s - 1) Running).
+  apply exec_fuel with (s := mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running).
 Qed.
 
 Lemma step_stopped : forall p s w, stat s <> Running -> step p s w = (s, w).
@@ -213,34 +213,86 @@ Lemma run_S : forall n p s w,
   run (S n) p s w = let (s', w') := step p s w in run n p s' w'.
 Proof. reflexivity. Qed.
 
-Theorem termination : forall n p s w,
-  fuel s = Z.of_nat n ->
+Lemma no_fuel_stops : forall p s w,
+  stat s = Running -> fuel s < step_cost p (pc s) -> step p s w = (with_stat s OutOfFuel, w).
+Proof.
+  intros p s w HR HF. unfold step. rewrite HR.
+  replace (fuel s <? step_cost p (pc s)) with true by (symmetry; apply Z.ltb_lt; exact HF).
+  reflexivity.
+Qed.
+
+Lemma termination_le : forall n p s w,
+  fuel s <= Z.of_nat n ->
   stat (fst (run (S n) p s w)) <> Running.
 Proof.
   induction n; intros p s w HF.
-  - rewrite run_S. destruct (step p s w) as [s' w'] eqn:E. cbn [run fst].
-    unfold step in E. destruct (stat s) eqn:ES.
-    + rewrite HF in E. cbn in E. inversion E; subst. cbn. discriminate.
-    + inversion E; subst. rewrite ES. discriminate.
-    + inversion E; subst. rewrite ES. discriminate.
-    + inversion E; subst. rewrite ES. discriminate.
   - rewrite run_S. destruct (stat s) eqn:ES.
-    + assert (Hf : fuel s > 0) by lia.
+    + pose proof (step_cost_pos p (pc s)) as C.
+      rewrite no_fuel_stops by (try exact ES; lia). cbn. discriminate.
+    + rewrite step_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
+    + rewrite step_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
+    + rewrite step_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
+  - rewrite run_S. destruct (stat s) eqn:ES.
+    + pose proof (step_cost_pos p (pc s)) as C.
+      destruct (Z_lt_dec (fuel s) (step_cost p (pc s))) as [Lt|Ge].
+      * rewrite no_fuel_stops by assumption.
+        rewrite run_stopped by (cbn; discriminate). cbn. discriminate.
+      * assert (Hf : fuel s >= step_cost p (pc s)) by lia.
+        pose proof (fuel_decreases p s w ES Hf) as FD.
+        destruct (step p s w) as [s' w'] eqn:E. cbn [fst] in FD.
+        destruct (stat s') eqn:ES'.
+        -- apply IHn. lia.
+        -- rewrite run_stopped by (rewrite ES'; discriminate). cbn. rewrite ES'. discriminate.
+        -- rewrite run_stopped by (rewrite ES'; discriminate). cbn. rewrite ES'. discriminate.
+        -- rewrite run_stopped by (rewrite ES'; discriminate). cbn. rewrite ES'. discriminate.
+    + rewrite step_stopped by (rewrite ES; discriminate).
+      rewrite run_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
+    + rewrite step_stopped by (rewrite ES; discriminate).
+      rewrite run_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
+    + rewrite step_stopped by (rewrite ES; discriminate).
+      rewrite run_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
+Qed.
+
+Theorem termination : forall n p s w,
+  fuel s = Z.of_nat n ->
+  stat (fst (run (S n) p s w)) <> Running.
+Proof. intros n p s w H. apply termination_le. lia. Qed.
+
+(* A run's fuel use is the sum of what its steps cost. The step that stops for lack of fuel
+   did not run, so it costs nothing. *)
+Fixpoint spent (n : nat) (p : Prog) (s : State) (w : W) : Z :=
+  match n with
+  | O => 0
+  | S k =>
+      match stat s with
+      | Running =>
+          if fuel s <? step_cost p (pc s) then 0
+          else
+            let (s', w') := step p s w in
+            step_cost p (pc s) + spent k p s' w'
+      | _ => 0
+      end
+  end.
+
+Theorem fuel_is_the_sum_of_costs : forall n p s w,
+  fuel (fst (run n p s w)) = fuel s - spent n p s w.
+Proof.
+  induction n; intros p s w; [cbn; lia|].
+  rewrite run_S. cbn [spent]. destruct (stat s) eqn:ES.
+  - destruct (fuel s <? step_cost p (pc s)) eqn:L.
+    + apply Z.ltb_lt in L. rewrite no_fuel_stops by assumption.
+      rewrite run_stopped by (cbn; discriminate). cbn. lia.
+    + apply Z.ltb_ge in L.
+      assert (Hf : fuel s >= step_cost p (pc s)) by lia.
       pose proof (fuel_decreases p s w ES Hf) as FD.
       destruct (step p s w) as [s' w'] eqn:E. cbn [fst] in FD.
-      destruct (stat s') eqn:ES'.
-      * specialize (IHn p s' w').
-        assert (Fs' : fuel s' = Z.of_nat n) by lia.
-        specialize (IHn Fs'). exact IHn.
-      * rewrite run_stopped by (rewrite ES'; discriminate). cbn. rewrite ES'. discriminate.
-      * rewrite run_stopped by (rewrite ES'; discriminate). cbn. rewrite ES'. discriminate.
-      * rewrite run_stopped by (rewrite ES'; discriminate). cbn. rewrite ES'. discriminate.
-    + rewrite step_stopped by (rewrite ES; discriminate).
-      rewrite run_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
-    + rewrite step_stopped by (rewrite ES; discriminate).
-      rewrite run_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
-    + rewrite step_stopped by (rewrite ES; discriminate).
-      rewrite run_stopped by (rewrite ES; discriminate). cbn. rewrite ES. discriminate.
+      rewrite IHn. lia.
+  - rewrite step_stopped by (rewrite ES; discriminate).
+    rewrite run_stopped by (rewrite ES; discriminate). cbn. lia.
+  - rewrite step_stopped by (rewrite ES; discriminate).
+    rewrite run_stopped by (rewrite ES; discriminate). cbn. lia.
+  - rewrite step_stopped by (rewrite ES; discriminate).
+    rewrite run_stopped by (rewrite ES; discriminate). cbn. lia.
 Qed.
 
 (* ---- Isolation between instances ------------------------------------------

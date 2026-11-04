@@ -252,6 +252,13 @@ static uint64_t nf_div_eval(uint8_t op, uint64_t x, uint64_t y)
     }
 }
 
+/* What an opcode costs in fuel: opcode_cost in Machine.v. */
+static uint64_t nf_cost(uint8_t op)
+{
+    (void)op;
+    return 1;
+}
+
 /* One function per family of instructions, so each can be proved on its own. Each
    is called only with a canonical encoding and with the fuel already charged. */
 
@@ -564,6 +571,7 @@ void nf_step(const nf_prog *p, nf_state *s)
     uint64_t fuel;
     uint64_t pc;
     uint64_t code_len;
+    uint64_t price;
     const uint8_t *code;
     uint64_t at;
     uint8_t op;
@@ -585,10 +593,10 @@ void nf_step(const nf_prog *p, nf_state *s)
         s->status = NF_OUT_OF_FUEL;
         return;
     }
-    s->fuel = fuel - 1;
     pc = s->pc;
     code_len = p->code_len;
     if (pc >= code_len) {
+        s->fuel = fuel - 1;
         s->status = NF_TRAP_BAD_PC;
         return;
     }
@@ -607,9 +615,17 @@ void nf_step(const nf_prog *p, nf_state *s)
 
     ok = nf_canonical(op, a, b, c, imm);
     if (!ok) {
+        s->fuel = fuel - 1;
         s->status = NF_TRAP_ILLEGAL;
         return;
     }
+    /* With too little fuel the instruction does not run, and nothing else changes. */
+    price = nf_cost(op);
+    if (fuel < price) {
+        s->status = NF_OUT_OF_FUEL;
+        return;
+    }
+    s->fuel = fuel - price;
     nf_execute(p, s, op, a, b, c, imm);
 }
 

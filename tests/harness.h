@@ -85,6 +85,7 @@ static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
     p.host_io = test_host_io;
     p.io_buf = test_io_buf;
     p.io_cap = NF_TEST_IO_CAP;
+    p.modules = 0;
     s.pc = 0;
     s.fuel = fuel;
     s.halt_code = 0;

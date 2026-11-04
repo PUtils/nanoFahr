@@ -35,7 +35,7 @@ static uint8_t *load(const char *path, nf_image *img)
     if (data == NULL || fread(data, 1, (size_t)len, f) != (size_t)len) { exit(2); }
     fclose(f);
     (void)none;
-    lim.max_code = 100000; lim.max_mem = 1 << 20; lim.max_io = 1 << 10; lim.max_caps = 8;
+    lim.max_code = 100000; lim.max_mem = 1 << 20; lim.max_io = 1 << 10; lim.max_caps = 8; lim.allow_modules = NF_MODULES_BUILT;
     if (nf_parse(data, (uint64_t)len, &lim, img) != NF_FILE_OK) { fprintf(stderr, "bad file %s\n", path); exit(2); }
     return data;
 }

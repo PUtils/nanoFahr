@@ -24,11 +24,12 @@ Definition limits_vals (l : F.Limits) : reptype t_limits :=
   (Vlong (Int64.repr (F.max_code l)),
    (Vlong (Int64.repr (F.max_mem l)),
     (Vlong (Int64.repr (F.max_io l)),
-     Vlong (Int64.repr (F.max_caps l))))).
+     (Vlong (Int64.repr (F.max_caps l)),
+      Vlong (Int64.repr (F.allow_modules l)))))).
 
 Definition limits_ok (l : F.Limits) : Prop :=
   0 <= F.max_code l < two64 /\ 0 <= F.max_mem l < two64 /\
-  0 <= F.max_io l < two64 /\ 0 <= F.max_caps l < two64.
+  0 <= F.max_io l < two64 /\ 0 <= F.max_caps l < two64 /\ 0 <= F.allow_modules l < two64.
 
 Definition image_vals (i : F.Image) : reptype t_image :=
   (Vlong (Int64.repr (F.i_code_len i)),
@@ -37,12 +38,13 @@ Definition image_vals (i : F.Image) : reptype t_image :=
      (Vlong (Int64.repr (F.i_cap_count i)),
       (Vlong (Int64.repr (F.i_data_len i)),
        (Vlong (Int64.repr (F.code_off i)),
-        Vlong (Int64.repr (F.data_off i)))))))).
+        (Vlong (Int64.repr (F.data_off i)),
+         Vlong (Int64.repr (F.i_modules i))))))))).
 
 Definition error_code (e : F.file_error) : Z :=
   match e with
   | F.Truncated => 1 | F.BadMagic => 2 | F.BadVersion => 3 | F.TooLarge => 4
-  | F.BadData => 5 | F.BadLength => 6 | F.BadCaps => 7
+  | F.BadData => 5 | F.BadLength => 6 | F.BadCaps => 7 | F.BadModules => 9
   end.
 
 Definition parse_code (r : F.parsed) : Z :=
@@ -262,7 +264,7 @@ Definition Gprog2 : funspecs := ltac:(with_library prog [le32_spec; le64_spec; c
 
 (* Each check of parse decided by what the C just tested. *)
 Ltac decide_parse :=
-  unfold F.parse; cbv zeta; rewrite ?file_len_Zlength; change F.header_bytes with 48;
+  unfold F.parse; cbv zeta; rewrite ?file_len_Zlength; change F.header_bytes with 56;
   repeat match goal with
   | |- context [if ?a <? ?b then _ else _] =>
       first [ rewrite (proj2 (Z.ltb_lt a b)) by (unfold F.header_bytes in *; lia)
@@ -298,6 +300,22 @@ Qed.
 Lemma le32_range64 : forall f k, F.all_bytes f -> 0 <= F.le32 f k < two64.
 Proof. intros f k B. pose proof (F.le32_range f k B). unfold two64. lia. Qed.
 
+Lemma land_range : forall x y, 0 <= x < two64 -> 0 <= y -> 0 <= Z.land x y < two64.
+Proof.
+  intros x y Hx Hy. assert (N : 0 <= Z.land x y) by (apply Z.land_nonneg; lia).
+  destruct (Z.eq_dec (Z.land x y) 0) as [E|Ne]; [unfold two64; lia|].
+  destruct (Z.eq_dec x 0) as [->|Nx]; [rewrite Z.land_0_l in Ne; contradiction|].
+  split; [exact N|].
+  change two64 with (2 ^ 64). apply Z.log2_lt_pow2; [lia|].
+  pose proof (Z.log2_land x y ltac:(lia) ltac:(lia)) as M.
+  assert (Lx : Z.log2 x < 64) by (apply Z.log2_lt_pow2; unfold two64 in Hx; lia).
+  lia.
+Qed.
+
+Lemma and64_repr : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  Int64.and (Int64.repr x) (Int64.repr y) = Int64.repr (Z.land x y).
+Proof. intros. unfold Int64.and. rewrite !unsigned64 by assumption. reflexivity. Qed.
+
 Ltac reject_ltu H l f E :=
   try (rewrite ltu64 in H by (unfold two64; lia); apply Z.ltb_lt in H);
   assert (Ep : F.parse l f = F.Rejected E) by (decide_parse; reflexivity);
@@ -307,7 +325,7 @@ Lemma body_nf_parse : semax_body Vprog Gprog2 f_nf_parse parse_spec.
 Proof.
   start_function.
   rename H into B. rename H0 into Lm.
-  destruct H1 as (L1 & L2 & L3 & L4).
+  destruct H1 as (L1 & L2 & L3 & L4 & L5).
   pose proof Lm as Lm'. change Ptrofs.max_signed with 9223372036854775807 in Lm'.
   pose proof (Zlength_nonneg f) as L0.
   assert (F_len : F.file_len f = Zlength f) by apply file_len_Zlength.
@@ -359,7 +377,7 @@ Proof.
   try (rewrite ltu64 in H6 by (unfold two64; lia); apply Z.ltb_ge in H6).
   forward.
   rewrite sub64_repr.
-  assert (Rb : 0 <= Zlength f - 48 < 18446744073709551616) by lia.
+  assert (Rb : 0 <= Zlength f - 56 < 18446744073709551616) by lia.
   forward_if.
   { rewrite divu64 in H7 by (unfold two64; lia).
     rewrite !unsigned64 in H7 by (unfold two64; Z.div_mod_to_equations; lia).
@@ -367,10 +385,10 @@ Proof.
     forward. rewrite Ep. entailer!. }
   rewrite divu64 in H7 by (unfold two64; lia).
   rewrite !unsigned64 in H7 by (unfold two64; Z.div_mod_to_equations; lia).
-  assert (Hc4 : 4 * F.le64 f 32 <= Zlength f - 48) by (Z.div_mod_to_equations; lia).
+  assert (Hc4 : 4 * F.le64 f 32 <= Zlength f - 56) by (Z.div_mod_to_equations; lia).
   forward.
   rewrite mul64_repr, sub64_repr.
-  assert (Rr : 0 <= Zlength f - 48 - 4 * F.le64 f 32 < 18446744073709551616) by lia.
+  assert (Rr : 0 <= Zlength f - 56 - 4 * F.le64 f 32 < 18446744073709551616) by lia.
   forward_if.
   { rewrite divu64 in H8 by (unfold two64; lia).
     rewrite !unsigned64 in H8 by (unfold two64; Z.div_mod_to_equations; lia).
@@ -378,7 +396,7 @@ Proof.
     forward. rewrite Ep. entailer!. }
   rewrite divu64 in H8 by (unfold two64; lia).
   rewrite !unsigned64 in H8 by (unfold two64; Z.div_mod_to_equations; lia).
-  assert (Hn8 : 8 * F.le64 f 8 <= Zlength f - 48 - 4 * F.le64 f 32) by (Z.div_mod_to_equations; lia).
+  assert (Hn8 : 8 * F.le64 f 8 <= Zlength f - 56 - 4 * F.le64 f 32) by (Z.div_mod_to_equations; lia).
   forward_if.
   { rewrite mul64_repr, sub64_repr in H9. apply repr64_ne in H9.
     change (Int.signed (Int.repr 8)) with 8 in H9.
@@ -392,9 +410,23 @@ Proof.
   destruct (F.caps_sorted f (F.le64 f 32)) eqn:Sorted.
   - forward_if.
     { exfalso. apply Int.one_not_zero. exact H10. }
-    assert (Ep : F.parse l f = F.Accepted (F.mkImage (F.le64 f 8) (F.le64 f 16) (F.le64 f 24) (F.le64 f 32) (F.le64 f 40))).
+    pose proof (F.le64_range f 48 B) as Ro.
+    forward_call (fp, sh, f, 48).
+    forward.
+    pose proof (land_range (F.le64 f 48) (F.allow_modules l)) as Rl.
+    specialize (Rl ltac:(unfold two64; lia) ltac:(lia)).
+    unfold two64 in Rl.
+    forward_if.
+    { rewrite and64_repr in H11 by (unfold two64; lia). apply repr64_ne in H11.
+      assert (Ep : F.parse l f = F.Rejected F.BadModules).
+      { decide_parse. rewrite Sorted. reflexivity. }
+      forward. rewrite Ep. entailer!. }
+    rewrite and64_repr in H11 by (unfold two64; lia).
+    apply eq64_true in H11; [|unfold two64; lia|unfold two64; lia].
+    assert (Ep : F.parse l f = F.Accepted (F.mkImage (F.le64 f 8) (F.le64 f 16) (F.le64 f 24) (F.le64 f 32) (F.le64 f 40) (F.le64 f 48))).
     { decide_parse. rewrite Sorted. reflexivity. }
     forward. forward. forward. forward. forward.
+    forward.
     forward.
     forward.
     forward.
@@ -553,7 +585,7 @@ Proof.
   destruct (accepted_len l f i B H1) as (Rc & Rn & Rd & Lf).
   change Ptrofs.max_signed with 9223372036854775807 in *.
   unfold F.data_off, F.code_off, F.header_bytes in Lf.
-  assert (DO : F.data_off i = 48 + 4 * F.i_cap_count i + 8 * F.i_code_len i) by reflexivity.
+  assert (DO : F.data_off i = 56 + 4 * F.i_cap_count i + 8 * F.i_code_len i) by reflexivity.
   unfold file_rep in *.
   forward. forward. forward. forward.
   forward_while (EX k : Z,

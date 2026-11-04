@@ -438,7 +438,7 @@ Proof.
         - replace (Znth imm (l_table l) =? 0) with false
             by (symmetry; apply Z.eqb_neq; assumption). reflexivity.
         - symmetry. apply andb_true_iff. split; [apply Z.leb_le|apply Z.ltb_lt]; lia. }
-      change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)), (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, Vlong (Int64.repr (M.io_cap p)))))))))))) with (prog_vals p l).
+      change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)), (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, (Vlong (Int64.repr (M.io_cap p)), Vlong (Int64.repr (M.modules p))))))))))))) with (prog_vals p l).
       forward_call (pp, sh, p, l, M.regs st 1, M.regs st 2).
       destruct (S.in_bounds p (M.regs st 1) (M.regs st 2)) eqn:B1.
       2: { forward_if; [ | contradiction ].
@@ -468,7 +468,7 @@ Proof.
         -- use_ltu L2. apply Z.ltb_ge in L2.
            pose proof (in_bounds_true _ _ _ B1) as [I0 I1].
            pose proof (in_bounds_true _ _ _ B2) as [O0 O1].
-           change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)), (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, Vlong (Int64.repr (M.io_cap p)))))))))))) with (prog_vals p l).
+           change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)), (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, (Vlong (Int64.repr (M.io_cap p)), Vlong (Int64.repr (M.modules p))))))))))))) with (prog_vals p l).
            forward_call (pp, sh, p, l, st, M.regs st 1, M.regs st 2).
            assert_PROP (isptr (l_io_buf l)) by entailer!.
            unfold prog_vals.
@@ -495,7 +495,7 @@ Proof.
               close_trap R.
            ** use_ltu Lf. apply Z.ltb_ge in Lf.
               unfold mem_rep.
-              change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)), (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, Vlong (Int64.repr (M.io_cap p)))))))))))) with (prog_vals p l).
+              change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)), (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, (Vlong (Int64.repr (M.io_cap p)), Vlong (Int64.repr (M.modules p))))))))))))) with (prog_vals p l).
               assert (Bo : S.in_bounds p (M.regs st 3) (Zlength out) = true)
                 by (apply (in_bounds_shrink p (M.regs st 3) (M.regs st 4)); [exact B2 | lia]).
               forward_call (pp, sh, p, l, M.mem st, M.regs st 3, out, bv).

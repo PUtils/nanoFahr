@@ -79,10 +79,10 @@ Theorem step_preserves_wf : forall W (host : Hosts W) p s w,
 Proof.
   intros W host p s w Hs. pose proof Hs as Hs'. destruct Hs' as [A [B [C D]]].
   unfold step. destruct (stat s) eqn:ES; try exact Hs.
-  destruct (fuel s <=? 0) eqn:F.
+  destruct (fuel s <? step_cost p (pc s)) eqn:F.
   - apply with_stat_wf; auto. intros c' E; discriminate E.
-  - apply Z.leb_gt in F.
-    assert (W1 : state_wf (mkState (regs s) (mem s) (pc s) (fuel s - 1) Running)).
+  - apply Z.ltb_ge in F.
+    assert (W1 : state_wf (mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running)).
     { unfold state_wf. cbn. refine (conj A (conj B (conj _ _))); [lia|].
       intros c' E; discriminate E. }
     destruct (negb _).
@@ -134,9 +134,10 @@ Theorem step_pc_fuel : forall W (host : Hosts W) p s w,
 Proof.
   intros W host p s w. unfold step.
   destruct (stat s); try (cbn [fst]; split; [left; reflexivity | lia]).
-  destruct (fuel s <=? 0); [cbn; split; [left; reflexivity | lia]|].
+  pose proof (step_cost_pos p (pc s)) as C.
+  destruct (fuel s <? step_cost p (pc s)); [cbn; split; [left; reflexivity | lia]|].
   destruct (negb _); [cbn; split; [left; reflexivity | lia]|].
   destruct (fetch p (pc s)) as [i|]; [|cbn; split; [left; reflexivity | lia]].
-  pose proof (exec_pc_fuel W host p (mkState (regs s) (mem s) (pc s) (fuel s - 1) Running) w i) as [A B].
+  pose proof (exec_pc_fuel W host p (mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running) w i) as [A B].
   cbn in *. split; [exact A | lia].
 Qed.

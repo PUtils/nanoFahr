@@ -13,7 +13,7 @@
 #define MAX_IMM_POS 2147483647LL
 #define MAX_IMM_NEG (-2147483648LL)
 #define MAX_U32 4294967295ULL
-#define HEADER_BYTES 48
+#define HEADER_BYTES 56
 
 enum { SEC_CODE, SEC_DATA };
 enum { S_A, S_A_IMM, S_AB, S_ABC, S_AB_IMM, S_TARGET, S_A_TARGET, S_CAP };
@@ -711,6 +711,7 @@ int main(int argc, char **argv)
     put_le(&file, io_cap, 8);
     put_le(&file, cap_count, 8);
     put_le(&file, data.len, 8);
+    put_le(&file, 0, 8); /* no module's instructions exist to use yet */
     for (i = 0; i < cap_count; i = i + 1) {
         put_le(&file, caps[i], 4);
     }
@@ -724,6 +725,7 @@ int main(int argc, char **argv)
     lim.max_mem = 0xffffffffffffffffULL;
     lim.max_io = 0xffffffffffffffffULL;
     lim.max_caps = 0xffffffffffffffffULL;
+    lim.allow_modules = 0xffffffffffffffffULL;
     r = nf_parse(file.bytes, file.len, &lim, &img);
     if (r != NF_FILE_OK) {
         fprintf(stderr, "%s: internal error: the loader rejected this output with %d\n", path, r);

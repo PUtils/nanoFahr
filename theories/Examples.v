@@ -56,7 +56,7 @@ Definition sample_code (i : Z) : Z :=
   else if i =? 16 then 16 else if i =? 18 then 1 else if i =? 19 then 2
   else if i =? 24 then 1 else 0.
 
-Definition sample_prog : Prog := mkProg sample_code 4 16 (fun _ => false) 16.
+Definition sample_prog : Prog := mkProg sample_code 4 16 (fun _ => false) 16 0.
 Definition sample_start : State := mkState (fun _ => 0) (fun _ => 0) 0 100 Running.
 Definition no_host : Hosts unit :=
   mkHosts (fun _ _ _ u => (0, u)) (fun _ _ _ _ u => (0, nil, u)).

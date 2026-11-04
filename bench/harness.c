@@ -84,7 +84,7 @@ static void load(loaded *l, const char *path)
     l->file = malloc(len);
     if (l->file == NULL || fread(l->file, 1, len, f) != len) { fprintf(stderr, "cannot read %s\n", path); exit(2); }
     fclose(f);
-    lim.max_code = 1000000; lim.max_mem = 1 << 24; lim.max_io = 1 << 16; lim.max_caps = 8;
+    lim.max_code = 1000000; lim.max_mem = 1 << 24; lim.max_io = 1 << 16; lim.max_caps = 8; lim.allow_modules = NF_MODULES_BUILT;
     if (nf_parse(l->file, len, &lim, &l->img) != NF_FILE_OK) { fprintf(stderr, "bad file %s\n", path); exit(2); }
     memset(&l->prog, 0, sizeof(l->prog));
     l->prog.code = l->file + l->img.code_off;

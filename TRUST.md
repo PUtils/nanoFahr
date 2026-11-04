@@ -9,7 +9,7 @@ what it talks about and what actually runs.
 |---|---|
 | The theorems in the README hold of the machine defined in `theories/` | Machine-checked by Rocq 9.2, with no axioms (`make check-axioms`) |
 | `nf_step` implements `Step.step`: on memory representing a `State`, it is memory-safe, free of undefined behaviour under VST's C semantics, and leaves memory representing exactly the next `State` | Machine-checked with VST 2.17 against the Clight of `src/nf_vm.c`: `theories/vst/VmStep.v`, `Verif.v` |
-| The same for the other 40 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
+| The same for the other 41 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
 | `nf_sys_step` steps one instance and leaves the others alone | `System.v`. The others are not in its precondition, so the frame rule covers them |
 | `nf_parse` is memory-safe on any bytes and answers as `File.parse` does, and `nf_grant` and `nf_init_mem` do what `File.v` says on an accepted file | `theories/vst/FileLoad.v` |
 | What an accepted, granted file loads into meets `prog_ok`, the assumption the VM proofs start from, and its code is the file's code section | `loaded_prog_ok`, `loaded_code_vals` in `theories/vst/LoadOk.v`. These join the statements. Nothing proves your host wires them together correctly, as `tools/nfrun.c` does |
@@ -96,10 +96,12 @@ one, the proof says nothing about it.
 - **Whether the specification says what was meant.** Nothing proves the rules are the
   right rules. `Examples.v` and agreement with an independent C implementation are checks
   on this, not proofs of it.
-- **Resource use by the VM itself.** Fuel bounds steps, not wall-clock time, and host
-  calls are not bounded by it. `hostio` costs one unit of fuel for up to `2 * io_cap` bytes
-  of copying, so keep `io_cap` small until instruction costs arrive in the speed milestone.
-  Stack use is not proved either.
+- **Resource use by the VM itself. This is a known weakness in the model, to be fixed.** Fuel
+  charges every instruction 1, so it bounds steps, not wall-clock time, and instructions that
+  do very different amounts of work cost the same. Host calls are not bounded by it. `hostio`
+  costs one unit of fuel for up to `2 * io_cap` bytes of copying, so keep `io_cap` small until
+  [instruction costs](docs/design/instructions.md#fuel-costs) arrive. Those will make fuel
+  fairer, not a bound on time. Stack use is not proved either.
 - **Other targets.** The C proofs ran against one CompCert configuration, so a build for another target has CompCert's theorem for its compile, but no checked proof about the Clight for that target. Rerunning them needs VST built per target, and 32-bit targets may need proof changes.
 - **Targets CompCert does not support**, including native Windows and WebAssembly. There
   the C proof still describes the source, but no verified compiler carries it down.

@@ -129,7 +129,7 @@ Proof.
       forward_call (l_ctx l, imm, M.regs st 1, M.regs st 2, w).
       forward.
       change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)),
-              (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, Vlong (Int64.repr (M.io_cap p))))))))))))
+              (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, (Vlong (Int64.repr (M.io_cap p)), Vlong (Int64.repr (M.modules p)))))))))))))
         with (prog_vals p l).
       assert (H00 : 0 <= 0 < 16) by lia.
       finish_write pp sh p l s st 0 (fst (S.h_word host imm (M.regs st 1) (M.regs st 2) w)) (M.pc st + 1).

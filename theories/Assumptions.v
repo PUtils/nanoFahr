@@ -8,6 +8,7 @@ Print Assumptions out_of_bounds_traps.
 Print Assumptions pc_stays_in_code.
 Print Assumptions capability_safety.
 Print Assumptions fuel_decreases.
+Print Assumptions fuel_is_the_sum_of_costs.
 Print Assumptions termination.
 Print Assumptions instance_frame.
 Print Assumptions non_interference.
@@ -35,6 +36,7 @@ Print Assumptions bytes_unique.
 Print Assumptions parse_accepted.
 Print Assumptions magic_required.
 Print Assumptions parse_serialize.
+Print Assumptions loaded_modules.
 Print Assumptions serialize_parse.
 Print Assumptions grant_within_allowed.
 Print Assumptions grant_only_requested.

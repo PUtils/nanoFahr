@@ -1,6 +1,6 @@
 (* The .nf file format: what a file means, and which files mean anything.
 
-   A file is a 48-byte header, then the capabilities it requests, its code and the
+   A file is a 56-byte header, then the capabilities it requests, its code and the
    initial contents of memory, ending exactly at the end of the file. Everything is
    little endian.
 
@@ -11,7 +11,8 @@
     24   8  I/O buffer size, in bytes
     32   8  number of capabilities requested
     40   8  data length, in bytes
-    48      capabilities, 4 bytes each, strictly increasing
+    48   8  optional modules it needs, one bit each: 1 is f64, 2 is q64
+    56      capabilities, 4 bytes each, strictly increasing
             code, 8 bytes per instruction
             data, copied to address 0
 
@@ -24,7 +25,7 @@ From NanoFahr Require Import Machine Invariants.
 Import ListNotations.
 Open Scope Z_scope.
 
-Definition header_bytes : Z := 48.
+Definition header_bytes : Z := 56.
 Definition magic : Z := 1212237390.
 Definition version : Z := 1.
 
@@ -42,7 +43,8 @@ Record Limits : Type := mkLimits {
   max_code : Z;
   max_mem : Z;
   max_io : Z;
-  max_caps : Z
+  max_caps : Z;
+  allow_modules : Z
 }.
 
 Record Image : Type := mkImage {
@@ -50,11 +52,12 @@ Record Image : Type := mkImage {
   i_mem_size : Z;
   i_io_cap : Z;
   i_cap_count : Z;
-  i_data_len : Z
+  i_data_len : Z;
+  i_modules : Z
 }.
 
 Inductive file_error : Type :=
-  | Truncated | BadMagic | BadVersion | TooLarge | BadData | BadLength | BadCaps.
+  | Truncated | BadMagic | BadVersion | TooLarge | BadData | BadLength | BadCaps | BadModules.
 
 Inductive parsed : Type :=
   | Rejected (e : file_error)
@@ -89,6 +92,7 @@ Definition parse (l : Limits) (f : list Z) : parsed :=
   let io := le64 f 24 in
   let c := le64 f 32 in
   let d := le64 f 40 in
+  let o := le64 f 48 in
   if max_code l <? n then Rejected TooLarge else
   if max_mem l <? m then Rejected TooLarge else
   if max_io l <? io then Rejected TooLarge else
@@ -100,7 +104,9 @@ Definition parse (l : Limits) (f : list Z) : parsed :=
   if rest / 8 <? n then Rejected BadLength else
   if negb (d =? rest - 8 * n) then Rejected BadLength else
   if negb (caps_sorted f c) then Rejected BadCaps else
-  Accepted (mkImage n m io c d).
+  (* A module the host does not offer is refused here, rather than trapping later. *)
+  if negb (Z.land o (allow_modules l) =? o) then Rejected BadModules else
+  Accepted (mkImage n m io c d o).
 
 Definition code_off (i : Image) : Z := header_bytes + 4 * i_cap_count i.
 Definition data_off (i : Image) : Z := code_off i + 8 * i_code_len i.
@@ -122,7 +128,7 @@ Definition load_mem (f : list Z) (i : Image) (x : Z) : Z :=
 (* The program a file becomes. It holds what it requested and nothing else. *)
 Definition loaded_prog (f : list Z) (i : Image) : Prog :=
   mkProg (fun x => byte_at f (code_off i + x)) (i_code_len i) (i_mem_size i)
-         (requested f i) (i_io_cap i).
+         (requested f i) (i_io_cap i) (i_modules i).
 
 Definition loaded_state (f : list Z) (i : Image) (fuel : Z) : State :=
   mkState (fun _ => 0) (load_mem f i) 0 fuel Running.
@@ -137,7 +143,7 @@ Definition le64_bytes (v : Z) : list Z :=
 Definition serialize (i : Image) (caps code data : list Z) : list Z :=
   le32_bytes magic ++ le32_bytes version ++
   le64_bytes (i_code_len i) ++ le64_bytes (i_mem_size i) ++ le64_bytes (i_io_cap i) ++
-  le64_bytes (i_cap_count i) ++ le64_bytes (i_data_len i) ++
+  le64_bytes (i_cap_count i) ++ le64_bytes (i_data_len i) ++ le64_bytes (i_modules i) ++
   flat_map le32_bytes caps ++ code ++ data.
 
 Definition all_bytes (f : list Z) : Prop := Forall (fun x => 0 <= x < 256) f.
@@ -251,7 +257,8 @@ Theorem parse_accepted : forall l f i, all_bytes f ->
   0 <= i_io_cap i <= max_io l /\ 0 <= i_cap_count i <= max_caps l /\
   0 <= i_data_len i <= i_mem_size i /\
   file_len f = data_off i + i_data_len i /\
-  (forall k, 0 <= k < i_cap_count i - 1 -> cap_at f k < cap_at f (k + 1)).
+  (forall k, 0 <= k < i_cap_count i - 1 -> cap_at f k < cap_at f (k + 1)) /\
+  0 <= i_modules i < 18446744073709551616 /\ Z.land (i_modules i) (allow_modules l) = i_modules i.
 Proof.
   intros l f i B P. unfold parse in P. cbv zeta in P.
   repeat match goal with
@@ -266,7 +273,8 @@ Proof.
   end.
   pose proof (le64_range f 8 B). pose proof (le64_range f 16 B).
   pose proof (le64_range f 24 B). pose proof (le64_range f 32 B). pose proof (le64_range f 40 B).
-  cbn [i_code_len i_mem_size i_io_cap i_cap_count i_data_len].
+  pose proof (le64_range f 48 B).
+  cbn [i_code_len i_mem_size i_io_cap i_cap_count i_data_len i_modules].
   unfold data_off, code_off, header_bytes in *; cbn [i_code_len i_cap_count].
   repeat split; try lia.
   intros k R. apply (sorted_from_spec f (Z.to_nat (le64 f 32 - 1)) 0); [assumption | lia].
@@ -331,9 +339,9 @@ Lemma caps_from_len : forall n f k, length (caps_from f k n) = n.
 Proof. induction n; intros; cbn; auto. Qed.
 
 (* Any well-formed contents written out parse back to exactly that image. *)
-Theorem parse_serialize : forall l n m io d caps code data,
+Theorem parse_serialize : forall l n m io d o caps code data,
   let c := Z.of_nat (length caps) in
-  let i := mkImage n m io c d in
+  let i := mkImage n m io c d o in
   0 <= n <= max_code l -> n < 18446744073709551616 ->
   0 <= m <= max_mem l -> m < 18446744073709551616 ->
   0 <= io <= max_io l -> io < 18446744073709551616 ->
@@ -341,10 +349,11 @@ Theorem parse_serialize : forall l n m io d caps code data,
   d = file_len data -> d <= m -> d < 18446744073709551616 ->
   file_len code = 8 * n ->
   Forall (fun x => 0 <= x < 4294967296) caps -> is_sorted caps ->
+  0 <= o < 18446744073709551616 -> Z.land o (allow_modules l) = o ->
   parse l (serialize i caps code data) = Accepted i
   /\ caps_from (serialize i caps code data) 0 (length caps) = caps.
 Proof.
-  intros l n m io d caps code data c i Rn Rn' Rm Rm' Ri Ri' Rc Rc' Dl Dm Dd Cl Fc Sc.
+  intros l n m io d o caps code data c i Rn Rn' Rm Rm' Ri Ri' Rc Rc' Dl Dm Dd Cl Fc Sc Ro Ho.
   assert (Dn : 0 <= d) by (rewrite Dl; unfold file_len; lia).
   set (t := flat_map le32_bytes caps ++ code ++ data).
   assert (Tlen : file_len t = 4 * c + 8 * n + d).
@@ -357,8 +366,8 @@ Proof.
     rewrite le64_skip by lia. apply le64_read. assumption. }
   set (s := serialize i caps code data).
   assert (Es : s = (le32_bytes magic ++ le32_bytes version) ++ le64_bytes n ++ le64_bytes m ++
-                   le64_bytes io ++ le64_bytes c ++ le64_bytes d ++ t).
-  { unfold s, serialize, t, i. cbn [i_code_len i_mem_size i_io_cap i_cap_count i_data_len].
+                   le64_bytes io ++ le64_bytes c ++ le64_bytes d ++ le64_bytes o ++ t).
+  { unfold s, serialize, t, i. cbn [i_code_len i_mem_size i_io_cap i_cap_count i_data_len i_modules].
     rewrite <- !app_assoc. reflexivity. }
   assert (Ln : le64 s 8 = n).
   { rewrite Es. apply Read; [lia | reflexivity]. }
@@ -373,41 +382,45 @@ Proof.
   { rewrite Es. rewrite app_assoc, (app_assoc _ (le64_bytes m)), (app_assoc _ (le64_bytes io)),
        (app_assoc _ (le64_bytes c)).
     apply Read; [lia | reflexivity]. }
+  assert (Lo : le64 s 48 = o).
+  { rewrite Es. rewrite app_assoc, (app_assoc _ (le64_bytes m)), (app_assoc _ (le64_bytes io)),
+       (app_assoc _ (le64_bytes c)), (app_assoc _ (le64_bytes d)).
+    apply Read; [lia | reflexivity]. }
   assert (LM : le32 s 0 = magic).
   { rewrite Es. rewrite <- app_assoc. apply le32_read. unfold magic, version; lia. }
   assert (LV : le32 s 4 = version).
   { rewrite Es. rewrite <- app_assoc. change 4 with (file_len (le32_bytes magic) + 0).
     rewrite le32_skip by lia. apply le32_read. unfold magic, version; lia. }
-  assert (Slen : file_len s = 48 + file_len t).
+  assert (Slen : file_len s = 56 + file_len t).
   { rewrite Es. rewrite !file_len_app, !le32_bytes_len, !le64_bytes_len. lia. }
   assert (Ccap : caps_from s 0 (length caps) = caps).
   { rewrite Es.
     replace ((le32_bytes magic ++ le32_bytes version) ++ le64_bytes n ++ le64_bytes m ++
-             le64_bytes io ++ le64_bytes c ++ le64_bytes d ++ t)
+             le64_bytes io ++ le64_bytes c ++ le64_bytes d ++ le64_bytes o ++ t)
       with (((le32_bytes magic ++ le32_bytes version) ++ le64_bytes n ++ le64_bytes m ++
-             le64_bytes io ++ le64_bytes c ++ le64_bytes d) ++ t)
+             le64_bytes io ++ le64_bytes c ++ le64_bytes d ++ le64_bytes o) ++ t)
       by (rewrite <- !app_assoc; reflexivity).
     apply caps_read; [assumption | reflexivity | lia]. }
   split; [|exact Ccap].
   unfold parse. cbv zeta. fold s.
-  rewrite Ln, Lm, Li, Lc, Ld, LM, LV, Slen, Tlen.
-  change header_bytes with 48.
-  destruct (48 + (4 * c + 8 * n + d) <? 48) eqn:E0; [apply Z.ltb_lt in E0; lia|].
+  rewrite Ln, Lm, Li, Lc, Ld, Lo, LM, LV, Slen, Tlen.
+  change header_bytes with 56.
+  destruct (56 + (4 * c + 8 * n + d) <? 56) eqn:E0; [apply Z.ltb_lt in E0; lia|].
   rewrite Z.eqb_refl. rewrite Z.eqb_refl. cbn [negb].
   destruct (max_code l <? n) eqn:E1; [apply Z.ltb_lt in E1; lia|].
   destruct (max_mem l <? m) eqn:E2; [apply Z.ltb_lt in E2; lia|].
   destruct (max_io l <? io) eqn:E3; [apply Z.ltb_lt in E3; lia|].
   destruct (max_caps l <? c) eqn:E4; [apply Z.ltb_lt in E4; lia|].
   destruct (m <? d) eqn:E5; [apply Z.ltb_lt in E5; lia|].
-  destruct ((48 + (4 * c + 8 * n + d) - 48) / 4 <? c) eqn:E6.
+  destruct ((56 + (4 * c + 8 * n + d) - 56) / 4 <? c) eqn:E6.
   { apply Z.ltb_lt in E6. Z.div_mod_to_equations. lia. }
-  destruct ((48 + (4 * c + 8 * n + d) - 48 - 4 * c) / 8 <? n) eqn:E7.
+  destruct ((56 + (4 * c + 8 * n + d) - 56 - 4 * c) / 8 <? n) eqn:E7.
   { apply Z.ltb_lt in E7. Z.div_mod_to_equations. lia. }
-  replace (d =? 48 + (4 * c + 8 * n + d) - 48 - 4 * c - 8 * n) with true
+  replace (d =? 56 + (4 * c + 8 * n + d) - 56 - 4 * c - 8 * n) with true
     by (symmetry; apply Z.eqb_eq; lia).
   cbn [negb].
   replace (caps_sorted s c) with true.
-  - reflexivity.
+  - cbn [negb]. rewrite Ho, Z.eqb_refl. reflexivity.
   - symmetry. unfold caps_sorted. apply sorted_from_intro. intros j R.
     assert (Nat : (S (Z.to_nat j) < length caps)%nat) by lia.
     pose proof (Sc _ Nat) as Lt.
@@ -569,17 +582,17 @@ Proof.
   destruct (parse_accepted l f i B P) as (Rn & _ & _ & Rc & Rd & Len & _).
   destruct (magic_required l f i P) as [M V].
   assert (Fields : i_code_len i = le64 f 8 /\ i_mem_size i = le64 f 16 /\ i_io_cap i = le64 f 24 /\
-                   i_cap_count i = le64 f 32 /\ i_data_len i = le64 f 40).
+                   i_cap_count i = le64 f 32 /\ i_data_len i = le64 f 40 /\ i_modules i = le64 f 48).
   { unfold parse in P. cbv zeta in P.
     repeat match goal with
     | P : context [if ?c then _ else _] |- _ => destruct c; [try discriminate P | try discriminate P]
     end; try discriminate P.
-    inversion P; subst i. cbn. auto. }
-  destruct Fields as (Fn & Fm & Fi & Fc & Fd).
+    inversion P; subst i. cbn. repeat split. }
+  destruct Fields as (Fn & Fm & Fi & Fc & Fd & Fo).
   unfold data_off, code_off, header_bytes in Len.
   set (nc := Z.to_nat (i_cap_count i)).
   set (nn := Z.to_nat (i_code_len i)).
-  assert (Lf : length f = (48 + 4 * nc + 8 * nn + Z.to_nat (i_data_len i))%nat).
+  assert (Lf : length f = (56 + 4 * nc + 8 * nn + Z.to_nat (i_data_len i))%nat).
   { unfold file_len in Len. unfold nc, nn. lia. }
   assert (S0 : skipn 0 f = le32_bytes (le32 f 0) ++ skipn 4 f) by (apply (peel32 f 0); [exact B | lia]).
   assert (S1 : skipn 4 f = le32_bytes (le32 f 4) ++ skipn 8 f) by (apply (peel32 f 4); [exact B | lia]).
@@ -588,7 +601,8 @@ Proof.
   assert (S4 : skipn 24 f = le64_bytes (le64 f 24) ++ skipn 32 f) by (apply (peel64 f 24); [exact B | lia]).
   assert (S5 : skipn 32 f = le64_bytes (le64 f 32) ++ skipn 40 f) by (apply (peel64 f 32); [exact B | lia]).
   assert (S6 : skipn 40 f = le64_bytes (le64 f 40) ++ skipn 48 f) by (apply (peel64 f 40); [exact B | lia]).
-  set (T := skipn 48 f) in *.
+  assert (S7 : skipn 48 f = le64_bytes (le64 f 48) ++ skipn 56 f) by (apply (peel64 f 48); [exact B | lia]).
+  set (T := skipn 56 f) in *.
   set (cs := firstn (4 * nc) T).
   set (T2 := skipn (4 * nc) T).
   set (cd := firstn (8 * nn) T2).
@@ -601,27 +615,27 @@ Proof.
   assert (LT2 : length T2 = (8 * nn + Z.to_nat (i_data_len i))%nat) by (unfold T2; rewrite length_skipn; lia).
   assert (Lcd : length cd = (8 * nn)%nat) by (unfold cd; rewrite length_firstn; lia).
   assert (Bcs : all_bytes cs) by (apply all_bytes_firstn, all_bytes_skipn, B).
-  assert (Ef : f = firstn 48 f ++ T) by apply split_at.
-  assert (L48 : length (firstn 48 f) = 48%nat) by (rewrite length_firstn; lia).
+  assert (Ef : f = firstn 56 f ++ T) by apply split_at.
+  assert (L56 : length (firstn 56 f) = 56%nat) by (rewrite length_firstn; lia).
   assert (Caps : flat_map le32_bytes (caps_from f 0 nc) = cs).
-  { pose proof (caps_flat_inv nc cs (cd ++ dt) 0 (firstn 48 f)) as H.
+  { pose proof (caps_flat_inv nc cs (cd ++ dt) 0 (firstn 56 f)) as H.
     rewrite <- ET, <- Ef in H. apply H; try assumption; try lia.
-    unfold file_len. rewrite L48. reflexivity. }
+    unfold file_len. rewrite L56. reflexivity. }
   assert (Code : code_of f i = cd).
   { unfold code_of, code_off, header_bytes.
     replace (Z.to_nat (8 * i_code_len i)) with (8 * nn)%nat by (unfold nn; lia).
-    replace (Z.to_nat (48 + 4 * i_cap_count i)) with (48 + 4 * nc)%nat by (unfold nc; lia).
-    replace (skipn (48 + 4 * nc) f) with T2.
+    replace (Z.to_nat (56 + 4 * i_cap_count i)) with (56 + 4 * nc)%nat by (unfold nc; lia).
+    replace (skipn (56 + 4 * nc) f) with T2.
     - unfold cd. reflexivity.
     - unfold T2, T. rewrite skipn_skipn. f_equal. lia. }
   assert (Data : data_of f i = dt).
   { unfold data_of, data_off, code_off, header_bytes.
-    replace (Z.to_nat (48 + 4 * i_cap_count i + 8 * i_code_len i)) with (48 + 4 * nc + 8 * nn)%nat by (unfold nc, nn; lia).
+    replace (Z.to_nat (56 + 4 * i_cap_count i + 8 * i_code_len i)) with (56 + 4 * nc + 8 * nn)%nat by (unfold nc, nn; lia).
     unfold dt, T2, T. rewrite !skipn_skipn. f_equal. lia. }
-  unfold serialize. rewrite Caps, Code, Data, <- ET, <- Fn, <- Fm, <- Fi, <- Fc, <- Fd in *.
+  unfold serialize. rewrite Caps, Code, Data, <- ET, <- Fn, <- Fm, <- Fi, <- Fc, <- Fd, <- Fo in *.
   rewrite <- M, <- V.
   transitivity (skipn 0 f); [reflexivity|].
-  rewrite S0, S1, S2, S3, S4, S5, S6, Fn, Fm, Fi, Fc, Fd. reflexivity.
+  rewrite S0, S1, S2, S3, S4, S5, S6, S7, Fn, Fm, Fi, Fc, Fd, Fo. reflexivity.
 Qed.
 
 (* --- Capabilities --- *)
@@ -696,6 +710,13 @@ Theorem loaded_mem_exact : forall f i fuel x,
   mem (loaded_state f i fuel) x =
     if (0 <=? x) && (x <? i_data_len i) then byte_at f (data_off i + x) else 0.
 Proof. reflexivity. Qed.
+
+(* A program holds exactly the modules its file asked for, which the host allowed. *)
+Theorem loaded_modules : forall l f i, all_bytes f -> parse l f = Accepted i ->
+  Z.land (modules (loaded_prog f i)) (allow_modules l) = modules (loaded_prog f i).
+Proof.
+  intros l f i B P. destruct (parse_accepted l f i B P) as (_ & _ & _ & _ & _ & _ & _ & _ & H). exact H.
+Qed.
 
 Theorem loaded_sizes : forall f i,
   code_len (loaded_prog f i) = i_code_len i /\ mem_size (loaded_prog f i) = i_mem_size i /\

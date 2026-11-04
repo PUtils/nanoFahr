@@ -33,8 +33,8 @@ def ins(op, a=0, b=0, c=0, imm=0):
     return struct.pack("<BBBBI", op, a, b, c, imm & 0xFFFFFFFF)
 
 
-def expect_file(code, m=0, io=0, caps=(), data=b""):
-    return (struct.pack("<IIQQQQQ", 0x4841464E, 1, len(code) // 8, m, io, len(caps), len(data))
+def expect_file(code, m=0, io=0, caps=(), data=b"", modules=0):
+    return (struct.pack("<IIQQQQQQ", 0x4841464E, 1, len(code) // 8, m, io, len(caps), len(data), modules)
             + b"".join(struct.pack("<I", c) for c in caps) + code + data)
 
 
@@ -218,6 +218,16 @@ def check_examples(t):
 
 def check_hostile_files(t):
     """Damage to a real file is refused or runs safely, and the runner never crashes."""
+    # No module exists yet, so a file that needs one is refused up front.
+    halt = ins(2, 0, imm=0) + ins(1, 0)
+    with tempfile.TemporaryDirectory() as tmp:
+        for modules, status in [(0, 0), (1, 125), (2, 125), (4, 125)]:
+            path = os.path.join(tmp, "m.nf")
+            with open(path, "wb") as f:
+                f.write(expect_file(halt, modules=modules))
+            done = t.run_file(path)
+            if done.returncode != status or (status == 125 and b"module" not in done.stderr):
+                raise SystemExit(f"FAIL a file needing modules {modules} exited {done.returncode}")
     with open(os.path.join(ROOT, "examples", "sieve.nfs")) as f:
         _, _, good = t.assemble(f.read())
     path = os.path.join(t.work, "bad.nf")

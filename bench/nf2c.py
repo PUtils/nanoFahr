@@ -21,8 +21,8 @@ def main():
     path, program, variant, out = sys.argv[1:5]
     opts = set(variant.split("+"))
     data = open(path, "rb").read()
-    magic, version, code_len, mem_size, io_cap, cap_count, data_len = struct.unpack_from("<IIQQQQQ", data, 0)
-    off = 48 + 4 * cap_count
+    magic, version, code_len, mem_size, io_cap, cap_count, data_len, modules = struct.unpack_from("<IIQQQQQQ", data, 0)
+    off = 56 + 4 * cap_count
     code = [struct.unpack_from("<BBBBI", data, off + 8 * i) for i in range(code_len)]
     fuel = "nofuel" not in opts
     bounds = "nobounds" not in opts

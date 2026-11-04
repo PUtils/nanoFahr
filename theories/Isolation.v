@@ -10,19 +10,19 @@ Ltac split_ifs :=
   | |- context [if ?c then _ else _] => destruct c eqn:?
   end.
 
-Definition charged (s : State) : State :=
-  mkState (regs s) (mem s) (pc s) (fuel s - 1) Running.
+Definition charged (p : Prog) (s : State) : State :=
+  mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running.
 
 Lemma step_running : forall W (host : Hosts W) p s w,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   step host p s w =
     match fetch p (pc s) with
-    | None => (with_stat (charged s) (Trapped Illegal), w)
-    | Some i => exec host p (charged s) w i
+    | None => (with_stat (charged p s) (Trapped Illegal), w)
+    | Some i => exec host p (charged p s) w i
     end.
 Proof.
   intros W host p s w HR HF HP. unfold step. rewrite HR.
-  assert (E1 : (fuel s <=? 0) = false) by (apply Z.leb_gt; lia).
+  assert (E1 : (fuel s <? step_cost p (pc s)) = false) by (apply Z.ltb_ge; lia).
   assert (E2 : negb ((0 <=? pc s) && (pc s <? code_len p)) = false).
   { apply negb_false_iff, andb_true_iff. split; [apply Z.leb_le | apply Z.ltb_lt]; lia. }
   rewrite E1, E2. reflexivity.
@@ -44,7 +44,7 @@ Theorem host_unreachable_without_capability :
 Proof.
   intros W h1 h2 p s w H. unfold step.
   destruct (stat s); try reflexivity.
-  destruct (fuel s <=? 0); [reflexivity|].
+  destruct (fuel s <? step_cost p (pc s)); [reflexivity|].
   destruct (negb _); [reflexivity|].
   destruct (fetch p (pc s)) as [i|] eqn:F; [|reflexivity].
   destruct i; try reflexivity.
@@ -71,11 +71,11 @@ Qed.
    only effects are r0 and the world. *)
 Theorem granted_call_is_exact :
   forall W (host : Hosts W) p s w cap,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (Host cap) -> granted p cap = true ->
   step host p s w =
     let (ret, w') := h_word host cap (regs s 1) (regs s 2) w in
-    (goto p (set_reg (regs s) 0 ret) (mem s) (charged s) (pc s + 1), w').
+    (goto p (set_reg (regs s) 0 ret) (mem s) (charged p s) (pc s + 1), w').
 Proof.
   intros W host p s w cap HR HF HP HI HG.
   rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
@@ -84,9 +84,9 @@ Qed.
 (* An ungranted call traps and changes nothing else. *)
 Theorem ungranted_call_traps :
   forall W (host : Hosts W) p s w cap,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (Host cap) -> granted p cap = false ->
-  step host p s w = (with_stat (charged s) (Trapped BadCap), w).
+  step host p s w = (with_stat (charged p s) (Trapped BadCap), w).
 Proof.
   intros W host p s w cap HR HF HP HI HG.
   rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
@@ -103,15 +103,15 @@ Definition hostio_ok (p : Prog) (s : State) : Prop :=
    and if the answer fits, its only effects are r0, r1, the output range and the world. *)
 Theorem hostio_exact :
   forall W (host : Hosts W) p s w cap,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true -> hostio_ok p s ->
   step host p s w =
     let '(ret, out, w') :=
       h_bytes host cap (regs s 5) (read_bytes (mem s) (regs s 1) (Z.to_nat (regs s 2))) (regs s 4) w in
     let n := Z.of_nat (length out) in
-    if regs s 4 <? n then (with_stat (charged s) (Trapped HostFault), w')
+    if regs s 4 <? n then (with_stat (charged p s) (Trapped HostFault), w')
     else (goto p (set_reg (set_reg (regs s) 0 ret) 1 n)
-            (write_bytes (mem s) (regs s 3) out) (charged s) (pc s + 1), w').
+            (write_bytes (mem s) (regs s 3) out) (charged p s) (pc s + 1), w').
 Proof.
   intros W host p s w cap HR HF HP HI HG [B1 [B2 [L1 L2]]].
   rewrite (step_running W host p s w HR HF HP), HI. cbn.
@@ -125,9 +125,9 @@ Qed.
    world does not. *)
 Theorem hostio_denied :
   forall W (host : Hosts W) p s w cap,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = false ->
-  step host p s w = (with_stat (charged s) (Trapped BadCap), w).
+  step host p s w = (with_stat (charged p s) (Trapped BadCap), w).
 Proof.
   intros W host p s w cap HR HF HP HI HG.
   rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
@@ -135,10 +135,10 @@ Qed.
 
 Theorem hostio_out_of_bounds :
   forall W (host : Hosts W) p s w cap,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true ->
   in_bounds p (regs s 1) (regs s 2) && in_bounds p (regs s 3) (regs s 4) = false ->
-  step host p s w = (with_stat (charged s) (Trapped MemFault), w).
+  step host p s w = (with_stat (charged p s) (Trapped MemFault), w).
 Proof.
   intros W host p s w cap HR HF HP HI HG B.
   rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. cbn.
@@ -147,11 +147,11 @@ Qed.
 
 Theorem hostio_too_large :
   forall W (host : Hosts W) p s w cap,
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true ->
   in_bounds p (regs s 1) (regs s 2) && in_bounds p (regs s 3) (regs s 4) = true ->
   (regs s 2 > io_cap p \/ regs s 4 > io_cap p) ->
-  step host p s w = (with_stat (charged s) (Trapped IoTooLarge), w).
+  step host p s w = (with_stat (charged p s) (Trapped IoTooLarge), w).
 Proof.
   intros W host p s w cap HR HF HP HI HG B L.
   rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. cbn.
@@ -164,12 +164,12 @@ Qed.
    were. Its world may have changed: it did run. *)
 Theorem hostio_bad_host_writes_nothing :
   forall W (host : Hosts W) p s w cap ret out w',
-  stat s = Running -> fuel s > 0 -> 0 <= pc s < code_len p ->
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true -> hostio_ok p s ->
   h_bytes host cap (regs s 5) (read_bytes (mem s) (regs s 1) (Z.to_nat (regs s 2))) (regs s 4) w
     = (ret, out, w') ->
   regs s 4 < Z.of_nat (length out) ->
-  step host p s w = (with_stat (charged s) (Trapped HostFault), w').
+  step host p s w = (with_stat (charged p s) (Trapped HostFault), w').
 Proof.
   intros W host p s w cap ret out w' HR HF HP HI HG Ok Eh L.
   rewrite (hostio_exact W host p s w cap HR HF HP HI HG Ok), Eh. cbn.
@@ -314,10 +314,10 @@ Proof.
   pose proof Ag as Ag'. destruct Ag' as [HR [HM [HP [HF HS]]]].
   unfold step. rewrite <- HS. rewrite <- HF, <- HP.
   destruct (stat s1).
-  - destruct (fuel s1 <=? 0).
+  - destruct (fuel s1 <? step_cost p (pc s1)).
     + split; [apply with_stat_agree; exact Ag|reflexivity].
-    + assert (Ag1 : agree p (mkState (regs s1) (mem s1) (pc s1) (fuel s1 - 1) Running)
-                            (mkState (regs s2) (mem s2) (pc s1) (fuel s1 - 1) Running))
+    + assert (Ag1 : agree p (mkState (regs s1) (mem s1) (pc s1) (fuel s1 - step_cost p (pc s1)) Running)
+                            (mkState (regs s2) (mem s2) (pc s1) (fuel s1 - step_cost p (pc s1)) Running))
         by (repeat split; cbn; auto).
       destruct (negb _).
       * split; [apply with_stat_agree; exact Ag1|reflexivity].

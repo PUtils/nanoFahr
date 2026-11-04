@@ -45,6 +45,11 @@ enum {
     NF_CHECK_OVERLAP = 3   /* two of the regions overlap */
 };
 
+/* Optional parts of the machine. No module is implemented yet, so nothing is built in. */
+#define NF_MODULE_F64 1ULL
+#define NF_MODULE_Q64 2ULL
+#define NF_MODULES_BUILT 0ULL
+
 #define NF_NUM_REGS 16
 #define NF_INSTR_BYTES 8
 
@@ -73,6 +78,7 @@ typedef struct nf_prog {
     nf_host_io_fn host_io;
     uint8_t *io_buf;        /* the only memory a byte call shares with the host */
     uint64_t io_cap;        /* the largest input or output of one hostio, in bytes */
+    uint64_t modules;       /* NF_MODULE_ bits. Nothing reads this until a module exists */
 } nf_prog;
 
 typedef struct nf_state {

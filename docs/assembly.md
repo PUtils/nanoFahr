@@ -74,7 +74,8 @@ Every number is little endian. `theories/File.v` is the definition.
 | 24 | 8 | I/O buffer size, in bytes |
 | 32 | 8 | Capabilities requested |
 | 40 | 8 | Data length, in bytes |
-| 48 | 4 each | Capabilities, strictly increasing |
+| 48 | 8 | Optional modules it needs, one bit each: 1 is `f64`, 2 is `q64` |
+| 56 | 4 each | Capabilities, strictly increasing |
 | | 8 each | Code |
 | | | Data |
 

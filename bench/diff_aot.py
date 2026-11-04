@@ -38,7 +38,7 @@ for i in range(count):
     ms = 64
     nf = os.path.join(out, f"r{i}.nf")
     with open(nf, "wb") as f:
-        f.write(struct.pack("<IIQQQQQ", 1212237390, 1, n, ms, 16, 0, 0) + code)
+        f.write(struct.pack("<IIQQQQQQ", 1212237390, 1, n, ms, 16, 0, 0, 0) + code)
     for v in ("calls", "any"):
         c = os.path.join(out, f"r{i}_{v}.c")
         subprocess.check_call([sys.executable, os.path.join(here, "nf2c.py"), nf, f"r{i}", v, c])

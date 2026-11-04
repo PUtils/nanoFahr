@@ -1,7 +1,8 @@
 # Instruction additions
 
-**Status: approved. The integer additions (narrow memory, extension, signed, `mulhu`) are
-implemented and proved. The floats are not started.**
+**Status: the integer additions, the [fuel cost table](#fuel-costs) and the `.nf` modules field are
+implemented and proved. Everything else here is approved and not started: the floats, the module gate
+in the machine, exact rationals and `Undefined`.**
 
 The machine has 25 opcodes and no floating point, no 16- or 32-bit memory access and no signed
 integer operations. Fahr's compiler should not be built on that, because a translator cannot win
@@ -28,8 +29,8 @@ The most negative number divided by -1 gives itself, and `rems` gives 0, so no i
 **`ftoi`.** It truncates. A NaN gives 0, and anything out of range gives the nearest
 representable value, so it never traps.
 
-**Fuel.** Each costs 1, like everything else. `fsqrt` and `fdiv` take longer, but bounded, so this
-stays with the existing plan for instruction costs.
+**Fuel.** Each costs 1, like everything else, until [the cost table](#fuel-costs) arrives. `fsqrt`
+and `fdiv` take longer, but bounded.
 
 ### Floats live in the ordinary registers
 
@@ -90,7 +91,7 @@ macOS, and clang under Rosetta:
 
 **1. Importing CompCert's floats into the specification adds four axioms.** `Float.add` is built on
 Flocq, which uses the real numbers, so a theorem that mentions it depends on classical axioms. Today
-all 42 model theorems use none. So the model takes the float functions as a parameter:
+all the model theorems use none. So the model takes the float functions as a parameter:
 
 ```coq
 Record FloatOps := { f_add : Z -> Z -> Z; f_sub : Z -> Z -> Z; (* ... *) }.
@@ -178,14 +179,207 @@ double, because most new opcodes join a family that shares one function and one 
 
 ## Order
 
-1. **Integer additions:** narrow memory, extension, signed, `mulhu`. No axioms issue and nothing new
-   to trust, so this is the safe first commit.
-2. **`FloatOps` in the model,** with all 42 theorems restated and still axiom-free.
-3. **Float operations in C,** then `fsqrt` last, since it is the only one with an unproved step.
-4. **`nf_prepare` and `nf_run`,** from [the speed design](speed.md), with the new instructions in.
+1. **Integer additions:** narrow memory, extension, signed, `mulhu`. Done.
+2. **Module support and the cost table,** with every existing instruction costing 1 and in the
+   core, so no program's behaviour changes. Each later instruction depends on both. The table and the
+   `.nf` field are done. The gate in the machine comes with the first module, which is what it needs
+   to be tested against.
+3. **`FloatOps` in the model,** with all the theorems restated and still axiom-free.
+4. **The `f64` module in C,** then `fsqrt` last, since it is the only one with an unproved step.
+5. **The `q64` module,** limbs first, then `gcd`, then the operations.
+6. **`nf_prepare` and `nf_run`,** from [the speed design](speed.md), with the new instructions in.
+
+## A second kind of number
+
+IEEE floats round, so comparing computed values needs an epsilon. No number type can be fixed-size,
+always give an answer and always be exact, so each has to give one of those up:
+
+| | `f64` | `q64`, an exact rational |
+|---|---|---|
+| A value is | 64 bits, rounded | A numerator and a denominator, never rounded |
+| `0.1 + 0.2 == 0.3` | False | True |
+| Gives up | Exactness | Range: a result that does not fit is `Undefined` |
+| `sqrt(2)`, `sin` | An approximation | Not representable, so not offered |
+| For | Physics, rendering, anything continuous | Money, game rules, ratios, tile and grid logic |
+
+So the epsilon goes away for what is computed in rationals, and only there: `sqrt(2)` has no exact
+fraction in any width.
+
+### Modules
+
+The machine is a core and optional modules, all of them part of nanoFahr. A program without floats
+runs with no float code reachable.
+
+| Module | Contains |
+|---|---|
+| Core, always on | Everything that exists today |
+| `f64` | The float instructions above |
+| `q64` | The rational instructions below |
+
+**The machine enforces this, not the compiler.** A compiler can be wrong or malicious, so its check
+that a program uses floats is only a convenience. The rule that matters exists already: an opcode the
+machine does not recognise traps `Illegal`. With a module off, its opcodes trap, so a file that lies
+about what it needs gains nothing.
+
+- **Declaring:** the `.nf` header lists the modules a file needs, as it lists capabilities, so a host
+  can refuse it up front with a clear message. Nothing has shipped, so the version can stay 1.
+- **Off per program:** the code is present and proved unreachable, per instance, so instances with
+  different modules can share a host.
+- **Compiled out:** the code is gone from the binary. This also serves a CPU where `fsqrt` faults
+  today, which can then omit `f64` and trap `Illegal` instead.
+- **Proofs:** the security theorems hold for every set of modules. Each module has its own proof, and
+  each build a small dispatcher proof, so the work grows by modules and not by combinations.
+
+The total proof work does not shrink. What shrinks is what one program depends on. This replaces
+the roadmap's "one instruction set and no subset profiles".
+
+### Rational instructions
+
+A value takes a register pair, an even register and the odd one after it: `r(N)` is the signed
+numerator and `r(N+1)` the unsigned denominator. An odd register operand traps `Illegal`. Canonical
+means lowest terms, a positive denominator, zero as 0/1, and no numerator of -2^63, so negating never
+overflows. There is no new state.
+
+| Opcode | Meaning |
+|---|---|
+| 112 `qadd`, 113 `qsub`, 114 `qmul`, 115 `qdiv` | Exact result in lowest terms, or `Undefined` |
+| 116 `qlt`, 117 `qle`, 118 `qeq` | `rA :=` 1, 0, or 2 if either input is `Undefined` |
+| 119 `qnorm` | Reduces a numerator and denominator into a canonical value |
+| 120 `qround` | The closest fraction with a denominator up to `rC`. **Rounds**, on request only |
+
+**`qround` is the one inexact instruction, and only a program that names it gets rounding.** It is
+what lets a loop with drag run forever, and its results are no longer exact. Its tie rule is not
+decided.
+
+**Non-canonical inputs.** A program can write 2/4 into a register pair. Checking every input would
+cost a `gcd` per operand. So only denominator 0 and numerator -2^63 are checked, and every input has
+a defined result, specified by the algorithm itself. The exactness theorem is for canonical inputs,
+and `qeq` on values that have not been through `qnorm` may say false for equal numbers.
+
+### Undefined
+
+`Undefined` is not undefined behaviour. It is one well-defined value that says what went wrong.
+A canonical rational never has denominator 0, so that pattern is free, and the numerator holds the
+reason:
+
+| Numerator | Reason |
+|---|---|
+| 1 | Overflow: the exact result does not fit |
+| 2 | Division by zero |
+| 3 | Invalid input |
+
+- **It spreads.** Arithmetic on `Undefined` gives `Undefined` with the first reason, reading the left
+  operand first, so it cannot pass for a number.
+- **Comparison has three answers.** NaN's flaw is that comparing with it quietly says false. `qlt`
+  and friends return 2 instead, and the Fahr compiler refuses code that does not handle it. `bnz`
+  treats 2 as true, so in hand-written assembly this is the programmer's job.
+- **It replaces the trap for rationals.** `qdiv` by zero gives reason 2 and does not stop the program.
+- **`f64` keeps its one canonical NaN,** as approved: IEEE says what a NaN is, and hardware disagrees
+  about payloads.
+
+The machine guarantees the value is defined and carries its reason. Making the programmer deal with
+it is Fahr's job, because the machine cannot see intent.
+
+### Integers
+
+Machine integers have no undefined behaviour today: `add` wraps, `divu` by zero traps, `divs` of the
+most negative number by -1 is defined, and VST proves the C reaches no undefined behaviour. Silent
+wrapping is still a mistake waiting to happen, so Fahr's ordinary integers should detect it and give
+`Undefined` as well.
+
+The problem is space. Every 64-bit pattern is already a number, so unlike a rational there is no
+free pattern. **So this belongs in Fahr's types, not in the core,** which has to keep wrapping for
+hashes, addresses and cryptography, and wrapping stays available in Fahr as an explicit type.
+
+| Check | Instructions, counted by hand, not run |
+|---|---|
+| Unsigned add | `add`, `ltu` |
+| Unsigned multiply | `mul`, `mulhu` |
+| Signed add | `add`, `xor`, `xor`, `and`, `slt` |
+| Signed multiply | Longer: there is no `mulhs`, and it would be built from `mulhu` |
+| Division | Test the divisor first, so `DivZero` is never reached |
+
+Fahr then picks one of two representations, a decision for its compiler and not for this machine:
+
+- **Value and status, in two registers.** Every 64-bit value stays usable, at twice the registers.
+- **A reserved pattern,** say -2^63 as `Undefined`. One register and a symmetric range, but it holds
+  only one reason, and every operation must test for it.
+
+If these sequences turn out to be slow, checked instructions can be added to the core later without
+breaking anything. Whether that is needed is not measured.
+
+### Width
+
+Width is the real limit of rationals, and going wider only buys a little time, because bits grow with
+every step. `bench/floats/rational_growth.py`, bits in the larger of numerator and denominator:
+
+| Loop | Passes 64 bits | Passes 128 bits | Size at the end |
+|---|---|---|---|
+| Ledger in cents, 1,000,000 entries | Never | Never | 22 |
+| Ball without drag, 3,600 steps | Never | Never | 18 |
+| Rotation by the 3-4-5 fraction, 1,000 steps | Step 28 | Step 56 | 2,322 |
+| Sum of 1/k, 2,000 steps | Step 47 | Step 89 | 2,879 |
+| Ball with drag, 600 steps | Step 8 | Step 18 | 4,005 |
+| Compound interest, 1,000 steps | Step 6 | Step 12 | 10,967 |
+
+So `q64` is for values that stay small, and `Undefined` says when one did not. Loops that keep
+multiplying by a fraction need `qround`, or `f64`.
+
+**The width is a parameter in the specification,** so a wider module could come later as a new module
+with new opcodes. Programs on `q64` keep their overflow behaviour. For sizes limited only by memory,
+a later module could use resumable instructions: each does a bounded slice of work per step and keeps
+its progress in registers, so fuel stays accurate. That is an idea only, not tried.
+
+### Four 32-bit limbs
+
+Intermediate results are four `uint32_t`, not a 128-bit type. CompCert has no 128-bit integer, nor do
+32-bit targets, and `mulhu` already works this way. The answer does not depend on the target, since
+the specification is over mathematical integers. The limb lemmas mention no pointers, so they should
+carry over to a 32-bit proof, but the rest of the proof still assumes 64-bit pointers, so **this
+alone does not make any 32-bit target proved.** It helps less with `gcd` and division, which remain
+loops to prove.
+
+**Most operations do not need all of it.** `bench/floats/rational_limbs.py` ran 2 million random
+pairs through the shape below, checked against exact arithmetic:
+
+- **`qmul`:** divide `gcd(a,d)` and `gcd(c,b)` out first, and the product is already in lowest terms in
+  all 2 million. If it fits it is the answer, and if it does not the result is `Undefined`, so no
+  128-bit division is needed.
+- **`qadd`, coprime denominators:** 1,309,945 of the 2 million, on this input mix. The result needs no
+  reducing, so only the cross products and their sum need limbs, with no division.
+- **`qadd`, otherwise:** the intermediate can exceed 64 bits while the answer still fits, which
+  happened 732 times. It reached 126 bits here and cannot pass 128, so four limbs are enough. Only
+  this case needs a 128-by-64 remainder and division, and a shift-and-subtract loop is enough, since
+  it is simpler to prove and rare on this mix. Real programs may have a different mix.
+
+So the proof splits into 32-bit limb lemmas, a `gcd` (Euclid, at most about 93 steps on 64 bits), one
+128-by-64 division, and the operations on top. Its size is still **not estimated**.
+
+### Fuel costs
+
+**This is a known weakness in the model.** The table exists, but every instruction in it still costs
+1, so fuel bounds how many steps run and says little about time: `qadd` would take far longer than `add` for the same charge, as
+`fsqrt`, `fdiv` and `hostio` do. It is recorded in `TRUST.md`, and this is the plan to fix it.
+
+- **Cost per opcode.** The model gets a `cost : instr -> Z`, at least 1 for everything, and an
+  opcode says enough to look it up. A disassembler can compute a program's static costs from the same
+  table, but cannot enforce them, since it is one more untrusted tool.
+- **Worst case.** `qadd` is charged its worst case rather than the steps its `gcd` took, because that is
+  simpler and an input cannot change the price.
+- **Checked first.** With too little fuel, the instruction does not run, so a program stops at the
+  same instruction on every platform.
+- **Blocks.** `nf_prepare` adds up each block's costs when it prepares, proved to match running one
+  step at a time.
+- **Abstract units.** Costs are a table, not time on one CPU, or results would differ across machines.
+  The values should come from measuring worst cases on the slowest target, and are not chosen yet.
+
+`fuel_decreases` is restated in terms of `cost`, and `termination` should carry over, since every cost
+is at least 1. This does not make fuel a bound on wall-clock time, and host calls stay outside it.
 
 ## Not established
 
+- **`q64`:** nothing is built. The growth figures are from Python's exact fractions on loops written
+  for this, and no timing or real workload exists. Its speed against `f64` is unmeasured.
 - **Real CPUs.** Five of the targets were run under qemu, so their float results come from qemu's
   software float rather than hardware. Real float hardware was exercised only on Apple Silicon, and
   x86-64 through Rosetta's translation.
@@ -196,12 +390,24 @@ double, because most new opcodes join a family that shares one function and one 
 
 ## Decisions to check
 
-1. **Floats are instructions,** rather than a host capability or software. Recommended: software
+All approved:
+
+1. **Modules:** a core plus `f64` and `q64`, enforced by `Illegal` and declared in the header, which
+   replaces "no subset profiles".
+2. **`q64` as instructions,** in a module, rather than a sandbox library. A library would add no proof
+   to the machine, but stays unproved until Fahr has its tools, and sizes can grow in a library.
+3. **`Undefined`** as above, with three-valued comparison and no trap on rationals.
+4. **Checked integers in Fahr's types,** with the core still wrapping.
+5. **`qround` included,** as the one instruction that rounds. Without it, `q64` cannot run a loop like
+   the drag one past a few steps.
+6. **The cost table** before any further instruction, charging worst cases.
+
+7. **Floats are instructions,** rather than a host capability or software. Recommended: software
    costs at least 58 instructions per operation, and a host call brings back libm's differences.
-2. **One register file,** with floats as raw bits. Recommended above.
-3. **No f32 arithmetic instructions.** Recommended, unless you already know the engine's hot paths
+8. **One register file,** with floats as raw bits. Recommended above.
+9. **No f32 arithmetic instructions.** Recommended, unless you already know the engine's hot paths
    are f32. Then they cost 4 instructions rather than 1, and that case would need measuring.
-4. **`fsqrt` as an instruction,** with one trusted specification. The alternative is a Fahr library
+10. **`fsqrt` as an instruction,** with one trusted specification. The alternative is a Fahr library
    routine, which needs no trusted specification but costs far more per call.
-5. **`mulhu` now.** Recommended: about 30 instructions as a sequence, as in `soft_mul.nfs`, and
+11. **`mulhu` now.** Recommended: about 30 instructions as a sequence, as in `soft_mul.nfs`, and
    fixed-point arithmetic and big numbers need it.

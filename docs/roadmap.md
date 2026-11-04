@@ -35,19 +35,26 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] Measure what each part of a step costs, and what each guarantee costs
 - [x] [Integer instruction additions](design/instructions.md): narrower memory, signed
       operations, extension, multiply-high
-- [ ] [Float instructions](design/instructions.md)
+- [x] The [cost table](design/instructions.md#fuel-costs), every instruction still at 1
+- [x] Modules in the `.nf` header and the loader
+- [ ] The module gate in the machine, with the first module
+- [ ] [Float instructions](design/instructions.md), as the `f64` module
+- [ ] [Exact rationals](design/instructions.md#a-second-kind-of-number), as the `q64` module
+      with `Undefined`
 - [ ] Prove `nf_prepare` and `nf_run` equal to repeating `nf_step`: 5 to 7x measured
 - [ ] Translator from `.nf` to Clight, proved in Rocq, joined to CompCert: 30 to 67x measured
 
 ### Costs
 
-Fuel already charges every instruction a flat 1. This milestone gives instructions
+Fuel already charges every instruction a flat 1, which is a known weakness in the model:
+it bounds steps, and says little about time. This milestone gives instructions
 real costs. `fuel_decreases` says exactly 1 today, so it will be restated in terms of
 the instruction's cost; `termination` should carry over as long as every instruction
 costs at least 1.
 
-- [ ] A cost for each instruction, separate from what it does
-- [ ] A theorem that a run's fuel use is the sum of its instruction costs
+- [x] A cost for each instruction, separate from what it does
+- [ ] Costs that reflect the work: every instruction is still 1
+- [x] A theorem that a run's fuel use is the sum of its instruction costs
 - [ ] Proven cost bounds for programs
 - [ ] Exhaustive search for the shortest sequence, up to a stated length, for small
       hot paths
@@ -81,7 +88,8 @@ implemented. What is claimed differs by target:
 | CompCert supports, not run yet | `x86_64-cygwin`, BSD, `rv32-linux`, `armeb-linux`, bare-metal EABI, `ppc-eabi-diab` | Nothing yet: see [ci/README.md](../ci/README.md) |
 | CompCert does not support | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
 
-There is one instruction set and no subset profiles. Memory size is a parameter, and
+There is one instruction set today. [Optional modules](design/instructions.md#modules) are
+approved, and a module that is off will trap `Illegal`. The header and loader support exists. Memory size is a parameter, and
 a program that goes past the memory it was given traps. A `.nf` file declares the memory,
 buffer and capabilities it needs, so a host can refuse it up front.
 

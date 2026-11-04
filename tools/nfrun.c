@@ -56,6 +56,7 @@ static const char *parse_error(int r)
     case NF_FILE_TOO_LARGE: return "asks for more than the limits allow";
     case NF_FILE_BAD_DATA: return "more data than memory";
     case NF_FILE_BAD_LENGTH: return "its sections do not fill the file exactly";
+    case NF_FILE_BAD_MODULES: return "it needs a module this host does not offer";
     case NF_FILE_BAD_CAPS: return "its capabilities are not strictly increasing";
     default: return "unknown error";
     }
@@ -154,6 +155,7 @@ int main(int argc, char **argv)
     lim.max_mem = DEFAULT_MAX_MEM;
     lim.max_io = DEFAULT_MAX_IO;
     lim.max_caps = TABLE_LEN;
+    lim.allow_modules = NF_MODULES_BUILT;
     for (i = 1; i < argc; i = i + 1) {
         uint64_t v;
         if (strcmp(argv[i], "--allow") == 0 || strcmp(argv[i], "--fuel") == 0 ||
@@ -211,6 +213,7 @@ int main(int argc, char **argv)
     p.host_io = byte_host;
     p.io_buf = img.io_cap != 0 ? malloc((size_t)img.io_cap) : NULL;
     p.io_cap = img.io_cap;
+    p.modules = img.modules;
     if ((img.mem_size != 0 && p.mem == NULL) || (img.io_cap != 0 && p.io_buf == NULL)) {
         fprintf(stderr, "%s: out of memory\n", path);
         return 2;

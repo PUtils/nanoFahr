@@ -31,7 +31,8 @@ Record Prog : Type := mkProg {
   code_len : Z;  (* in instructions; each instruction is 8 bytes *)
   mem_size : Z;  (* in bytes *)
   granted : Z -> bool;
-  io_cap : Z     (* size in bytes of the buffer hostio copies through *)
+  io_cap : Z;    (* size in bytes of the buffer hostio copies through *)
+  modules : Z    (* the optional modules this program may use, one bit each *)
 }.
 
 Record State : Type := mkState {
@@ -192,6 +193,22 @@ Definition encode (i : instr) : Z * Z * Z * Z * Z :=
   | Host cap => (64, 0, 0, 0, cap)
   | HostIo cap => (65, 0, 0, 0, cap)
   end.
+
+Definition opcode_of (i : instr) : Z :=
+  match encode i with (op, _, _, _, _) => op end.
+
+(* What an instruction costs in fuel. These are abstract units, not time on any CPU, so a
+   program stops at the same instruction on every platform. Nothing above this table relies
+   on a value, only on opcode_cost_pos. *)
+Definition opcode_cost (op : Z) : Z := 1.
+
+Lemma opcode_cost_pos : forall op, 1 <= opcode_cost op.
+Proof. intros. unfold opcode_cost. apply Z.le_refl. Qed.
+
+Lemma opcode_cost_small : forall op, opcode_cost op <= 4294967296.
+Proof. intros. unfold opcode_cost. discriminate. Qed.
+
+Definition cost (i : instr) : Z := opcode_cost (opcode_of i).
 
 Definition instr_wf (i : instr) : bool :=
   match i with
