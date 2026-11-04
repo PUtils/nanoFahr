@@ -95,7 +95,7 @@ int main(void)
 
         while (rest != NULL) {
             nf_instance *in = &insts[count];
-            unsigned long long mem_size, fuel, mask;
+            unsigned long long mem_size, fuel, mask, modules;
             static char hex[MAX_LINE];
             char *next = strchr(rest, ';');
             size_t n = 0;
@@ -108,7 +108,7 @@ int main(void)
                 next = next + 1;
             }
             if (count == MAX_INSTANCES ||
-                sscanf(rest, "%llu %llu %llu %s", &mem_size, &fuel, &mask, hex) != 4) {
+                sscanf(rest, "%llu %llu %llu %llu %s", &mem_size, &fuel, &mask, &modules, hex) != 5) {
                 fprintf(stderr, "bad instance: %s\n", rest);
                 return 2;
             }
@@ -133,6 +133,7 @@ int main(void)
             in->prog.host_io = test_host_io;
             in->prog.io_buf = io_bufs[count];
             in->prog.io_cap = NF_TEST_IO_CAP;
+            in->prog.modules = modules;
             in->state.fuel = fuel;
             count = count + 1;
             rest = next;

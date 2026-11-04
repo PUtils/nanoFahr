@@ -58,7 +58,7 @@ def main():
     write(out, "file", files, ref, ["--file"])
 
     for name in ["hello", "sieve"]:
-        subprocess.run([nfas, os.path.join(ROOT, "examples", name + ".nfs"), "-o", os.path.join(out, name + ".nf")], check=True)
+        subprocess.run([nfas, os.path.join(ROOT, "examples", name + ".nfahr"), "-o", os.path.join(out, name + ".nfb")], check=True)
     print(f"vectors: {n_all} ({n_small} for 32-bit targets), {len(systems)} systems, {len(files)} files")
 
 

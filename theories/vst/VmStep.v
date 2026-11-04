@@ -3,7 +3,7 @@
 
 Require Import VST.floyd.proofauto.
 Require Import NanoFahrC.nf_vm_clight.
-Require Import NanoFahr.vst.Rep NanoFahr.vst.Simple NanoFahr.vst.Decode NanoFahr.vst.Host
+Require Import NanoFahr.vst.Rep NanoFahr.vst.Simple NanoFahr.vst.Decode NanoFahr.vst.Float NanoFahr.vst.Host
                NanoFahr.vst.Io NanoFahr.vst.Dispatch.
 Require NanoFahr.Encoding NanoFahr.Isolation.
 Import NanoFahr.Machine (Prog, State).
@@ -34,16 +34,16 @@ Definition step_spec :=
     PROP ()
     RETURN ()
     SEP (data_at sh t_prog (prog_vals p l) pp;
-         state_rep s (fst (S.step host p st w));
-         mem_rep p (l_mem l) (fst (S.step host p st w));
+         state_rep s (fst (S.step F host p st w));
+         mem_rep p (l_mem l) (fst (S.step F host p st w));
          data_at shc (tarray tuchar (M.code_len p * 8)) (code_vals p) (l_code l);
          data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
          func_ptr' (host_fn_spec W host world_rep) (l_host l);
          data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
-         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) (snd (S.step host p st w))).
+         func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l); world_rep (l_ctx l) (snd (S.step F host p st w))).
 
 Definition Gprog7 : funspecs :=
-  ltac:(with_library prog [canonical_spec; cost_spec; execute_spec W host world_rep; step_spec]).
+  ltac:(with_library prog [canonical_spec; module_on_spec; cost_spec; execute_spec W host world_rep; step_spec]).
 
 Lemma status_cases : forall t,
   (t = M.Running /\ status_code t = 0) \/ (t <> M.Running /\ 0 < status_code t <= 9).
@@ -53,7 +53,7 @@ Proof.
 Qed.
 
 Lemma step_stopped : forall p st w, M.stat st <> M.Running ->
-  S.step host p st w = (st, w).
+  S.step F host p st w = (st, w).
 Proof.
   intros p st w N. unfold S.step. destruct (M.stat st); try reflexivity. contradiction.
 Qed.
@@ -67,7 +67,7 @@ Proof.
 Qed.
 
 Lemma step_no_fuel : forall p st w, M.stat st = M.Running -> M.fuel st = 0 ->
-  S.step host p st w = (S.with_stat st M.OutOfFuel, w).
+  S.step F host p st w = (S.with_stat st M.OutOfFuel, w).
 Proof.
   intros p st w R F. unfold S.step. rewrite R, F.
   pose proof (S.step_cost_pos p (M.pc st)) as C.
@@ -94,7 +94,7 @@ Qed.
 
 Lemma step_bad_pc : forall p st w, M.stat st = M.Running -> M.fuel st > 0 ->
   M.pc st >= M.code_len p ->
-  S.step host p st w = (S.with_stat (Isolation.charged p st) (M.Trapped M.BadPc), w).
+  S.step F host p st w = (S.with_stat (Isolation.charged p st) (M.Trapped M.BadPc), w).
 Proof.
   intros p st w R F P. unfold S.step, Isolation.charged. rewrite R.
   rewrite (cost_bad_pc p st P).
@@ -106,7 +106,7 @@ Qed.
 
 Lemma step_too_dear : forall p st w, M.stat st = M.Running ->
   M.fuel st < S.step_cost p (M.pc st) ->
-  S.step host p st w = (S.with_stat st M.OutOfFuel, w).
+  S.step F host p st w = (S.with_stat st M.OutOfFuel, w).
 Proof.
   intros p st w R F. unfold S.step. rewrite R.
   replace (M.fuel st <? S.step_cost p (M.pc st)) with true by (symmetry; apply Z.ltb_lt; exact F).
@@ -223,14 +223,36 @@ Proof.
         { pose proof (Encoding.imm_range (M.code_byte p (M.pc st * 8 + 4)) (M.code_byte p (M.pc st * 8 + 5))
             (M.code_byte p (M.pc st * 8 + 6)) (M.code_byte p (M.pc st * 8 + 7))) as R.
           unfold Encoding.is_byte in R. rep_lia. }
+        change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)),
+                (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, (Vlong (Int64.repr (M.io_cap p)), Vlong (Int64.repr (M.modules p)))))))))))))
+          with (prog_vals p l).
+        forward_call (pp, sh, p, l, M.code_byte p (M.pc st * 8)).
+        assert (Hrange : 0 <= M.pc st < M.code_len p) by lia.
+        pose proof (cost_fetched p st Hrange) as Ec.
+        destruct (M.module_on (M.modules p) (M.code_byte p (M.pc st * 8))) eqn:Mo.
+        2: {
+          assert (Fe : M.fetch p (M.pc st) = None).
+          { unfold M.fetch. cbv zeta. rewrite Z.add_0_r, Mo. reflexivity. }
+          rewrite Fe in Ec.
+          assert (Fp2 : M.fuel st >= S.step_cost p (M.pc st)) by lia.
+          forward_if.
+          - forward.
+            change (Int.signed (Int.repr 1)) with 1. rewrite sub64_repr.
+            forward.
+            forward.
+            rewrite (Isolation.step_running F W host p st w Rn Fp2 Hrange), Fe.
+            entailer!.
+            unfold state_rep, state_vals, S.with_stat, Isolation.charged, mem_rep.
+            rewrite Ec.
+            cbn [fst snd M.regs M.pc M.fuel M.stat M.mem halt_code status_code]. cancel.
+          - contradiction. }
+        forward_if; [ exfalso; apply Int.one_not_zero; assumption | ].
         forward_call (M.code_byte p (M.pc st * 8), M.code_byte p (M.pc st * 8 + 1),
                       M.code_byte p (M.pc st * 8 + 2), M.code_byte p (M.pc st * 8 + 3), imm).
         assert (Ef : M.fetch p (M.pc st) = M.decode (M.code_byte p (M.pc st * 8)) (M.code_byte p (M.pc st * 8 + 1))
                        (M.code_byte p (M.pc st * 8 + 2)) (M.code_byte p (M.pc st * 8 + 3)) imm).
-        { unfold M.fetch. rewrite Z.add_0_r. reflexivity. }
-        assert (Hrange : 0 <= M.pc st < M.code_len p) by lia.
+        { unfold M.fetch. cbv zeta. rewrite Z.add_0_r, Mo. reflexivity. }
         unfold canonical_ok. rewrite <- Ef.
-        pose proof (cost_fetched p st Hrange) as Ec.
         destruct (M.fetch p (M.pc st)) as [i|] eqn:Fe.
         -- symmetry in Ef. destruct (Encoding.encode_decode _ _ _ _ _ _ Ef) as [Enc Wfi].
            rewrite (cost_of_encoded i _ _ _ _ _ Enc) in Ec.
@@ -247,7 +269,7 @@ Proof.
                  forward.
                  rewrite (step_too_dear p st w Rn) by lia.
                  entailer!.
-                 unfold state_rep, state_vals, S.with_stat, prog_vals, mem_rep.
+                 unfold state_rep, state_vals, S.with_stat, mem_rep.
                  cbn [fst snd M.regs M.pc M.fuel M.stat M.mem halt_code status_code]. cancel.
               ** use_ltu Hl. apply Z.ltb_ge in Hl.
                  forward.
@@ -262,9 +284,6 @@ Proof.
                          (Vlong (Int64.repr 0), Vint (Int.repr 0)))))).
                  { unfold state_vals, Isolation.charged. cbn [M.regs M.pc M.fuel M.stat halt_code status_code].
                    rewrite Ec. reflexivity. }
-                 change (l_code l, (Vlong (Int64.repr (M.code_len p)), (l_mem l, (Vlong (Int64.repr (M.mem_size p)),
-                         (l_granted l, (Vlong (Int64.repr (l_granted_len l)), (l_host l, (l_ctx l, (l_host_io l, (l_io_buf l, (Vlong (Int64.repr (M.io_cap p)), Vlong (Int64.repr (M.modules p)))))))))))))
-                   with (prog_vals p l).
                  rewrite sub64_repr.
                  rewrite <- Cv.
                  fold (state_rep s (Isolation.charged p st)).
@@ -272,7 +291,7 @@ Proof.
                  forward_call (pp, sh, shg, p, l, s, Isolation.charged p st, i,
                    M.code_byte p (M.pc st * 8), M.code_byte p (M.pc st * 8 + 1),
                    M.code_byte p (M.pc st * 8 + 2), M.code_byte p (M.pc st * 8 + 3), imm, w).
-                 rewrite (Isolation.step_running W host p st w Rn Fp2 Hrange), Fe.
+                 rewrite (Isolation.step_running F W host p st w Rn Fp2 Hrange), Fe.
                  entailer!.
         -- assert (Fp2 : M.fuel st >= S.step_cost p (M.pc st)) by lia.
            forward_if.
@@ -280,9 +299,9 @@ Proof.
               change (Int.signed (Int.repr 1)) with 1. rewrite sub64_repr.
               forward.
               forward.
-              rewrite (Isolation.step_running W host p st w Rn Fp2 Hrange), Fe.
+              rewrite (Isolation.step_running F W host p st w Rn Fp2 Hrange), Fe.
               entailer!.
-              unfold state_rep, state_vals, S.with_stat, Isolation.charged, prog_vals, mem_rep.
+              unfold state_rep, state_vals, S.with_stat, Isolation.charged, mem_rep.
               rewrite Ec.
               cbn [fst snd M.regs M.pc M.fuel M.stat M.mem halt_code status_code]. cancel.
            ++ contradiction.

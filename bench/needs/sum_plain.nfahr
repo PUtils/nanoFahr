@@ -1,0 +1,15 @@
+; i64 s = 0; for (i64 i = 0; i < 1000; i = i + 1) { s = s + a[i]; } with nothing checked.
+.mem 8192
+.code
+        li r1, 0
+        li r2, 0
+        li r3, 1000
+loop:   li r12, 3
+        shl r6, r1, r12
+        load64 r7, r6, 0
+        add r2, r2, r7
+        li r12, 1
+        add r1, r1, r12
+        ltu r6, r1, r3
+        bnz r6, loop
+        halt r2

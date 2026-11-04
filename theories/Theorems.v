@@ -7,14 +7,15 @@ Open Scope Z_scope.
 
 Section Theorems.
 
+Variable fo : FloatOps.
 Variable W : Type.
 Variable host : Hosts W.
 
-Local Abbreviation step := (step host).
-Local Abbreviation exec := (exec host).
-Local Abbreviation run := (run host).
-Local Abbreviation sys_step := (sys_step host).
-Local Abbreviation sys_run := (sys_run host).
+Local Abbreviation step := (step fo host).
+Local Abbreviation exec := (exec fo host).
+Local Abbreviation run := (run fo host).
+Local Abbreviation sys_step := (sys_step fo host).
+Local Abbreviation sys_run := (sys_run fo host).
 
 Ltac split_ifs :=
   repeat match goal with

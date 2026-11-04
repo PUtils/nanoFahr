@@ -45,21 +45,21 @@ Definition exec_host_spec :=
     PROP ()
     RETURN ()
     SEP (data_at sh t_prog (prog_vals p l) pp;
-         state_rep s (fst (S.exec host p st w (M.Host imm)));
+         state_rep s (fst (S.exec F host p st w (M.Host imm)));
          data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
          func_ptr' host_fn_spec (l_host l);
-         world_rep (l_ctx l) (snd (S.exec host p st w (M.Host imm)))).
+         world_rep (l_ctx l) (snd (S.exec F host p st w (M.Host imm)))).
 
 Definition Gprog5 : funspecs := ltac:(with_library prog [goto_spec; exec_host_spec]).
 
 Lemma exec_host_granted : forall p st w imm, M.granted p imm = true ->
-  S.exec host p st w (M.Host imm) =
+  S.exec F host p st w (M.Host imm) =
     let (ret, w') := S.h_word host imm (M.regs st 1) (M.regs st 2) w in
     (S.goto p (S.set_reg (M.regs st) 0 ret) (M.mem st) st (M.pc st + 1), w').
 Proof. intros p st w imm G. cbn. rewrite G. reflexivity. Qed.
 
 Lemma exec_host_denied : forall p st w imm, M.granted p imm = false ->
-  S.exec host p st w (M.Host imm) = (S.with_stat st (M.Trapped M.BadCap), w).
+  S.exec F host p st w (M.Host imm) = (S.with_stat st (M.Trapped M.BadCap), w).
 Proof. intros p st w imm G. cbn. rewrite G. reflexivity. Qed.
 
 Lemma Znth_table : forall (d : Inhabitant val) l i, 0 <= i < Zlength (l_table l) ->

@@ -36,13 +36,16 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] [Integer instruction additions](design/instructions.md): narrower memory, signed
       operations, extension, multiply-high
 - [x] The [cost table](design/instructions.md#fuel-costs), every instruction still at 1
-- [x] Modules in the `.nf` header and the loader
-- [ ] The module gate in the machine, with the first module
-- [ ] [Float instructions](design/instructions.md), as the `f64` module
+- [x] Modules in the `.nfb` header and the loader
+- [x] The module gate in the machine
+- [x] [Float instructions](design/instructions.md), as the `f64` module, with one trusted step: see [TRUST.md](../TRUST.md)
 - [ ] [Exact rationals](design/instructions.md#a-second-kind-of-number), as the `q64` module
       with `Undefined`
 - [ ] Prove `nf_prepare` and `nf_run` equal to repeating `nf_step`: 5 to 7x measured
-- [ ] Translator from `.nf` to Clight, proved in Rocq, joined to CompCert: 30 to 67x measured
+- [ ] Translator from `.nfb` to Clight, proved in Rocq, joined to CompCert: 30 to 67x measured
+- [ ] A proved validator for shipped native Fahr code, outside ENOUGH!, so it needs no compiler on the user's
+      machine and no trust in who built it. Research-level, one architecture first
+- [ ] [SIMD, as a module, and threads as instances with messages](design/simd-and-threads.md). Proposed, not built
 
 ### Costs
 
@@ -65,11 +68,19 @@ cannot be proved. Only benchmarks can show real speed.
 
 ## 3. Above nanoFahr
 
-- microFahr, then Fahr. See the rule below.
+- microFahr, then Fahr. See the rule below. microFahr is the first thin slice: a small language with a
+  plain, unverified compiler, which is safe because a compiler bug cannot escape the sandbox. It is
+  for finding out what real code needs. A first count of [what it needs from nanoFahr](design/what-fahr-needs.md)
+  shows nothing blocks it.
+- [Memory in Fahr](design/fahr-memory.md): `gc` or `ngc` per function, memory nodes and `defrag()`.
+  Proposed, not built.
+- File extensions: `.nfahr` for nanoFahr source, `.fahr` for Fahr source, like `.c`, and
+  `.ifahr` for what a Fahr file imports, like a header.
 - A proof checker written in Fahr. CompCert would only show it was compiled faithfully,
   so its soundness needs a proof of its own.
-- The ENOUGH! sandbox. Code compiled to nanoFahr inherits its isolation even if the
-  compiler has bugs, so this does not have to wait for a verified compiler.
+- A WebAssembly runtime written in Fahr and formally proven, as its own repository, later.
+- ENOUGH!, a formally proven engine, later. It runs plugins in WebAssembly, in several languages, so Fahr is one
+  option there and useful elsewhere too. The focus for now is Fahr.
 
 ## Portability
 
@@ -88,9 +99,9 @@ implemented. What is claimed differs by target:
 | CompCert supports, not run yet | `x86_64-cygwin`, BSD, `rv32-linux`, `armeb-linux`, bare-metal EABI, `ppc-eabi-diab` | Nothing yet: see [ci/README.md](../ci/README.md) |
 | CompCert does not support | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
 
-There is one instruction set today. [Optional modules](design/instructions.md#modules) are
-approved, and a module that is off will trap `Illegal`. The header and loader support exists. Memory size is a parameter, and
-a program that goes past the memory it was given traps. A `.nf` file declares the memory,
+[Optional modules](design/instructions.md#modules) exist: a module that is off traps `Illegal`,
+and `f64` is the first. Compiling a module out of the binary is not built yet. Memory size is a parameter, and
+a program that goes past the memory it was given traps. A `.nfb` file declares the memory,
 buffer and capabilities it needs, so a host can refuse it up front.
 
 ## Deferred to the engine

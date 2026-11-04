@@ -36,7 +36,7 @@ for i in range(count):
     n = rng.randrange(1, 40)
     code = b"".join(instr(n) for _ in range(n))
     ms = 64
-    nf = os.path.join(out, f"r{i}.nf")
+    nf = os.path.join(out, f"r{i}.nfb")
     with open(nf, "wb") as f:
         f.write(struct.pack("<IIQQQQQQ", 1212237390, 1, n, ms, 16, 0, 0, 0) + code)
     for v in ("calls", "any"):
@@ -102,5 +102,5 @@ int main(void) {
 ''')
 exe = os.path.join(out, "diff_aot")
 root = os.path.dirname(here)
-subprocess.check_call([cc] + flags + [f"-I{root}/src", f"-I{here}", "-o", exe, main, f"{root}/src/nf_vm.c"] + files)
+subprocess.check_call([cc] + flags + [f"-I{root}/src", f"-I{here}", "-o", exe, main, f"{root}/src/nf_vm.c", f"{root}/src/nf_sqrt.c"] + files)
 sys.exit(subprocess.call([exe]))

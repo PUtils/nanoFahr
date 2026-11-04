@@ -1,4 +1,4 @@
-/* The nanoFahr assembler: source text in, a .nf file out. See docs/assembly.md.
+/* The nanoFahr assembler: source text in, a .nfb file out. See docs/assembly.md.
 
    It is outside what you have to trust. Whatever it produces runs inside the sandbox, so a
    bug here makes a wrong program, not an escape. That is why it is not proved. It also runs
@@ -31,7 +31,10 @@ static const op_info OPS[] = {
     {"or", 20, S_ABC}, {"xor", 21, S_ABC}, {"shl", 22, S_ABC}, {"shr", 23, S_ABC},
     {"ltu", 24, S_ABC}, {"eq", 25, S_ABC}, {"divu", 26, S_ABC}, {"remu", 27, S_ABC},
     {"slt", 28, S_ABC}, {"sra", 29, S_ABC}, {"divs", 30, S_ABC}, {"rems", 31, S_ABC},
-    {"mulhu", 80, S_ABC},
+    {"mulhu", 80, S_ABC}, {"ovadd", 81, S_ABC},
+    {"fadd", 96, S_ABC}, {"fsub", 97, S_ABC}, {"fmul", 98, S_ABC}, {"fdiv", 99, S_ABC},
+    {"flt", 100, S_ABC}, {"fle", 101, S_ABC}, {"feq", 102, S_ABC},
+    {"fsqrt", 104, S_AB}, {"itof", 105, S_AB}, {"ftoi", 106, S_AB}, {"ftos", 107, S_AB}, {"stof", 108, S_AB},
     {"load8", 32, S_AB_IMM}, {"load16", 36, S_AB_IMM}, {"load32", 37, S_AB_IMM}, {"load64", 33, S_AB_IMM},
     {"store8", 34, S_AB_IMM}, {"store16", 38, S_AB_IMM}, {"store32", 39, S_AB_IMM}, {"store64", 35, S_AB_IMM},
     {"jmp", 48, S_TARGET}, {"bnz", 49, S_A_TARGET}, {"jal", 50, S_A_TARGET},
@@ -57,6 +60,7 @@ static buffer data;
 static uint32_t *caps;
 static uint64_t cap_count;
 static uint64_t cap_room;
+static uint64_t needs_modules;
 static uint64_t mem_size;
 static int mem_set;
 static uint64_t io_cap;
@@ -421,6 +425,9 @@ static void instruction(const op_info *info, char *rest)
         break;
     }
     if (ok) {
+        if (info->op >= 96) {
+            needs_modules = needs_modules | 1; /* a float instruction: the f64 module */
+        }
         emit(info->op, a, b, c, imm);
     }
 }
@@ -671,7 +678,7 @@ int main(int argc, char **argv)
         path = argv[1];
         out_path = argv[3];
     } else {
-        fprintf(stderr, "usage: nfas input.nfs -o output.nf\n");
+        fprintf(stderr, "usage: nfas input.nfahr -o output.nfb\n");
         return 2;
     }
     in = fopen(path, "r");
@@ -711,7 +718,7 @@ int main(int argc, char **argv)
     put_le(&file, io_cap, 8);
     put_le(&file, cap_count, 8);
     put_le(&file, data.len, 8);
-    put_le(&file, 0, 8); /* no module's instructions exist to use yet */
+    put_le(&file, needs_modules, 8);
     for (i = 0; i < cap_count; i = i + 1) {
         put_le(&file, caps[i], 4);
     }

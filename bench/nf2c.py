@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Translates a .nf file to C, ahead of time, to find out how close to native the machine
+"""Translates a .nfb file to C, ahead of time, to find out how close to native the machine
 can get while keeping its guarantees. An experiment with no proofs. It ends in exactly the
 state nf_step reaches, fuel included, and the harness checks that.
 
-Usage: nf2c.py FILE.nf PROGRAM VARIANT OUT.c
+Usage: nf2c.py FILE.nfb PROGRAM VARIANT OUT.c
 
 VARIANT is a list joined by +:
   calls     only the program's entry and the return of each jal are entered through jr.

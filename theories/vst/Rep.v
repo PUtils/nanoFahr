@@ -4,13 +4,16 @@
 
 Require Import VST.floyd.proofauto.
 Require Import NanoFahrC.nf_vm_clight.
-Require NanoFahr.Machine NanoFahr.Step NanoFahr.Invariants.
+Require NanoFahr.Machine NanoFahr.Step NanoFahr.Invariants NanoFahr.FloatSpec.
 
 Module M := NanoFahr.Machine.
 Module S := NanoFahr.Step.
 
 #[export] Instance CompSpecs : compspecs. make_compspecs prog. Defined.
 Definition Vprog : varspecs. mk_varspecs prog. Defined.
+
+(* The C implements one set of float functions, IEEE 754 as CompCert defines it. *)
+Definition F : S.FloatOps := NanoFahr.FloatSpec.ops.
 
 Definition t_state := Tstruct _nf_state noattr.
 Definition t_prog := Tstruct _nf_prog noattr.
@@ -152,7 +155,7 @@ Definition no_host : S.Hosts unit :=
 
 (* What a register-only instruction leaves behind, with the fuel already charged. *)
 Definition after (p : M.Prog) (st : M.State) (i : M.instr) : M.State :=
-  fst (S.exec no_host p st tt i).
+  fst (S.exec F no_host p st tt i).
 
 (* The same state with new registers, the shape nf_goto is called on. *)
 Definition with_regs (st : M.State) (r : Z -> Z) : M.State :=

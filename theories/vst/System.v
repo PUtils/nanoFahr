@@ -42,14 +42,14 @@ Definition sys_step_spec :=
     PROP ()
     RETURN (Vint (Int.repr (if zlt i count then 0 else 1)))
     SEP (if zlt i count
-         then data_at Tsh t_instance (instance_vals p l (fst (S.step host p st w))) (element insts i) *
-              mem_rep p (l_mem l) (fst (S.step host p st w)) *
+         then data_at Tsh t_instance (instance_vals p l (fst (S.step F host p st w))) (element insts i) *
+              mem_rep p (l_mem l) (fst (S.step F host p st w)) *
               data_at shc (tarray tuchar (M.code_len p * 8)) (code_vals p) (l_code l) *
               data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l) *
               func_ptr' (host_fn_spec W host world_rep) (l_host l) *
               data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l) *
               func_ptr' (host_io_fn_spec W host world_rep) (l_host_io l) *
-              world_rep (l_ctx l) (snd (S.step host p st w))
+              world_rep (l_ctx l) (snd (S.step F host p st w))
          else emp).
 
 Definition Gprog8 : funspecs :=

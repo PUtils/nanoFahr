@@ -1,6 +1,6 @@
 /* What floating point costs without floating point instructions. Runs the two routines in
    bench/programs on random ordinary numbers, checks every answer against the hardware, and
-   counts instructions. Usage: softfloat ADD.nf MUL.nf */
+   counts instructions. Usage: softfloat ADD.nfb MUL.nfb */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

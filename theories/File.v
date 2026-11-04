@@ -1,4 +1,4 @@
-(* The .nf file format: what a file means, and which files mean anything.
+(* The .nfb file format: what a file means, and which files mean anything.
 
    A file is a 56-byte header, then the capabilities it requests, its code and the
    initial contents of memory, ending exactly at the end of the file. Everything is

@@ -1,0 +1,43 @@
+; struct Vec3 { f64 x, y, z; }
+; ngc Vec3 add(read Vec3 a, read Vec3 b) { return Vec3{a.x + b.x, a.y + b.y, a.z + b.z}; }
+; v = add(v, d), 10000 times. Borrows are addresses, and the result returns through a hidden address.
+.mem 256
+.code
+        li r6, 1
+        itof r6, r6
+        li r7, 24
+        store64 r6, r7, 0
+        store64 r6, r7, 8
+        store64 r6, r7, 16
+        li r9, 10000
+        li r10, 1
+loop:   li r1, 0
+        li r2, 24
+        li r3, 48
+        jal r15, add
+        li r1, 48
+        li r2, 0
+        load64 r6, r1, 0
+        store64 r6, r2, 0
+        load64 r6, r1, 8
+        store64 r6, r2, 8
+        load64 r6, r1, 16
+        store64 r6, r2, 16
+        sub r9, r9, r10
+        bnz r9, loop
+        load64 r0, r0, 0
+        ftoi r0, r0
+        halt r0
+add:    load64 r6, r1, 0
+        load64 r7, r2, 0
+        fadd r6, r6, r7
+        store64 r6, r3, 0
+        load64 r6, r1, 8
+        load64 r7, r2, 8
+        fadd r6, r6, r7
+        store64 r6, r3, 8
+        load64 r6, r1, 16
+        load64 r7, r2, 16
+        fadd r6, r6, r7
+        store64 r6, r3, 16
+        jr r15

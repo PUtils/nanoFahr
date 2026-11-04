@@ -40,13 +40,14 @@ int main(int argc, char **argv)
         unsigned long long mem_size;
         unsigned long long fuel;
         unsigned long long mask;
+        unsigned long long modules;
         size_t n = 0;
         size_t i;
         uint8_t *mem = NULL;
         int sparse;
         unsigned long long mapped = 0;
 
-        if (sscanf(line, "%llu %llu %llu %s", &mem_size, &fuel, &mask, hex) != 4) {
+        if (sscanf(line, "%llu %llu %llu %llu %s", &mem_size, &fuel, &mask, &modules, hex) != 5) {
             fprintf(stderr, "bad vector: %s", line);
             return 2;
         }
@@ -83,7 +84,7 @@ int main(int argc, char **argv)
                 return 2;
             }
         }
-        if (run_vector(code, n / NF_INSTR_BYTES, mem, mem_size, fuel, mask, sparse) != 0) {
+        if (run_vector(code, n / NF_INSTR_BYTES, mem, mem_size, fuel, mask, modules, sparse) != 0) {
             return 2;
         }
         if (sparse) {

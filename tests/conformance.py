@@ -16,15 +16,31 @@ import struct
 import subprocess
 import sys
 
-ALU = [*range(16, 26), 28, 29, 80]
+ALU = [*range(16, 26), 28, 29, 80, 81]
 EXT = [4, 5, 6, 7]
 DIV = [26, 27, 30, 31]
 MEM = [32, 33, 34, 35, 36, 37, 38, 39]
+FBIN = [96, 97, 98, 99]
+FCMP = [100, 101, 102]
+FUN1 = [104, 105, 106, 107, 108]
+FLOATS = FBIN + FCMP + FUN1
 WIDTH = {32: 1, 34: 1, 36: 2, 38: 2, 37: 4, 39: 4, 33: 8, 35: 8}
-ALL_OPCODES = {1, 2, 3, *EXT, *ALU, *DIV, *MEM, 48, 49, 50, 51, 64, 65}
+ALL_OPCODES = {1, 2, 3, *EXT, *ALU, *DIV, *MEM, *FLOATS, 48, 49, 50, 51, 64, 65}
 ALL_ENDINGS = set(range(1, 10))
 IO_CAP = 32  # NF_TEST_IO_CAP in tests/harness.h
 LYING_CAP = 7  # NF_TEST_LYING_CAP in tests/harness.h
+F64_MODULE = 1  # module_f64 in theories/Machine.v
+# Each kind of float: zeros, ones, subnormals, the ends of the range, infinities, NaNs with
+# different payloads and signs, the edges of 64-bit integers, and values that round.
+FLOAT_EDGES = [0, 2**63, 0x3FF0000000000000, 0xBFF0000000000000, 0x3FE0000000000000, 0x3FF8000000000000,
+               0xBFF8000000000000, 1, 0x000FFFFFFFFFFFFF, 0x0010000000000000, 0x7FEFFFFFFFFFFFFF, 0xFFEFFFFFFFFFFFFF,
+               0x7FF0000000000000, 0xFFF0000000000000, 0x7FF8000000000000, 0xFFF8000000000000, 0x7FF0000000000001,
+               0xFFF4000000000123, 0x4330000000000000, 0x4340000000000001, 0x43DFFFFFFFFFFFFF, 0x43E0000000000000,
+               0xC3E0000000000000, 0xC3E0000000000001, 0x43F0000000000000, 0x3FB999999999999A, 0x3FC999999999999A,
+               0x36A0000000000000, 0x47EFFFFFFFFFFFFF, 0x47F0000000000000]
+# The same for f32, in the low half, some with something in the top half that must be ignored.
+SINGLE_EDGES = [0, 0x80000000, 0x3F800000, 0xBF800000, 1, 0x007FFFFF, 0x00800000, 0x7F7FFFFF, 0x7F800000, 0xFF800000,
+                0x7FC00000, 0xFFC00000, 0x7F800001, 0xFFA00123, 0xDEADBEEF3F800000, 0xFFFFFFFF7FC00000]
 INTERESTING = [0, 1, 2, 7, 8, 63, 64, 255, 256, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF]
 ALL_CAPS = 2**64 - 1
 
@@ -38,6 +54,7 @@ MIN_BYTE_CALLS = 100
 # Vectors above these sizes stay out of the interpreter build, which embeds them.
 INTERP_MAX_CODE = 4096
 INTERP_MAX_MEM = 4096
+INTERP_FLOAT_EVERY = 16
 
 
 def ins(op, a=0, b=0, c=0, imm=0):
@@ -102,8 +119,32 @@ def directed():
             out.append((16, 60, 0, load_constant(1, x) + ins(op, 2, 1) + ins(1, 2)))
         for y in edges:
             pair = load_constant(1, x) + load_constant(2, y, scratch=12, shift=13)
-            for op in [28, 29, 30, 31, 80]:
+            for op in [28, 29, 30, 31, 80, 81]:
                 out.append((16, 60, 0, pair + ins(op, 3, 1, 2) + ins(1, 3)))
+    # Float arithmetic and comparison on every pair of edges, and the rest on each edge.
+    for x in FLOAT_EDGES:
+        for op in FUN1:
+            out.append((16, 60, 0, load_constant(1, x) + ins(op, 2, 1) + ins(1, 2)))
+        for y in FLOAT_EDGES:
+            pair = load_constant(1, x) + load_constant(2, y, scratch=12, shift=13)
+            for op in FBIN + FCMP:
+                out.append((16, 60, 0, pair + ins(op, 3, 1, 2) + ins(1, 3)))
+    for x in edges + SINGLE_EDGES:
+        for op in FUN1:
+            out.append((16, 60, 0, load_constant(1, x) + ins(op, 2, 1) + ins(1, 2)))
+    # ftoi at every exponent, with bits at both ends of the fraction.
+    for e in range(1015, 1095):
+        for fr in [0, 1, 2**51, 2**52 - 1]:
+            for sign in [0, 2**63]:
+                out.append((16, 60, 0, load_constant(1, sign + (e << 52) + fr) + ins(106, 2, 1) + ins(1, 2)))
+    # Without the module a float opcode is illegal, whatever the operands, and with it the same
+    # bytes run. Other modules do not turn it on, and no module changes an integer instruction.
+    for op in FLOATS:
+        code = li(1, 1) + ins(op, 2, 1, 1 if op not in FUN1 else 0) + ins(1, 2)
+        for modules in [0, 2, 0xFFFFFFFFFFFFFFFE, 1, 3, 2**64 - 1]:
+            out.append((16, 10, 0, code, modules))
+    for modules in [0, 2, 2**64 - 1]:
+        out.append((16, 10, 0, li(1, 7) + ins(16, 2, 1, 1) + ins(1, 2), modules))
     # Every opcode with every field set to a value that may not be legal there,
     # so that accepting a non-canonical encoding cannot go unnoticed.
     for op in sorted(ALL_OPCODES):
@@ -216,6 +257,10 @@ def random_instr(rng, length, mem_size):
     reg = lambda: rng.randrange(16)
     roll = rng.random()
     target = rng.randrange(length + 1)
+    if roll < 0.04:
+        return ins(rng.choice(FBIN + FCMP), reg(), reg(), reg())
+    if roll < 0.08:
+        return ins(rng.choice(FUN1), reg(), reg())
     if roll < 0.28:
         return li(reg(), rng.choice([rng.randrange(mem_size + 16), *INTERESTING, -rng.randrange(16)]))
     if roll < 0.55:
@@ -243,7 +288,7 @@ def random_vector(rng):
     length = rng.randrange(1, 40)
     mem_size = rng.choice([0, 1, 8, 16, 64, 256])
     code = b"".join(random_instr(rng, length, mem_size) for _ in range(length))
-    return (mem_size, rng.choice([1, 20, 100, 400]), rng.getrandbits(64), code)
+    return (mem_size, rng.choice([1, 20, 100, 400]), rng.getrandbits(64), code, rng.choice([0, 1, 1, 1, 2, 3]))
 
 
 def loop_vector(rng):
@@ -260,7 +305,11 @@ def loop_vector(rng):
     for _ in range(rng.randrange(8, 30)):
         pc = len(code)
         roll = rng.random()
-        if roll < 0.35:
+        if roll < 0.10:
+            code.append(ins(rng.choice(FBIN + FCMP), rng.randrange(13), rng.randrange(16), rng.randrange(16)))
+        elif roll < 0.15:
+            code.append(ins(rng.choice(FUN1), rng.randrange(13), rng.randrange(16)))
+        elif roll < 0.35:
             code.append(ins(rng.choice(ALU), rng.randrange(13), rng.randrange(16), rng.randrange(16)))
         elif roll < 0.65:
             code.append(ins(27, 12, rng.randrange(16), 13))  # r12 := in-bounds address
@@ -301,9 +350,14 @@ def generate(count, loops, seed):
             [loop_vector(rng) for _ in range(loops)])
 
 
+def modules_of(vec):
+    """A vector has the f64 module unless it says otherwise."""
+    return vec[4] if len(vec) > 4 else F64_MODULE
+
+
 def to_line(vec):
-    mem_size, fuel, mask, code = vec
-    return f"{mem_size} {fuel} {mask} {code.hex() or '-'}"
+    mem_size, fuel, mask, code = vec[:4]
+    return f"{mem_size} {fuel} {mask} {modules_of(vec)} {code.hex() or '-'}"
 
 
 def run_bin(binary, text, extra=()):
@@ -315,15 +369,16 @@ def write_interp(path, vectors):
     files. Each vector gets a memory block of exactly its size, so going past the end
     is undefined behaviour, where the interpreter stops."""
     with open(path, "w") as f:
-        f.write('#include "nf_vm.c"\n#include "harness.h"\n')
-        for i, (mem_size, _, _, code) in enumerate(vectors):
+        f.write('#include "nf_vm.c"\n#include "nf_sqrt.c"\n#include "harness.h"\n')
+        for i, (mem_size, _, _, code) in enumerate(v[:4] for v in vectors):
             f.write(f"static const uint8_t c{i}[] = {{{','.join(map(str, code)) or '0'}}};\n")
             if mem_size:
                 f.write(f"static uint8_t m{i}[{mem_size}];\n")
         f.write("int main(void) {\n")
-        for i, (mem_size, fuel, mask, code) in enumerate(vectors):
+        for i, vec in enumerate(vectors):
+            mem_size, fuel, mask, code = vec[:4]
             mem = f"m{i}" if mem_size else "0"
-            f.write(f"  run_vector(c{i}, {len(code) // 8}ULL, {mem}, {mem_size}ULL, {fuel}ULL, {mask}ULL, 0);\n")
+            f.write(f"  run_vector(c{i}, {len(code) // 8}ULL, {mem}, {mem_size}ULL, {fuel}ULL, {mask}ULL, {modules_of(vec)}ULL, 0);\n")
         f.write("  return 0;\n}\n")
 
 
@@ -431,7 +486,10 @@ def main():
 
     if args.interp:
         small = lambda v: len(v[3]) <= INTERP_MAX_CODE and v[0] <= INTERP_MAX_MEM
-        subset = [v for v in dirs if small(v)] + rand[:150] + loops[:30]
+        # The interpreter is slow, and thousands of float pairs would take it many minutes.
+        ends_in_float = lambda v: len(v[3]) >= 16 and v[3][-16] in FLOATS
+        floats = [v for v in dirs if small(v) and ends_in_float(v)]
+        subset = [v for v in dirs if small(v) and not ends_in_float(v)] + floats[::INTERP_FLOAT_EVERY] + rand[:150] + loops[:30]
         write_interp(args.interp, subset)
         with open(args.interp + ".lines", "w") as f:
             f.write("\n".join(to_line(v) for v in subset) + "\n")

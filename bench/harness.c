@@ -129,7 +129,7 @@ int main(int argc, char **argv)
         double base = 1e30, t;
         uint64_t k;
         int r;
-        snprintf(path, sizeof(path), "%s/%s.nf", argv[1], l->name);
+        snprintf(path, sizeof(path), "%s/%s.nfb", argv[1], l->name);
         load(l, path);
 
         for (r = 0; r < runs; r = r + 1) {

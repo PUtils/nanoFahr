@@ -471,6 +471,13 @@ Proof.
   destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
 Qed.
 
+Lemma canon_81 : forall a b c imm, canonical_ok 81 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
 Lemma canon_30 : forall a b c imm, canonical_ok 30 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
 Proof.
   intros. unfold canonical_ok, M.decode, M.regs3.
@@ -513,8 +520,92 @@ Proof.
   destruct (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)); reflexivity.
 Qed.
 
+Lemma canon_96 : forall a b c imm, canonical_ok 96 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_97 : forall a b c imm, canonical_ok 97 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_98 : forall a b c imm, canonical_ok 98 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_99 : forall a b c imm, canonical_ok 99 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_100 : forall a b c imm, canonical_ok 100 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_101 : forall a b c imm, canonical_ok 101 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_102 : forall a b c imm, canonical_ok 102 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_reg c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_104 : forall a b c imm, canonical_ok 104 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_105 : forall a b c imm, canonical_ok 105 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_106 : forall a b c imm, canonical_ok 106 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_107 : forall a b c imm, canonical_ok 107 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)); reflexivity.
+Qed.
+
+Lemma canon_108 : forall a b c imm, canonical_ok 108 a b c imm = (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)).
+Proof.
+  intros. unfold canonical_ok, M.decode, M.regs3.
+  cbn -[M.is_reg M.is_zero andb].
+  destruct (andb (andb (andb (M.is_reg a) (M.is_reg b)) (M.is_zero c)) (M.is_zero imm)); reflexivity.
+Qed.
+
 Lemma canon_other : forall op a b c imm,
-  ~ In op [1; 51; 2; 49; 50; 3; 4; 5; 6; 7; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 28; 29; 80; 26; 27; 30; 31; 32; 33; 34; 35; 36; 37; 38; 39; 48; 64; 65] ->
+  ~ In op [1; 51; 2; 49; 50; 3; 4; 5; 6; 7; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 28; 29; 80; 81; 26; 27; 30; 31; 32; 33; 34; 35; 36; 37; 38; 39; 48; 64; 65; 96; 97; 98; 99; 100; 101; 102; 104; 105; 106; 107; 108] ->
   canonical_ok op a b c imm = false.
 Proof.
   intros op a b c imm N. unfold canonical_ok, M.decode, M.alu_of_opcode.
@@ -560,6 +651,7 @@ Proof.
   - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_28. entailer!.
   - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_29. entailer!.
   - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_80. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_81. entailer!.
   - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_26. entailer!.
   - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_27. entailer!.
   - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_30. entailer!.
@@ -575,6 +667,18 @@ Proof.
   - clear_ne. to_call (a, b, c). forward. rewrite canon_48. entailer!.
   - clear_ne. to_call (a, b, c). forward. rewrite canon_64. entailer!.
   - clear_ne. to_call (a, b, c). forward. rewrite canon_65. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_96. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_97. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_98. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_99. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_100. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_101. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_102. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_104. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_105. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_106. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_107. entailer!.
+  - clear_ne. to_call (a, b, c, imm). forward. rewrite canon_108. entailer!.
   - assert (E : canonical_ok op a b c imm = false).
     { apply canon_other. intro Hin. simpl in Hin.
       repeat (destruct Hin as [<- | Hin]; [ congruence | ]).

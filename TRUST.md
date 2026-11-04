@@ -7,9 +7,11 @@ what it talks about and what actually runs.
 
 | Claim | Evidence |
 |---|---|
-| The theorems in the README hold of the machine defined in `theories/` | Machine-checked by Rocq 9.2, with no axioms (`make check-axioms`) |
+| The theorems in the README hold of the machine defined in `theories/`, for any float functions at all | Machine-checked by Rocq 9.2, with no axioms (`make check-axioms`). A wrong float result is a wrong number in a register, never an escape |
 | `nf_step` implements `Step.step`: on memory representing a `State`, it is memory-safe, free of undefined behaviour under VST's C semantics, and leaves memory representing exactly the next `State` | Machine-checked with VST 2.17 against the Clight of `src/nf_vm.c`: `theories/vst/VmStep.v`, `Verif.v` |
-| The same for the other 41 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
+| The same for the other 63 functions in `nf_vm.c`, all against one list of specifications | `all_functions_correct` in `Verif.v` |
+| A program without the `f64` module cannot reach a float instruction: from opcode 96 up it traps `Illegal`, and no float function can affect the run | `module_off_traps`, `run_floats_unreachable` in `Isolation.v`, and `nf_module_on` proved against `module_on` |
+| The float instructions in C compute what CompCert's IEEE 754 definition says, with NaNs replaced by one canonical NaN | `theories/vst/Float.v` against `FloatSpec.v`. `fsqrt` assumes the hypothesis below |
 | `nf_sys_step` steps one instance and leaves the others alone | `System.v`. The others are not in its precondition, so the frame rule covers them |
 | `nf_parse` is memory-safe on any bytes and answers as `File.parse` does, and `nf_grant` and `nf_init_mem` do what `File.v` says on an accepted file | `theories/vst/FileLoad.v` |
 | What an accepted, granted file loads into meets `prog_ok`, the assumption the VM proofs start from, and its code is the file's code section | `loaded_prog_ok`, `loaded_code_vals` in `theories/vst/LoadOk.v`. These join the statements. Nothing proves your host wires them together correctly, as `tools/nfrun.c` does |
@@ -30,6 +32,14 @@ one, the proof says nothing about it.
   and is itself not proved.
 - **A faithful `prog_ok`** (`Rep.v`): sizes in range, and the model's `granted` agreeing
   with the C table.
+- **`nf_sqrt_raw` returns `Float.sqrt`.** This is a hypothesis of `all_functions_correct`, the one
+  function in the VM that is not proved. VST will not give an inlined builtin a real specification,
+  so `src/nf_sqrt.c` holds `__builtin_fsqrt` in one line, which CompCert defines as `Float.sqrt`. If it
+  were wrong, `fsqrt` would answer wrongly, and nothing else changes. On a CPU with no such instruction,
+  like `qemu-ppc`'s default, it faults, so that build needs a software version of this file.
+- **The default floating point environment** (rule 7 in `nf_vm.h`): round to nearest, no flush-to-zero,
+  no float traps. CompCert's float model assumes it and a host can change it. Float results would then
+  differ from the specification, which cannot break isolation.
 - **Valid pointers, including for empty regions.** The proof does not cover `mem == NULL`
   with `mem_size == 0`, or the same for code and the table, which `nf_vm.h` allows. No
   such pointer is ever dereferenced, and the tests run the `mem` case, but it is unproved.
@@ -98,10 +108,12 @@ one, the proof says nothing about it.
   on this, not proofs of it.
 - **Resource use by the VM itself. This is a known weakness in the model, to be fixed.** Fuel
   charges every instruction 1, so it bounds steps, not wall-clock time, and instructions that
-  do very different amounts of work cost the same. Host calls are not bounded by it. `hostio`
+  do very different amounts of work cost the same, including `fsqrt` and `fdiv` against `add`. Host calls are not bounded by it. `hostio`
   costs one unit of fuel for up to `2 * io_cap` bytes of copying, so keep `io_cap` small until
   [instruction costs](docs/design/instructions.md#fuel-costs) arrive. Those will make fuel
   fairer, not a bound on time. Stack use is not proved either.
+- **Float results on real CPUs.** Float results on the Linux targets come from qemu's software
+  float, not hardware. Only Apple Silicon and x86-64 through Rosetta ran real float instructions here.
 - **Other targets.** The C proofs ran against one CompCert configuration, so a build for another target has CompCert's theorem for its compile, but no checked proof about the Clight for that target. Rerunning them needs VST built per target, and 32-bit targets may need proof changes.
 - **Targets CompCert does not support**, including native Windows and WebAssembly. There
   the C proof still describes the source, but no verified compiler carries it down.

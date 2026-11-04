@@ -1,0 +1,47 @@
+; The same with a generation: the top 16 bits of a pointer against a header word before the value.
+; A dead pointer gives Undefined.
+.mem 65536
+.code
+        li r1, 0
+        li r3, 1000
+        li r5, 16392
+        li r4, 48
+        li r9, 7
+        shl r9, r9, r4
+build:  li r6, 8
+        mul r6, r1, r6
+        li r7, 16
+        mul r7, r1, r7
+        add r7, r7, r5
+        store64 r1, r7, 0
+        li r10, 7
+        store64 r10, r7, -8
+        or r7, r7, r9
+        store64 r7, r6, 0
+        li r12, 1
+        add r1, r1, r12
+        ltu r6, r1, r3
+        bnz r6, build
+        li r1, 0
+        li r2, 0
+        li r11, 16
+loop:   li r12, 3
+        shl r6, r1, r12
+        load64 r7, r6, 0
+        shr r8, r7, r4
+        shl r7, r7, r11
+        shr r7, r7, r11
+        load64 r10, r7, -8
+        eq r10, r10, r8
+        bnz r10, alive
+        jmp undefined
+alive:  load64 r8, r7, 0
+        add r2, r2, r8
+        li r12, 1
+        add r1, r1, r12
+        ltu r6, r1, r3
+        bnz r6, loop
+        halt r2
+undefined:
+        li r0, 1
+        halt r0

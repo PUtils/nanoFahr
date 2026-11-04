@@ -154,7 +154,7 @@ static int nf_canonical(uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t im
         return nf_shape_ab(a, b, c, imm);
     case 16: case 17: case 18: case 19: case 20:
     case 21: case 22: case 23: case 24: case 25:
-    case 28: case 29: case 80: /* alu */
+    case 28: case 29: case 80: case 81: /* alu */
     case 26: case 27: case 30: case 31: /* division */
         return nf_shape_abc(a, b, c, imm);
     case 32: case 33: case 34: case 35:
@@ -164,6 +164,11 @@ static int nf_canonical(uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t im
     case 64: /* host */
     case 65: /* hostio */
         return nf_shape_imm(a, b, c);
+    case 96: case 97: case 98: case 99: /* float arithmetic */
+    case 100: case 101: case 102: /* float comparison */
+        return nf_shape_abc(a, b, c, imm);
+    case 104: case 105: case 106: case 107: case 108: /* fsqrt, conversions */
+        return nf_shape_ab(a, b, c, imm);
     default:
         return 0;
     }
@@ -182,6 +187,13 @@ static uint64_t nf_mulhu(uint64_t x, uint64_t y)
     uint64_t p11 = x1 * y1;
     uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFULL) + (p10 & 0xFFFFFFFFULL);
     return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
+
+/* 1 when the signed sum overflows: both inputs have the same sign, and the wrapped sum the other. */
+static uint64_t nf_ovadd(uint64_t x, uint64_t y)
+{
+    uint64_t r = x + y;
+    return ((x ^ r) & (y ^ r)) >> 63;
 }
 
 static uint64_t nf_ext(uint8_t op, uint64_t x)
@@ -227,8 +239,10 @@ static uint64_t nf_alu(uint8_t op, uint64_t x, uint64_t y)
         return 0;
     case 29:
         return (uint64_t)((int64_t)x >> (y & 63));
-    default: /* 80, the only other value nf_canonical lets through */
+    case 80:
         return nf_mulhu(x, y);
+    default: /* 81, the only other value nf_canonical lets through */
+        return nf_ovadd(x, y);
     }
 }
 
@@ -250,6 +264,266 @@ static uint64_t nf_div_eval(uint8_t op, uint64_t x, uint64_t y)
         if (y == 0xFFFFFFFFFFFFFFFFULL) { return 0; }
         return (uint64_t)(sx % sy);
     }
+}
+
+/* Floats, as the 64 bits of their IEEE encoding. Hardware disagrees about NaN payloads, and
+   `v != v` does not reliably detect a NaN under every compiler, so this reads the bits. */
+union nf_f64 { uint64_t u; double d; };
+union nf_f32 { uint32_t u; float f; };
+
+static uint64_t nf_canon64(uint64_t r)
+{
+    if ((r & 0x7FFFFFFFFFFFFFFFULL) > 0x7FF0000000000000ULL) {
+        return 0x7FF8000000000000ULL;
+    }
+    return r;
+}
+
+static uint32_t nf_canon32(uint32_t r)
+{
+    if ((r & 0x7FFFFFFFu) > 0x7F800000u) {
+        return 0x7FC00000u;
+    }
+    return r;
+}
+
+static uint64_t nf_fadd(uint64_t x, uint64_t y)
+{
+    union nf_f64 b;
+    double dx;
+    double dy;
+    double v;
+    uint64_t r;
+    b.u = x;
+    dx = b.d;
+    b.u = y;
+    dy = b.d;
+    v = dx + dy;
+    b.d = v;
+    r = b.u;
+    return nf_canon64(r);
+}
+
+static uint64_t nf_fsub(uint64_t x, uint64_t y)
+{
+    union nf_f64 b;
+    double dx;
+    double dy;
+    double v;
+    uint64_t r;
+    b.u = x;
+    dx = b.d;
+    b.u = y;
+    dy = b.d;
+    v = dx - dy;
+    b.d = v;
+    r = b.u;
+    return nf_canon64(r);
+}
+
+static uint64_t nf_fmul(uint64_t x, uint64_t y)
+{
+    union nf_f64 b;
+    double dx;
+    double dy;
+    double v;
+    uint64_t r;
+    b.u = x;
+    dx = b.d;
+    b.u = y;
+    dy = b.d;
+    v = dx * dy;
+    b.d = v;
+    r = b.u;
+    return nf_canon64(r);
+}
+
+static uint64_t nf_fdiv(uint64_t x, uint64_t y)
+{
+    union nf_f64 b;
+    double dx;
+    double dy;
+    double v;
+    uint64_t r;
+    b.u = x;
+    dx = b.d;
+    b.u = y;
+    dy = b.d;
+    v = dx / dy;
+    b.d = v;
+    r = b.u;
+    return nf_canon64(r);
+}
+
+static uint64_t nf_fbin(uint8_t op, uint64_t x, uint64_t y)
+{
+    switch (op) {
+    case 96: return nf_fadd(x, y);
+    case 97: return nf_fsub(x, y);
+    case 98: return nf_fmul(x, y);
+    default: /* 99 */
+        return nf_fdiv(x, y);
+    }
+}
+
+static int nf_is_nan(uint64_t x)
+{
+    return (x & 0x7FFFFFFFFFFFFFFFULL) > 0x7FF0000000000000ULL;
+}
+
+/* Orders floats as numbers, with both zeros at 0. Compared as signed. */
+static uint64_t nf_fkey(uint64_t x)
+{
+    uint64_t m = x & 0x7FFFFFFFFFFFFFFFULL;
+    if (x >= 0x8000000000000000ULL) {
+        return (uint64_t)0 - m;
+    }
+    return m;
+}
+
+static uint64_t nf_fcmp(uint8_t op, uint64_t x, uint64_t y)
+{
+    int nan = nf_is_nan(x);
+    uint64_t kx;
+    uint64_t ky;
+    if (nan) { return 0; }
+    nan = nf_is_nan(y);
+    if (nan) { return 0; }
+    kx = nf_fkey(x);
+    ky = nf_fkey(y);
+    switch (op) {
+    case 100:
+        if ((int64_t)kx < (int64_t)ky) { return 1; }
+        return 0;
+    case 101:
+        if ((int64_t)kx <= (int64_t)ky) { return 1; }
+        return 0;
+    default: /* 102 */
+        if (kx == ky) { return 1; }
+        return 0;
+    }
+}
+
+/* Integer operations on the bits, because a C cast is not portable here: it truncates. A NaN
+   gives 0, and anything out of range the nearest representable value. */
+static uint64_t nf_signed_as(uint64_t x, uint64_t v)
+{
+    if (x < 0x8000000000000000ULL) {
+        return v;
+    }
+    return (uint64_t)0 - v;
+}
+
+static uint64_t nf_ftoi(uint64_t x)
+{
+    uint64_t e = (x >> 52) & 2047ULL;
+    uint64_t fr = x & 0xFFFFFFFFFFFFFULL;
+    uint64_t m = fr + 0x10000000000000ULL;
+    int nan = nf_is_nan(x);
+    if (nan) {
+        return 0;
+    }
+    if (e < 1023ULL) {
+        return 0;
+    }
+    if (e >= 1086ULL) {
+        if (x < 0x8000000000000000ULL) { return 0x7FFFFFFFFFFFFFFFULL; }
+        return 0x8000000000000000ULL;
+    }
+    if (e < 1075ULL) {
+        return nf_signed_as(x, m >> (1075ULL - e));
+    }
+    return nf_signed_as(x, m << (e - 1075ULL));
+}
+
+/* From the two halves, because VST cannot reason about a cast from 64 bits to double. The
+   multiply is exact, so the only rounding is in the add, and this is the rounded 64-bit value:
+   of_long_decomp in CompCert's Floats.v. */
+static uint64_t nf_itof(uint64_t x)
+{
+    union nf_f64 b;
+    int32_t hi = (int32_t)(x >> 32);
+    uint32_t lo = (uint32_t)x;
+    double dh = (double)hi;
+    double dl = (double)lo;
+    double v = dh * 4294967296.0 + dl;
+    uint64_t r;
+    b.d = v;
+    r = b.u;
+    return nf_canon64(r);
+}
+
+/* An f32 is the low 32 bits of a register. The top half is ignored on input and zero on output. */
+static uint64_t nf_ftos(uint64_t x)
+{
+    union nf_f64 b;
+    union nf_f32 g;
+    double d;
+    float v;
+    uint32_t r;
+    b.u = x;
+    d = b.d;
+    v = (float)d;
+    g.f = v;
+    r = g.u;
+    r = nf_canon32(r);
+    return (uint64_t)r;
+}
+
+static uint64_t nf_stof(uint64_t x)
+{
+    union nf_f64 b;
+    union nf_f32 g;
+    uint32_t lo = (uint32_t)x;
+    float f;
+    double v;
+    uint64_t r;
+    g.u = lo;
+    f = g.f;
+    v = (double)f;
+    b.d = v;
+    r = b.u;
+    return nf_canon64(r);
+}
+
+/* In nf_sqrt.c, which says why. */
+extern double nf_sqrt_raw(double x);
+
+static uint64_t nf_fsqrt(uint64_t x)
+{
+    union nf_f64 b;
+    double d;
+    double v;
+    uint64_t r;
+    b.u = x;
+    d = b.d;
+    v = nf_sqrt_raw(d);
+    b.d = v;
+    r = b.u;
+    return nf_canon64(r);
+}
+
+static uint64_t nf_fun1(uint8_t op, uint64_t x)
+{
+    switch (op) {
+    case 104: return nf_fsqrt(x);
+    case 105: return nf_itof(x);
+    case 106: return nf_ftoi(x);
+    case 107: return nf_ftos(x);
+    default: /* 108 */
+        return nf_stof(x);
+    }
+}
+
+/* Whether this program has the module an opcode belongs to: module_on in Machine.v. */
+static int nf_module_on(const nf_prog *p, uint8_t op)
+{
+    uint64_t on;
+    if (op < 96) {
+        return 1;
+    }
+    on = p->modules;
+    return (on & NF_MODULE_F64) != 0;
 }
 
 /* What an opcode costs in fuel: opcode_cost in Machine.v. */
@@ -312,6 +586,35 @@ static void nf_exec_div(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, ui
         return;
     }
     r = nf_div_eval(op, x, y);
+    s->regs[a] = r;
+    nf_goto(p, s, next);
+}
+
+static void nf_exec_fbin(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c)
+{
+    uint64_t next = s->pc + 1;
+    uint64_t x = s->regs[b];
+    uint64_t y = s->regs[c];
+    uint64_t r = nf_fbin(op, x, y);
+    s->regs[a] = r;
+    nf_goto(p, s, next);
+}
+
+static void nf_exec_fcmp(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c)
+{
+    uint64_t next = s->pc + 1;
+    uint64_t x = s->regs[b];
+    uint64_t y = s->regs[c];
+    uint64_t r = nf_fcmp(op, x, y);
+    s->regs[a] = r;
+    nf_goto(p, s, next);
+}
+
+static void nf_exec_fun1(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b)
+{
+    uint64_t next = s->pc + 1;
+    uint64_t x = s->regs[b];
+    uint64_t r = nf_fun1(op, x);
     s->regs[a] = r;
     nf_goto(p, s, next);
 }
@@ -552,6 +855,17 @@ static void nf_exec_flow(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, u
     }
 }
 
+static void nf_exec_float(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c)
+{
+    if (op < 100) {
+        nf_exec_fbin(p, s, op, a, b, c);
+    } else if (op < 104) {
+        nf_exec_fcmp(p, s, op, a, b, c);
+    } else {
+        nf_exec_fun1(p, s, op, a, b);
+    }
+}
+
 static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
 {
     if (op < 16) {
@@ -560,8 +874,10 @@ static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uin
         nf_exec_arith(p, s, op, a, b, c);
     } else if (op < 48) {
         nf_exec_mem(p, s, op, a, b, imm);
-    } else {
+    } else if (op < 96) {
         nf_exec_flow(p, s, op, a, b, c, imm);
+    } else {
+        nf_exec_float(p, s, op, a, b, c);
     }
 }
 
@@ -613,6 +929,12 @@ void nf_step(const nf_prog *p, nf_state *s)
     i7 = code[at + 7];
     imm = (uint32_t)i4 + (uint32_t)i5 * 256u + (uint32_t)i6 * 65536u + (uint32_t)i7 * 16777216u;
 
+    ok = nf_module_on(p, op);
+    if (!ok) {
+        s->fuel = fuel - 1;
+        s->status = NF_TRAP_ILLEGAL;
+        return;
+    }
     ok = nf_canonical(op, a, b, c, imm);
     if (!ok) {
         s->fuel = fuel - 1;

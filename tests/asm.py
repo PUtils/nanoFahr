@@ -21,8 +21,10 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALU = {"add": 16, "sub": 17, "mul": 18, "and": 19, "or": 20, "xor": 21, "shl": 22, "shr": 23,
        "ltu": 24, "eq": 25, "divu": 26, "remu": 27, "slt": 28, "sra": 29, "divs": 30, "rems": 31,
-       "mulhu": 80}
+       "mulhu": 80, "ovadd": 81}
 EXT = {"sext8": 4, "sext16": 5, "sext32": 6, "zext32": 7}
+FLOAT3 = {"fadd": 96, "fsub": 97, "fmul": 98, "fdiv": 99, "flt": 100, "fle": 101, "feq": 102}
+FLOAT2 = {"fsqrt": 104, "itof": 105, "ftoi": 106, "ftos": 107, "stof": 108}
 MEM = {"load8": 32, "load64": 33, "store8": 34, "store64": 35,
        "load16": 36, "load32": 37, "store16": 38, "store32": 39}
 
@@ -71,8 +73,8 @@ class Tools:
         self.nfas, self.nfrun, self.work = nfas, nfrun, work
 
     def assemble(self, source):
-        src = os.path.join(self.work, "t.nfs")
-        out = os.path.join(self.work, "t.nf")
+        src = os.path.join(self.work, "t.nfahr")
+        out = os.path.join(self.work, "t.nfb")
         if os.path.exists(out):
             os.remove(out)
         with open(src, "w") as f:
@@ -190,11 +192,11 @@ def check_refusals(t):
 def check_examples(t):
     for name, stdout, status in [("hello", b"Hello from nanoFahr\n", 0),
                                  ("sieve", "".join(f"{p}\n" for p in PRIMES).encode(), len(PRIMES))]:
-        with open(os.path.join(ROOT, "examples", name + ".nfs")) as f:
+        with open(os.path.join(ROOT, "examples", name + ".nfahr")) as f:
             rc, err, out = t.assemble(f.read())
         if rc != 0:
             raise SystemExit(f"FAIL example {name}: {err}")
-        path = os.path.join(t.work, name + ".nf")
+        path = os.path.join(t.work, name + ".nfb")
         with open(path, "wb") as f:
             f.write(out)
         done = t.run_file(path, "--allow", "1")
@@ -216,21 +218,51 @@ def check_examples(t):
             raise SystemExit(f"FAIL example {name} did not stop on fuel: exit {done.returncode}")
 
 
+def check_floats(t):
+    """A file that uses a float instruction declares the module, and one that does not, does not."""
+    for name, op in FLOAT3.items():
+        rc, err, out = t.assemble(f"{name} r1, r2, r3\nhalt r1\n")
+        if rc != 0 or out != expect_file(ins(op, 1, 2, 3) + ins(1, 1), modules=1):
+            raise SystemExit(f"FAIL {name}: exit {rc}, {err[:200]!r}")
+    for name, op in FLOAT2.items():
+        rc, err, out = t.assemble(f"{name} r1, r2\nhalt r1\n")
+        if rc != 0 or out != expect_file(ins(op, 1, 2) + ins(1, 1), modules=1):
+            raise SystemExit(f"FAIL {name}: exit {rc}, {err[:200]!r}")
+    rc, err, out = t.assemble("halt r1\n")
+    if rc != 0 or out != expect_file(ins(1, 1), modules=0):
+        raise SystemExit("FAIL a file with no float instruction declares a module")
+    # The square root of 144, through the conversions, as an exit code.
+    source = "li r1, 144\nitof r2, r1\nfsqrt r3, r2\nftoi r4, r3\nhalt r4\n"
+    rc, err, out = t.assemble(source)
+    path = os.path.join(t.work, "root.nfb")
+    with open(path, "wb") as f:
+        f.write(out)
+    done = t.run_file(path)
+    if done.returncode != 12:
+        raise SystemExit(f"FAIL the square root of 144 exited {done.returncode}: {done.stderr[:200]!r}")
+    # A file that claims no module gains nothing: the same code traps instead of running.
+    with open(path, "wb") as f:
+        f.write(out[:48] + bytes(8) + out[56:])
+    done = t.run_file(path)
+    if done.returncode == 12 or b"illegal" not in done.stderr.lower():
+        raise SystemExit(f"FAIL a file hiding its float use exited {done.returncode}: {done.stderr[:200]!r}")
+
+
 def check_hostile_files(t):
     """Damage to a real file is refused or runs safely, and the runner never crashes."""
-    # No module exists yet, so a file that needs one is refused up front.
+    # This build has only f64, so a file that needs anything else is refused up front.
     halt = ins(2, 0, imm=0) + ins(1, 0)
     with tempfile.TemporaryDirectory() as tmp:
-        for modules, status in [(0, 0), (1, 125), (2, 125), (4, 125)]:
-            path = os.path.join(tmp, "m.nf")
+        for modules, status in [(0, 0), (1, 0), (2, 125), (4, 125), (3, 125)]:
+            path = os.path.join(tmp, "m.nfb")
             with open(path, "wb") as f:
                 f.write(expect_file(halt, modules=modules))
             done = t.run_file(path)
             if done.returncode != status or (status == 125 and b"module" not in done.stderr):
                 raise SystemExit(f"FAIL a file needing modules {modules} exited {done.returncode}")
-    with open(os.path.join(ROOT, "examples", "sieve.nfs")) as f:
+    with open(os.path.join(ROOT, "examples", "sieve.nfahr")) as f:
         _, _, good = t.assemble(f.read())
-    path = os.path.join(t.work, "bad.nf")
+    path = os.path.join(t.work, "bad.nfb")
     rng = random.Random(7)
     refused = ran = 0
     # A sanitizer may report by exiting normally, so a clean exit status is not enough.
@@ -267,6 +299,7 @@ def main():
             check_layout(t)
             check_refusals(t)
             check_examples(t)
+            check_floats(t)
             check_hostile_files(t)
     print(f"PASS asm: encoding, layout, {len(BAD_SOURCE)} refusals, 2 examples and damaged files, on {len(args.nfas)} builds")
     return 0

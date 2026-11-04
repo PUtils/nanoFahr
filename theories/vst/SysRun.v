@@ -55,9 +55,9 @@ Definition sys_run_spec :=
     PROP ()
     RETURN (Vint (Int.repr 0))
     SEP (data_at shs (tarray tulong (Zlength sched)) (sched_vals sched) sp;
-         iter_sepcon (inst_rep insts progs ls shc shg (fst (S.sys_run host progs sched ss w)))
+         iter_sepcon (inst_rep insts progs ls shc shg (fst (S.sys_run F host progs sched ss w)))
                      (upto (Z.to_nat count));
-         world_rep ctx (snd (S.sys_run host progs sched ss w))).
+         world_rep ctx (snd (S.sys_run F host progs sched ss w))).
 
 Definition Gprog9 : funspecs :=
   ltac:(with_library prog [sys_step_spec W host world_rep; sys_run_spec]).
@@ -131,24 +131,24 @@ Proof.
 Qed.
 
 Lemma sys_run_snoc : forall l progs ss w i,
-  S.sys_run host progs (l ++ [i]) ss w =
-  (update (fst (S.sys_run host progs l ss w)) i
-     (fst (S.step host (progs i) (fst (S.sys_run host progs l ss w) i) (snd (S.sys_run host progs l ss w)))),
-   snd (S.step host (progs i) (fst (S.sys_run host progs l ss w) i) (snd (S.sys_run host progs l ss w)))).
+  S.sys_run F host progs (l ++ [i]) ss w =
+  (update (fst (S.sys_run F host progs l ss w)) i
+     (fst (S.step F host (progs i) (fst (S.sys_run F host progs l ss w) i) (snd (S.sys_run F host progs l ss w)))),
+   snd (S.step F host (progs i) (fst (S.sys_run F host progs l ss w) i) (snd (S.sys_run F host progs l ss w)))).
 Proof.
   induction l as [|a l IH]; intros progs ss w i.
   - cbn [app S.sys_run fst snd]. unfold S.sys_step.
-    destruct (S.step host (progs i) (ss i) w) as [s' w'] eqn:E. reflexivity.
-  - cbn [app S.sys_run]. destruct (S.sys_step host progs ss w a) as [ss' w'].
+    destruct (S.step F host (progs i) (ss i) w) as [s' w'] eqn:E. reflexivity.
+  - cbn [app S.sys_run]. destruct (S.sys_step F host progs ss w a) as [ss' w'].
     apply IH.
 Qed.
 
 Lemma step_keeps_pre : forall p l st w, prog_ok p l -> vm_step_pre st ->
-  vm_step_pre (fst (S.step host p st w)).
+  vm_step_pre (fst (S.step F host p st w)).
 Proof.
-  intros p l st w [C _] [Wf [Pc F]].
-  pose proof (NanoFahr.Invariants.step_preserves_wf W host p st w Wf) as Wf'.
-  pose proof (NanoFahr.Invariants.step_pc_fuel W host p st w) as [A B].
+  intros p l st w [C _] [Wf [Pc Fu]].
+  pose proof (NanoFahr.Invariants.step_preserves_wf F W host p st w Wf) as Wf'.
+  pose proof (NanoFahr.Invariants.step_pc_fuel F W host p st w) as [A B].
   refine (conj Wf' (conj _ _)).
   - unfold two64 in *. destruct A as [A | A]; lia.
   - lia.
@@ -175,13 +175,13 @@ Proof.
   forward_while (EX k : Z,
     PROP (0 <= k <= Zlength sched;
           forall j, 0 <= j < count ->
-            vm_step_pre (fst (S.sys_run host progs (sublist 0 k sched) ss w) j))
+            vm_step_pre (fst (S.sys_run F host progs (sublist 0 k sched) ss w) j))
     LOCAL (temp _k (Vlong (Int64.repr k)); temp _insts insts; temp _count (Vlong (Int64.repr count));
            temp _sched sp; temp _sched_len (Vlong (Int64.repr (Zlength sched))))
     SEP (data_at shs (tarray tulong (Zlength sched)) (sched_vals sched) sp;
-         iter_sepcon (inst_rep insts progs ls shc shg (fst (S.sys_run host progs (sublist 0 k sched) ss w)))
+         iter_sepcon (inst_rep insts progs ls shc shg (fst (S.sys_run F host progs (sublist 0 k sched) ss w)))
                      (upto (Z.to_nat count));
-         world_rep ctx (snd (S.sys_run host progs (sublist 0 k sched) ss w)))).
+         world_rep ctx (snd (S.sys_run F host progs (sublist 0 k sched) ss w)))).
   - Exists 0. rewrite sublist_nil. cbn [S.sys_run fst snd]. entailer!.
   - entailer!.
   - rewrite ltu64 in HRE by (unfold two64 in *; lia). apply Z.ltb_lt in HRE.
@@ -190,8 +190,8 @@ Proof.
     rewrite Znth_sched by lia.
     set (i := Znth k sched).
     assert (Ri : 0 <= i < count) by (apply (proj1 (Forall_Znth _ _)) with (i := k) in Rng; [exact Rng | lia]).
-    set (st := fst (S.sys_run host progs (sublist 0 k sched) ss w)).
-    set (wk := snd (S.sys_run host progs (sublist 0 k sched) ss w)).
+    set (st := fst (S.sys_run F host progs (sublist 0 k sched) ss w)).
+    set (wk := snd (S.sys_run F host progs (sublist 0 k sched) ss w)).
     destruct (Ok i Ri) as (Sc & Sg & Pk & Ec).
     rewrite (iter_pick (upto (Z.to_nat count)) _ i)
       by (apply nodup_upto || (apply in_upto; rewrite Z2Nat.id; lia)).
@@ -219,9 +219,9 @@ Proof.
     forward.
     assert (Hk : sublist 0 (k + 1) sched = sublist 0 k sched ++ [i]).
     { unfold i. rewrite (sublist_split 0 k (k + 1)) by lia. rewrite sublist_len_1 by lia. reflexivity. }
-    set (s' := fst (S.step host (progs i) (st i) wk)).
-    set (w' := snd (S.step host (progs i) (st i) wk)).
-    assert (R1 : S.sys_run host progs (sublist 0 (k + 1) sched) ss w = (update st i s', w')).
+    set (s' := fst (S.step F host (progs i) (st i) wk)).
+    set (w' := snd (S.step F host (progs i) (st i) wk)).
+    assert (R1 : S.sys_run F host progs (sublist 0 (k + 1) sched) ss w = (update st i s', w')).
     { rewrite Hk, sys_run_snoc. reflexivity. }
     Exists (k + 1). rewrite R1. cbn [fst snd].
     rewrite iter_update by (rewrite Z2Nat.id; lia).
@@ -244,12 +244,12 @@ Theorem c_non_interference : forall insts ls shc shg sched progs1 progs2 ss1 ss2
   ss1 i = ss2 i ->
   (forall j c, j <> i -> M.granted (progs1 j) c = false) ->
   (forall j c, j <> i -> M.granted (progs2 j) c = false) ->
-  inst_rep insts progs1 ls shc shg (fst (S.sys_run host progs1 sched ss1 w)) i =
-  inst_rep insts progs2 ls shc shg (fst (S.sys_run host progs2 sched ss2 w)) i /\
-  snd (S.sys_run host progs1 sched ss1 w) = snd (S.sys_run host progs2 sched ss2 w).
+  inst_rep insts progs1 ls shc shg (fst (S.sys_run F host progs1 sched ss1 w)) i =
+  inst_rep insts progs2 ls shc shg (fst (S.sys_run F host progs2 sched ss2 w)) i /\
+  snd (S.sys_run F host progs1 sched ss1 w) = snd (S.sys_run F host progs2 sched ss2 w).
 Proof.
   intros insts ls shc shg sched progs1 progs2 ss1 ss2 w i Hp Hs H1 H2.
-  destruct (NanoFahr.Theorems.non_interference W host sched progs1 progs2 ss1 ss2 w i Hp Hs H1 H2) as [A B].
+  destruct (NanoFahr.Theorems.non_interference F W host sched progs1 progs2 ss1 ss2 w i Hp Hs H1 H2) as [A B].
   split; [|exact B].
   unfold inst_rep. rewrite A, Hp. reflexivity.
 Qed.

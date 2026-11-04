@@ -17,6 +17,10 @@
    5. code_len must be at most 2^61, so that pc * 8 cannot overflow.
    6. None of this may change while the program runs. A host function must not
       touch the program's memory or VM state; the specification gives it no access.
+   7. The floating point environment must be the default whenever nf_step runs: round
+      to nearest, no flush-to-zero, no float traps. Otherwise float results differ from
+      the specification and between machines. This cannot break isolation. A build
+      with another compiler also needs -ffp-contract=off and no fast-math flags.
 
    nf_check tests what can be tested. It cannot see whether a length is truthful,
    nor anything a host function does later, so passing it is not sufficient. */
@@ -45,10 +49,10 @@ enum {
     NF_CHECK_OVERLAP = 3   /* two of the regions overlap */
 };
 
-/* Optional parts of the machine. No module is implemented yet, so nothing is built in. */
+/* Optional parts of the machine. An opcode whose module is off traps NF_TRAP_ILLEGAL. */
 #define NF_MODULE_F64 1ULL
 #define NF_MODULE_Q64 2ULL
-#define NF_MODULES_BUILT 0ULL
+#define NF_MODULES_BUILT NF_MODULE_F64
 
 #define NF_NUM_REGS 16
 #define NF_INSTR_BYTES 8
@@ -78,7 +82,7 @@ typedef struct nf_prog {
     nf_host_io_fn host_io;
     uint8_t *io_buf;        /* the only memory a byte call shares with the host */
     uint64_t io_cap;        /* the largest input or output of one hostio, in bytes */
-    uint64_t modules;       /* NF_MODULE_ bits. Nothing reads this until a module exists */
+    uint64_t modules;       /* NF_MODULE_ bits. An opcode whose module is off traps NF_TRAP_ILLEGAL */
 } nf_prog;
 
 typedef struct nf_state {

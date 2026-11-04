@@ -56,10 +56,10 @@ Proof.
   intros s t [A [B [C _]]] H. unfold state_wf, with_stat. cbn. auto.
 Qed.
 
-Lemma exec_wf : forall W (host : Hosts W) p s w i,
-  state_wf s -> state_wf (fst (exec host p s w i)).
+Lemma exec_wf : forall (fo : FloatOps) W (host : Hosts W) p s w i,
+  state_wf s -> state_wf (fst (exec fo host p s w i)).
 Proof.
-  intros W host p s w i Hs.
+  intros fo W host p s w i Hs.
   pose proof Hs as Hs'. destruct Hs' as [A [B [C D]]].
   destruct i; unfold exec; cbn zeta;
     repeat match goal with
@@ -74,10 +74,10 @@ Proof.
 Qed.
 
 (* Holds for any code, including malformed code. *)
-Theorem step_preserves_wf : forall W (host : Hosts W) p s w,
-  state_wf s -> state_wf (fst (step host p s w)).
+Theorem step_preserves_wf : forall (fo : FloatOps) W (host : Hosts W) p s w,
+  state_wf s -> state_wf (fst (step fo host p s w)).
 Proof.
-  intros W host p s w Hs. pose proof Hs as Hs'. destruct Hs' as [A [B [C D]]].
+  intros fo W host p s w Hs. pose proof Hs as Hs'. destruct Hs' as [A [B [C D]]].
   unfold step. destruct (stat s) eqn:ES; try exact Hs.
   destruct (fuel s <? step_cost p (pc s)) eqn:F.
   - apply with_stat_wf; auto. intros c' E; discriminate E.
@@ -92,13 +92,13 @@ Proof.
       * apply with_stat_wf; auto. intros c' E; discriminate E.
 Qed.
 
-Theorem run_preserves_wf : forall W (host : Hosts W) n p s w,
-  state_wf s -> state_wf (fst (run host n p s w)).
+Theorem run_preserves_wf : forall (fo : FloatOps) W (host : Hosts W) n p s w,
+  state_wf s -> state_wf (fst (run fo host n p s w)).
 Proof.
-  intros W host n p. induction n as [|n IH]; intros s w Hs; [exact Hs|].
+  intros fo W host n p. induction n as [|n IH]; intros s w Hs; [exact Hs|].
   cbn [run].
-  pose proof (step_preserves_wf W host p s w Hs) as H.
-  destruct (step host p s w) as [s' w']. apply IH. exact H.
+  pose proof (step_preserves_wf fo W host p s w Hs) as H.
+  destruct (step fo host p s w) as [s' w']. apply IH. exact H.
 Qed.
 
 (* A step moves the pc only to somewhere inside the code, and never adds fuel. So a host's
@@ -113,11 +113,11 @@ Qed.
 Lemma goto_fuel : forall p r m s t, fuel (goto p r m s t) = fuel s.
 Proof. intros. unfold goto. destruct (_ && _); reflexivity. Qed.
 
-Lemma exec_pc_fuel : forall W (host : Hosts W) p s w i,
-  (pc (fst (exec host p s w i)) = pc s \/ 0 <= pc (fst (exec host p s w i)) < code_len p) /\
-  fuel (fst (exec host p s w i)) = fuel s.
+Lemma exec_pc_fuel : forall (fo : FloatOps) W (host : Hosts W) p s w i,
+  (pc (fst (exec fo host p s w i)) = pc s \/ 0 <= pc (fst (exec fo host p s w i)) < code_len p) /\
+  fuel (fst (exec fo host p s w i)) = fuel s.
 Proof.
-  intros W host p s w i.
+  intros fo W host p s w i.
   destruct i; unfold exec; cbn zeta;
     repeat match goal with
     | |- context [if ?c then _ else _] => destruct c eqn:?
@@ -128,16 +128,16 @@ Proof.
     (split; [left; reflexivity | reflexivity]).
 Qed.
 
-Theorem step_pc_fuel : forall W (host : Hosts W) p s w,
-  (pc (fst (step host p s w)) = pc s \/ 0 <= pc (fst (step host p s w)) < code_len p) /\
-  fuel (fst (step host p s w)) <= fuel s.
+Theorem step_pc_fuel : forall (fo : FloatOps) W (host : Hosts W) p s w,
+  (pc (fst (step fo host p s w)) = pc s \/ 0 <= pc (fst (step fo host p s w)) < code_len p) /\
+  fuel (fst (step fo host p s w)) <= fuel s.
 Proof.
-  intros W host p s w. unfold step.
+  intros fo W host p s w. unfold step.
   destruct (stat s); try (cbn [fst]; split; [left; reflexivity | lia]).
   pose proof (step_cost_pos p (pc s)) as C.
   destruct (fuel s <? step_cost p (pc s)); [cbn; split; [left; reflexivity | lia]|].
   destruct (negb _); [cbn; split; [left; reflexivity | lia]|].
   destruct (fetch p (pc s)) as [i|]; [|cbn; split; [left; reflexivity | lia]].
-  pose proof (exec_pc_fuel W host p (mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running) w i) as [A B].
+  pose proof (exec_pc_fuel fo W host p (mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running) w i) as [A B].
   cbn in *. split; [exact A | lia].
 Qed.

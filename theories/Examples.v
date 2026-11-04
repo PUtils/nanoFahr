@@ -58,24 +58,27 @@ Definition sample_code (i : Z) : Z :=
 
 Definition sample_prog : Prog := mkProg sample_code 4 16 (fun _ => false) 16 0.
 Definition sample_start : State := mkState (fun _ => 0) (fun _ => 0) 0 100 Running.
+Definition no_floats : FloatOps :=
+  mkFloatOps (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0) (fun _ _ => 0)
+             (fun _ => 0) (fun _ => 0) (fun _ => 0) (fun _ => 0).
 Definition no_host : Hosts unit :=
   mkHosts (fun _ _ _ u => (0, u)) (fun _ _ _ _ u => (0, nil, u)).
 
 Example sample_halts :
-  stat (fst (run no_host 4 sample_prog sample_start tt)) = Halted 12.
+  stat (fst (run no_floats no_host 4 sample_prog sample_start tt)) = Halted 12.
 Proof. vm_compute. reflexivity. Qed.
 
 Example sample_costs_one_fuel_per_instruction :
-  fuel (fst (run no_host 4 sample_prog sample_start tt)) = 96.
+  fuel (fst (run no_floats no_host 4 sample_prog sample_start tt)) = 96.
 Proof. vm_compute. reflexivity. Qed.
 
 (* Division through exec, on registers holding r1 = x and r2 = y. *)
 Definition div_regs (x y : Z) (r : Z) : Z := if r =? 1 then x else if r =? 2 then y else 0.
 Definition div_state (x y : Z) : State := mkState (div_regs x y) (fun _ => 0) 0 100 Running.
 Definition divs_result (x y : Z) : Z :=
-  regs (fst (exec no_host sample_prog (div_state x y) tt (Divs 3 1 2))) 3.
+  regs (fst (exec no_floats no_host sample_prog (div_state x y) tt (Divs 3 1 2))) 3.
 Definition rems_result (x y : Z) : Z :=
-  regs (fst (exec no_host sample_prog (div_state x y) tt (Rems 3 1 2))) 3.
+  regs (fst (exec no_floats no_host sample_prog (div_state x y) tt (Rems 3 1 2))) 3.
 
 Example divs_truncates : divs_result (top - 6) 2 = top - 2. Proof. vm_compute. reflexivity. Qed.
 Example divs_positive : divs_result 7 2 = 3. Proof. vm_compute. reflexivity. Qed.
@@ -83,10 +86,10 @@ Example divs_overflow : divs_result min64 top = min64. Proof. vm_compute. reflex
 Example rems_sign_of_dividend : rems_result (top - 6) 2 = top. Proof. vm_compute. reflexivity. Qed.
 Example rems_overflow : rems_result min64 top = 0. Proof. vm_compute. reflexivity. Qed.
 Example divs_by_zero :
-  stat (fst (exec no_host sample_prog (div_state 7 0) tt (Divs 3 1 2))) = Trapped DivZero.
+  stat (fst (exec no_floats no_host sample_prog (div_state 7 0) tt (Divs 3 1 2))) = Trapped DivZero.
 Proof. vm_compute. reflexivity. Qed.
 Example rems_by_zero :
-  stat (fst (exec no_host sample_prog (div_state 7 0) tt (Rems 3 1 2))) = Trapped DivZero.
+  stat (fst (exec no_floats no_host sample_prog (div_state 7 0) tt (Rems 3 1 2))) = Trapped DivZero.
 Proof. vm_compute. reflexivity. Qed.
 
 Example read_two_bytes : read_bytes (fun x => x + 10) 3 2 = (13 :: 14 :: nil).
@@ -97,3 +100,38 @@ Proof. vm_compute. reflexivity. Qed.
 
 Example write_outside : write_bytes (fun _ => 9) 3 (7 :: nil) 4 = 9.
 Proof. vm_compute. reflexivity. Qed.
+
+(* Comparison and ftoi are on the bits. 1.0 and 2.0, then negative zero, infinity and a NaN. *)
+Definition f_one : Z := 4607182418800017408.
+Definition f_two : Z := 4611686018427387904.
+Definition f_mone : Z := f_one + 2 ^ 63.
+Definition f_nzero : Z := 2 ^ 63.
+Definition f_inf : Z := 9218868437227405312.
+Definition f_nan : Z := 9221120237041090560.
+
+Example flt_ordinary : fcmp_eval FLt f_one f_two = 1. Proof. vm_compute. reflexivity. Qed.
+Example flt_negative : fcmp_eval FLt f_mone f_one = 1. Proof. vm_compute. reflexivity. Qed.
+Example flt_not_equal : fcmp_eval FLt f_one f_one = 0. Proof. vm_compute. reflexivity. Qed.
+Example feq_zeros : fcmp_eval FEq 0 f_nzero = 1. Proof. vm_compute. reflexivity. Qed.
+Example feq_nan : fcmp_eval FEq f_nan f_nan = 0. Proof. vm_compute. reflexivity. Qed.
+Example fle_nan : fcmp_eval FLe f_nan f_inf = 0. Proof. vm_compute. reflexivity. Qed.
+Example flt_nan_right : fcmp_eval FLt f_inf f_nan = 0. Proof. vm_compute. reflexivity. Qed.
+Example flt_nan_left : fcmp_eval FLt f_nan f_inf = 0. Proof. vm_compute. reflexivity. Qed.
+Example flt_inf : fcmp_eval FLt f_two f_inf = 1. Proof. vm_compute. reflexivity. Qed.
+
+Example ftoi_is_the_instruction : fun1_eval no_floats FToI f_two = 2. Proof. vm_compute. reflexivity. Qed.
+Example ftoi_one : f_to_long f_one = 1. Proof. vm_compute. reflexivity. Qed.
+Example ftoi_negative : f_to_long f_mone = -1. Proof. vm_compute. reflexivity. Qed.
+Example ftoi_small : f_to_long 4602678819172646912 = 0. Proof. vm_compute. reflexivity. Qed.
+Example ftoi_nan : f_to_long f_nan = 0. Proof. vm_compute. reflexivity. Qed.
+Example ftoi_inf : f_to_long f_inf = 2 ^ 63 - 1. Proof. vm_compute. reflexivity. Qed.
+Example ftoi_minus_inf : f_to_long (f_inf + 2 ^ 63) = - 2 ^ 63. Proof. vm_compute. reflexivity. Qed.
+
+(* ovadd answers whether a signed sum fits. top is -1, and min64 the most negative word. *)
+Definition max64 : Z := min64 - 1.
+Example ovadd_fits : alu_eval Ovadd 1 2 = 0. Proof. vm_compute. reflexivity. Qed.
+Example ovadd_top : alu_eval Ovadd max64 1 = 1. Proof. vm_compute. reflexivity. Qed.
+Example ovadd_max_fits : alu_eval Ovadd max64 0 = 0. Proof. vm_compute. reflexivity. Qed.
+Example ovadd_bottom : alu_eval Ovadd min64 top = 1. Proof. vm_compute. reflexivity. Qed.
+Example ovadd_negatives_fit : alu_eval Ovadd top top = 0. Proof. vm_compute. reflexivity. Qed.
+Example ovadd_opposite_signs : alu_eval Ovadd max64 min64 = 0. Proof. vm_compute. reflexivity. Qed.

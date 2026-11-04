@@ -17,6 +17,18 @@ Definition mulhu_spec :=
     RETURN (Vlong (Int64.repr (x * y / 2 ^ 64)))
     SEP ().
 
+Definition ovadd_spec :=
+  DECLARE _nf_ovadd
+  WITH x : Z, y : Z
+  PRE [ tulong, tulong ]
+    PROP (0 <= x < two64; 0 <= y < two64)
+    PARAMS (Vlong (Int64.repr x); Vlong (Int64.repr y))
+    SEP ()
+  POST [ tulong ]
+    PROP ()
+    RETURN (Vlong (Int64.repr (S.alu_eval M.Ovadd x y)))
+    SEP ().
+
 Definition ext_opcode (f : M.ext) : Z :=
   match f with M.Sext8 => 4 | M.Sext16 => 5 | M.Sext32 => 6 | M.Zext32 => 7 end.
 
@@ -108,7 +120,7 @@ Definition exec_div_spec :=
     SEP (data_at sh t_prog (prog_vals p l) pp; state_rep s (after p st i)).
 
 Definition Gprog2 : funspecs :=
-  ltac:(with_library prog [mulhu_spec; ext_spec; alu_spec; div_eval_spec; goto_spec;
+  ltac:(with_library prog [mulhu_spec; ovadd_spec; ext_spec; alu_spec; div_eval_spec; goto_spec;
                            exec_ext_spec; exec_alu_spec; exec_div_spec]).
 
 Lemma mask63 : forall y, Z.land y 63 = y mod 64.
@@ -293,6 +305,95 @@ Ltac ext_case x n top :=
     match goal with H : _ <? top = ?v |- _ => let E := fresh in assert (E : x mod 2 ^ n <? top = v) by exact H; rewrite E end;
     reflexivity ].
 
+Lemma top_bit : forall a, 0 <= a < two64 -> a / 2 ^ 63 = if a <? 2 ^ 63 then 0 else 1.
+Proof.
+  intros a H. unfold two64 in H. destruct (Z.ltb_spec a (2 ^ 63)).
+  - apply Z.div_small. lia.
+  - symmetry. apply (Z.div_unique_pos a (2 ^ 63) 1 (a - 2 ^ 63)); lia.
+Qed.
+
+Lemma ovadd_math : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  Z.shiftr (Z.land (Z.lxor x ((x + y) mod 2 ^ 64)) (Z.lxor y ((x + y) mod 2 ^ 64))) 63
+  = S.alu_eval M.Ovadd x y.
+Proof.
+  intros x y Hx Hy.
+  set (r := (x + y) mod 2 ^ 64).
+  assert (Hr : 0 <= r < two64) by (unfold r, two64; apply Z.mod_pos_bound; lia).
+  rewrite Z.shiftr_land, !Z.shiftr_lxor, !Z.shiftr_div_pow2 by lia.
+  rewrite (top_bit x Hx), (top_bit y Hy), (top_bit r Hr).
+  assert (Er : r = x + y \/ r = x + y - 2 ^ 64).
+  { unfold r. destruct (Z.ltb_spec (x + y) (2 ^ 64)).
+    - left. apply Z.mod_small. unfold two64 in *. lia.
+    - right. replace (x + y) with (x + y - 2 ^ 64 + 1 * 2 ^ 64) at 1 by lia.
+      rewrite Z.mod_add by lia. apply Z.mod_small. unfold two64 in *. lia. }
+  unfold S.alu_eval, S.to_signed, two64 in *. cbv zeta.
+  destruct (Z.ltb_spec x (2 ^ 63)); destruct (Z.ltb_spec y (2 ^ 63)); destruct (Z.ltb_spec r (2 ^ 63));
+    match goal with
+    | |- context [?s <? - 2 ^ 63] => destruct (Z.ltb_spec s (- 2 ^ 63))
+    end;
+    match goal with
+    | |- context [2 ^ 63 <=? ?s] => destruct (Z.leb_spec (2 ^ 63) s)
+    end;
+    first [ reflexivity | exfalso; lia ].
+Qed.
+
+Lemma log2_word : forall a, 0 <= a < two64 -> Z.log2 a < 64.
+Proof.
+  intros a H. destruct (Z.eq_dec a 0) as [->|N]; [reflexivity|].
+  apply Z.log2_lt_pow2; unfold two64 in H; lia.
+Qed.
+
+Lemma lxor_word : forall a b, 0 <= a < two64 -> 0 <= b < two64 -> 0 <= Z.lxor a b < two64.
+Proof.
+  intros a b Ha Hb.
+  assert (N : 0 <= Z.lxor a b) by (apply Z.lxor_nonneg; lia).
+  split; [exact N|].
+  destruct (Z.eq_dec (Z.lxor a b) 0) as [E|E]; [rewrite E; unfold two64; lia|].
+  change two64 with (2 ^ 64). apply Z.log2_lt_pow2; [lia|].
+  pose proof (Z.log2_lxor a b ltac:(lia) ltac:(lia)).
+  pose proof (log2_word a Ha). pose proof (log2_word b Hb). lia.
+Qed.
+
+Lemma land_word : forall a b, 0 <= a < two64 -> 0 <= b < two64 -> 0 <= Z.land a b < two64.
+Proof.
+  intros a b Ha Hb.
+  assert (N : 0 <= Z.land a b) by (apply Z.land_nonneg; lia).
+  split; [exact N|].
+  destruct (Z.eq_dec (Z.land a b) 0) as [E|E]; [rewrite E; unfold two64; lia|].
+  change two64 with (2 ^ 64). apply Z.log2_lt_pow2; [lia|].
+  pose proof (Z.log2_land a b ltac:(lia) ltac:(lia)).
+  pose proof (log2_word a Ha). lia.
+Qed.
+
+Lemma ovadd_word : forall x y, 0 <= x < two64 -> 0 <= y < two64 ->
+  Int64.shru
+    (Int64.and (Int64.xor (Int64.repr x) (Int64.repr (x + y)))
+               (Int64.xor (Int64.repr y) (Int64.repr (x + y))))
+    (Int64.repr 63) = Int64.repr (S.alu_eval M.Ovadd x y).
+Proof.
+  intros x y Hx Hy.
+  rewrite <- ovadd_math by assumption.
+  rewrite <- (repr_wrap (x + y)). unfold M.wrap, M.word_mod.
+  set (r := (x + y) mod 2 ^ 64).
+  assert (Hr : 0 <= r < two64) by (unfold r, two64; apply Z.mod_pos_bound; lia).
+  rewrite !xor64 by assumption.
+  pose proof (lxor_word x r Hx Hr) as A. pose proof (lxor_word y r Hy Hr) as B.
+  pose proof (land_word _ _ A B) as C.
+  unfold Int64.and, Int64.shru.
+  rewrite (unsigned64 (Z.lxor x r) A), (unsigned64 (Z.lxor y r) B), (unsigned64 _ C).
+  rewrite (unsigned64 63) by (unfold two64; lia).
+  reflexivity.
+Qed.
+
+Lemma body_nf_ovadd : semax_body Vprog Gprog2 f_nf_ovadd ovadd_spec.
+Proof.
+  start_function.
+  forward.
+  forward.
+  entailer!!.
+  rewrite ovadd_word by assumption. reflexivity.
+Qed.
+
 Lemma body_nf_ext : semax_body Vprog Gprog2 f_nf_ext ext_spec.
 Proof.
   start_function.
@@ -398,6 +499,7 @@ Proof.
   - forward.
     + entailer!. apply alu_case_mask; assumption.
     + entailer!. cbn [S.alu_eval]. rewrite shr64 by assumption. reflexivity.
+  - forward_call (x, y). forward.
   - forward_call (x, y). forward.
 Qed.
 

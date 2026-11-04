@@ -1,5 +1,5 @@
 ; Prints a line through capability 1, which nfrun provides as "write to stdout".
-;   nfrun --allow 1 hello.nf
+;   nfrun --allow 1 hello.nfb
 
 .mem 64
 .io 64

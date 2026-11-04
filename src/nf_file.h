@@ -1,4 +1,4 @@
-/* Loading a .nf file. theories/File.v is the specification and defines the format.
+/* Loading a .nfb file. theories/File.v is the specification and defines the format.
 
    A file is untrusted input. nf_parse accepts it or says why not, without allocating
    and without writing anything but *out. Parsing does not grant anything: a file can

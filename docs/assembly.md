@@ -1,14 +1,14 @@
-# Assembly and the .nf file
+# Assembly and the .nfb file
 
 Assemble a program, then run it. The runner refuses a file that asks for a capability you
 did not allow.
 
 ```bash
-build/nfas examples/sieve.nfs -o sieve.nf
+build/nfas examples/sieve.nfahr -o sieve.nfb
 ```
 
 ```bash
-build/nfrun --allow 1 sieve.nf
+build/nfrun --allow 1 sieve.nfb
 ```
 
 `nfas` is outside what you have to trust: whatever it produces runs inside the sandbox, so
@@ -17,7 +17,7 @@ engine would load files the same way, with its own capabilities and limits.
 
 ## Source
 
-One statement per line. `;` and `#` start a comment. Any line can start with `name:`.
+A source file is `.nfahr`, and what `nfas` writes is a `.nfb` file. One statement per line. `;` and `#` start a comment. Any line can start with `name:`.
 
 | Directive | Meaning |
 |---|---|
@@ -37,6 +37,7 @@ The data section loads at address 0, and the rest of memory starts as zeros.
 | `add sub mul and or xor shl shr ltu eq divu remu rA, rB, rC` | `rA := rB op rC`, unsigned |
 | `slt sra divs rems rA, rB, rC` | The signed forms: `rB < rC`, shift keeping the sign, division and remainder |
 | `mulhu rA, rB, rC` | `rA :=` the high 64 bits of the unsigned product |
+| `ovadd rA, rB, rC` | `rA :=` 1 if the signed sum `rB + rC` overflows, otherwise 0. It computes no sum |
 | `li rA, imm` | `rA :=` imm, sign-extended |
 | `mov rA, rB` | `rA := rB` |
 | `sext8 sext16 sext32 rA, rB` | `rA :=` the low bits of `rB`, sign-extended |
@@ -50,6 +51,13 @@ The data section loads at address 0, and the rest of memory starts as zeros.
 | `host cap` | Word call: `r1`, `r2` in and `r0` out |
 | `hostio cap` | Byte call: see [the design](design/host-data.md) |
 | `halt rA` | Stop, with `rA` as the exit code |
+| `fadd fsub fmul fdiv rA, rB, rC` | IEEE 754 binary64, round to nearest. Any NaN result is the canonical NaN |
+| `flt fle feq rA, rB, rC` | `rA :=` 1 or 0, and 0 if either is a NaN. Both zeros are equal |
+| `fsqrt rA, rB` | Square root |
+| `itof rA, rB` | Signed 64-bit integer to f64, rounded |
+| `ftoi rA, rB` | f64 to signed 64-bit, truncated. A NaN gives 0, anything out of range the nearest value |
+| `ftos rA, rB` | f64 to f32, in the low 32 bits with the top 32 zero |
+| `stof rA, rB` | f32, in the low 32 bits, to f64 |
 
 Dividing by zero traps, signed or not. `divs` rounds toward zero, and `rems` takes the sign
 of the dividend. The most negative number divided by -1 gives itself, and its remainder is 0.
@@ -57,6 +65,11 @@ Shifts use the low 6 bits of `rC`.
 
 Immediates that sign-extend must fit a signed 32 bits, so `li r1, 4294967295` is an error
 rather than a program that holds -1. Larger constants are built with shifts.
+
+A float is the 64 bits of its IEEE encoding, in the ordinary registers, so `li`, `mov` and
+`load64` move floats. f32 arithmetic is `stof`, `stof`, `fadd`, `ftos`, which gives exactly the
+f32 answer. **A float instruction needs the `f64` module**, and `nfas` declares it when the code
+uses one. Without the module the same bytes trap `Illegal`.
 
 **Capabilities are not declared.** `host` and `hostio` name theirs in the instruction, so
 `nfas` requests exactly the ones the code uses.

@@ -20,6 +20,10 @@ compiler output may do worse. Each one is in `bench/programs/`.
 | fib, calls and returns | 3.709 | 0.718 | 0.119 | 0.036 |
 | hash, string-like work | 2.479 | 0.376 | 0.049 | 0.051 |
 
+These figures predate the integer additions, the cost table and the module gate. One later run, on the same
+machine with native C at the same speed, had `nf_step` at 3.110, 3.589, 4.242 and 2.935, which is 14 to 27% slower.
+Translated code had not moved, at 0.091, 0.042, 0.118 and 0.051. The causes have not been separated.
+
 All four are built with CompCert. Fuel and bounds checks stay on in every column but the last.
 
 - **Prepared interpreter:** 5.2 to 6.6x faster than today, and it stays in the C subset VST can
@@ -61,7 +65,7 @@ of forward blocks.
 **`jr` to any instruction: keep.** The translator gives fast entry points to the program's start
 and the return of every `jal`. Any other target leaves for `nf_step` until it reaches one, so it
 stays correct and only that path is slow. Compiling every instruction as a possible entry costs
-real time: fib 45% under CompCert, and sieve and matmul 1.7x and 2.3x under clang. So a `.nf` file
+real time: fib 45% under CompCert, and sieve and matmul 1.7x and 2.3x under clang. So a `.nfb` file
 could later carry an untrusted list of extra targets, for jump tables and function pointers. A
 wrong list would only cost speed.
 
@@ -110,7 +114,7 @@ equal running `nf_step` repeatedly.
    `nf_step`, so they reuse its proof, and new instructions can start as slow and gain a fast case
    later. The other `nf_step` theorems then carry over. This is 5 to 7x and it needs no new
    platform support. Multi-instance scheduling also needs a version that stops after N steps.
-3. **Translator:** `.nf` to Clight, written in Rocq and proved to simulate the machine, then
+3. **Translator:** `.nfb` to Clight, written in Rocq and proved to simulate the machine, then
    CompCert's theorem to machine code. A bug in unproved translator output is a sandbox escape, as
    it is in `nf_run`, so it ships only proved. Until then, it is a measurement.
 

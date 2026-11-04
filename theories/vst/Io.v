@@ -323,30 +323,30 @@ Definition exec_hostio_spec :=
     PROP ()
     RETURN ()
     SEP (data_at sh t_prog (prog_vals p l) pp;
-         state_rep s (fst (S.exec host p st w (M.HostIo imm)));
-         mem_rep p (l_mem l) (fst (S.exec host p st w (M.HostIo imm)));
+         state_rep s (fst (S.exec F host p st w (M.HostIo imm)));
+         mem_rep p (l_mem l) (fst (S.exec F host p st w (M.HostIo imm)));
          data_at shg (tarray tuchar (l_granted_len l)) (table_vals l) (l_granted l);
          data_at_ Tsh (tarray tuchar (M.io_cap p)) (l_io_buf l);
          func_ptr' host_io_fn_spec (l_host_io l);
-         world_rep (l_ctx l) (snd (S.exec host p st w (M.HostIo imm)))).
+         world_rep (l_ctx l) (snd (S.exec F host p st w (M.HostIo imm)))).
 
 Definition Gprog10 : funspecs :=
   ltac:(with_library prog [goto_spec; in_bounds_spec; copy_in_spec; copy_out_spec; exec_hostio_spec]).
 
 Lemma exec_io_denied : forall p st w imm, M.granted p imm = false ->
-  S.exec host p st w (M.HostIo imm) = (S.with_stat st (M.Trapped M.BadCap), w).
+  S.exec F host p st w (M.HostIo imm) = (S.with_stat st (M.Trapped M.BadCap), w).
 Proof. intros p st w imm G. cbn. rewrite G. reflexivity. Qed.
 
 Lemma exec_io_oob : forall p st w imm, M.granted p imm = true ->
   andb (S.in_bounds p (M.regs st 1) (M.regs st 2)) (S.in_bounds p (M.regs st 3) (M.regs st 4)) = false ->
-  S.exec host p st w (M.HostIo imm) = (S.with_stat st (M.Trapped M.MemFault), w).
+  S.exec F host p st w (M.HostIo imm) = (S.with_stat st (M.Trapped M.MemFault), w).
 Proof. intros p st w imm G B. cbn. rewrite G. cbn. rewrite B. reflexivity. Qed.
 
 Lemma exec_io_large : forall p st w imm, M.granted p imm = true ->
   S.in_bounds p (M.regs st 1) (M.regs st 2) = true ->
   S.in_bounds p (M.regs st 3) (M.regs st 4) = true ->
   (M.regs st 2 > M.io_cap p \/ M.regs st 4 > M.io_cap p) ->
-  S.exec host p st w (M.HostIo imm) = (S.with_stat st (M.Trapped M.IoTooLarge), w).
+  S.exec F host p st w (M.HostIo imm) = (S.with_stat st (M.Trapped M.IoTooLarge), w).
 Proof.
   intros p st w imm G B1 B2 L. cbn. rewrite G, B1, B2. cbn.
   replace (andb (M.regs st 2 <=? M.io_cap p) (M.regs st 4 <=? M.io_cap p)) with false; [reflexivity|].
@@ -360,7 +360,7 @@ Lemma exec_io_called : forall p st w imm ret out w',
   M.regs st 2 <= M.io_cap p -> M.regs st 4 <= M.io_cap p ->
   S.h_bytes host imm (M.regs st 5) (S.read_bytes (M.mem st) (M.regs st 1) (Z.to_nat (M.regs st 2)))
     (M.regs st 4) w = (ret, out, w') ->
-  S.exec host p st w (M.HostIo imm) =
+  S.exec F host p st w (M.HostIo imm) =
     (if M.regs st 4 <? Zlength out then (S.with_stat st (M.Trapped M.HostFault), w')
      else (S.goto p (S.set_reg (S.set_reg (M.regs st) 0 ret) 1 (Zlength out))
              (S.write_bytes (M.mem st) (M.regs st 3) out) st (M.pc st + 1), w')).

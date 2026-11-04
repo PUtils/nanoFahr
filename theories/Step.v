@@ -88,6 +88,67 @@ Definition alu_eval (f : alu) (x y : Z) : Z :=
   | Slt => if to_signed x <? to_signed y then 1 else 0
   | Sra => Z.shiftr (to_signed x) (y mod 64)
   | Mulhu => x * y / 2 ^ 64
+  | Ovadd => let s := to_signed x + to_signed y in
+             if (s <? - 2 ^ 63) || (2 ^ 63 <=? s) then 1 else 0
+  end.
+
+(* The float functions the machine is built on. Everything proved in this model holds for
+   any choice of them: whatever one returns, set_reg wraps it into a word, so a wrong answer
+   stays a wrong answer in a register. FloatSpec.v supplies IEEE 754. *)
+Record FloatOps : Type := mkFloatOps {
+  f_add : Z -> Z -> Z;
+  f_sub : Z -> Z -> Z;
+  f_mul : Z -> Z -> Z;
+  f_div : Z -> Z -> Z;
+  f_sqrt : Z -> Z;
+  f_of_long : Z -> Z;
+  f_to_single : Z -> Z;
+  f_of_single : Z -> Z
+}.
+
+Definition fbin_eval (fo : FloatOps) (f : fbin) (x y : Z) : Z :=
+  match f with
+  | FAdd => f_add fo x y
+  | FSub => f_sub fo x y
+  | FMul => f_mul fo x y
+  | FDiv => f_div fo x y
+  end.
+
+(* Comparison and ftoi are integer operations on the bits, so they need no float functions
+   and answer alike on every target. *)
+Definition f_low63 (x : Z) : Z := x mod 2 ^ 63.
+Definition f_is_nan (x : Z) : bool := 9218868437227405312 <? f_low63 x.
+
+(* Orders finite floats and infinities as numbers, with both zeros at 0. *)
+Definition f_key (x : Z) : Z := if x <? 2 ^ 63 then f_low63 x else - f_low63 x.
+
+Definition fcmp_eval (f : fcmp) (x y : Z) : Z :=
+  if f_is_nan x || f_is_nan y then 0
+  else
+    match f with
+    | FLt => if f_key x <? f_key y then 1 else 0
+    | FLe => if f_key x <=? f_key y then 1 else 0
+    | FEq => if f_key x =? f_key y then 1 else 0
+    end.
+
+(* Truncates. A NaN gives 0, and anything out of range the nearest representable value. *)
+Definition f_to_long (x : Z) : Z :=
+  let e := x / 2 ^ 52 mod 2 ^ 11 in
+  let m := x mod 2 ^ 52 + 2 ^ 52 in
+  let signed_as v := if x <? 2 ^ 63 then v else - v in
+  if f_is_nan x then 0
+  else if e <? 1023 then 0
+  else if 1086 <=? e then (if x <? 2 ^ 63 then 2 ^ 63 - 1 else - 2 ^ 63)
+  else if e <? 1075 then signed_as (m / 2 ^ (1075 - e))
+  else signed_as (m * 2 ^ (e - 1075)).
+
+Definition fun1_eval (fo : FloatOps) (f : fun1) (x : Z) : Z :=
+  match f with
+  | FSqrt => f_sqrt fo x
+  | IToF => f_of_long fo x
+  | FToI => f_to_long x
+  | FToS => f_to_single fo x
+  | SToF => f_of_single fo x
   end.
 
 (* What the instruction at i costs. With less fuel than this it does not run at all, so the
@@ -105,6 +166,7 @@ Qed.
 
 Section Semantics.
 
+Variable fo : FloatOps.
 Variable W : Type.
 
 (* What the embedder provides. A word call sees the capability number and two words,
@@ -141,6 +203,9 @@ Definition exec (p : Prog) (s : State) (w : W) (i : instr) : State * W :=
   | Rems a b c =>
       if r c =? 0 then (with_stat s (Trapped DivZero), w)
       else (next a (Z.rem (to_signed (r b)) (to_signed (r c))), w)
+  | FBin f a b c => (next a (fbin_eval fo f (r b) (r c)), w)
+  | FCmp f a b c => (next a (fcmp_eval f (r b) (r c)), w)
+  | FUn f a b => (next a (fun1_eval fo f (r b)), w)
   | Load wd a b imm =>
       let ea := wrap (r b + sext32 imm) in
       if in_bounds p ea (width_bytes wd)
@@ -225,8 +290,8 @@ End Semantics.
 Arguments mkHosts {W}.
 Arguments h_word {W}.
 Arguments h_bytes {W}.
-Arguments exec {W}.
-Arguments step {W}.
-Arguments run {W}.
-Arguments sys_step {W}.
-Arguments sys_run {W}.
+Arguments exec fo {W}.
+Arguments step fo {W}.
+Arguments run fo {W}.
+Arguments sys_step fo {W}.
+Arguments sys_run fo {W}.

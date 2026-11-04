@@ -1,0 +1,33 @@
+; ngc i64 fib(i64 n) { if (n < 2) return n; return fib(n - 1) + fib(n - 2); }
+; Calling convention by hand: r0 returns, r1-r5 are arguments, r6-r11 are temporaries, r12 holds
+; constants, r14 is the stack pointer and r15 the return address. Nothing here gives a stack: it is
+; all convention. fib(25) is 242785 calls.
+.mem 65536
+.code
+        li r14, 65536
+        li r1, 25
+        jal r15, fib
+        halt r0
+fib:    li r12, 24
+        sub r14, r14, r12
+        store64 r15, r14, 0
+        store64 r1, r14, 8
+        li r12, 2
+        slt r6, r1, r12
+        bnz r6, base
+        li r12, 1
+        sub r1, r1, r12
+        jal r15, fib
+        store64 r0, r14, 16
+        load64 r1, r14, 8
+        li r12, 2
+        sub r1, r1, r12
+        jal r15, fib
+        load64 r6, r14, 16
+        add r0, r0, r6
+        jmp ret
+base:   mov r0, r1
+ret:    load64 r15, r14, 0
+        li r12, 24
+        add r14, r14, r12
+        jr r15

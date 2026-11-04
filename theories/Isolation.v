@@ -2,7 +2,7 @@
    program can change; these bound what it can learn, which is a separate claim. *)
 
 From Stdlib Require Import ZArith Bool Lia List.
-From NanoFahr Require Import Machine Step.
+From NanoFahr Require Import Machine Step Encoding.
 Open Scope Z_scope.
 
 Ltac split_ifs :=
@@ -13,15 +13,15 @@ Ltac split_ifs :=
 Definition charged (p : Prog) (s : State) : State :=
   mkState (regs s) (mem s) (pc s) (fuel s - step_cost p (pc s)) Running.
 
-Lemma step_running : forall W (host : Hosts W) p s w,
+Lemma step_running : forall (fo : FloatOps) W (host : Hosts W) p s w,
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
-  step host p s w =
+  step fo host p s w =
     match fetch p (pc s) with
     | None => (with_stat (charged p s) (Trapped Illegal), w)
-    | Some i => exec host p (charged p s) w i
+    | Some i => exec fo host p (charged p s) w i
     end.
 Proof.
-  intros W host p s w HR HF HP. unfold step. rewrite HR.
+  intros fo W host p s w HR HF HP. unfold step. rewrite HR.
   assert (E1 : (fuel s <? step_cost p (pc s)) = false) by (apply Z.ltb_ge; lia).
   assert (E2 : negb ((0 <=? pc s) && (pc s <? code_len p)) = false).
   { apply negb_false_iff, andb_true_iff. split; [apply Z.leb_le | apply Z.ltb_lt]; lia. }
@@ -38,11 +38,11 @@ Definition granted_host_call (p : Prog) (s : State) : Prop :=
    depend on the host in any way: swap in a different host and nothing changes.
    This is what rules out a program reading the host without a capability. *)
 Theorem host_unreachable_without_capability :
-  forall W (h1 h2 : Hosts W) p s w,
+  forall (fo : FloatOps) W (h1 h2 : Hosts W) p s w,
   ~ granted_host_call p s ->
-  step h1 p s w = step h2 p s w.
+  step fo h1 p s w = step fo h2 p s w.
 Proof.
-  intros W h1 h2 p s w H. unfold step.
+  intros fo W h1 h2 p s w H. unfold step.
   destruct (stat s); try reflexivity.
   destruct (fuel s <? step_cost p (pc s)); [reflexivity|].
   destruct (negb _); [reflexivity|].
@@ -56,40 +56,40 @@ Qed.
 
 (* The same over a whole run, for a program holding no capabilities at all. *)
 Theorem run_host_independent :
-  forall W (h1 h2 : Hosts W) n p s w,
+  forall (fo : FloatOps) W (h1 h2 : Hosts W) n p s w,
   (forall c, granted p c = false) ->
-  run h1 n p s w = run h2 n p s w.
+  run fo h1 n p s w = run fo h2 n p s w.
 Proof.
-  intros W h1 h2 n p. induction n as [|n IH]; intros s w G; [reflexivity|].
+  intros fo W h1 h2 n p. induction n as [|n IH]; intros s w G; [reflexivity|].
   cbn [run].
-  rewrite (host_unreachable_without_capability W h1 h2 p s w).
-  - destruct (step h2 p s w) as [s' w']. apply IH. exact G.
+  rewrite (host_unreachable_without_capability fo W h1 h2 p s w).
+  - destruct (step fo h2 p s w) as [s' w']. apply IH. exact G.
   - intros [c [_ E]]. rewrite G in E. discriminate.
 Qed.
 
 (* A granted call invokes exactly the capability named, with r1 and r2, and its
    only effects are r0 and the world. *)
 Theorem granted_call_is_exact :
-  forall W (host : Hosts W) p s w cap,
+  forall (fo : FloatOps) W (host : Hosts W) p s w cap,
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (Host cap) -> granted p cap = true ->
-  step host p s w =
+  step fo host p s w =
     let (ret, w') := h_word host cap (regs s 1) (regs s 2) w in
     (goto p (set_reg (regs s) 0 ret) (mem s) (charged p s) (pc s + 1), w').
 Proof.
-  intros W host p s w cap HR HF HP HI HG.
-  rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
+  intros fo W host p s w cap HR HF HP HI HG.
+  rewrite (step_running fo W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
 Qed.
 
 (* An ungranted call traps and changes nothing else. *)
 Theorem ungranted_call_traps :
-  forall W (host : Hosts W) p s w cap,
+  forall (fo : FloatOps) W (host : Hosts W) p s w cap,
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (Host cap) -> granted p cap = false ->
-  step host p s w = (with_stat (charged p s) (Trapped BadCap), w).
+  step fo host p s w = (with_stat (charged p s) (Trapped BadCap), w).
 Proof.
-  intros W host p s w cap HR HF HP HI HG.
-  rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
+  intros fo W host p s w cap HR HF HP HI HG.
+  rewrite (step_running fo W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
 Qed.
 
 (* ---- Byte calls ---------------------------------------------------------- *)
@@ -102,10 +102,10 @@ Definition hostio_ok (p : Prog) (s : State) : Prop :=
 (* A granted byte call that passes every check gives the host exactly the input range,
    and if the answer fits, its only effects are r0, r1, the output range and the world. *)
 Theorem hostio_exact :
-  forall W (host : Hosts W) p s w cap,
+  forall (fo : FloatOps) W (host : Hosts W) p s w cap,
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true -> hostio_ok p s ->
-  step host p s w =
+  step fo host p s w =
     let '(ret, out, w') :=
       h_bytes host cap (regs s 5) (read_bytes (mem s) (regs s 1) (Z.to_nat (regs s 2))) (regs s 4) w in
     let n := Z.of_nat (length out) in
@@ -113,8 +113,8 @@ Theorem hostio_exact :
     else (goto p (set_reg (set_reg (regs s) 0 ret) 1 n)
             (write_bytes (mem s) (regs s 3) out) (charged p s) (pc s + 1), w').
 Proof.
-  intros W host p s w cap HR HF HP HI HG [B1 [B2 [L1 L2]]].
-  rewrite (step_running W host p s w HR HF HP), HI. cbn.
+  intros fo W host p s w cap HR HF HP HI HG [B1 [B2 [L1 L2]]].
+  rewrite (step_running fo W host p s w HR HF HP), HI. cbn.
   rewrite HG, B1, B2. cbn.
   replace (regs s 2 <=? io_cap p) with true by (symmetry; apply Z.leb_le; exact L1).
   replace (regs s 4 <=? io_cap p) with true by (symmetry; apply Z.leb_le; exact L2). cbn.
@@ -124,37 +124,37 @@ Qed.
 (* Each refusal happens before the host runs: only the status and fuel change, and the
    world does not. *)
 Theorem hostio_denied :
-  forall W (host : Hosts W) p s w cap,
+  forall (fo : FloatOps) W (host : Hosts W) p s w cap,
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = false ->
-  step host p s w = (with_stat (charged p s) (Trapped BadCap), w).
+  step fo host p s w = (with_stat (charged p s) (Trapped BadCap), w).
 Proof.
-  intros W host p s w cap HR HF HP HI HG.
-  rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
+  intros fo W host p s w cap HR HF HP HI HG.
+  rewrite (step_running fo W host p s w HR HF HP), HI. cbn. rewrite HG. reflexivity.
 Qed.
 
 Theorem hostio_out_of_bounds :
-  forall W (host : Hosts W) p s w cap,
+  forall (fo : FloatOps) W (host : Hosts W) p s w cap,
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true ->
   in_bounds p (regs s 1) (regs s 2) && in_bounds p (regs s 3) (regs s 4) = false ->
-  step host p s w = (with_stat (charged p s) (Trapped MemFault), w).
+  step fo host p s w = (with_stat (charged p s) (Trapped MemFault), w).
 Proof.
-  intros W host p s w cap HR HF HP HI HG B.
-  rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. cbn.
+  intros fo W host p s w cap HR HF HP HI HG B.
+  rewrite (step_running fo W host p s w HR HF HP), HI. cbn. rewrite HG. cbn.
   cbn in B. rewrite B. reflexivity.
 Qed.
 
 Theorem hostio_too_large :
-  forall W (host : Hosts W) p s w cap,
+  forall (fo : FloatOps) W (host : Hosts W) p s w cap,
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true ->
   in_bounds p (regs s 1) (regs s 2) && in_bounds p (regs s 3) (regs s 4) = true ->
   (regs s 2 > io_cap p \/ regs s 4 > io_cap p) ->
-  step host p s w = (with_stat (charged p s) (Trapped IoTooLarge), w).
+  step fo host p s w = (with_stat (charged p s) (Trapped IoTooLarge), w).
 Proof.
-  intros W host p s w cap HR HF HP HI HG B L.
-  rewrite (step_running W host p s w HR HF HP), HI. cbn. rewrite HG. cbn.
+  intros fo W host p s w cap HR HF HP HI HG B L.
+  rewrite (step_running fo W host p s w HR HF HP), HI. cbn. rewrite HG. cbn.
   cbn in B. rewrite B. cbn.
   replace ((regs s 2 <=? io_cap p) && (regs s 4 <=? io_cap p)) with false; [reflexivity|].
   symmetry. apply andb_false_iff. destruct L as [L|L]; [left|right]; apply Z.leb_gt; lia.
@@ -163,16 +163,16 @@ Qed.
 (* A host that claims more than the limit traps, and memory and registers stay as they
    were. Its world may have changed: it did run. *)
 Theorem hostio_bad_host_writes_nothing :
-  forall W (host : Hosts W) p s w cap ret out w',
+  forall (fo : FloatOps) W (host : Hosts W) p s w cap ret out w',
   stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
   fetch p (pc s) = Some (HostIo cap) -> granted p cap = true -> hostio_ok p s ->
   h_bytes host cap (regs s 5) (read_bytes (mem s) (regs s 1) (Z.to_nat (regs s 2))) (regs s 4) w
     = (ret, out, w') ->
   regs s 4 < Z.of_nat (length out) ->
-  step host p s w = (with_stat (charged p s) (Trapped HostFault), w').
+  step fo host p s w = (with_stat (charged p s) (Trapped HostFault), w').
 Proof.
-  intros W host p s w cap ret out w' HR HF HP HI HG Ok Eh L.
-  rewrite (hostio_exact W host p s w cap HR HF HP HI HG Ok), Eh. cbn.
+  intros fo W host p s w cap ret out w' HR HF HP HI HG Ok Eh L.
+  rewrite (hostio_exact fo W host p s w cap HR HF HP HI HG Ok), Eh. cbn.
   replace (regs s 4 <? Z.of_nat (length out)) with true by (symmetry; apply Z.ltb_lt; exact L).
   reflexivity.
 Qed.
@@ -258,12 +258,12 @@ Proof.
   intros p s1 s2 t [A [B [C [D _]]]]. repeat split; cbn; auto.
 Qed.
 
-Lemma exec_agree : forall W (host : Hosts W) p s1 s2 w i,
+Lemma exec_agree : forall (fo : FloatOps) W (host : Hosts W) p s1 s2 w i,
   agree p s1 s2 ->
-  agree p (fst (exec host p s1 w i)) (fst (exec host p s2 w i)) /\
-  snd (exec host p s1 w i) = snd (exec host p s2 w i).
+  agree p (fst (exec fo host p s1 w i)) (fst (exec fo host p s2 w i)) /\
+  snd (exec fo host p s1 w i) = snd (exec fo host p s2 w i).
 Proof.
-  intros W host p s1 s2 w i Ag.
+  intros fo W host p s1 s2 w i Ag.
   pose proof Ag as Ag'. destruct Ag' as [HR [HM [HP [HF HS]]]].
   assert (Hset : forall n v x, set_reg (regs s1) n v x = set_reg (regs s2) n v x)
     by (intros; apply set_reg_agree; exact HR).
@@ -305,12 +305,12 @@ Qed.
 
 (* A program cannot observe anything outside its own memory block: start it on
    two states that differ only out there and each step stays indistinguishable. *)
-Theorem read_confinement : forall W (host : Hosts W) p s1 s2 w,
+Theorem read_confinement : forall (fo : FloatOps) W (host : Hosts W) p s1 s2 w,
   agree p s1 s2 ->
-  agree p (fst (step host p s1 w)) (fst (step host p s2 w)) /\
-  snd (step host p s1 w) = snd (step host p s2 w).
+  agree p (fst (step fo host p s1 w)) (fst (step fo host p s2 w)) /\
+  snd (step fo host p s1 w) = snd (step fo host p s2 w).
 Proof.
-  intros W host p s1 s2 w Ag.
+  intros fo W host p s1 s2 w Ag.
   pose proof Ag as Ag'. destruct Ag' as [HR [HM [HP [HF HS]]]].
   unfold step. rewrite <- HS. rewrite <- HF, <- HP.
   destruct (stat s1).
@@ -330,16 +330,71 @@ Proof.
 Qed.
 
 Theorem run_read_confinement :
-  forall W (host : Hosts W) n p s1 s2 w,
+  forall (fo : FloatOps) W (host : Hosts W) n p s1 s2 w,
   agree p s1 s2 ->
-  agree p (fst (run host n p s1 w)) (fst (run host n p s2 w)) /\
-  snd (run host n p s1 w) = snd (run host n p s2 w).
+  agree p (fst (run fo host n p s1 w)) (fst (run fo host n p s2 w)) /\
+  snd (run fo host n p s1 w) = snd (run fo host n p s2 w).
 Proof.
-  intros W host n p. induction n as [|n IH]; intros s1 s2 w Ag.
+  intros fo W host n p. induction n as [|n IH]; intros s1 s2 w Ag.
   - cbn. auto.
   - cbn [run].
-    pose proof (read_confinement W host p s1 s2 w Ag) as [A B].
-    destruct (step host p s1 w) as [s1' w1].
-    destruct (step host p s2 w) as [s2' w2].
+    pose proof (read_confinement fo W host p s1 s2 w Ag) as [A B].
+    destruct (step fo host p s1 w) as [s1' w1].
+    destruct (step fo host p s2 w) as [s2' w2].
     cbn [fst snd] in A, B. subst w2. apply IH. exact A.
+Qed.
+
+(* ---- Modules --------------------------------------------------------------- *)
+
+Definition uses_floats (i : instr) : bool :=
+  match i with FBin _ _ _ _ | FUn _ _ _ => true | _ => false end.
+
+Lemma fetch_module_off : forall p i x,
+  Z.land (modules p) module_f64 = 0 ->
+  fetch p i = Some x -> uses_floats x = false.
+Proof.
+  intros p i x Off F. unfold fetch, module_on in F. rewrite Off in F.
+  destruct (code_byte p (i * 8 + 0) <? 96) eqn:L; [|discriminate F].
+  apply Z.ltb_lt in L.
+  destruct (encode_decode _ _ _ _ _ _ F) as [E _].
+  destruct x; try reflexivity; exfalso;
+    try destruct f; cbn in E; inversion E; lia.
+Qed.
+
+(* A program without the f64 module cannot reach a float instruction: at any byte from opcode
+   96 up it traps Illegal, whatever its file declared and whatever the operands are. *)
+Theorem module_off_traps : forall (fo : FloatOps) W (host : Hosts W) p s w,
+  stat s = Running -> fuel s >= step_cost p (pc s) -> 0 <= pc s < code_len p ->
+  Z.land (modules p) module_f64 = 0 ->
+  96 <= code_byte p (pc s * 8 + 0) ->
+  stat (fst (step fo host p s w)) = Trapped Illegal.
+Proof.
+  intros fo W host p s w R F P Off B.
+  rewrite (step_running fo W host p s w R F P).
+  unfold fetch, module_on. rewrite Off.
+  replace (code_byte p (pc s * 8 + 0) <? 96) with false by (symmetry; apply Z.ltb_ge; lia).
+  reflexivity.
+Qed.
+
+(* So without the module, no float function can affect anything. *)
+Theorem step_floats_unreachable : forall (f1 f2 : FloatOps) W (host : Hosts W) p s w,
+  Z.land (modules p) module_f64 = 0 ->
+  step f1 host p s w = step f2 host p s w.
+Proof.
+  intros f1 f2 W host p s w Off. unfold step.
+  destruct (stat s); try reflexivity.
+  destruct (fuel s <? step_cost p (pc s)); [reflexivity|].
+  destruct (negb _); [reflexivity|].
+  destruct (fetch p (pc s)) as [i|] eqn:F; [|reflexivity].
+  pose proof (fetch_module_off p (pc s) i Off F) as U.
+  destruct i; try discriminate U; reflexivity.
+Qed.
+
+Theorem run_floats_unreachable : forall (f1 f2 : FloatOps) W (host : Hosts W) n p s w,
+  Z.land (modules p) module_f64 = 0 ->
+  run f1 host n p s w = run f2 host n p s w.
+Proof.
+  intros f1 f2 W host n p. induction n as [|n IH]; intros s w Off; [reflexivity|].
+  cbn [run]. rewrite (step_floats_unreachable f1 f2 W host p s w Off).
+  destruct (step f2 host p s w) as [s' w']. apply IH. exact Off.
 Qed.

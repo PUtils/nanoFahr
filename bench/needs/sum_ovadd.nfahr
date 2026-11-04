@@ -1,0 +1,23 @@
+; sum_checked again, with ovadd for the signed overflow check.
+.mem 8192
+.code
+        li r1, 0
+        li r2, 0
+        li r3, 1000
+loop:   ltu r6, r1, r3
+        bnz r6, inside
+        jmp undefined
+inside: li r12, 3
+        shl r6, r1, r12
+        load64 r7, r6, 0
+        ovadd r9, r2, r7
+        bnz r9, undefined
+        add r2, r2, r7
+        li r12, 1
+        add r1, r1, r12
+        ltu r6, r1, r3
+        bnz r6, loop
+        halt r2
+undefined:
+        li r0, 1
+        halt r0

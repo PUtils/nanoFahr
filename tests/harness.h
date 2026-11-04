@@ -53,7 +53,7 @@ static uint64_t test_host_io(void *ctx, uint32_t cap, uint64_t arg, uint8_t *buf
 static uint8_t test_io_buf[NF_TEST_IO_CAP];
 
 static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
-                      uint64_t mem_size, uint64_t fuel, uint64_t mask, int sparse)
+                      uint64_t mem_size, uint64_t fuel, uint64_t mask, uint64_t modules, int sparse)
 {
     uint8_t granted[64];
     uint64_t world = 0;
@@ -85,7 +85,7 @@ static int run_vector(const uint8_t *code, uint64_t code_len, uint8_t *mem,
     p.host_io = test_host_io;
     p.io_buf = test_io_buf;
     p.io_cap = NF_TEST_IO_CAP;
-    p.modules = 0;
+    p.modules = modules;
     s.pc = 0;
     s.fuel = fuel;
     s.halt_code = 0;

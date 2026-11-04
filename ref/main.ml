@@ -1,7 +1,15 @@
 (* Runs the specification itself on test vectors, printing the same line as
-   tests/harness.h. Reads: mem_size fuel granted_mask hexcode. *)
+   tests/harness.h. Reads: mem_size fuel granted_mask modules hexcode. *)
 
 open Nanofahr
+
+(* The extraction brings CompCert's modules of the same names. *)
+module Int64 = Stdlib.Int64
+module List = Stdlib.List
+module String = Stdlib.String
+module Bytes = Stdlib.Bytes
+module Array = Stdlib.Array
+module Char = Stdlib.Char
 
 let rec pos_of_int64 n =
   if n = 1L then XH
@@ -93,7 +101,7 @@ let flatten_mem size s =
   let a = Array.init size (fun x -> s.mem (z_of_int x)) in
   { s with mem = (fun x -> a.(int_of_z x)) }
 
-let parse_prog mem_size mask hex =
+let parse_prog mem_size mask mods hex =
   let code = parse_hex hex in
   {
     code_byte = (fun i -> byte_table.(Char.code (Bytes.get code (int_of_z i))));
@@ -105,7 +113,7 @@ let parse_prog mem_size mask hex =
         Int64.unsigned_compare k 64L < 0
         && Int64.logand (Int64.shift_right_logical mask (Int64.to_int k)) 1L = 1L);
     io_cap = z_of_int io_cap_for_tests;
-    modules = z_of_int 0;
+    modules = z_of_int64 mods;
   }
 
 let initial_state mem_size fuel =
@@ -134,18 +142,18 @@ let run_system line =
   | [] -> failwith "empty system"
   | sched :: parts ->
       let parsed =
-        List.map (fun p -> Scanf.sscanf p "%Lu %Lu %Lu %s" (fun m f k h -> (m, f, k, h))) parts
+        List.map (fun p -> Scanf.sscanf p "%Lu %Lu %Lu %Lu %s" (fun m f k o h -> (m, f, k, o, h))) parts
       in
       let insts = Array.of_list parsed in
       let n = Array.length insts in
-      let progs = Array.map (fun (m, _, k, h) -> parse_prog m k h) insts in
-      let states = Array.map (fun (m, f, _, _) -> initial_state m f) insts in
+      let progs = Array.map (fun (m, _, k, o, h) -> parse_prog m k o h) insts in
+      let states = Array.map (fun (m, f, _, _, _) -> initial_state m f) insts in
       let w = ref Z0 in
       List.iteri
         (fun t tok ->
           let i = int_of_string tok in
           let ss', w' =
-            sys_step test_hosts
+            sys_step ops test_hosts
               (fun j -> progs.(int_of_z j))
               (fun j -> states.(int_of_z j))
               !w (z_of_int i)
@@ -154,7 +162,7 @@ let run_system line =
              disturbed a neighbour would show. *)
           for j = 0 to n - 1 do
             let s = flatten_regs (ss' (z_of_int j)) in
-            let (m, _, _, _) = insts.(j) in
+            let (m, _, _, _, _) = insts.(j) in
             states.(j) <-
               (if t land 127 = 127 then flatten_mem (Int64.to_int m) s else s)
           done;
@@ -163,7 +171,7 @@ let run_system line =
       Array.iteri
         (fun j s ->
           let st, halt = status_line s.stat in
-          let (m, _, _, _) = insts.(j) in
+          let (m, _, _, _, _) = insts.(j) in
           Printf.printf "%d %Lu %Lu %Lu" st halt (int64_of_z s.pc) (int64_of_z s.fuel);
           for r = 0 to 15 do
             Printf.printf " %Lu" (int64_of_z (s.regs (z_of_int r)))
@@ -225,15 +233,15 @@ let () =
   try
     while true do
       let line = input_line stdin in
-      Scanf.sscanf line "%Lu %Lu %Lu %s" (fun mem_size fuel mask hex ->
+      Scanf.sscanf line "%Lu %Lu %Lu %Lu %s" (fun mem_size fuel mask mods hex ->
           (* The same threshold as SPARSE_ABOVE in tests/nf_run.c. *)
           let sparse = Int64.unsigned_compare mem_size 16777216L > 0 in
           let size = if sparse then 0 else Int64.to_int mem_size in
-          let prog = parse_prog mem_size mask hex in
+          let prog = parse_prog mem_size mask mods hex in
           let rec go n s w =
             match s.stat with
             | Running ->
-                let s', w' = step test_hosts prog s w in
+                let s', w' = step ops test_hosts prog s w in
                 let s' = flatten_regs s' in
                 let s' =
                   if (not sparse) && n land 127 = 127 then flatten_mem size s' else s'

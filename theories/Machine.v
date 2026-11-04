@@ -44,11 +44,15 @@ Record State : Type := mkState {
 }.
 
 Inductive alu : Type :=
-  | Add | Sub | Mul | And | Or | Xor | Shl | Shr | Ltu | Eq | Slt | Sra | Mulhu.
+  | Add | Sub | Mul | And | Or | Xor | Shl | Shr | Ltu | Eq | Slt | Sra | Mulhu | Ovadd.
 
 Inductive ext : Type := Sext8 | Sext16 | Sext32 | Zext32.
 
 Inductive width : Type := W8 | W16 | W32 | W64.
+
+Inductive fbin : Type := FAdd | FSub | FMul | FDiv.
+Inductive fcmp : Type := FLt | FLe | FEq.
+Inductive fun1 : Type := FSqrt | IToF | FToI | FToS | SToF.
 
 Inductive instr : Type :=
   | Halt (a : Z)
@@ -60,6 +64,9 @@ Inductive instr : Type :=
   | Remu (a b c : Z)
   | Divs (a b c : Z)
   | Rems (a b c : Z)
+  | FBin (f : fbin) (a b c : Z)
+  | FCmp (f : fcmp) (a b c : Z)
+  | FUn (f : fun1) (a b : Z)
   | Load (w : width) (a b imm : Z)
   | Store (w : width) (a b imm : Z)
   | Jmp (target : Z)
@@ -73,7 +80,7 @@ Definition alu_opcode (op : alu) : Z :=
   match op with
   | Add => 16 | Sub => 17 | Mul => 18 | And => 19 | Or => 20
   | Xor => 21 | Shl => 22 | Shr => 23 | Ltu => 24 | Eq => 25
-  | Slt => 28 | Sra => 29 | Mulhu => 80
+  | Slt => 28 | Sra => 29 | Mulhu => 80 | Ovadd => 81
   end.
 
 Definition alu_of_opcode (n : Z) : option alu :=
@@ -90,6 +97,7 @@ Definition alu_of_opcode (n : Z) : option alu :=
   else if n =? 28 then Some Slt
   else if n =? 29 then Some Sra
   else if n =? 80 then Some Mulhu
+  else if n =? 81 then Some Ovadd
   else None.
 
 Definition is_reg (r : Z) : bool := (0 <=? r) && (r <? 16).
@@ -122,6 +130,30 @@ Definition decode (op a b c imm : Z) : option instr :=
     if regs3 a b c && is_zero imm then Some (Divs a b c) else None
   else if op =? 31 then
     if regs3 a b c && is_zero imm then Some (Rems a b c) else None
+  else if op =? 96 then
+    if regs3 a b c && is_zero imm then Some (FBin FAdd a b c) else None
+  else if op =? 97 then
+    if regs3 a b c && is_zero imm then Some (FBin FSub a b c) else None
+  else if op =? 98 then
+    if regs3 a b c && is_zero imm then Some (FBin FMul a b c) else None
+  else if op =? 99 then
+    if regs3 a b c && is_zero imm then Some (FBin FDiv a b c) else None
+  else if op =? 100 then
+    if regs3 a b c && is_zero imm then Some (FCmp FLt a b c) else None
+  else if op =? 101 then
+    if regs3 a b c && is_zero imm then Some (FCmp FLe a b c) else None
+  else if op =? 102 then
+    if regs3 a b c && is_zero imm then Some (FCmp FEq a b c) else None
+  else if op =? 104 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (FUn FSqrt a b) else None
+  else if op =? 105 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (FUn IToF a b) else None
+  else if op =? 106 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (FUn FToI a b) else None
+  else if op =? 107 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (FUn FToS a b) else None
+  else if op =? 108 then
+    if is_reg a && is_reg b && is_zero c && is_zero imm then Some (FUn SToF a b) else None
   else if op =? 32 then
     if is_reg a && is_reg b && is_zero c then Some (Load W8 a b imm) else None
   else if op =? 33 then
@@ -159,9 +191,19 @@ Definition decode (op a b c imm : Z) : option instr :=
 Definition imm_of_bytes (b4 b5 b6 b7 : Z) : Z :=
   b4 + 256 * b5 + 65536 * b6 + 16777216 * b7.
 
+(* Opcode 96 and up belong to the f64 module, bit 0. A program without it has no float
+   instruction at all: those bytes decode to nothing, so they trap Illegal like any other
+   unknown opcode, whatever the file claimed. *)
+Definition module_f64 : Z := 1.
+
+Definition module_on (ms op : Z) : bool :=
+  if op <? 96 then true else negb (Z.land ms module_f64 =? 0).
+
 Definition fetch (p : Prog) (i : Z) : option instr :=
   let b k := code_byte p (i * 8 + k) in
-  decode (b 0) (b 1) (b 2) (b 3) (imm_of_bytes (b 4) (b 5) (b 6) (b 7)).
+  if module_on (modules p) (b 0)
+  then decode (b 0) (b 1) (b 2) (b 3) (imm_of_bytes (b 4) (b 5) (b 6) (b 7))
+  else None.
 
 (* The inverse of decode, used to state that the encoding is unambiguous. *)
 Definition encode (i : instr) : Z * Z * Z * Z * Z :=
@@ -178,6 +220,18 @@ Definition encode (i : instr) : Z * Z * Z * Z * Z :=
   | Remu a b c => (27, a, b, c, 0)
   | Divs a b c => (30, a, b, c, 0)
   | Rems a b c => (31, a, b, c, 0)
+  | FBin FAdd a b c => (96, a, b, c, 0)
+  | FBin FSub a b c => (97, a, b, c, 0)
+  | FBin FMul a b c => (98, a, b, c, 0)
+  | FBin FDiv a b c => (99, a, b, c, 0)
+  | FCmp FLt a b c => (100, a, b, c, 0)
+  | FCmp FLe a b c => (101, a, b, c, 0)
+  | FCmp FEq a b c => (102, a, b, c, 0)
+  | FUn FSqrt a b => (104, a, b, 0, 0)
+  | FUn IToF a b => (105, a, b, 0, 0)
+  | FUn FToI a b => (106, a, b, 0, 0)
+  | FUn FToS a b => (107, a, b, 0, 0)
+  | FUn SToF a b => (108, a, b, 0, 0)
   | Load W8 a b imm => (32, a, b, 0, imm)
   | Load W64 a b imm => (33, a, b, 0, imm)
   | Load W16 a b imm => (36, a, b, 0, imm)
@@ -213,7 +267,8 @@ Definition cost (i : instr) : Z := opcode_cost (opcode_of i).
 Definition instr_wf (i : instr) : bool :=
   match i with
   | Halt a | Li a _ | Bnz a _ | Jal a _ | Jr a => is_reg a
-  | Mov a b | Ext _ a b | Load _ a b _ | Store _ a b _ => is_reg a && is_reg b
-  | Alu _ a b c | Divu a b c | Remu a b c | Divs a b c | Rems a b c => regs3 a b c
+  | Mov a b | Ext _ a b | FUn _ a b | Load _ a b _ | Store _ a b _ => is_reg a && is_reg b
+  | Alu _ a b c | Divu a b c | Remu a b c | Divs a b c | Rems a b c
+  | FBin _ a b c | FCmp _ a b c => regs3 a b c
   | Jmp _ | Host _ | HostIo _ => true
   end.

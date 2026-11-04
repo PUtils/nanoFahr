@@ -1,0 +1,24 @@
+; i32 x = 7; 1000 times: x = x * 3 + i;  with an overflow check, which is cheap at this width:
+; do it in 64 bits, sign extend, and compare.
+.mem 16
+.code
+        li r1, 7
+        li r2, 0
+        li r3, 1000
+        li r4, 3
+        li r5, 1
+        li r11, 1048576
+loop:   mul r6, r1, r4
+        add r6, r6, r2
+        sext32 r7, r6
+        eq r8, r7, r6
+        bnz r8, fine
+        jmp undefined
+fine:   remu r1, r7, r11
+        add r2, r2, r5
+        ltu r6, r2, r3
+        bnz r6, loop
+        halt r1
+undefined:
+        li r0, 1
+        halt r0

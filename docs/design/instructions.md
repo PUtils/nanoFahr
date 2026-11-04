@@ -1,10 +1,10 @@
 # Instruction additions
 
-**Status: the integer additions, the [fuel cost table](#fuel-costs) and the `.nf` modules field are
-implemented and proved. Everything else here is approved and not started: the floats, the module gate
-in the machine, exact rationals and `Undefined`.**
+**Status: the integer additions, the [fuel cost table](#fuel-costs), the module gate and the `f64`
+module are implemented and proved, with `fsqrt` resting on one stated assumption. Exact rationals,
+`Undefined` and compiling a module out of the binary are approved and not started.**
 
-The machine has 25 opcodes and no floating point, no 16- or 32-bit memory access and no signed
+The machine began with 25 opcodes and no floating point, no 16- or 32-bit memory access and no signed
 integer operations. Fahr's compiler should not be built on that, because a translator cannot win
 the lost speed back. This adds 25 opcodes and no new state, so no isolation argument changes.
 
@@ -19,6 +19,7 @@ cost.
 | Extension | 4 `sext8`, 5 `sext16`, 6 `sext32`, 7 `zext32` | `rA :=` the low bits of `rB`, extended |
 | Signed | 28 `slt`, 29 `sra`, 30 `divs`, 31 `rems` | See below |
 | Wide multiply | 80 `mulhu` | `rA :=` the high 64 bits of the unsigned product |
+| Overflow check | 81 `ovadd` | `rA :=` 1 if the signed sum of `rB` and `rC` overflows, otherwise 0. See [what Fahr needs](what-fahr-needs.md) |
 | Float arithmetic | 96 `fadd`, 97 `fsub`, 98 `fmul`, 99 `fdiv`, 104 `fsqrt` | IEEE 754 binary64, round to nearest, one canonical NaN |
 | Float comparison | 100 `flt`, 101 `fle`, 102 `feq` | `rA :=` 1 or 0, false if either is a NaN |
 | Float conversion | 105 `itof`, 106 `ftoi`, 107 `ftos`, 108 `stof` | Signed 64-bit to f64, f64 to signed 64-bit, f64 to f32, f32 to f64 |
@@ -63,12 +64,12 @@ matters.
 | `li` of 64 bits | `li` and `load64` from the data section, 2 instructions |
 
 An unknown opcode traps `Illegal`, so anything here can be added later without breaking a program.
-That is why the list stops where it does. Nothing has shipped, so the `.nf` version stays 1 for now.
+That is why the list stops where it does. Nothing has shipped, so the `.nfb` version stays 1 for now.
 
 ## Measurements
 
-**Software floats cost 58 to 69 instructions per operation.** `bench/programs/soft_add.nfs` and
-`soft_mul.nfs` run on today's machine, and agreed with the hardware on 2 million cases each. They
+**Software floats cost 58 to 69 instructions per operation.** `bench/programs/soft_add.nfahr` and
+`soft_mul.nfahr` run on today's machine, and agreed with the hardware on 2 million cases each. They
 average 57.9 and 69.4 instructions, with up to 152 for addition, whose normalising loop has no `clz`
 to use. They cover only ordinary numbers with ordinary results and check for nothing else, so a
 real routine costs more. At the prepared interpreter's 1.7 ns per instruction, that is about 100 to
@@ -137,9 +138,14 @@ It goes through a `union` with VST's support for reinterpreting a stored number,
 axioms already allowed for the C proofs. That is one operation on `aarch64-macos`, and not the rest.
 The other float arithmetic should have the same shape.
 
-**`fsqrt` is the exception, and was not tried.** It needs `__builtin_fsqrt`, which CompCert defines as
-`Float.sqrt`, but VST sees it as an external function with a specification written by hand. That is
-one more thing to trust, for this one operation's answer and not for isolation. It goes in `TRUST.md`.
+**`fsqrt` is the exception.** It needs `__builtin_fsqrt`, which CompCert defines as `Float.sqrt`, but
+VST will not give an inlined builtin a real specification. So the builtin is one line in `src/nf_sqrt.c`,
+called as an ordinary external function, and `all_functions_correct` takes its behaviour as a hypothesis.
+That is one more thing to trust, for this one operation's answer and not for isolation. It adds no axiom.
+
+**`itof` is built from two halves.** VST's type checker refuses a cast from 64 bits to double, so `itof` is
+`(double)hi * 2^32 + (double)lo`. CompCert's `of_long_decomp` proves that equal to the rounded value: the
+multiply is exact, so the only rounding is in the add.
 
 **The extracted specification can stay the test oracle.** Extracting CompCert's floats to OCaml
 works, and it agreed with the hardware on all 60,000 cases for all 5 operations, at about 56 µs each.
@@ -181,11 +187,9 @@ double, because most new opcodes join a family that shares one function and one 
 
 1. **Integer additions:** narrow memory, extension, signed, `mulhu`. Done.
 2. **Module support and the cost table,** with every existing instruction costing 1 and in the
-   core, so no program's behaviour changes. Each later instruction depends on both. The table and the
-   `.nf` field are done. The gate in the machine comes with the first module, which is what it needs
-   to be tested against.
-3. **`FloatOps` in the model,** with all the theorems restated and still axiom-free.
-4. **The `f64` module in C,** then `fsqrt` last, since it is the only one with an unproved step.
+   core, so no program's behaviour changes. Done.
+3. **`FloatOps` in the model,** with all the theorems restated and still axiom-free. Done.
+4. **The `f64` module in C,** with `fsqrt` on one stated assumption. Done.
 5. **The `q64` module,** limbs first, then `gcd`, then the operations.
 6. **`nf_prepare` and `nf_run`,** from [the speed design](speed.md), with the new instructions in.
 
@@ -221,7 +225,7 @@ that a program uses floats is only a convenience. The rule that matters exists a
 machine does not recognise traps `Illegal`. With a module off, its opcodes trap, so a file that lies
 about what it needs gains nothing.
 
-- **Declaring:** the `.nf` header lists the modules a file needs, as it lists capabilities, so a host
+- **Declaring:** the `.nfb` header lists the modules a file needs, as it lists capabilities, so a host
   can refuse it up front with a clear message. Nothing has shipped, so the version can stay 1.
 - **Off per program:** the code is present and proved unreachable, per instance, so instances with
   different modules can share a host.
@@ -295,7 +299,7 @@ hashes, addresses and cryptography, and wrapping stays available in Fahr as an e
 |---|---|
 | Unsigned add | `add`, `ltu` |
 | Unsigned multiply | `mul`, `mulhu` |
-| Signed add | `add`, `xor`, `xor`, `and`, `slt` |
+| Signed add | `ovadd`, `add`, with a `bnz` between |
 | Signed multiply | Longer: there is no `mulhs`, and it would be built from `mulhu` |
 | Division | Test the divisor first, so `DivZero` is never reached |
 
@@ -409,5 +413,5 @@ All approved:
    are f32. Then they cost 4 instructions rather than 1, and that case would need measuring.
 10. **`fsqrt` as an instruction,** with one trusted specification. The alternative is a Fahr library
    routine, which needs no trusted specification but costs far more per call.
-11. **`mulhu` now.** Recommended: about 30 instructions as a sequence, as in `soft_mul.nfs`, and
+11. **`mulhu` now.** Recommended: about 30 instructions as a sequence, as in `soft_mul.nfahr`, and
    fixed-point arithmetic and big numbers need it.

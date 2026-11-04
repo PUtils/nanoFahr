@@ -1,4 +1,4 @@
-/* Runs a .nf file. A small host, and the worked example of loading a file: see main.
+/* Runs a .nfb file. A small host, and the worked example of loading a file: see main.
 
    Capabilities it can provide, and only when --allow names them:
      1  hostio: write the input bytes to stdout. Returns how many were written.
@@ -51,7 +51,7 @@ static const char *parse_error(int r)
 {
     switch (r) {
     case NF_FILE_TRUNCATED: return "shorter than a header";
-    case NF_FILE_BAD_MAGIC: return "not a .nf file";
+    case NF_FILE_BAD_MAGIC: return "not a .nfb file";
     case NF_FILE_BAD_VERSION: return "a version this build cannot run";
     case NF_FILE_TOO_LARGE: return "asks for more than the limits allow";
     case NF_FILE_BAD_DATA: return "more data than memory";
@@ -131,7 +131,7 @@ static uint8_t *read_file(const char *path, uint64_t *len)
 
 static int usage(void)
 {
-    fprintf(stderr, "usage: nfrun [--allow CAP]... [--fuel N] [--max-mem BYTES] [--max-io BYTES] file.nf\n");
+    fprintf(stderr, "usage: nfrun [--allow CAP]... [--fuel N] [--max-mem BYTES] [--max-io BYTES] file.nfb\n");
     return 2;
 }
 

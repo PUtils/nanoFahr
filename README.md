@@ -63,7 +63,7 @@ the definition inside Rocq.
 
 ## The C VM
 
-`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 42 functions in
+`all_functions_correct` in [Verif.v](theories/vst/Verif.v) covers all 64 functions in
 [nf_vm.c](src/nf_vm.c), proved with [VST](https://vst.cs.princeton.edu/) against the
 specification above. The main result is `step_spec` in
 [VmStep.v](theories/vst/VmStep.v): on memory representing a `State`, `nf_step` is
@@ -82,15 +82,15 @@ assumptions listed in [TRUST.md](TRUST.md).
 ## Writing and running programs
 
 ```bash
-build/nfas examples/sieve.nfs -o sieve.nf
+build/nfas examples/sieve.nfahr -o sieve.nfb
 ```
 
 ```bash
-build/nfrun --allow 1 sieve.nf
+build/nfrun --allow 1 sieve.nfb
 ```
 
 This prints the primes below 100. Without `--allow 1` the file is refused before it starts.
-[docs/assembly.md](docs/assembly.md) covers the assembly language and the `.nf` format.
+[docs/assembly.md](docs/assembly.md) covers the assembly language and the `.nfb` format.
 
 A file is untrusted input, so the loader is proved as well. Parsing treats any bytes
 safely, code is not validated because bad bytecode traps, and a file can only request

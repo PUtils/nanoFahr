@@ -1,5 +1,5 @@
 ; Prints the primes below 100, one per line, and halts with how many there were.
-;   nfrun --allow 1 sieve.nf
+;   nfrun --allow 1 sieve.nfb
 ;
 ; Memory: address n holds 1 if n has been crossed out. The text of a number is built
 ; backwards from address 140.

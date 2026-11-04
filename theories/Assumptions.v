@@ -47,3 +47,6 @@ Print Assumptions loaded_mem_exact.
 Print Assumptions loaded_sizes.
 Print Assumptions requested_range.
 Print Assumptions step_pc_fuel.
+Print Assumptions module_off_traps.
+Print Assumptions step_floats_unreachable.
+Print Assumptions run_floats_unreachable.
