@@ -77,6 +77,30 @@ cannot be proved. Only benchmarks can show real speed.
 - Overflow behaviour chosen per variable in Fahr, not microFahr, as part of the type: `clamp i16 x` stays at its limit, `modulo i16 x` wraps, `panic i16 x` gives
   `Undefined`, `assertive i16 x` stops with an error, and `wassertive i16 x` warns and wraps. An expression follows the mode of where it is written, so `a + b` going
   into a `clamp` clamps, whatever `a` and `b` are. Only `panic` reserves its lowest value and needs proof before use. Decided, not designed in detail.
+- Inline code in Fahr, not microFahr: `lang nano { ... }`, the analog of C's `asm volatile`. An optimiser may not move or remove a block. It declares the
+  registers it uses and the variables it reads and writes, and what comes out of it counts as unproved. The sandbox holds whatever a block does. No C
+  blocks for now, as compiling them would need a C compiler inside Fahr's.
+- Loops in Fahr, not microFahr: a loop not proved to end is a compile error, unless it is marked `unbound`.
+  ```
+  while (true) {
+      break;            // fine: it always leaves on the first pass
+  }
+
+  unbound while (true) {
+      // ...            // fine: marked as meant to run forever
+  }
+
+  while (true) {
+      if (1 == 0) {
+          break;        // dead code, so it does not count
+      }
+  }                     // compile error: no way out, and not marked unbound
+  ```
+  **Decided: a loop not proved to end is a compile error,** as an index not proved in range is. Not every infinite loop can be found, which is the
+  halting problem, so the rule is about proof: the compiler needs a reason the loop ends, such as a counter moving towards a bound, as the C-style
+  `for` already gives it, or else `unbound`. A reachable `break` alone is not a reason, as `while (true) { if (x == 5) { break; } }` never ends
+  if nothing changes `x`. Some loops that do end will be refused, and need restructuring or `unbound`. This is also what a proof of a whole
+  program needs: a proof about a loop that might not end covers only the runs that do end.
 - File extensions: `.nfahr` for nanoFahr source, `.fahr` for Fahr source, like `.c`, and
   `.ifahr` for what a Fahr file imports, like a header.
 - A proof checker written in Fahr. CompCert would only show it was compiled faithfully,
