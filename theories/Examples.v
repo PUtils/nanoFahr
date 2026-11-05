@@ -127,11 +127,29 @@ Example ftoi_nan : f_to_long f_nan = 0. Proof. vm_compute. reflexivity. Qed.
 Example ftoi_inf : f_to_long f_inf = 2 ^ 63 - 1. Proof. vm_compute. reflexivity. Qed.
 Example ftoi_minus_inf : f_to_long (f_inf + 2 ^ 63) = - 2 ^ 63. Proof. vm_compute. reflexivity. Qed.
 
-(* ovadd answers whether a signed sum fits. top is -1, and min64 the most negative word. *)
+(* Checked arithmetic. top is -1, min64 is Undefined, and max64 the largest number. *)
 Definition max64 : Z := min64 - 1.
-Example ovadd_fits : alu_eval Ovadd 1 2 = 0. Proof. vm_compute. reflexivity. Qed.
-Example ovadd_top : alu_eval Ovadd max64 1 = 1. Proof. vm_compute. reflexivity. Qed.
-Example ovadd_max_fits : alu_eval Ovadd max64 0 = 0. Proof. vm_compute. reflexivity. Qed.
-Example ovadd_bottom : alu_eval Ovadd min64 top = 1. Proof. vm_compute. reflexivity. Qed.
-Example ovadd_negatives_fit : alu_eval Ovadd top top = 0. Proof. vm_compute. reflexivity. Qed.
-Example ovadd_opposite_signs : alu_eval Ovadd max64 min64 = 0. Proof. vm_compute. reflexivity. Qed.
+Definition minus2 : Z := top - 1.
+Definition half_down : Z := 2 ^ 64 - 2 ^ 62.
+Definition checked_result (f : alu) (x y : Z) : Z := wrap (alu_eval f x y).
+
+Example cadd_fits : checked_result Cadd 1 2 = 3. Proof. vm_compute. reflexivity. Qed.
+Example cadd_negative : checked_result Cadd top top = minus2. Proof. vm_compute. reflexivity. Qed.
+Example cadd_overflow : checked_result Cadd max64 1 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cadd_spreads_left : checked_result Cadd min64 1 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cadd_spreads_right : checked_result Cadd 1 min64 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cadd_landing : checked_result Cadd half_down half_down = min64. Proof. vm_compute. reflexivity. Qed.
+Example cadd_opposite : checked_result Cadd max64 (2 ^ 64 - max64) = 0. Proof. vm_compute. reflexivity. Qed.
+Example csub_fits : checked_result Csub 3 2 = 1. Proof. vm_compute. reflexivity. Qed.
+Example csub_negative : checked_result Csub 2 3 = top. Proof. vm_compute. reflexivity. Qed.
+Example csub_overflow : checked_result Csub max64 top = min64. Proof. vm_compute. reflexivity. Qed.
+Example csub_spreads_left : checked_result Csub min64 0 = min64. Proof. vm_compute. reflexivity. Qed.
+Example csub_spreads_right : checked_result Csub 0 min64 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cmul_fits : checked_result Cmul 3 4 = 12. Proof. vm_compute. reflexivity. Qed.
+Example cmul_negative : checked_result Cmul top 5 = top - 4. Proof. vm_compute. reflexivity. Qed.
+Example cmul_both_negative : checked_result Cmul top top = 1. Proof. vm_compute. reflexivity. Qed.
+Example cmul_overflow : checked_result Cmul max64 2 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cmul_landing : checked_result Cmul (2 ^ 62) minus2 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cmul_low : checked_result Cmul max64 minus2 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cmul_spreads : checked_result Cmul min64 0 = min64. Proof. vm_compute. reflexivity. Qed.
+Example cmul_spreads_right : checked_result Cmul 1 min64 = min64. Proof. vm_compute. reflexivity. Qed.

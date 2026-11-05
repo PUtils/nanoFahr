@@ -68,12 +68,15 @@ cannot be proved. Only benchmarks can show real speed.
 
 ## 3. Above nanoFahr
 
-- microFahr, then Fahr. See the rule below. microFahr is the first thin slice: a small language with a
+- [microFahr](https://github.com/PUtils/microFahr), in its own repository, then Fahr. See the rule below. microFahr is the first thin slice: a small language with a
   plain, unverified compiler, which is safe because a compiler bug cannot escape the sandbox. It is
   for finding out what real code needs. A first count of [what it needs from nanoFahr](design/what-fahr-needs.md)
   shows nothing blocks it.
 - [Memory in Fahr](design/fahr-memory.md): `gc` or `ngc` per function, memory nodes and `defrag()`.
   Proposed, not built.
+- Overflow behaviour chosen per variable in Fahr, not microFahr, as part of the type: `clamp i16 x` stays at its limit, `modulo i16 x` wraps, `panic i16 x` gives
+  `Undefined`, `assertive i16 x` stops with an error, and `wassertive i16 x` warns and wraps. An expression follows the mode of where it is written, so `a + b` going
+  into a `clamp` clamps, whatever `a` and `b` are. Only `panic` reserves its lowest value and needs proof before use. Decided, not designed in detail.
 - File extensions: `.nfahr` for nanoFahr source, `.fahr` for Fahr source, like `.c`, and
   `.ifahr` for what a Fahr file imports, like a header.
 - A proof checker written in Fahr. CompCert would only show it was compiled faithfully,

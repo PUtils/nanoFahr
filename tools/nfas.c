@@ -31,7 +31,7 @@ static const op_info OPS[] = {
     {"or", 20, S_ABC}, {"xor", 21, S_ABC}, {"shl", 22, S_ABC}, {"shr", 23, S_ABC},
     {"ltu", 24, S_ABC}, {"eq", 25, S_ABC}, {"divu", 26, S_ABC}, {"remu", 27, S_ABC},
     {"slt", 28, S_ABC}, {"sra", 29, S_ABC}, {"divs", 30, S_ABC}, {"rems", 31, S_ABC},
-    {"mulhu", 80, S_ABC}, {"ovadd", 81, S_ABC},
+    {"mulhu", 80, S_ABC}, {"cadd", 81, S_ABC}, {"csub", 82, S_ABC}, {"cmul", 83, S_ABC},
     {"fadd", 96, S_ABC}, {"fsub", 97, S_ABC}, {"fmul", 98, S_ABC}, {"fdiv", 99, S_ABC},
     {"flt", 100, S_ABC}, {"fle", 101, S_ABC}, {"feq", 102, S_ABC},
     {"fsqrt", 104, S_AB}, {"itof", 105, S_AB}, {"ftoi", 106, S_AB}, {"ftos", 107, S_AB}, {"stof", 108, S_AB},

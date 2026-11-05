@@ -12,7 +12,8 @@ int main(int argc, char **argv)
 {
     static uint8_t file[1 << 22];
     static uint64_t ops[256];
-    static uint8_t granted[1];
+    static uint8_t granted[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+    static uint8_t io[1 << 20];
     FILE *f = fopen(argv[1], "rb");
     size_t n;
     nf_prog p;
@@ -28,12 +29,12 @@ int main(int argc, char **argv)
     p.code = file + 56 + 4 * caps;
     p.mem = calloc(p.mem_size + 1, 1);
     p.granted = granted;
-    p.granted_len = 0;
+    p.granted_len = 8;
     p.host = no_host;
     p.host_ctx = NULL;
     p.host_io = no_io;
-    p.io_buf = NULL;
-    p.io_cap = 0;
+    p.io_buf = io;
+    p.io_cap = le64(file + 24);
     p.modules = le64(file + 48);
     base = 56 + 4 * caps + p.code_len * 8;
     for (i = 0; (uint64_t)i < le64(file + 40); i = i + 1) { p.mem[i] = file[base + (uint64_t)i]; }

@@ -21,7 +21,7 @@ import tempfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ALU = {"add": 16, "sub": 17, "mul": 18, "and": 19, "or": 20, "xor": 21, "shl": 22, "shr": 23,
        "ltu": 24, "eq": 25, "divu": 26, "remu": 27, "slt": 28, "sra": 29, "divs": 30, "rems": 31,
-       "mulhu": 80, "ovadd": 81}
+       "mulhu": 80, "cadd": 81, "csub": 82, "cmul": 83}
 EXT = {"sext8": 4, "sext16": 5, "sext32": 6, "zext32": 7}
 FLOAT3 = {"fadd": 96, "fsub": 97, "fmul": 98, "fdiv": 99, "flt": 100, "fle": 101, "feq": 102}
 FLOAT2 = {"fsqrt": 104, "itof": 105, "ftoi": 106, "ftos": 107, "stof": 108}

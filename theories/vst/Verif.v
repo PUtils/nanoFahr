@@ -18,7 +18,7 @@ Variable world_rep : val -> W -> mpred.
 (* In the order the functions appear in the C, with a vacuous entry for each of
    CompCert's runtime externals, none of which nf_vm.c calls. *)
 Definition all_specs : funspecs :=
-  ltac:(old_with_library prog [ goto_spec; sext32_spec; in_bounds_spec; load_spec; store_spec; copy_in_spec; copy_out_spec; is_reg_spec; is_zero_spec; shape_a_spec; shape_a_imm_spec; shape_ab_spec; shape_abc_spec; shape_ab_imm_spec; shape_imm_spec; canonical_spec; mulhu_spec; ovadd_spec; ext_spec; alu_spec; div_eval_spec; canon64_spec; canon32_spec; fadd_spec; fsub_spec; fmul_spec; fdiv_spec; fbin_spec; is_nan_spec; fkey_spec; fcmp_spec; signed_as_spec; ftoi_spec; itof_spec; ftos_spec; stof_spec; sqrt_raw_spec; fsqrt_spec; fun1_spec; module_on_spec; cost_spec; halt_spec; li_spec; mov_spec; exec_ext_spec; exec_alu_spec; exec_div_spec; exec_fbin_spec; exec_fcmp_spec; exec_fun1_spec; exec_load_spec; exec_store_spec; bnz_spec; jal_spec; jr_spec; exec_host_spec W host world_rep; exec_hostio_spec W host world_rep; low_spec; arith_spec; mem_spec; flow_spec W host world_rep; float_spec; execute_spec W host world_rep; step_spec W host world_rep; sys_step_spec W host world_rep; sys_run_spec W host world_rep ]).
+  ltac:(old_with_library prog [ goto_spec; sext32_spec; in_bounds_spec; load_spec; store_spec; copy_in_spec; copy_out_spec; is_reg_spec; is_zero_spec; shape_a_spec; shape_a_imm_spec; shape_ab_spec; shape_abc_spec; shape_ab_imm_spec; shape_imm_spec; canonical_spec; mulhu_spec; ovadd_spec; ovsub_spec; mulhs_spec; cadd_spec; csub_spec; cmul_spec; ext_spec; alu_spec; div_eval_spec; canon64_spec; canon32_spec; fadd_spec; fsub_spec; fmul_spec; fdiv_spec; fbin_spec; is_nan_spec; fkey_spec; fcmp_spec; signed_as_spec; ftoi_spec; itof_spec; ftos_spec; stof_spec; sqrt_raw_spec; fsqrt_spec; fun1_spec; module_on_spec; cost_spec; halt_spec; li_spec; mov_spec; exec_ext_spec; exec_alu_spec; exec_div_spec; exec_fbin_spec; exec_fcmp_spec; exec_fun1_spec; exec_load_spec; exec_store_spec; bnz_spec; jal_spec; jr_spec; exec_host_spec W host world_rep; exec_hostio_spec W host world_rep; low_spec; arith_spec; mem_spec; flow_spec W host world_rep; float_spec; execute_spec W host world_rep; step_spec W host world_rep; sys_step_spec W host world_rep; sys_run_spec W host world_rep ]).
 
 (* What is assumed of nf_sqrt.c, the one function here that is not proved. *)
 Definition sqrt_raw_assumption (Espec : OracleKind) : Prop :=
@@ -52,6 +52,11 @@ Proof.
   semax_func_cons (body_nf_canonical).
   semax_func_cons (body_nf_mulhu).
   semax_func_cons (body_nf_ovadd).
+  semax_func_cons (body_nf_ovsub).
+  semax_func_cons (body_nf_mulhs).
+  semax_func_cons (body_nf_cadd).
+  semax_func_cons (body_nf_csub).
+  semax_func_cons (body_nf_cmul).
   semax_func_cons (body_nf_ext).
   semax_func_cons (body_nf_alu).
   semax_func_cons (body_nf_div_eval).

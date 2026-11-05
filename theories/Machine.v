@@ -44,7 +44,7 @@ Record State : Type := mkState {
 }.
 
 Inductive alu : Type :=
-  | Add | Sub | Mul | And | Or | Xor | Shl | Shr | Ltu | Eq | Slt | Sra | Mulhu | Ovadd.
+  | Add | Sub | Mul | And | Or | Xor | Shl | Shr | Ltu | Eq | Slt | Sra | Mulhu | Cadd | Csub | Cmul.
 
 Inductive ext : Type := Sext8 | Sext16 | Sext32 | Zext32.
 
@@ -80,7 +80,7 @@ Definition alu_opcode (op : alu) : Z :=
   match op with
   | Add => 16 | Sub => 17 | Mul => 18 | And => 19 | Or => 20
   | Xor => 21 | Shl => 22 | Shr => 23 | Ltu => 24 | Eq => 25
-  | Slt => 28 | Sra => 29 | Mulhu => 80 | Ovadd => 81
+  | Slt => 28 | Sra => 29 | Mulhu => 80 | Cadd => 81 | Csub => 82 | Cmul => 83
   end.
 
 Definition alu_of_opcode (n : Z) : option alu :=
@@ -97,7 +97,9 @@ Definition alu_of_opcode (n : Z) : option alu :=
   else if n =? 28 then Some Slt
   else if n =? 29 then Some Sra
   else if n =? 80 then Some Mulhu
-  else if n =? 81 then Some Ovadd
+  else if n =? 81 then Some Cadd
+  else if n =? 82 then Some Csub
+  else if n =? 83 then Some Cmul
   else None.
 
 Definition is_reg (r : Z) : bool := (0 <=? r) && (r <? 16).

@@ -37,7 +37,7 @@ The data section loads at address 0, and the rest of memory starts as zeros.
 | `add sub mul and or xor shl shr ltu eq divu remu rA, rB, rC` | `rA := rB op rC`, unsigned |
 | `slt sra divs rems rA, rB, rC` | The signed forms: `rB < rC`, shift keeping the sign, division and remainder |
 | `mulhu rA, rB, rC` | `rA :=` the high 64 bits of the unsigned product |
-| `ovadd rA, rB, rC` | `rA :=` 1 if the signed sum `rB + rC` overflows, otherwise 0. It computes no sum |
+| `cadd csub cmul rA, rB, rC` | Checked signed arithmetic. `rA :=` the result, or `Undefined`, -2^63, if either input is it or the result does not fit between -(2^63 - 1) and 2^63 - 1 |
 | `li rA, imm` | `rA :=` imm, sign-extended |
 | `mov rA, rB` | `rA := rB` |
 | `sext8 sext16 sext32 rA, rB` | `rA :=` the low bits of `rB`, sign-extended |

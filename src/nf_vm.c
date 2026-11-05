@@ -154,7 +154,7 @@ static int nf_canonical(uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t im
         return nf_shape_ab(a, b, c, imm);
     case 16: case 17: case 18: case 19: case 20:
     case 21: case 22: case 23: case 24: case 25:
-    case 28: case 29: case 80: case 81: /* alu */
+    case 28: case 29: case 80: case 81: case 82: case 83: /* alu */
     case 26: case 27: case 30: case 31: /* division */
         return nf_shape_abc(a, b, c, imm);
     case 32: case 33: case 34: case 35:
@@ -189,11 +189,67 @@ static uint64_t nf_mulhu(uint64_t x, uint64_t y)
     return p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
 }
 
+/* Checked arithmetic. 0x8000000000000000, -2^63, is Undefined: it spreads, and a result outside the
+   symmetric range gives it. A result of exactly -2^63 is returned as it is, which is the same word. */
+
 /* 1 when the signed sum overflows: both inputs have the same sign, and the wrapped sum the other. */
 static uint64_t nf_ovadd(uint64_t x, uint64_t y)
 {
     uint64_t r = x + y;
     return ((x ^ r) & (y ^ r)) >> 63;
+}
+
+/* 1 when the signed difference overflows: the inputs have different signs, and the wrapped
+   difference has not kept the sign of x. */
+static uint64_t nf_ovsub(uint64_t x, uint64_t y)
+{
+    uint64_t r = x - y;
+    return ((x ^ y) & (x ^ r)) >> 63;
+}
+
+/* The high half of the signed product: the unsigned one, less the other operand for each negative one. */
+static uint64_t nf_mulhs(uint64_t x, uint64_t y)
+{
+    int64_t sx = (int64_t)x;
+    int64_t sy = (int64_t)y;
+    uint64_t hx = (uint64_t)(sx >> 63) & y;
+    uint64_t hy = (uint64_t)(sy >> 63) & x;
+    uint64_t hi = nf_mulhu(x, y);
+    return hi - hx - hy;
+}
+
+static uint64_t nf_cadd(uint64_t x, uint64_t y)
+{
+    uint64_t over;
+    if (x == 0x8000000000000000ULL) { return 0x8000000000000000ULL; }
+    if (y == 0x8000000000000000ULL) { return 0x8000000000000000ULL; }
+    over = nf_ovadd(x, y);
+    if (over != 0) { return 0x8000000000000000ULL; }
+    return x + y;
+}
+
+static uint64_t nf_csub(uint64_t x, uint64_t y)
+{
+    uint64_t over;
+    if (x == 0x8000000000000000ULL) { return 0x8000000000000000ULL; }
+    if (y == 0x8000000000000000ULL) { return 0x8000000000000000ULL; }
+    over = nf_ovsub(x, y);
+    if (over != 0) { return 0x8000000000000000ULL; }
+    return x - y;
+}
+
+/* The product fits exactly when its high half is the sign of its low half. */
+static uint64_t nf_cmul(uint64_t x, uint64_t y)
+{
+    uint64_t lo = x * y;
+    int64_t slo = (int64_t)lo;
+    uint64_t sign = (uint64_t)(slo >> 63);
+    uint64_t hi;
+    if (x == 0x8000000000000000ULL) { return 0x8000000000000000ULL; }
+    if (y == 0x8000000000000000ULL) { return 0x8000000000000000ULL; }
+    hi = nf_mulhs(x, y);
+    if (hi != sign) { return 0x8000000000000000ULL; }
+    return lo;
 }
 
 static uint64_t nf_ext(uint8_t op, uint64_t x)
@@ -241,8 +297,12 @@ static uint64_t nf_alu(uint8_t op, uint64_t x, uint64_t y)
         return (uint64_t)((int64_t)x >> (y & 63));
     case 80:
         return nf_mulhu(x, y);
-    default: /* 81, the only other value nf_canonical lets through */
-        return nf_ovadd(x, y);
+    case 81:
+        return nf_cadd(x, y);
+    case 82:
+        return nf_csub(x, y);
+    default: /* 83, the only other value nf_canonical lets through */
+        return nf_cmul(x, y);
     }
 }
 

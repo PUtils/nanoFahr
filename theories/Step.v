@@ -73,6 +73,15 @@ Definition ext_eval (f : ext) (x : Z) : Z :=
   | Zext32 => x mod 2 ^ 32
   end.
 
+(* The word Fahr reserves as Undefined: -2^63, so the range is symmetric. A checked operation gives it
+   when either input already is it, so it spreads as a NaN does, or when the answer falls outside the
+   symmetric range, -2^63 itself included, so a number never becomes Undefined by accident. *)
+Definition undefined_word : Z := 2 ^ 63.
+
+Definition checked (x y s : Z) : Z :=
+  if (x =? undefined_word) || (y =? undefined_word) || (s <=? - 2 ^ 63) || (2 ^ 63 <=? s)
+  then undefined_word else s.
+
 Definition alu_eval (f : alu) (x y : Z) : Z :=
   match f with
   | Add => x + y
@@ -88,8 +97,9 @@ Definition alu_eval (f : alu) (x y : Z) : Z :=
   | Slt => if to_signed x <? to_signed y then 1 else 0
   | Sra => Z.shiftr (to_signed x) (y mod 64)
   | Mulhu => x * y / 2 ^ 64
-  | Ovadd => let s := to_signed x + to_signed y in
-             if (s <? - 2 ^ 63) || (2 ^ 63 <=? s) then 1 else 0
+  | Cadd => checked x y (to_signed x + to_signed y)
+  | Csub => checked x y (to_signed x - to_signed y)
+  | Cmul => checked x y (to_signed x * to_signed y)
   end.
 
 (* The float functions the machine is built on. Everything proved in this model holds for

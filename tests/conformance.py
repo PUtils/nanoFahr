@@ -16,7 +16,7 @@ import struct
 import subprocess
 import sys
 
-ALU = [*range(16, 26), 28, 29, 80, 81]
+ALU = [*range(16, 26), 28, 29, 80, 81, 82, 83]
 EXT = [4, 5, 6, 7]
 DIV = [26, 27, 30, 31]
 MEM = [32, 33, 34, 35, 36, 37, 38, 39]
@@ -54,7 +54,8 @@ MIN_BYTE_CALLS = 100
 # Vectors above these sizes stay out of the interpreter build, which embeds them.
 INTERP_MAX_CODE = 4096
 INTERP_MAX_MEM = 4096
-INTERP_FLOAT_EVERY = 16
+INTERP_PAIR_EVERY = 16
+PAIR_OPCODES = {28, 29, 30, 31, 80, 81, 82, 83, *FLOATS}
 
 
 def ins(op, a=0, b=0, c=0, imm=0):
@@ -113,13 +114,14 @@ def directed():
     ]
     # Signed operations, multiply-high and extension, on values either side of each edge.
     edges = [0, 1, 2, 3, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000,
-             0xFFFFFFFF, 0x100000000, 0x123456789ABCDEF0, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 2, 2**64 - 1]
+             0xFFFFFFFF, 0x100000000, 0x123456789ABCDEF0, 2**62, 2**64 - 2**62, 3037000499, 3037000500,
+             2**64 - 3037000500, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 2, 2**64 - 1]
     for x in edges:
         for op in EXT:
             out.append((16, 60, 0, load_constant(1, x) + ins(op, 2, 1) + ins(1, 2)))
         for y in edges:
             pair = load_constant(1, x) + load_constant(2, y, scratch=12, shift=13)
-            for op in [28, 29, 30, 31, 80, 81]:
+            for op in [28, 29, 30, 31, 80, 81, 82, 83]:
                 out.append((16, 60, 0, pair + ins(op, 3, 1, 2) + ins(1, 3)))
     # Float arithmetic and comparison on every pair of edges, and the rest on each edge.
     for x in FLOAT_EDGES:
@@ -486,10 +488,10 @@ def main():
 
     if args.interp:
         small = lambda v: len(v[3]) <= INTERP_MAX_CODE and v[0] <= INTERP_MAX_MEM
-        # The interpreter is slow, and thousands of float pairs would take it many minutes.
-        ends_in_float = lambda v: len(v[3]) >= 16 and v[3][-16] in FLOATS
-        floats = [v for v in dirs if small(v) and ends_in_float(v)]
-        subset = [v for v in dirs if small(v) and not ends_in_float(v)] + floats[::INTERP_FLOAT_EVERY] + rand[:150] + loops[:30]
+        # The interpreter is slow, and the pairs of edge values would take it most of an hour.
+        ends_in_pair = lambda v: len(v[3]) >= 16 and v[3][-16] in PAIR_OPCODES
+        pairs = [v for v in dirs if small(v) and ends_in_pair(v)]
+        subset = [v for v in dirs if small(v) and not ends_in_pair(v)] + pairs[::INTERP_PAIR_EVERY] + rand[:150] + loops[:30]
         write_interp(args.interp, subset)
         with open(args.interp + ".lines", "w") as f:
             f.write("\n".join(to_line(v) for v in subset) + "\n")

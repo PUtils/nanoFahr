@@ -258,7 +258,9 @@ Proof.
   - forward_call (pp, sh, p, l, s, st, M.Slt, a, b, c). close_pure.
   - forward_call (pp, sh, p, l, s, st, M.Sra, a, b, c). close_pure.
   - forward_call (pp, sh, p, l, s, st, M.Mulhu, a, b, c). close_pure.
-  - forward_call (pp, sh, p, l, s, st, M.Ovadd, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Cadd, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Csub, a, b, c). close_pure.
+  - forward_call (pp, sh, p, l, s, st, M.Cmul, a, b, c). close_pure.
   - forward_call (pp, sh, p, l, s, st, 26, M.Divu a b c, a, b, c). close_pure.
   - forward_call (pp, sh, p, l, s, st, 27, M.Remu a b c, a, b, c). close_pure.
   - forward_call (pp, sh, p, l, s, st, 30, M.Divs a b c, a, b, c). close_pure.
@@ -304,7 +306,9 @@ Proof.
   - forward_call (pp, sh, p, l, s, st, M.Slt, a, b, c). close_simple.
   - forward_call (pp, sh, p, l, s, st, M.Sra, a, b, c). close_simple.
   - forward_call (pp, sh, p, l, s, st, M.Mulhu, a, b, c). close_simple.
-  - forward_call (pp, sh, p, l, s, st, M.Ovadd, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Cadd, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Csub, a, b, c). close_simple.
+  - forward_call (pp, sh, p, l, s, st, M.Cmul, a, b, c). close_simple.
   - forward_call (pp, sh, p, l, s, st, imm).
     { match goal with Hr : running_ok _ _ |- _ => destruct Hr as [_ [Rr [Pr _]]] end.
       split; [apply imm_range64; rep_lia | auto]. }

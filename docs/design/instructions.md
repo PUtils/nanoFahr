@@ -19,7 +19,7 @@ cost.
 | Extension | 4 `sext8`, 5 `sext16`, 6 `sext32`, 7 `zext32` | `rA :=` the low bits of `rB`, extended |
 | Signed | 28 `slt`, 29 `sra`, 30 `divs`, 31 `rems` | See below |
 | Wide multiply | 80 `mulhu` | `rA :=` the high 64 bits of the unsigned product |
-| Overflow check | 81 `ovadd` | `rA :=` 1 if the signed sum of `rB` and `rC` overflows, otherwise 0. See [what Fahr needs](what-fahr-needs.md) |
+| Checked arithmetic | 81 `cadd`, 82 `csub`, 83 `cmul` | `rA :=` the result, or the reserved word -2^63 if an input already is it or the result does not fit. See [Integers](#integers) |
 | Float arithmetic | 96 `fadd`, 97 `fsub`, 98 `fmul`, 99 `fdiv`, 104 `fsqrt` | IEEE 754 binary64, round to nearest, one canonical NaN |
 | Float comparison | 100 `flt`, 101 `fle`, 102 `feq` | `rA :=` 1 or 0, false if either is a NaN |
 | Float conversion | 105 `itof`, 106 `ftoi`, 107 `ftos`, 108 `stof` | Signed 64-bit to f64, f64 to signed 64-bit, f64 to f32, f32 to f64 |
@@ -291,26 +291,17 @@ most negative number by -1 is defined, and VST proves the C reaches no undefined
 wrapping is still a mistake waiting to happen, so Fahr's ordinary integers should detect it and give
 `Undefined` as well.
 
-The problem is space. Every 64-bit pattern is already a number, so unlike a rational there is no
-free pattern. **So this belongs in Fahr's types, not in the core,** which has to keep wrapping for
-hashes, addresses and cryptography, and wrapping stays available in Fahr as an explicit type.
+The problem is space: every 64-bit pattern is already a number, so there is no free pattern as there is in a
+rational. **So signed integers give one up, as floats do for NaN:** -2^63 is `Undefined`, which also leaves a
+symmetric range, so negating never overflows.
 
-| Check | Instructions, counted by hand, not run |
-|---|---|
-| Unsigned add | `add`, `ltu` |
-| Unsigned multiply | `mul`, `mulhu` |
-| Signed add | `ovadd`, `add`, with a `bnz` between |
-| Signed multiply | Longer: there is no `mulhs`, and it would be built from `mulhu` |
-| Division | Test the divisor first, so `DivZero` is never reached |
+`cadd`, `csub` and `cmul` work as NaN does. Each gives the result, or `Undefined` if either input already is it or the
+result does not fit, so it spreads by itself and is tested once, where the value is used. Plain `add`, `sub` and `mul`
+keep wrapping, for hashes, addresses and cryptography, and that stays available in Fahr as an explicit type.
 
-Fahr then picks one of two representations, a decision for its compiler and not for this machine:
-
-- **Value and status, in two registers.** Every 64-bit value stays usable, at twice the registers.
-- **A reserved pattern,** say -2^63 as `Undefined`. One register and a symmetric range, but it holds
-  only one reason, and every operation must test for it.
-
-If these sequences turn out to be slow, checked instructions can be added to the core later without
-breaking anything. Whether that is needed is not measured.
+A reserved word holds one reason, not three: it says only that something went wrong. An earlier version had `ovadd`,
+a pure overflow test, but it let `Undefined + 1` become a number, and so needed about 11 instructions for a correct
+checked add, against 1 here. These are for 64 bits. Narrower widths are not designed yet.
 
 ### Width
 

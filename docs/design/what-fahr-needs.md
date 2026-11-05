@@ -34,7 +34,7 @@ needs a check per call.
 
 | Candidate | Today | With an instruction | Can a translator recover it? |
 |---|---|---|---|
-| **Signed add overflow check, now `ovadd`** | 6: `xor`, `xor`, `and`, `li`, `slt`, `bnz` | 2: `ovadd`, `bnz` | Probably not. C and Clight have no overflow flag to reach for. Not tried |
+| **Signed add overflow check, now `cadd`** | 6: `xor`, `xor`, `and`, `li`, `slt`, `bnz` | 1, and no branch: `cadd` gives `Undefined` | Probably not. C and Clight have no overflow flag to reach for. Not tried |
 | **Generation check on a pointer** | 6: `shr`, `shl`, `shr`, `load64`, `eq`, `bnz` | Fewer, depending on the design | Partly: the shifts become a mask |
 | **Constant in an arithmetic instruction** | 2: `li`, then the operation | 1 | Yes, already measured |
 | **Compare and branch** | 2 | 1 | Yes, already measured |
@@ -64,11 +64,10 @@ needs a check per call.
 
 ## What this suggests
 
-**1. The overflow check was the strongest candidate, and is now `ovadd`.** If Fahr's integers are checked
-by default, it runs on nearly every addition, and it is the one here a translator probably cannot recover.
-`sum_ovadd` takes 12 instructions per element, against 17 for the same checks in `sum_checked`. Subtraction
-needs the same treatment and multiplication is longer, as there is no signed multiply-high. Neither is
-added yet or has been run.
+**1. The overflow check was the strongest candidate, and is now `cadd`, `csub` and `cmul`.** If Fahr's integers are
+checked by default, it runs on nearly every operation, and it is the one here a translator probably cannot recover.
+Because `Undefined` is a reserved value that spreads, the check becomes part of the operation and is tested once,
+where the value is used: `sum_cadd` takes 10 instructions per element, against 17 in `sum_checked` and 8 unchecked.
 
 **2. The generation check costs more than first described.** It is one load and compare in spirit, but 6
 instructions here, because the pointer has to be taken apart first. It is worth designing with Fahr's
