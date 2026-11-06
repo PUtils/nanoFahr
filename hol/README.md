@@ -9,6 +9,8 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 |---|---|
 | [`machineScript.sml`](machineScript.sml) | **The machine:** state, every instruction, decoding, fuel, traps, host calls and several instances. It means what `theories/Machine.v` and `theories/Step.v` mean |
 | [`theoremsScript.sml`](theoremsScript.sml) | **The security theorems,** restating `theories/Theorems.v`: see below |
+| [`isolationScript.sml`](isolationScript.sml) | **What a program can learn:** the host and memory outside its block, restating `theories/Isolation.v` |
+| [`encodingScript.sml`](encodingScript.sml) | **The encoding is a bijection,** restating `theories/Encoding.v` |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
 | [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
 | [`trial/`](trial/README.md) | The two Pancake trials: one instruction, then the main loop |
@@ -36,13 +38,34 @@ choice of them.
 | `instance_frame` | A step of one instance leaves every other instance as it was |
 | `no_caps_keeps_world` | A program with no capability cannot change the world |
 | `non_interference` | If no other instance holds a capability, nothing they hold or do can affect instance i or the world, under any schedule |
+| `step_pc_fuel` | A step moves the pc only to inside the code, and never adds fuel |
 
 No cheat, oracle or axiom; the script checks this. It builds in about a second. Six bugs planted in `machineScript.sml` each broke
 the theorem that guards against it: a store with no bounds check, a host call without its capability, a jump not checked, an instruction
 that costs nothing, `hostio` writing past its limit, and a step of one instance touching another.
 
-Still to restate from Rocq: the isolation theorems of `Isolation.v` (what a host call can see and write), the invariants of
-`Invariants.v`, and the encoding being unambiguous (`Encoding.v`).
+`isolationScript.sml` bounds what a program can learn, which is a separate claim from what it can change:
+
+| Theorem | What it says |
+|---|---|
+| `host_unreachable_without_capability`, `run_host_independent` | Unless the instruction is a granted host call, swapping in any other host changes nothing |
+| `granted_call_is_exact` | A granted word call gives the host exactly r1 and r2, and changes only r0, the pc and the world |
+| `ungranted_call_traps`, `hostio_denied` | A call without its capability traps, and the host never runs |
+| `hostio_exact` | A byte call that passes its checks gives the host exactly its input range, and writes only r0, r1, the output range and the world |
+| `hostio_out_of_bounds`, `hostio_too_large` | A byte call with a range outside the block, or larger than allowed, traps before the host runs |
+| `hostio_bad_host_writes_nothing` | A host that answers with more than it was allowed writes nothing at all |
+| `read_confinement`, `run_read_confinement` | Memory outside the block cannot influence a program, even through what it reads |
+| `module_off_traps`, `step_floats_unreachable` | Without the f64 module a float opcode traps, and no float function can affect anything |
+
+`encodingScript.sml` proves `encode_decode` (whatever decodes is the only encoding of its instruction) and `decode_encode` (every
+well-formed instruction decodes from its encoding). They go opcode by opcode: for a fixed opcode the decoder collapses to one branch at
+once, which takes 17 seconds for all of them, where splitting its 45 conditions symbolically takes minutes.
+
+The invariants of `Invariants.v` that registers hold 64 bits and memory holds bytes are the types here, so they need no proof.
+
+Six more bugs were planted for these: `hostio` reading one byte past its range, a word call showing the host r3, a load reading past its
+width, `halt` accepting a non-zero field, float opcodes allowed without the module, and a jump target off by one. Each broke a theorem,
+the last two in the opcode-by-opcode encoding proof, at opcodes 1 and 48.
 
 ## Tested against the Rocq machine
 

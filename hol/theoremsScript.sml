@@ -214,6 +214,27 @@ Proof
   gvs[] >> first_x_assum irule >> simp[combinTheory.APPLY_UPDATE_THM] >> metis_tac[]
 QED
 
+(* ---- Invariants ---- *)
+
+(* Registers holding 64 bits and memory holding bytes, which theories/Invariants.v proves, are the types here. What remains: a step moves
+   the pc only to somewhere inside the code, and never adds fuel, so a host's bookkeeping about either stays true over a whole run. *)
+Theorem exec_pc_fuel:
+  ((FST (exec fo host p s w i)).pc = s.pc \/ (FST (exec fo host p s w i)).pc < p.code_len) /\
+  (FST (exec fo host p s w i)).fuel = s.fuel
+Proof
+  Cases_on `i` >> simp[exec_def] >> rw[] >> rpt (pairarg_tac >> gvs[]) >> rw[goto_def]
+QED
+
+Theorem step_pc_fuel:
+  ((FST (step fo host p s w)).pc = s.pc \/ (FST (step fo host p s w)).pc < p.code_len) /\
+  (FST (step fo host p s w)).fuel <= s.fuel
+Proof
+  rw[step_def] >> CASE_TAC >> simp[] >>
+  qmatch_goalsub_abbrev_tac `exec fo host p s1 w x` >>
+  `s1.pc = s.pc /\ s1.fuel = s.fuel - step_cost p s.pc` by simp[Abbr `s1`] >>
+  metis_tac[exec_pc_fuel, arithmeticTheory.SUB_LESS_EQ]
+QED
+
 (* No cheat and no oracle. DISK_THM only marks a theorem read back from a stored theory. *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
@@ -223,4 +244,5 @@ val _ = List.app (fn (n, th) =>
            ("pc_stays_in_code", pc_stays_in_code), ("capability_safety", capability_safety),
            ("fuel_decreases", fuel_decreases), ("termination", termination),
            ("fuel_is_the_sum_of_costs", fuel_is_the_sum_of_costs), ("instance_frame", instance_frame),
-           ("no_caps_keeps_world", no_caps_keeps_world), ("non_interference", non_interference)];
+           ("no_caps_keeps_world", no_caps_keeps_world), ("non_interference", non_interference),
+           ("step_pc_fuel", step_pc_fuel)];
