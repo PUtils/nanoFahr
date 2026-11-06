@@ -101,6 +101,13 @@ cannot be proved. Only benchmarks can show real speed.
   `for` already gives it, or else `unbound`. A reachable `break` alone is not a reason, as `while (true) { if (x == 5) { break; } }` never ends
   if nothing changes `x`. Some loops that do end will be refused, and need restructuring or `unbound`. This is also what a proof of a whole
   program needs: a proof about a loop that might not end covers only the runs that do end.
+- Hot reload in Fahr, so a game's developers see a change without restarting it. **Decided:** a function descriptor marks a function that can be
+  replaced while the program runs, and a config file can enable it for whole files, or forbid it. The unit is a function, since calls already
+  go through one point that can be redirected; a block would have to capture the locals around it. The descriptor's name is not chosen.
+  The new code is checked, then runs as nanoFahr bytecode in a function's slot, inside the sandbox, so a broken reload fails without corrupting
+  the program. Open: re-checking only what changed, which range types make local, since a function's proof depends only on what it calls'
+  signatures; what a reload does to data whose layout changed; and **proving hot reload,** which is required, later. This is not a JIT. A JIT
+  would reuse the proved native translator at runtime, and buys Fahr little, as its types are already known when it compiles.
 - File extensions: `.nfahr` for nanoFahr source, `.fahr` for Fahr source, like `.c`, and
   `.ifahr` for what a Fahr file imports, like a header.
 - A proof checker written in Fahr. CompCert would only show it was compiled faithfully,
