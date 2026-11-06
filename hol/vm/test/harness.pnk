@@ -1,0 +1,40 @@
+// Runs vm_step on conformance vectors: @next has C write the next vector into memory, @report has C print the final state.
+// Layout from @base: the control block at +0, the registers at +128, then from +1024 a 64-byte header, the code, and memory.
+fun main() {
+  var k = @base;
+  var buf = @base + 1024;
+  var running = 1;
+  while (running == 1) {
+    @next(0, 0, buf, 64);
+    var more = lds 1 buf;
+    if (more == 0) {
+      running = 0;
+    } else {
+      var msz = lds 1 (buf + 8);
+      var fuel = lds 1 (buf + 16);
+      var clen = lds 1 (buf + 24);
+      var mods = lds 1 (buf + 32);
+      var total = 64 + (clen << 3) + msz;
+      @load(0, 0, buf, total);
+      st k, 0;
+      st (k + 8), fuel;
+      st (k + 16), 0;
+      st (k + 24), 0;
+      st (k + 32), (@base + 128);
+      st (k + 40), (buf + 64 + (clen << 3));
+      st (k + 48), msz;
+      st (k + 56), (buf + 64);
+      st (k + 64), clen;
+      st (k + 72), mods;
+      var i = 0;
+      while (i <+ 16) { st (@base + 128 + (i << 3)), 0; i = i + 1; }
+      var s = 0;
+      while (s == 0) {
+        var 1 z = vm_step(k);
+        s = lds 1 (k + 16);
+      }
+      @report(0, 0, @base, 1024 + total);
+    }
+  }
+  return 0;
+}

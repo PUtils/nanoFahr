@@ -1,0 +1,6 @@
+test/all.pnk
+test/vm.S
+test/vmtest
+test/err.txt
+err.txt
+.hol/

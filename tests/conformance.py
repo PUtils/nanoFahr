@@ -112,7 +112,8 @@ def directed():
         (16, 10, 0, li(1, -1) + li(2, 65) + ins(22, 3, 1, 2) + ins(23, 4, 1, 2) + halt),
         (16, 20, 0, li(1, -1) + ins(24, 2, 0, 1) + ins(24, 3, 1, 0) + ins(25, 4, 1, 1) + halt),
     ]
-    # Signed operations, multiply-high and extension, on values either side of each edge.
+    # Division, signed operations, multiply-high and extension, on values either side of each edge. Unsigned division by a divisor
+    # above 2^63 is where a shift-and-subtract divider has to carry a bit.
     edges = [0, 1, 2, 3, 0x7F, 0x80, 0xFF, 0x100, 0x7FFF, 0x8000, 0xFFFF, 0x10000, 0x7FFFFFFF, 0x80000000,
              0xFFFFFFFF, 0x100000000, 0x123456789ABCDEF0, 2**62, 2**64 - 2**62, 3037000499, 3037000500,
              2**64 - 3037000500, 2**63 - 1, 2**63, 2**63 + 1, 2**64 - 2, 2**64 - 1]
@@ -121,7 +122,7 @@ def directed():
             out.append((16, 60, 0, load_constant(1, x) + ins(op, 2, 1) + ins(1, 2)))
         for y in edges:
             pair = load_constant(1, x) + load_constant(2, y, scratch=12, shift=13)
-            for op in [28, 29, 30, 31, 80, 81, 82, 83]:
+            for op in [26, 27, 28, 29, 30, 31, 80, 81, 82, 83]:
                 out.append((16, 60, 0, pair + ins(op, 3, 1, 2) + ins(1, 3)))
     # Float arithmetic and comparison on every pair of edges, and the rest on each edge.
     for x in FLOAT_EDGES:
