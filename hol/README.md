@@ -8,6 +8,7 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | File | What it is |
 |---|---|
 | [`machineScript.sml`](machineScript.sml) | **The machine:** state, every instruction, decoding, fuel, traps, host calls and several instances. It means what `theories/Machine.v` and `theories/Step.v` mean |
+| [`theoremsScript.sml`](theoremsScript.sml) | **The security theorems,** restating `theories/Theorems.v`: see below |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
 | [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
 | [`trial/`](trial/README.md) | The two Pancake trials: one instruction, then the main loop |
@@ -18,6 +19,30 @@ Written for HOL4, not translated from the Rocq files. Registers and memory hold 
 numbers, so nothing wraps by accident. The instructions, their encoding and the order of every check are the same as in `Step.v`, so
 `mfc` and existing `.nfb` files are unaffected. The float functions are a parameter, as in Rocq: everything about the machine holds for any
 choice of them.
+
+## The security theorems
+
+`theoremsScript.sml` proves, for every program including malformed ones, any float functions and any host:
+
+| Theorem | What it says |
+|---|---|
+| `memory_confinement` | A step never changes memory outside the instance's block |
+| `out_of_bounds_traps` | An access outside the block traps, and changes no register, no memory and not the world |
+| `pc_stays_in_code` | A machine still running after a step has its pc inside the code |
+| `capability_safety` | The world changes only through a host call whose capability is granted |
+| `fuel_decreases` | An executed step costs exactly what its instruction costs, a trapping one included |
+| `termination` | With fuel n, n + 1 steps always leave the machine stopped |
+| `fuel_is_the_sum_of_costs` | What a run leaves is the starting fuel less what each step cost |
+| `instance_frame` | A step of one instance leaves every other instance as it was |
+| `no_caps_keeps_world` | A program with no capability cannot change the world |
+| `non_interference` | If no other instance holds a capability, nothing they hold or do can affect instance i or the world, under any schedule |
+
+No cheat, oracle or axiom; the script checks this. It builds in about a second. Six bugs planted in `machineScript.sml` each broke
+the theorem that guards against it: a store with no bounds check, a host call without its capability, a jump not checked, an instruction
+that costs nothing, `hostio` writing past its limit, and a step of one instance touching another.
+
+Still to restate from Rocq: the isolation theorems of `Isolation.v` (what a host call can see and write), the invariants of
+`Invariants.v`, and the encoding being unambiguous (`Encoding.v`).
 
 ## Tested against the Rocq machine
 
