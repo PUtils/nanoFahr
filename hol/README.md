@@ -11,6 +11,8 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | [`theoremsScript.sml`](theoremsScript.sml) | **The security theorems,** restating `theories/Theorems.v`: see below |
 | [`isolationScript.sml`](isolationScript.sml) | **What a program can learn:** the host and memory outside its block, restating `theories/Isolation.v` |
 | [`encodingScript.sml`](encodingScript.sml) | **The encoding is a bijection,** restating `theories/Encoding.v` |
+| [`fileScript.sml`](fileScript.sml) | **The `.nfb` format and loader,** restating `theories/File.v` |
+| [`checksScript.sml`](checksScript.sml) | Fails the build if any theorem rests on an oracle or axiom, or has a free variable named like a constant |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
 | [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
 | [`trial/`](trial/README.md) | The two Pancake trials: one instruction, then the main loop |
@@ -60,6 +62,25 @@ that costs nothing, `hostio` writing past its limit, and a step of one instance 
 `encodingScript.sml` proves `encode_decode` (whatever decodes is the only encoding of its instruction) and `decode_encode` (every
 well-formed instruction decodes from its encoding). They go opcode by opcode: for a fixed opcode the decoder collapses to one branch at
 once, which takes 17 seconds for all of them, where splitting its 45 conditions symbolically takes minutes.
+
+`fileScript.sml` defines the file format and what a file loads into, and proves:
+
+| Theorem | What it says |
+|---|---|
+| `parse_accepted` | An accepted file meets every limit, its data fits its memory, its length adds up exactly, its capabilities are strictly increasing, and it needs only modules the host offers |
+| `parse_serialize` | Writing any valid image and reading it back gives the same image and capabilities |
+| `serialize_parse` | Every accepted file is exactly the serialization of what was parsed from it, so nothing in a file is ignored |
+| `grant_within_allowed`, `grant_only_requested`, `grant_refused` | A loaded program holds a capability only if it requested it and the host allowed it, and a refused grant names the capability |
+| `loaded_code_exact`, `loaded_mem_exact`, `loaded_sizes`, `loaded_modules`, `loaded_data_inside` | The loaded program is the file's code, memory, sizes and modules, and nothing else |
+
+Bytes are `word8` here, so the hypotheses Rocq needs that every element of a file is a byte go away. Seven bugs planted in the format each
+broke a theorem: unsorted capabilities, data larger than memory, a module the host lacks, trailing bytes, data read from the wrong place,
+a capability granted that was not requested, and `serialize` writing one field twice.
+
+**`checksScript.sml` audits all 575 theorems** of these five theories on every build. Besides oracles and axioms, it looks for a free
+variable named like a constant: HOL4 reads a name it does not know as a variable, so a statement mentioning a constant whose theory is not
+loaded is about an arbitrary function, and can be proved while meaning nothing. That happened once, `SORTED` in `parse_serialize` before
+the sorting theory was loaded; it was caught while proving, and fixed.
 
 The invariants of `Invariants.v` that registers hold 64 bits and memory holds bytes are the types here, so they need no proof.
 
