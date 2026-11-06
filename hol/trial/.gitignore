@@ -1,0 +1,8 @@
+.hol/
+build.log
+*.dumpedheap
+*Theory.sig
+*Theory.sml
+*.uo
+*.ui
+*.dat

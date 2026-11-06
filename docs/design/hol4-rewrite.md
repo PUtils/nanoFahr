@@ -1,6 +1,6 @@
 # Rewriting nanoFahr in HOL4
 
-**Status: decided 2026-11-06, not started.** nanoFahr is rewritten in HOL4, with the VM in Pancake compiled by CakeML. It replaces the
+**Status: decided 2026-11-06. A trial of one instruction is proved.** nanoFahr is rewritten in HOL4, with the VM in Pancake compiled by CakeML. It replaces the
 Rocq and C version in this repository, which is then retired.
 
 ## Why
@@ -40,8 +40,12 @@ Everything the README and TRUST.md promise, in this order:
 
 ## Open, and to find out early
 
-- **Proving Pancake code.** CakeML proves Pancake's compiler correct, but proving a Pancake program meets a specification has much less tooling
-  than VST gives C. Step 4 is the largest risk, and should be tried on one instruction before the rest is written.
+- **Proving Pancake code.** Tried on one instruction, `add`, in [`hol/trial`](../../hol/trial/README.md): proved both ways against
+  Pancake's semantics in about 100 lines, with no oracle, and seven planted bugs each caught. Straight-line code works by symbolic
+  evaluation. The main loop still needs induction on Pancake's clock.
+- **What Pancake lacks,** found by the trial: division, the high half of a multiply, floats, and being called from C. Division and `mulhu`
+  become software; **floats are software, proved against `binary_ieee`** (decided 2026-11-06), not a trusted call to C; and the VM's loop has
+  to be the Pancake program, reaching hosts through its foreign calls. A later CakeML may add some of these; the pin is v3479.
 - **Platforms.** CakeML targets x86-64, Arm64, RISC-V, MIPS and Silver. OpenDoctrines also runs on the web and on 32-bit Arm. A target
   without a CakeML backend needs another way, and is that platform's limit, as the roadmap already accepts.
 - **Speed.** Pancake ran an earlier benchmark at 5.7 ns per step, against 3.3 for CompCert on a different machine. The native translator
