@@ -19,11 +19,27 @@ checked, a field masked too narrowly, subtracting, another opcode accepted, and 
 
 `cake --pancake --target=arm8` compiles the same source for Arm64. The release's default target is x86-64.
 
+## The loop: `loopTrialScript.sml`
+
+The second trial is a machine with two instructions, `add` and `halt`, and fuel, specified as `Step.v` specifies the real one: fuel is
+checked first, a bad pc traps after fuel is spent, and an `add` whose next pc is past the code still writes its register, then traps.
+`run` steps until the machine stops, and is proved to terminate. The Pancake version is one `while` loop that fetches the instruction
+word from code memory, decodes it and executes it.
+
+- **`body_correct`:** one pass of the loop body, from a state Pancake's memory and locals represent, ends in a state that represents
+  `step`'s result, in all 17 cases: out of fuel, a bad pc, `add` with and without a valid next pc, `halt`, and every illegal word.
+- **`loop_correct`:** with clock for every step the machine can take, the whole loop ends in a state representing what `run` gives.
+  Proved by induction on `run`, from `body_correct`.
+
+Both have no oracle and no axiom, and the theory builds in about 19 seconds. Nine planted bugs were each caught: fuel not spent (planted
+twice, the same bug in two spellings), running out one step early, a pc equal to the length allowed to run, the next pc not checked, a
+trapping `add` not writing its register, `halt` reading the wrong register or ignoring a field, and an illegal word reported as a bad pc.
+
 ## What it showed
 
 **Proving Pancake code works without a program logic.** `panSem`'s `evaluate` is a HOL function, so straight-line code is proved by
-evaluating it symbolically, with a few lemmas about bits. That covers decoding and every instruction's body. The main loop needs induction
-on Pancake's clock, which this trial did not reach.
+evaluating it symbolically, with a few lemmas about bits. That covers decoding and every instruction's body, and the loop is induction on
+the specification's `run` with Pancake's clock as the bound. Neither trial needed more than CakeML provides.
 
 **Missing from this Pancake, v3479:**
 
@@ -41,7 +57,9 @@ on Pancake's clock, which this trial did not reach.
 export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
 (cd $CAKEMLDIR/pancake/semantics && $HOLDIR/bin/Holmake panSemTheory)
 (cd $CAKEMLDIR/pancake/parser && $HOLDIR/bin/Holmake)
-$HOLDIR/bin/Holmake addTrialTheory
+$HOLDIR/bin/Holmake addTrialTheory loopTrialTheory
 ```
 
 The versions are microFahr's pins: HOL4 `1fd05b5`, CakeML `v3479`.
+
+`st` is a Pancake keyword, the store statement, so it cannot name a variable. The parser's error only names the line.

@@ -1,6 +1,6 @@
 # Rewriting nanoFahr in HOL4
 
-**Status: decided 2026-11-06. A trial of one instruction is proved.** nanoFahr is rewritten in HOL4, with the VM in Pancake compiled by CakeML. It replaces the
+**Status: decided 2026-11-06. Trials of one instruction and of the main loop are proved.** nanoFahr is rewritten in HOL4, with the VM in Pancake compiled by CakeML. It replaces the
 Rocq and C version in this repository, which is then retired.
 
 ## Why
@@ -41,8 +41,9 @@ Everything the README and TRUST.md promise, in this order:
 ## Open, and to find out early
 
 - **Proving Pancake code.** Tried on one instruction, `add`, in [`hol/trial`](../../hol/trial/README.md): proved both ways against
-  Pancake's semantics in about 100 lines, with no oracle, and seven planted bugs each caught. Straight-line code works by symbolic
-  evaluation. The main loop still needs induction on Pancake's clock.
+  Pancake's semantics in about 100 lines, with no oracle, and seven planted bugs each caught. Then a main loop over two instructions
+  with fuel, following `Step.v`: one iteration and the whole loop proved against `step` and `run`, eight distinct planted bugs caught.
+  Straight-line code works by symbolic evaluation, and the loop by induction on `run`.
 - **What Pancake lacks,** found by the trial: division, the high half of a multiply, floats, and being called from C. Division and `mulhu`
   become software; **floats are software, proved against `binary_ieee`** (decided 2026-11-06), not a trusted call to C; and the VM's loop has
   to be the Pancake program, reaching hosts through its foreign calls. A later CakeML may add some of these; the pin is v3479.
