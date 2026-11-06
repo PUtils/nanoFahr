@@ -26,6 +26,9 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] Host calls that exchange data: see [the design](design/host-data.md)
 - [x] Assembler, file format and example programs: see [the guide](assembly.md)
 - [x] The file loader proved in C, and joined to the VM's starting assumption
+- [ ] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
+      version: see [the plan](design/hol4-rewrite.md). Decided 2026-11-06, for licensing and so MicroFahr's proof targets the real machine.
+      The two open items above belong to the version being retired.
 
 ## 2. Speed
 

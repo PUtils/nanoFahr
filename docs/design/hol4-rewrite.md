@@ -1,0 +1,50 @@
+# Rewriting nanoFahr in HOL4
+
+**Status: decided 2026-11-06, not started.** nanoFahr is rewritten in HOL4, with the VM in Pancake compiled by CakeML. It replaces the
+Rocq and C version in this repository, which is then retired.
+
+## Why
+
+**Licensing.** The C VM is built with CompCert, whose licence limits use of the compiler for commercial gain, and a commercial ENOUGH! ships
+this VM. HOL4 and CakeML are BSD 3-clause. A rewrite, rather than a port, keeps the new code's origin plain: written for HOL4, not translated
+from the Rocq files.
+
+**One prover.** MicroFahr's compiler is proved in HOL4. With the machine in Rocq, its theorem would target a copy of `Machine.v` and `Step.v`
+that no theorem ties to the original. With the machine in HOL4, the compiler's theorem is about the real machine.
+
+**No float axioms.** `FloatSpec.v` rests on CompCert's floats and their axioms. HOL4's `binary_ieee` defines IEEE 754 with none.
+
+## Decided
+
+| | |
+|---|---|
+| Specification and proofs | HOL4, written fresh |
+| The VM | Pancake, compiled by CakeML's verified compiler |
+| Instructions and `.nfb` | Unchanged, so `mfc`, `nfas` and existing files keep working |
+| Where | Here, replacing `theories/` and `src/` |
+| The Rocq and C version | Retired once the new one works: archived under a tag, not kept as an oracle |
+
+## What has to be rewritten
+
+Everything the README and TRUST.md promise, in this order:
+
+1. **The machine:** state, decoding, `step`, `run`, the multi-instance `sys_step`, and the float operations as a parameter, as now.
+2. **The theorems:** isolation, non-interference, determinism, ending by fuel, the encoding being unambiguous, and what `Assumptions.v` and
+   `Invariants.v` hold. These are restated in HOL4 and proved again, not translated.
+3. **The file format:** `.nfb` parsing and loading, with what `File.v` says, and that a loaded file meets the machine's assumptions.
+4. **The VM in Pancake,** with a proof that it implements `step`, as VST proves `nf_step` against `Step.step` today. This replaces 64 C
+   functions and the loader.
+5. **The host boundary:** host calls go through CakeML's FFI to C. That C is trusted, as the C hosts are now.
+6. **Tests:** the conformance, system and file vectors, run against the new VM. Until the old one is retired, they also compare the two.
+7. **Retiring the old version:** tag it, remove `theories/`, `src/`, VST and CompCert from the build, and update the README and TRUST.md.
+
+## Open, and to find out early
+
+- **Proving Pancake code.** CakeML proves Pancake's compiler correct, but proving a Pancake program meets a specification has much less tooling
+  than VST gives C. Step 4 is the largest risk, and should be tried on one instruction before the rest is written.
+- **Platforms.** CakeML targets x86-64, Arm64, RISC-V, MIPS and Silver. OpenDoctrines also runs on the web and on 32-bit Arm. A target
+  without a CakeML backend needs another way, and is that platform's limit, as the roadmap already accepts.
+- **Speed.** Pancake ran an earlier benchmark at 5.7 ns per step, against 3.3 for CompCert on a different machine. The native translator
+  in the roadmap matters more than either.
+- **Licences of what is shipped.** HOL4 and CakeML are BSD 3-clause, so binaries reproduce their notice. Poly/ML, which runs HOL4, is LGPL
+  2.1, but it is a tool and nothing of it is shipped. Subdirectories of HOL4 and CakeML have not been audited for third-party files.
