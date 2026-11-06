@@ -109,9 +109,25 @@ lacks (variable shifts, multiplication, signed comparison and division, sign ext
 the ones it has and **proved equal**, and the translator is given the rewritten equations. What runs is the specification, not a second
 implementation of it.
 
+**The translation has no precondition left.** The translator first reported 20 functions that held only under side conditions, from
+operations such as dividing by `2 ** n` or taking `Num` of an integer. Each is proved always true in the script and recorded with
+`update_precondition`; the harness's number parsers were made total so that theirs hold too. The build stops if `run_line`, which runs a
+whole vector, still has one. `iquot` and `irem` keep theirs, a non-zero divisor, and are only reached past the machine's test for one.
+
+The runner's float arithmetic is `floatSpecScript.sml`'s own: CakeML's semantics defines its float operations as the same `machine_ieee`
+functions, so add, subtract, multiply, divide and square root run the specification. It has no conversion between integers and floats or
+between f64 and f32, so vectors using opcodes 105, 107 or 108 are left out.
+
 On the conformance vectors of `tests/conformance.py`, with its seed, the HOL4 machine and the OCaml extracted from `Step.v` agree on the
-final state of all 9,189 vectors that use no float instruction. Every ending occurs among them: halting, all seven traps and running out of
-fuel. The 10,084 vectors with float instructions are left out until the software floats exist.
+final state of **all 17,772 vectors** not using a float conversion, float arithmetic, comparison and `ftoi` included. Every ending occurs
+among them: halting, all seven traps and running out of fuel. 1,501 vectors using a conversion are left out.
+
+Float bugs planted in `floatSpecScript.sml`: a different canonical NaN breaks a proof, `canon64_nan`, before anything runs; subtraction
+with its operands swapped, and square root replaced by division, are each caught by the comparison.
+
+**CakeML's Arm64 backend in v3479 cannot run float arithmetic:** a program that reaches one exits with an error. The runner is built for
+x86-64 to test floats, and runs on Apple Silicon under Rosetta. This bears on the implementation: the VM's floats were already to be
+software, proved against `binary_ieee`, and this rules out relying on CakeML's floats on Arm64 in any case.
 
 The comparison was checked by planting six bugs in `machineScript.sml`, rebuilding and comparing again. Five were caught: an arithmetic
 shift filling with zeros, signed division rounding down, a bad jump moving the pc, `hostio` checking sizes before bounds, and `bnz`
@@ -120,9 +136,9 @@ is invisible to the machine.
 
 What is not covered yet:
 
-- **The translator's preconditions.** It reports that 20 functions, `step` among them, hold only under side conditions, from operations
-  such as dividing by `2 ** n` or taking `Num` of an integer. They have to be proved always true for the translated code to be covered by the translator's theorem. Until then the
-  agreement is tested, not proved.
+- **What the agreement is.** The translated machine is proved equal to `machineScript.sml`; the comparison with Rocq is tested. No
+  theorem can join the two provers, and the Rocq machine is being retired.
+- **The three float conversions** are not tested, for the reason above. Their definitions are `machine_ieee`'s, unchanged.
 - **The test harness** around the machine, reading vectors and printing states, is checked only by agreeing with the other runners.
 - **Several instances and the file loader** have their own vectors, `tests/system.py` and `tests/file.py`, not run here yet.
 
@@ -133,6 +149,6 @@ The versions are microFahr's pins: HOL4 `1fd05b5`, CakeML `v3479`, and the `v347
 ```bash
 export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
 (cd ref && $HOLDIR/bin/Holmake refProgTheory)    # about 6 minutes, writes ref/nfhol_ref.sexp
-(cd ref && cake --sexp=true --target=arm8 < nfhol_ref.sexp > nfhol_ref.S && cc -O2 -o nfhol_ref nfhol_ref.S path/to/basis_ffi.c)
-python3 ref/compare.py --ref ../build/nf_ref --hol ref/nfhol_ref
+(cd ref && cake --sexp=true --target=x64 < nfhol_ref.sexp > nfhol_ref_x64.S && cc -arch x86_64 -O2 -o nfhol_ref_x64 nfhol_ref_x64.S path/to/basis_ffi.c)
+python3 ref/compare.py --ref ../build/nf_ref --hol ref/nfhol_ref_x64
 ```

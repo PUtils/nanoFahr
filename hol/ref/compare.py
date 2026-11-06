@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Runs the HOL4 machine and the Rocq one on the same conformance vectors and compares every final state.
 
-The vectors are tests/conformance.py's, with its seed. Vectors with a float instruction anywhere in their code are left out, and counted,
-until the HOL4 machine has its software floats.
+The vectors are tests/conformance.py's, with its seed. The runner's float arithmetic is the specification's own, but it has no conversion
+between integers and floats or between f64 and f32, so vectors with opcode 105, 107 or 108 anywhere in their code are left out, and
+counted.
 
 usage: compare.py --ref build/nf_ref --hol hol/ref/nfhol_ref [--count N] [--loops N] [--seed S]
 """
@@ -16,7 +17,7 @@ import conformance  # noqa: E402
 
 
 def has_float(code):
-    return any(code[i] >= 96 for i in range(0, len(code), 8))
+    return any(code[i] in (105, 107, 108) for i in range(0, len(code), 8))
 
 
 def main():
@@ -43,7 +44,7 @@ def main():
     endings = {}
     for l in w:
         endings[l.split()[0]] = endings.get(l.split()[0], 0) + 1
-    print(f"{len(kept)} vectors compared, {len(vectors) - len(kept)} with floats left out; endings {dict(sorted(endings.items()))}")
+    print(f"{len(kept)} vectors compared, {len(vectors) - len(kept)} using a float conversion left out; endings {dict(sorted(endings.items()))}")
     if bad or len(g) != len(w):
         print(f"FAIL {len(bad)} differ, {len(g)} lines for {len(w)}")
         for i in bad[:5]:

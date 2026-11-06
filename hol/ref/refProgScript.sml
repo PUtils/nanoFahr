@@ -6,7 +6,7 @@
    tests/harness.h, is not part of the specification and is only checked by agreeing with the other implementations. *)
 Theory refProg
 Ancestors
-  machine integer_word mlvector regexp_compiler mlstring mlint fromSexp simpleSexpParse
+  machine floatSpec integer_word mlvector regexp_compiler mlstring mlint fromSexp simpleSexpParse machine_ieee
 Libs
   preamble basis wordsLib blastLib intLib
 
@@ -230,17 +230,63 @@ val r = translate (machineTheory.fcmp_eval_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.f_to_long_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.fun1_eval_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.step_cost_def |> REWRITE_RULE word_rw);
+
+(* ---- Every translator precondition is proved, so the translated machine's correctness theorem holds unconditionally ---- *)
+
+Theorem pow2_nonzero[local]:
+  !n. pow2 n <> 0
+Proof
+  rw[GSYM pow2_thm]
+QED
+
+(* Only used inside prove_side, which checks the definition exists first; the tactic is built before that check. *)
+fun side name = fetch "-" (name ^ "_side_def") handle HOL_ERR _ => TRUTH;
+
+(* Proves a precondition always holds and records it, or does nothing if the translator created none. A failed proof stops the build. *)
+val proved = ref ([] : thm list);
+fun prove_side name q tac =
+  case total (fetch "-") (name ^ "_side_def") of
+    NONE => ()
+  | SOME _ => let val th = Q.prove (q, tac) in proved := th :: !proved; ignore (update_precondition th) end;
+fun known () = !proved;
+
+val _ = prove_side "f_low63" `!x. f_low63_side x <=> T` (rw[side "f_low63", pow2_nonzero] >> simp (known ()));
+val _ = prove_side "f_is_nan" `!x. f_is_nan_side x <=> T` (rw[side "f_is_nan"] >> simp (known ()));
+val _ = prove_side "f_key" `!x. f_key_side x <=> T` (rw[side "f_key"] >> simp (known ()));
+val _ = prove_side "f_to_long" `!x. f_to_long_side x <=> T` (rw[side "f_to_long", pow2_nonzero] >> simp (known ()));
+val _ = prove_side "fun1_eval" `!fo f x. fun1_eval_side fo f x <=> T` (rw[side "fun1_eval"] >> simp (known ()));
+val _ = prove_side "fcmp_eval" `!f x y. fcmp_eval_side f x y <=> T` (rw[side "fcmp_eval"] >> simp (known ()));
+val _ = prove_side "alu_eval" `!f x y. alu_eval_side f x y <=> T` (rw[side "alu_eval", pow2_nonzero] >> simp (known ()));
+
+(* quot and rem need a non-zero divisor, and divs and rems only reach them past the test for one. *)
+Theorem iquot_side_nonzero[local]:
+  !x y. y <> 0 ==> iquot_side x y
+Proof
+  rw[side "iquot"] >> intLib.ARITH_TAC
+QED
+
 val r = translate (exec_x_def |> REWRITE_RULE word_rw);
+val _ = prove_side "exec_x" `!fo host p s w i. exec_x_side fo host p s w i <=> T`
+          (rw[side "exec_x", side "irem"] >> simp (known ()) >> irule iquot_side_nonzero >> gvs[integer_wordTheory.w2i_eq_0]);
 val r = translate (machineTheory.step_def |> REWRITE_RULE [exec_x_thm] |> REWRITE_RULE word_rw);
+val _ = prove_side "step" `!fo host p s w. step_side fo host p s w <=> T` (rw[side "step"] >> simp (known ()));
 val r = translate (machineTheory.sys_step_def |> REWRITE_RULE word_rw);
+val _ = prove_side "sys_step" `!fo host progs ss w i. sys_step_side fo host progs ss w i <=> T` (rw[side "sys_step"] >> simp (known ()));
 
 (* ---- The test harness: not specification, checked only by agreeing with the other implementations ---- *)
 
-(* Floats are left out of these vectors until the software floats exist, so every float function here is a placeholder. *)
+(* The machine's real float functions, from floatSpec, for the five the translator can run: CakeML's own semantics defines its float
+   arithmetic as these same machine_ieee functions. It has no conversion between integers and floats or between f64 and f32, so those
+   three are placeholders here, and compare.py leaves out vectors that use opcodes 105, 107 or 108. *)
 Definition test_fo_def:
-  test_fo = <| f_add := (\x y. 0w); f_sub := (\x y. 0w); f_mul := (\x y. 0w); f_div := (\x y. 0w);
-               f_sqrt := (\x. 0w); f_of_long := (\x. 0w); f_to_single := (\x. 0w); f_of_single := (\x. 0w) |>
+  test_fo = <| f_add := ieee_ops.f_add ; f_sub := ieee_ops.f_sub ; f_mul := ieee_ops.f_mul ; f_div := ieee_ops.f_div ;
+               f_sqrt := ieee_ops.f_sqrt ; f_of_long := (\x. 0w) ; f_to_single := (\x. 0w) ; f_of_single := (\x. 0w) |>
 End
+
+val fp_rw = [ieee_ops_def, fp64_add_def, fp64_sub_def, fp64_mul_def, fp64_div_def, fp64_sqrt_def, combinTheory.o_THM,
+             GSYM ml_translatorTheory.float64_add_thm, GSYM ml_translatorTheory.float64_sub_thm,
+             GSYM ml_translatorTheory.float64_mul_thm, GSYM ml_translatorTheory.float64_div_thm,
+             GSYM ml_translatorTheory.float64_sqrt_thm];
 
 (* List functions for the harness, so that it depends on nothing the translator has not seen. *)
 Definition zeros_def:
@@ -318,8 +364,13 @@ Definition fnv_def:
   fnv (h:word64) [] = h /\ fnv h ((b:word8) :: bs) = fnv (n2w (w2n (h ?? w2w b) * 1099511628211)) bs
 End
 
+(* Total, so that the translator needs no condition on the input: a character that is not a digit counts as 0. *)
+Definition digit_def:
+  digit c = if ORD c < 48 then 0n else ORD c - 48
+End
+
 Definition parse_num_acc_def:
-  parse_num_acc n [] = n /\ parse_num_acc n (c :: cs) = parse_num_acc (10 * n + (ORD c - 48)) cs
+  parse_num_acc n [] = n /\ parse_num_acc n (c :: cs) = parse_num_acc (10 * n + digit c) cs
 End
 
 Definition parse_num_def:
@@ -327,7 +378,8 @@ Definition parse_num_def:
 End
 
 Definition hex_val_def:
-  hex_val c = if ORD c < 58 then ORD c - 48 else if ORD c < 71 then ORD c - 55 else ORD c - 87
+  hex_val c = if ORD c < 48 then 0n else if ORD c < 58 then ORD c - 48 else if ORD c < 65 then 0
+              else if ORD c < 71 then ORD c - 55 else if ORD c < 97 then 0 else ORD c - 87
 End
 
 Definition parse_hex_def:
@@ -363,21 +415,51 @@ val r = translate take0_def;
 val r = translate bump_def;
 val r = translate gen_acc_def;
 val r = translate gen_def;
-val r = translate test_fo_def;
+val r = translate canon64_def;
+val r = translate (test_fo_def |> SIMP_RULE (srw_ss()) fp_rw);
 val r = translate test_hosts_def;
 val r = translate make_prog_def;
 val r = translate init_state_def;
 val r = translate flatten_regs_def;
 val r = translate flatten_mem_def;
+Theorem gen_acc_length[local]:
+  !n f acc. LENGTH (gen_acc f n acc) = n + LENGTH acc
+Proof
+  Induct >> rw[gen_acc_def]
+QED
+
+Theorem gen_length[local]:
+  LENGTH (gen f n) = n
+Proof
+  rw[gen_def, gen_acc_length]
+QED
+
+val _ = prove_side "flatten_regs" `!s. flatten_regs_side s <=> T` (rw[side "flatten_regs", regexp_compilerTheory.length_def, gen_length] >> simp (known ()));
+val _ = prove_side "flatten_mem" `!n s. flatten_mem_side n s <=> T` (rw[side "flatten_mem", regexp_compilerTheory.length_def, gen_length] >> simp (known ()));
 val r = translate go_def;
+val _ = prove_side "go" `!p size k n s w. go_side p size k n s w <=> T`
+          (Induct_on `k` >> rw[Once (side "go")] >> simp (known ()) >> rpt (pairarg_tac >> gvs[]) >> simp (known ()));
 val r = translate status_code_def;
 val r = translate fnv_def;
+val r = translate digit_def;
 val r = translate parse_num_acc_def;
+val _ = prove_side "digit" `!c. digit_side c <=> T` (rw[side "digit"] >> simp (known ()));
+val _ = prove_side "parse_num_acc" `!n cs. parse_num_acc_side n cs <=> T` (Induct_on `cs` >> rw[Once (side "parse_num_acc")] >> simp (known ()));
 val r = translate parse_num_def;
+val _ = prove_side "parse_num" `!cs. parse_num_side cs <=> T` (rw[side "parse_num"] >> simp (known ()));
 val r = translate hex_val_def;
+val _ = prove_side "hex_val" `!c. hex_val_side c <=> T` (rw[side "hex_val"] >> simp (known ()));
 val r = translate parse_hex_def;
+val _ = prove_side "parse_hex" `!cs. parse_hex_side cs <=> T` (ho_match_mp_tac parse_hex_ind >> rw[] >> rw[Once (side "parse_hex")] >> simp (known ()));
 val r = translate regs_text_def;
 val r = translate run_line_def;
+val _ = prove_side "run_line" `!l. run_line_side l <=> T` (rw[side "run_line"] >> simp (known ()));
+
+(* Stops the build if run_line's certificate still holds only under a precondition: nothing the program runs may be conditional. *)
+val _ = let val v = concl (fetch "-" "run_line_v_thm")
+            val sides = find_terms (fn t => is_const t andalso String.isSuffix "_side" (fst (dest_const t))) v
+        in if null sides then print "run_line is translated with no precondition\n"
+           else raise Fail ("run_line still has preconditions: " ^ String.concatWith ", " (map (fst o dest_const) sides)) end;
 
 val main = process_topdecs `
   fun loop is =
