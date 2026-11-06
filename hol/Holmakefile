@@ -1,1 +1,1 @@
-INCLUDES = $(HOLDIR)/src/integer
+INCLUDES = $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point

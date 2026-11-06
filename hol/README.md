@@ -12,6 +12,8 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | [`isolationScript.sml`](isolationScript.sml) | **What a program can learn:** the host and memory outside its block, restating `theories/Isolation.v` |
 | [`encodingScript.sml`](encodingScript.sml) | **The encoding is a bijection,** restating `theories/Encoding.v` |
 | [`fileScript.sml`](fileScript.sml) | **The `.nfb` format and loader,** restating `theories/File.v` |
+| [`floatSpecScript.sml`](floatSpecScript.sml) | **IEEE 754 as the machine's float functions,** from HOL4's `machine_ieee`, restating `theories/FloatSpec.v` without its axioms |
+| [`endToEndScript.sml`](endToEndScript.sml) | **From a file to a finished run:** what holds of every file the loader accepts |
 | [`checksScript.sml`](checksScript.sml) | Fails the build if any theorem rests on an oracle or axiom, or has a free variable named like a constant |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
 | [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
@@ -77,7 +79,19 @@ Bytes are `word8` here, so the hypotheses Rocq needs that every element of a fil
 broke a theorem: unsorted capabilities, data larger than memory, a module the host lacks, trailing bytes, data read from the wrong place,
 a capability granted that was not requested, and `serialize` writing one field twice.
 
-**`checksScript.sml` audits all 575 theorems** of these five theories on every build. Besides oracles and axioms, it looks for a free
+`floatSpecScript.sml` defines the machine's float functions from HOL4's `machine_ieee`, which is built on `binary_ieee` with no axioms, where
+Rocq's `FloatSpec.v` rests on CompCert's floats and theirs. binary_ieee leaves the NaN an operation gives unspecified, so every NaN result
+is replaced by one canonical NaN, which is what makes float results fully determined. Proved: the bit test used for that is exactly IEEE's
+NaN in 64 and 32 bits (`nan64_bits`, `nan32_bits`); the machine's own NaN test in comparisons and `ftoi` is the same test
+(`f_is_nan_ieee`); and no float function leaves a NaN other than the canonical one, with an f32 result's top half zero
+(`ieee_ops_canonical`).
+
+`endToEndScript.sml` proves `file_safety`: for every file the loader accepts and the host grants, under any host and float functions, its
+program holds only capabilities the host allowed, never changes memory outside its block over a whole run, always stops within its fuel,
+and, holding no capability, cannot be influenced by any host. The Pancake VM is to be proved to implement `step`, for this to cover the
+code that runs.
+
+**`checksScript.sml` audits all 590 theorems** of these seven theories on every build. Besides oracles and axioms, it looks for a free
 variable named like a constant: HOL4 reads a name it does not know as a variable, so a statement mentioning a constant whose theory is not
 loaded is about an arbitrary function, and can be proved while meaning nothing. That happened once, `SORTED` in `parse_serialize` before
 the sorting theory was loaded; it was caught while proving, and fixed.
