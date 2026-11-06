@@ -1,0 +1,3 @@
+.hol/
+*.dumpedheap
+build.log

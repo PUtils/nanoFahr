@@ -1,0 +1,6 @@
+.hol/
+*.dumpedheap
+build.log
+*.sexp
+nfhol_ref*
+*.S

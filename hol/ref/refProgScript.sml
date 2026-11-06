@@ -1,0 +1,395 @@
+(* The machine specification as a program, so it can be tested against nanoFahr's conformance vectors.
+
+   Every step of machineScript.sml is translated into CakeML by its proof-producing translator, which only takes a few operations on words
+   natively. Each operation it lacks is defined here from the ones it has, and proved equal, so what runs is the specification and not a
+   second implementation of it. The test harness around it, reading a vector and printing the final state in the format of
+   tests/harness.h, is not part of the specification and is only checked by agreeing with the other implementations. *)
+Theory refProg
+Ancestors
+  machine integer_word mlvector regexp_compiler mlstring mlint fromSexp simpleSexpParse
+Libs
+  preamble basis wordsLib blastLib intLib
+
+val _ = translation_extends "basisProg";
+val _ = hide_environments true;
+
+(* ---- What the translator lacks, defined from what it has ---- *)
+
+Definition shl_def:
+  shl (x:word64) 0 = x /\ shl x (SUC n) = shl (x << 1) n
+End
+
+Definition shr_def:
+  shr (x:word64) 0 = x /\ shr x (SUC n) = shr (x >>> 1) n
+End
+
+Definition sar_def:
+  sar (x:word64) 0 = x /\ sar x (SUC n) = sar (x >> 1) n
+End
+
+Theorem shl_thm:
+  !n x. shl x n = x << n
+Proof
+  Induct >> rw[shl_def, LSL_ADD, ADD1] >> simp[LSL_ADD]
+QED
+
+Theorem shr_thm:
+  !n x. shr x n = x >>> n
+Proof
+  Induct >> rw[shr_def, LSR_ADD, ADD1] >> simp[LSR_ADD]
+QED
+
+Theorem sar_thm:
+  !n x. sar x n = x >> n
+Proof
+  Induct >> rw[sar_def, ASR_ADD, ADD1] >> simp[ASR_ADD]
+QED
+
+Theorem mul_thm:
+  (x:word64) * y = n2w (w2n x * w2n y)
+Proof
+  simp[word_mul_def]
+QED
+
+Theorem div_thm:
+  (x:word64) // y = n2w (w2n x DIV w2n y)
+Proof
+  simp[word_div_def]
+QED
+
+Theorem mod_thm:
+  word_mod (x:word64) y = n2w (w2n x MOD w2n y)
+Proof
+  simp[word_mod_def]
+QED
+
+Theorem lt_thm:
+  (x:word64) < y <=> w2i x < w2i y
+Proof
+  simp[WORD_LTi]
+QED
+
+Theorem sext32_thm:
+  (sw2sw (w:word32) : word64) = if w && 0x80000000w = 0x80000000w then w2w w || 0xFFFFFFFF00000000w else w2w w
+Proof
+  rw[] >> pop_assum mp_tac >> BBLAST_TAC
+QED
+
+Theorem ext_thm:
+  (sw2sw (w2w (x:word64) : word8) : word64) = (if x && 0x80w = 0x80w then (x && 0xFFw) || 0xFFFFFFFFFFFFFF00w else x && 0xFFw) /\
+  (sw2sw (w2w (x:word64) : word16) : word64) = (if x && 0x8000w = 0x8000w then (x && 0xFFFFw) || 0xFFFFFFFFFFFF0000w else x && 0xFFFFw) /\
+  (sw2sw (w2w (x:word64) : word32) : word64) =
+    (if x && 0x80000000w = 0x80000000w then (x && 0xFFFFFFFFw) || 0xFFFFFFFF00000000w else x && 0xFFFFFFFFw) /\
+  (w2w (w2w (x:word64) : word32) : word64) = x && 0xFFFFFFFFw
+Proof
+  rpt conj_tac >> rw[] >> TRY (pop_assum mp_tac) >> BBLAST_TAC
+QED
+
+Theorem bit0_thm:
+  word_bit 0 (ms:word64) <=> ms && 1w = 1w
+Proof
+  BBLAST_TAC
+QED
+
+Definition pow2_def:
+  pow2 0 = 1n /\ pow2 (SUC n) = 2 * pow2 n
+End
+
+Theorem pow2_thm:
+  !n. 2 ** n = pow2 n
+Proof
+  Induct >> simp[pow2_def, EXP]
+QED
+
+(* EL with an answer for every index, used where an index is already known to be in range. *)
+Definition el0_def:
+  el0 (n:num) ([]:word8 list) = 0w /\ el0 0 (x :: xs) = x /\ el0 (SUC n) (x :: xs) = el0 n xs
+End
+
+Theorem el0_thm:
+  !l n. n < LENGTH l ==> EL n l = el0 n l
+Proof
+  Induct >> rw[el0_def] >> Cases_on `n` >> fs[el0_def]
+QED
+
+Theorem write_bytes_thm:
+  write_bytes m a bs = \x. if a <= x /\ x < a + LENGTH bs then el0 (x - a) bs else m x
+Proof
+  rw[machineTheory.write_bytes_def, FUN_EQ_THM] >> rw[] >> irule el0_thm >> simp[]
+QED
+
+(* Truncating division on integers, from natural numbers. *)
+Definition iquot_def:
+  iquot (x:int) (y:int) =
+    if x < 0 then (if y < 0 then int_of_num (Num (-x) DIV Num (-y)) else - int_of_num (Num (-x) DIV Num y))
+    else (if y < 0 then - int_of_num (Num x DIV Num (-y)) else int_of_num (Num x DIV Num y))
+End
+
+Definition irem_def:
+  irem (x:int) (y:int) = x - iquot x y * y
+End
+
+Theorem quot_pos[local]:
+  !n m. m <> 0 ==> int_of_num n quot int_of_num m = int_of_num (n DIV m)
+Proof
+  rpt strip_tac >> irule integerTheory.INT_QUOT >> simp[]
+QED
+
+(* Explicit steps: with the reals loaded, the simplifier searches for minutes on the obvious proof. *)
+Theorem iquot_thm:
+  y <> 0 ==> x quot y = iquot x y
+Proof
+  strip_tac >> rewrite_tac[iquot_def] >>
+  Cases_on `x < 0` >> Cases_on `y < 0` >> asm_rewrite_tac[] >>
+  qabbrev_tac `n = Num (if x < 0 then -x else x)` >> qabbrev_tac `m = Num (if y < 0 then -y else y)` >>
+  `x = (if x < 0 then - int_of_num n else int_of_num n) /\ y = (if y < 0 then - int_of_num m else int_of_num m) /\ m <> 0` by
+     (unabbrev_all_tac >> rw[] >> intLib.ARITH_TAC) >>
+  qpat_x_assum `x = _` (fn th => once_rewrite_tac [th]) >> qpat_x_assum `y = _` (fn th => once_rewrite_tac [th]) >>
+  rfs[] >>
+  simp_tac std_ss [integerTheory.INT_QUOT_NEG, integerTheory.INT_NEG_EQ0, integerTheory.INT_INJ, integerTheory.INT_NEGNEG, quot_pos] >>
+  asm_simp_tac std_ss [integerTheory.INT_QUOT_NEG, integerTheory.INT_NEG_EQ0, integerTheory.INT_INJ, integerTheory.INT_NEGNEG,
+                       quot_pos, integerTheory.NUM_OF_INT]
+QED
+
+Theorem irem_thm:
+  y <> 0 ==> x rem y = irem x y
+Proof
+  strip_tac >> drule integerTheory.INT_REMQUOT >> disch_then (qspec_then `x` strip_assume_tac) >>
+  rewrite_tac[irem_def] >> `x quot y = iquot x y` by (irule iquot_thm >> simp[]) >>
+  qpat_x_assum `x quot y = _` (fn th => fs[th]) >> intLib.ARITH_TAC
+QED
+
+val word_rw = [shl_thm |> GSYM, shr_thm |> GSYM, sar_thm |> GSYM, mul_thm, div_thm, mod_thm, lt_thm, sext32_thm, ext_thm,
+               bit0_thm, combinTheory.UPDATE_def, EVAL ``INT_MINw : word64``, EVAL ``INT_MAXw : word64``, machineTheory.undefined_word_def,
+               EVAL ``(2:int) ** 63``, pow2_thm];
+
+(* exec with quot and rem replaced: they are only reached with a non-zero divisor, where they are equal. *)
+val exec_body = machineTheory.exec_def |> SPEC_ALL |> concl |> rhs;
+val exec_x_body = Term.subst [``int_quot`` |-> ``iquot``, ``int_rem`` |-> ``irem``] exec_body;
+
+Definition exec_x_def:
+  exec_x fo host p s (w:'w) i = ^exec_x_body
+End
+
+Theorem exec_x_thm:
+  exec fo host p s w i = exec_x fo host p s w i
+Proof
+  simp[machineTheory.exec_def, exec_x_def] >> Cases_on `i` >> simp[] >> rw[] >>
+  `w2i (s.regs n1) <> 0` by (CCONTR_TAC >> gvs[w2i_eq_0]) >> simp[iquot_thm, irem_thm]
+QED
+
+(* ---- Translation ---- *)
+
+val r = translate pow2_def;
+val r = translate shl_def;
+val r = translate shr_def;
+val r = translate sar_def;
+val r = translate iquot_def;
+val r = translate irem_def;
+val r = register_type ``:trap``;
+val r = register_type ``:status``;
+val r = register_type ``:prog``;
+val r = register_type ``:state``;
+val r = register_type ``:alu``;
+val r = register_type ``:ext``;
+val r = register_type ``:width``;
+val r = register_type ``:fbin``;
+val r = register_type ``:fcmp``;
+val r = register_type ``:fun1``;
+val r = register_type ``:instr``;
+val r = register_type ``:floatops``;
+val r = register_type ``:'w hosts``;
+val r = translate (machineTheory.alu_of_opcode_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.is_reg_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.decode_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.module_on_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.imm_of_bytes_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.fetch_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.opcode_cost_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.alu_opcode_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.encode_op_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.cost_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.width_bytes_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.load_le_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.byte_of_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.mem_write_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.read_bytes_def |> REWRITE_RULE word_rw);
+val r = translate el0_def;
+val r = translate write_bytes_thm;
+val r = translate (machineTheory.in_bounds_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.set_reg_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.goto_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.checked_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.alu_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.ext_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.fbin_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.f_low63_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.f_is_nan_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.f_key_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.fcmp_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.f_to_long_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.fun1_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.step_cost_def |> REWRITE_RULE word_rw);
+val r = translate (exec_x_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.step_def |> REWRITE_RULE [exec_x_thm] |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.sys_step_def |> REWRITE_RULE word_rw);
+
+(* ---- The test harness: not specification, checked only by agreeing with the other implementations ---- *)
+
+(* Floats are left out of these vectors until the software floats exist, so every float function here is a placeholder. *)
+Definition test_fo_def:
+  test_fo = <| f_add := (\x y. 0w); f_sub := (\x y. 0w); f_mul := (\x y. 0w); f_div := (\x y. 0w);
+               f_sqrt := (\x. 0w); f_of_long := (\x. 0w); f_to_single := (\x. 0w); f_of_single := (\x. 0w) |>
+End
+
+(* List functions for the harness, so that it depends on nothing the translator has not seen. *)
+Definition zeros_def:
+  zeros 0 = ([]:word8 list) /\ zeros (SUC n) = 0w :: zeros n
+End
+
+Definition take0_def:
+  take0 0 (l:word8 list) = [] /\ take0 (SUC n) [] = [] /\ take0 (SUC n) (x :: xs) = x :: take0 n xs
+End
+
+Definition bump_def:
+  bump ([]:word8 list) = [] /\ bump (b :: bs) = (b + 1w) :: bump bs
+End
+
+Definition gen_acc_def:
+  gen_acc (f:num -> 'a) 0 acc = acc /\ gen_acc f (SUC n) acc = gen_acc f n (f n :: acc)
+End
+
+Definition gen_def:
+  gen f n = gen_acc f n []
+End
+
+(* The test hosts of tests/harness.h and ref/main.ml. The world is a counter. Capability 7 lies, returning one byte too many. *)
+Definition test_hosts_def:
+  test_hosts : word64 hosts =
+    <| h_word := (\cap a0 a1 w. (a0 + n2w (3 * w2n a1) + w + n2w cap, w + 1w)) ;
+       h_bytes := (\cap arg input lim w.
+          ((arg + n2w (3 * LENGTH input) + w + n2w cap,
+            if cap = 7 then zeros (lim + 1) else bump (take0 lim input)), w + 1w)) |>
+End
+
+Definition make_prog_def:
+  make_prog (code:word8 list) (mem_size:num) (mask:word64) (mods:word64) =
+    let cv = Vector code in
+    <| code_byte := (\i. if i < length cv then sub cv i else 0w) ;
+       code_len := LENGTH code DIV 8 ; mem_size := mem_size ;
+       granted := (\c. c < 64 /\ shr mask c && 1w = 1w) ;
+       io_cap := 32 ; modules := mods |>
+End
+
+Definition init_state_def:
+  init_state fuel = <| regs := (\r. 0w) ; mem := (\x. 0w) ; pc := 0 ; fuel := fuel ; stat := Running |>
+End
+
+(* regs and mem are closures that grow with every write, so reads slow down with the length of a run. These replace them with vectors
+   holding the same values, as ref/main.ml does. *)
+Definition flatten_regs_def:
+  flatten_regs s = let v = Vector (gen s.regs 16) in s with regs := (\r. if r < 16 then sub v r else 0w)
+End
+
+Definition flatten_mem_def:
+  flatten_mem size s = let v = Vector (gen s.mem size) in s with mem := (\x. if x < size then sub v x else 0w)
+End
+
+Definition go_def:
+  go p size 0 (n:num) s (w:word64) = (s, w) /\
+  go p size (SUC k) n s w =
+    if s.stat <> Running then (s, w)
+    else
+      let (s1, w1) = step test_fo test_hosts p s w ;
+          s2 = flatten_regs s1 ;
+          s3 = (if 0 < size /\ n MOD 128 = 127 then flatten_mem size s2 else s2) in
+      go p size k (n + 1) s3 w1
+End
+
+Definition status_code_def:
+  status_code Running = (0n, 0w:word64) /\ status_code (Halted c) = (1, c) /\
+  status_code (Trapped BadPc) = (2, 0w) /\ status_code (Trapped Illegal) = (3, 0w) /\
+  status_code (Trapped MemFault) = (4, 0w) /\ status_code (Trapped DivZero) = (5, 0w) /\
+  status_code (Trapped BadCap) = (6, 0w) /\ status_code OutOfFuel = (7, 0w) /\
+  status_code (Trapped IoTooLarge) = (8, 0w) /\ status_code (Trapped HostFault) = (9, 0w)
+End
+
+Definition fnv_def:
+  fnv (h:word64) [] = h /\ fnv h ((b:word8) :: bs) = fnv (n2w (w2n (h ?? w2w b) * 1099511628211)) bs
+End
+
+Definition parse_num_acc_def:
+  parse_num_acc n [] = n /\ parse_num_acc n (c :: cs) = parse_num_acc (10 * n + (ORD c - 48)) cs
+End
+
+Definition parse_num_def:
+  parse_num cs = parse_num_acc 0 cs
+End
+
+Definition hex_val_def:
+  hex_val c = if ORD c < 58 then ORD c - 48 else if ORD c < 71 then ORD c - 55 else ORD c - 87
+End
+
+Definition parse_hex_def:
+  parse_hex (c1 :: c2 :: rest) = (n2w (16 * hex_val c1 + hex_val c2) : word8) :: parse_hex rest /\
+  parse_hex _ = []
+End
+
+Definition regs_text_def:
+  regs_text (r:num -> word64) 0 = [] /\
+  regs_text r (SUC n) = regs_text r n ++ [strlit " "; num_to_str (w2n (r n))]
+End
+
+Definition run_line_def:
+  run_line (l:mlstring) =
+    case tokens (\c. c = #" " \/ c = #"\n") l of
+    | [ms; fu; ma; mo; hx] =>
+        let mem_size = parse_num (explode ms) ; fuel = parse_num (explode fu) ;
+            mask = n2w (parse_num (explode ma)) ; mods = n2w (parse_num (explode mo)) ;
+            code = parse_hex (explode hx) ;
+            sparse = (16777216 < mem_size) ; size = (if sparse then 0 else mem_size) ;
+            p = make_prog code mem_size mask mods ;
+            (s, w) = go p size (fuel + 2) 0 (init_state fuel) 0w ;
+            (st, halt) = status_code s.stat ;
+            hash = (if sparse then 0w else fnv 0xcbf29ce484222325w (gen s.mem size)) in
+        concat ([num_to_str st; strlit " "; num_to_str (w2n halt); strlit " "; num_to_str s.pc; strlit " ";
+                 num_to_str s.fuel; strlit " "; num_to_str (w2n w)] ++ regs_text s.regs 16 ++
+                [strlit " "; num_to_str (w2n hash); strlit "\n"])
+    | _ => strlit "bad line\n"
+End
+
+val r = translate zeros_def;
+val r = translate take0_def;
+val r = translate bump_def;
+val r = translate gen_acc_def;
+val r = translate gen_def;
+val r = translate test_fo_def;
+val r = translate test_hosts_def;
+val r = translate make_prog_def;
+val r = translate init_state_def;
+val r = translate flatten_regs_def;
+val r = translate flatten_mem_def;
+val r = translate go_def;
+val r = translate status_code_def;
+val r = translate fnv_def;
+val r = translate parse_num_acc_def;
+val r = translate parse_num_def;
+val r = translate hex_val_def;
+val r = translate parse_hex_def;
+val r = translate regs_text_def;
+val r = translate run_line_def;
+
+val main = process_topdecs `
+  fun loop is =
+    case TextIO.inputLine is of
+      None => ()
+    | Some l => (TextIO.print (run_line l); loop is);
+  fun main u = loop (TextIO.openStdIn ());`;
+val _ = append_prog main;
+
+val call = process_topdecs `val _ = main ();`;
+val whole = rhs (concl (EVAL (listSyntax.mk_append (get_prog (get_ml_prog_state ()), call))));
+val text = rhs (concl (EVAL ``print_sexp (listsexp (MAP decsexp ^whole))``));
+val out = TextIO.openOut "nfhol_ref.sexp";
+val _ = TextIO.output (out, stringSyntax.fromHOLstring text);
+val _ = TextIO.closeOut out;
