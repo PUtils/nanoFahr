@@ -4,3 +4,4 @@ build.log
 *.sexp
 nfhol_ref*
 *.S
+cake.err
