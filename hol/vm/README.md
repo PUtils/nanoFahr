@@ -22,7 +22,24 @@ Pancake stores words, so the proofs hold whatever its byte order.
 
 [`vm.pnk`](vm.pnk) has every instruction except the float arithmetic and conversions and the host calls, which set status 3 for now:
 fetch and decode, `li`, `mov`, extension, the ALU with checked arithmetic and `mulhu`, division in software, loads and stores of every
-width, jumps, `jal`, `jr` and halting, with every trap. **Nothing about it is proved yet.**
+width, jumps, `jal`, `jr` and halting, with every trap.
+
+Proved so far, each function's body run from exactly the locals a call gives it ([`helpersScript.sml`](helpersScript.sml)), against
+what [`machineScript.sml`](../machineScript.sml) says:
+
+| Function | Theorem | Proved equal to |
+|---|---|---|
+| `sext8`, `sext16`, `sext32` | `sext*_correct` | `ext_eval` |
+| `fits` | `fits_correct` | the bounds test, on numbers that do not wrap |
+| `mulhu` | `mulhu_correct` | `alu_eval Mulhu`, the high half of the 128-bit product |
+| `cadd`, `csub` | `cadd_correct`, `csub_correct` | `alu_eval Cadd`, `alu_eval Csub`, Undefined included |
+| `load_le` | `load_le_correct` | the machine's `load_le`, for 1, 2, 4 and 8 readable bytes |
+| `store_le` | `store_le_correct` | the stores, byte by byte, low byte first |
+| `udiv` | `udiv_correct` | `//` and `word_mod`, in exactly 64 clock ticks |
+
+The arithmetic behind them is in [`arithScript.sml`](arithScript.sml), about words alone: `mulhu` through four 32-bit products, checked
+arithmetic through HOL's overflow theorems, `cmul` through 128-bit words (`cmul_spec`), and the division round (`udiv_round`). Still to
+prove: `cmul` (it calls `mulhu`, so it needs the call rule), `goto`, `next`, `reg`, `alu`, `is_alu`, and `vm_step` against `step`.
 
 Tested: [`test/`](test) runs it on the conformance vectors through a small harness, a Pancake main loop that asks C for each vector and
 has C print the final state. It agrees with the Rocq machine on all 10,077 vectors it covers; those with host calls, floats or memory
