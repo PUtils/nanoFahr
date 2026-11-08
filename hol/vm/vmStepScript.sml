@@ -1,0 +1,323 @@
+(* One pass of vm_step against one machine step. rep says the Pancake memory at the control block k holds the machine state s of program
+   p; layout says the blocks it uses do not overlap. The theorem: from a state rep relates, vm_step ends in one rep relates to what step
+   gives, for every instruction the VM implements. *)
+Theory vmStep
+Ancestors
+  panSem panLang vmProg machine arith helpers calls funs
+Libs
+  preamble wordsLib blastLib
+
+(* The status codes the control block holds; tests/harness.h prints the same numbers. *)
+Definition stat_code_def:
+  stat_code Running = 0w : word64 /\ stat_code (Halted v) = 1w /\ stat_code (Trapped BadPc) = 2w /\
+  stat_code (Trapped Illegal) = 3w /\ stat_code (Trapped MemFault) = 4w /\ stat_code (Trapped DivZero) = 5w /\
+  stat_code (Trapped BadCap) = 6w /\ stat_code OutOfFuel = 7w /\ stat_code (Trapped IoTooLarge) = 8w /\
+  stat_code (Trapped HostFault) = 9w
+End
+
+(* The control block's ten words, the sixteen registers, the code bytes and the instance's memory bytes. *)
+Definition rep_def:
+  rep k r m c (M : word64 -> 64 word_lab) dm be p s <=>
+    M k = Word (n2w s.pc) /\ M (k + 8w) = Word (n2w s.fuel) /\ M (k + 16w) = Word (stat_code s.stat) /\
+    (!v. s.stat = Halted v ==> M (k + 24w) = Word v) /\ M (k + 32w) = Word r /\ M (k + 40w) = Word m /\
+    M (k + 48w) = Word (n2w p.mem_size) /\ M (k + 56w) = Word c /\ M (k + 64w) = Word (n2w p.code_len) /\
+    M (k + 72w) = Word p.modules /\
+    (!i. i < 16 ==> M (r + (n2w i << 3)) = Word (s.regs i)) /\
+    (!j. j < 8 * p.code_len ==> mem_load_byte M dm be (c + n2w j) = SOME (p.code_byte j)) /\
+    (!j. j < p.mem_size ==> mem_load_byte M dm be (m + n2w j) = SOME (s.mem j)) /\
+    s.pc < 2 ** 64 /\ s.fuel < 2 ** 64
+End
+
+(* Where things are, which does not change: every word the VM writes is addressable, and no byte the VM reads as code or memory shares
+   a word with the control block or a register, nor a memory byte with a code byte. *)
+Definition ctrl_def:
+  ctrl (k : word64) = [k; k + 8w; k + 16w; k + 24w; k + 32w; k + 40w; k + 48w; k + 56w; k + 64w; k + 72w]
+End
+
+Definition layout_def:
+  layout k r m c dm p <=>
+    EVERY (\a. a IN dm) (ctrl k) /\
+    (!i. i < 16 ==> r + (n2w i << 3) IN dm /\ ~MEM (r + (n2w i << 3)) (ctrl k)) /\
+    (!j. j < 8 * p.code_len ==> ~MEM (byte_align (c + n2w j)) (ctrl k) /\
+                                (!i. i < 16 ==> byte_align (c + n2w j) <> r + (n2w i << 3))) /\
+    (!j. j < p.mem_size ==> ~MEM (byte_align (m + n2w j)) (ctrl k) /\
+                            (!i. i < 16 ==> byte_align (m + n2w j) <> r + (n2w i << 3)) /\
+                            (!j'. j' < 8 * p.code_len ==> byte_align (m + n2w j) <> byte_align (c + n2w j'))) /\
+    8 * p.code_len < 2 ** 64 /\ p.mem_size < 2 ** 64
+End
+
+(* What the VM implements so far: everything but the float instructions and the host calls. *)
+Definition implemented_def:
+  implemented (FBin _ _ _ _) = F /\ implemented (FCmp _ _ _ _) = F /\ implemented (FUn _ _ _) = F /\
+  implemented (Host _) = F /\ implemented (HostIo _) = F /\ implemented _ = T
+End
+
+(* ---- Addresses ---- *)
+
+Theorem shl3[local]:
+  (n2w p << 3) = (n2w (8 * p) : word64)
+Proof
+  rewrite_tac[WORD_MUL_LSL, word_mul_n2w] >> simp[]
+QED
+
+Theorem code_addr:
+  c + (n2w p << 3) + n2w j = c + n2w (8 * p + j) : word64 /\ c + (n2w p << 3) = c + n2w (8 * p) : word64
+Proof
+  rewrite_tac[shl3, GSYM WORD_ADD_ASSOC, word_add_n2w]
+QED
+
+Theorem data_addr:
+  m + ea + n2w j = m + n2w (w2n ea + j) : word64
+Proof
+  Cases_on `ea` >> rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >> fs[]
+QED
+
+Theorem ctrl_mem[simp]:
+  MEM a (ctrl k) <=> a = k \/ a = k + 8w \/ a = k + 16w \/ a = k + 24w \/ a = k + 32w \/ a = k + 40w \/ a = k + 48w \/
+                     a = k + 56w \/ a = k + 64w \/ a = k + 72w
+Proof
+  simp[ctrl_def] >> metis_tac[]
+QED
+
+(* ---- What a store leaves alone ---- *)
+
+Theorem mlb_upd:
+  byte_align u <> a ==> mem_load_byte ((a =+ w) M) dm be u = mem_load_byte M dm be u
+Proof
+  rw[mem_load_byte_def, combinTheory.APPLY_UPDATE_THM]
+QED
+
+Theorem st_byte_word:
+  byte_align w <> x ==> st_byte M dm be w b x = M x
+Proof
+  rw[st_byte_def, mem_store_byte_def] >> every_case_tac >> gvs[combinTheory.APPLY_UPDATE_THM]
+QED
+
+Theorem stores_word:
+  !n M k. (!i. i < n ==> byte_align (a + n2w (k + i)) <> x) ==> stores M dm be a v k n x = M x
+Proof
+  Induct >> rw[stores_def] >>
+  `stores (st_byte M dm be (a + n2w k) (byte_of v k)) dm be a v (k + 1) n x = st_byte M dm be (a + n2w k) (byte_of v k) x`
+    by (first_x_assum irule >> rw[] >> first_x_assum (qspec_then `SUC i` mp_tac) >> simp[ADD1]) >>
+  simp[] >> irule st_byte_word >> first_x_assum (qspec_then `0` mp_tac) >> simp[]
+QED
+
+Theorem load_st[local]:
+  mem_load_byte m dm be w <> NONE ==>
+  mem_load_byte (st_byte m dm be (w:word64) b) dm be u = if u = w then SOME b else mem_load_byte m dm be u
+Proof
+  rw[st_byte_def, mem_load_byte_def, mem_store_byte_def] >> every_case_tac >> gvs[combinTheory.APPLY_UPDATE_THM] >>
+  `good_dimindex (:64)` by EVAL_TAC >> gvs[miscTheory.good_dimindex_get_byte_set_byte] >>
+  every_case_tac >> gvs[] >> metis_tac[miscTheory.get_byte_set_byte_diff]
+QED
+
+(* The bytes a run of stores leaves: those it wrote, and what was there before everywhere else. *)
+Theorem stores_load:
+  !n M k u. k + n <= 8 /\ (!i. i < n ==> mem_load_byte M dm be (a + n2w (k + i)) <> NONE) ==>
+    mem_load_byte (stores M dm be a v k n) dm be u =
+      if ?i. i < n /\ u = a + n2w (k + i) then SOME (byte_of v (w2n (u - a))) else mem_load_byte M dm be u
+Proof
+  Induct >- rw[stores_def] >>
+  (rpt strip_tac >> rewrite_tac[stores_def] >>
+   `mem_load_byte M dm be (a + n2w k) <> NONE` by (first_x_assum (qspec_then `0` mp_tac) >> simp[]) >>
+   first_x_assum (qspecl_then [`st_byte M dm be (a + n2w k) (byte_of v k)`, `k + 1`, `u`] mp_tac) >>
+   impl_tac >- (rw[] >> simp[load_st] >> rw[] >> first_x_assum (qspec_then `SUC i` mp_tac) >> simp[ADD1]) >>
+   disch_then SUBST1_TAC >> simp[load_st]) >>
+  (Cases_on `?i. i < n /\ u = a + n2w (i + (k + 1))` >> asm_rewrite_tac[]
+   >- (`?j. j < SUC n /\ u = a + n2w (j + k)` by (fs[] >> qexists_tac `i + 1` >> simp[]) >> IF_CASES_TAC >> metis_tac[])
+   >> Cases_on `u = a + n2w k` >> asm_rewrite_tac[]
+   >- (IF_CASES_TAC >- (simp[] >> `k < dimword (:64)` by simp[] >> simp[]) >> fs[] >> first_x_assum (qspec_then `0` mp_tac) >> simp[])
+   >> IF_CASES_TAC >> simp[] >> fs[] >> Cases_on `i` >> fs[] >> qpat_x_assum `!i. _ MOD _ = _ ==> _` (qspec_then `n'` mp_tac) >> simp[ADD1])
+QED
+
+(* ---- Evaluation: the same tactics as funsScript.sml ---- *)
+
+(* evaluate_def without its While and DecCall clauses: loops are unfolded by hand, calls through the call lemmas. *)
+val has_con = fn c => fn th => (let val l = lhs (concl (SPEC_ALL th))
+                          in can (find_term (fn t => is_const t andalso fst (dest_const t) = c)) l end) handle _ => false;
+val ev_core = LIST_CONJ (filter (fn th => not (has_con "While" th orelse has_con "DecCall" th)) (CONJUNCTS evaluate_def));
+val run_ss = [ev_core, eval_def, FLOOKUP_UPDATE, shape_of_def, asmTheory.word_cmp_def, wordLangTheory.word_op_def,
+              wordLangTheory.word_sh_def, fix_clock_def, is_wf_shape_def, size_of_sh_with_ctxt_def, is_valid_value_def,
+              lookup_kvar_def, set_kvar_def, set_var_def, res_var_def, empty_locals_def, pan_op_def,
+              DOMSUB_FUPDATE_THM, DOMSUB_FEMPTY, DOMSUB_FLOOKUP_THM];
+
+Theorem flag[local]:
+  ((if c then 1w else 0w) = (0w : word64) <=> ~c) /\ ((if c then 1w else 0w) <> (0w : word64) <=> c)
+Proof
+  rw[]
+QED
+
+Theorem or01[local]:
+  ((if a then 1w else 0w) || (if b then 1w else 0w) : word64) <> 0w <=> a \/ b
+Proof
+  rw[]
+QED
+
+(* A call: find the first DecCall in the goal, work out its arguments' values, instantiate the call lemma for that callee with them,
+   prove the lemma's other hypotheses with simp, and rewrite. *)
+fun is_dc t = (let val (f, args) = strip_comb t
+                   val (c, _) = pairSyntax.dest_pair (hd args)
+               in fst (dest_const f) = "evaluate" andalso fst (dest_const (fst (strip_comb c))) = "DecCall" end) handle _ => false;
+fun inst_call asl extra tm lem =
+  let val lem0 = SPEC_ALL lem
+      val (hyp, eqn) = dest_imp (concl lem0)
+      val (s1, ty) = match_term (lhs (last (strip_conj (snd (strip_exists eqn))))) tm
+      val lem1 = INST s1 (INST_TYPE ty lem0)
+      val gvs = free_varsl (tm :: asl)
+      (* A variable the call does not determine, such as a word read from memory, is fixed by working out the left side of the
+         hypothesis that names it. Several passes, since one such word can give the address of the next. *)
+      fun pass th =
+        let val hs = strip_conj (fst (dest_imp (concl th)))
+            fun unknown h = List.exists (fn v => not (op_mem aconv v gvs)) (free_vars (rhs h))
+            fun try1 h = let val v = rhs (concl (SIMP_CONV (srw_ss()) (extra @ run_ss @ map ASSUME asl) (lhs h)))
+                         in fst (match_term (rhs h) v) end
+            val cands = filter (fn h => is_eq h andalso unknown h) hs
+        in case List.mapPartial (fn h => SOME (try1 h) handle _ => NONE) cands of
+             [] => th
+           | (sub :: _) => pass (INST sub th)
+        end
+  in pass lem1 end;
+fun call_tac lems extra (g as (asl, w)) =
+  let val th = tryfind (fn tm => tryfind (inst_call asl extra tm) lems) (find_terms is_dc w)
+  in (mp_tac th >> impl_tac >- simp (extra @ run_ss) >> disch_then strip_assume_tac >>
+      pop_assum (fn th => once_rewrite_tac [th])) g end;
+
+fun body_tac defs = simp (defs @ run_ss) >> rpt (IF_CASES_TAC >> simp (defs @ run_ss)) >> simp[flag];
+fun run_tac lems defs = rpt (CHANGED_TAC (simp (defs @ run_ss)) ORELSE call_tac lems defs ORELSE IF_CASES_TAC);
+
+
+Theorem w2w8:
+  !b:word8. (w2w b : word64) = n2w (w2n b)
+Proof
+  simp[w2w_def]
+QED
+
+Theorem b8:
+  !b:word8. w2n b < 256
+Proof
+  gen_tac >> mp_tac (Q.ISPEC `b:word8` w2n_lt) >> simp[]
+QED
+
+Theorem addr_ne[local]:
+  ((a:word64) = a + c <=> c = 0w) /\ (a + c = a <=> c = 0w)
+Proof
+  BBLAST_TAC
+QED
+
+Theorem and01[local]:
+  ((if a then 1w else 0w) && (if b then 1w else 0w) : word64) = (if a /\ b then 1w else 0w)
+Proof
+  Cases_on `a` >> Cases_on `b` >> EVAL_TAC
+QED
+
+Theorem or01b[local]:
+  ((if a then 1w else 0w) || (if b then 1w else 0w) : word64) = (if a \/ b then 1w else 0w)
+Proof
+  Cases_on `a` >> Cases_on `b` >> EVAL_TAC
+QED
+
+Theorem stat_code_0:
+  stat_code st = 0w <=> st = Running
+Proof
+  Cases_on `st` >> simp[stat_code_def] >> TRY (Cases_on `t`) >> simp[stat_code_def]
+QED
+
+val mem_ss = [mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, flag,
+              and01, or01b];
+val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call_is_alu, call_alu_op, call_udiv, call_fits,
+                 call_load_mem, call_store_le, call_goto];
+
+(* ---- The machine side ---- *)
+
+Theorem step_cost_1:
+  step_cost p i = 1
+Proof
+  rw[step_cost_def] >> CASE_TAC >> simp[cost_def, opcode_cost_def]
+QED
+
+(* The immediate, as the VM assembles it from bytes 4 to 7: the same 32 bits, zero extended. *)
+Theorem imm_word:
+  ((n2w (w2n (b4:word8)) : word64) || n2w (w2n (b5:word8)) << 8 || n2w (w2n (b6:word8)) << 16 || n2w (w2n (b7:word8)) << 24) =
+  w2w (imm_of_bytes b4 b5 b6 b7)
+Proof
+  `!b:word8. (n2w (w2n b) : word64) = w2w b` by simp[w2w_def] >> simp[] >>
+  `imm_of_bytes b4 b5 b6 b7 = (w2w b4 : word32) || w2w b5 << 8 || w2w b6 << 16 || w2w b7 << 24` suffices_by
+     (simp[] >> BBLAST_TAC) >>
+  simp[imm_of_bytes_def] >>
+  `((w2w b4 : word32) || w2w b5 << 8 || w2w b6 << 16 || w2w b7 << 24) =
+   w2w b4 + 256w * w2w b5 + 65536w * w2w b6 + 16777216w * w2w b7` by BBLAST_TAC >>
+  simp[w2w_def, word_mul_n2w, word_add_n2w]
+QED
+
+Theorem mods_bit:
+  ((mods && 1w : word64) = 0w) <=> ~word_bit 0 mods
+Proof
+  BBLAST_TAC
+QED
+
+(* A machine that has stopped: the VM sees a non-zero status and changes nothing. *)
+Theorem vm_step_stopped:
+  rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat <> Running /\
+  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code ==>
+  evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with locals := FEMPTY) /\ step fo host p s w = (s, w)
+Proof
+  rw[step_def] >> fs[rep_def, layout_def, ctrl_def] >> simp[vm_step_body_def] >> run_tac call_lems mem_ss >>
+  fs[stat_code_0]
+QED
+
+val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
+    t.clock <= ck + 200 /\ ck <= t.clock /\
+    rep k r m c M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
+
+(* rep, unfolded the way the leaves need it: every part read through the updates. *)
+fun rep_tac extra =
+  rw[rep_def] >> fs[layout_def, ctrl_def] >>
+  simp ([combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, stat_code_def, goto_mem_def] @ extra) >>
+  rw[] >> fs[] >> rpt (first_x_assum (drule_then strip_assume_tac)) >> fs[];
+
+Theorem vm_step_no_fuel:
+  rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel = 0 /\
+  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock ==> ^vm_concl
+Proof
+  rw[step_def, step_cost_1] >> fs[rep_def, layout_def, ctrl_def, stat_code_def] >> simp[vm_step_body_def] >>
+  run_tac call_lems mem_ss >> simp[panSemTheory.state_component_equality, PULL_EXISTS] >> rw[rep_def] >>
+  simp[combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, stat_code_def] >> rw[] >> fs[]
+QED
+
+Theorem dec1[local]:
+  0 < a ==> (n2w a + -1w : word64) = n2w (a - 1)
+Proof
+  strip_tac >> `a = (a - 1) + 1` by decide_tac >> pop_assum (fn th => CONV_TAC (LHS_CONV (ONCE_REWRITE_CONV [th]))) >>
+  simp[GSYM word_add_n2w]
+QED
+
+Theorem nums[local]:
+  a < 2 ** 64 /\ b < 2 ** 64 ==>
+  ((n2w a : word64) = n2w b <=> a = b) /\ ((n2w a : word64) <+ n2w b <=> a < b) /\ ((n2w a : word64) >=+ n2w b <=> b <= a)
+Proof
+  rw[word_lo_n2w, word_hs_n2w]
+QED
+
+Theorem vm_step_bad_pc:
+  rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
+  ~(s.pc < p.code_len) /\ t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock ==> ^vm_concl
+Proof
+  rw[step_def, step_cost_1] >> fs[rep_def, layout_def, ctrl_def, stat_code_def] >>
+  `p.code_len < 2 ** 64` by fs[] >>
+  `n2w s.fuel <> (0w : word64) /\ ~((n2w s.pc : word64) <+ n2w p.code_len)` by simp[nums] >>
+  simp[vm_step_body_def] >> run_tac call_lems (dec1 :: mem_ss) >>
+  simp[panSemTheory.state_component_equality, PULL_EXISTS] >> rw[rep_def] >>
+  simp[combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, stat_code_def, dec1] >> rw[] >> fs[]
+QED
+
+(* ---- A running machine with an instruction to fetch ---- *)
+
+(* The facts the evaluation reads, in the forms it reads them: the eight code bytes and the words around them. *)
+Theorem code_bytes:
+  rep k r m c M dm be p s /\ layout k r m c dm p /\ s.pc < p.code_len /\ j < 8 ==>
+  mem_load_byte M dm be (c + (n2w s.pc << 3) + n2w j) = SOME (p.code_byte (8 * s.pc + j)) /\
+  ~MEM (byte_align (c + (n2w s.pc << 3) + n2w j)) (ctrl k) /\
+  (!i. i < 16 ==> byte_align (c + (n2w s.pc << 3) + n2w j) <> r + (n2w i << 3))
+Proof
+  rw[rep_def, layout_def, code_addr] >> first_x_assum irule >> simp[]
+QED

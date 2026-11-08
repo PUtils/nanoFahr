@@ -11,7 +11,8 @@ val has_con = fn c => fn th => (let val l = lhs (concl (SPEC_ALL th))
 val ev_core = LIST_CONJ (filter (fn th => not (has_con "While" th orelse has_con "DecCall" th)) (CONJUNCTS evaluate_def));
 val run_ss = [ev_core, eval_def, FLOOKUP_UPDATE, shape_of_def, asmTheory.word_cmp_def, wordLangTheory.word_op_def,
               wordLangTheory.word_sh_def, fix_clock_def, is_wf_shape_def, size_of_sh_with_ctxt_def, is_valid_value_def,
-              lookup_kvar_def, set_kvar_def, set_var_def, res_var_def, empty_locals_def, pan_op_def];
+              lookup_kvar_def, set_kvar_def, set_var_def, res_var_def, empty_locals_def, pan_op_def,
+              DOMSUB_FUPDATE_THM, DOMSUB_FEMPTY, DOMSUB_FLOOKUP_THM];
 
 Theorem flag[local]:
   ((if c then 1w else 0w) = (0w : word64) <=> ~c) /\ ((if c then 1w else 0w) <> (0w : word64) <=> c)
@@ -35,11 +36,20 @@ fun inst_call asl extra tm lem =
       val (hyp, eqn) = dest_imp (concl lem0)
       val (s1, ty) = match_term (lhs (last (strip_conj (snd (strip_exists eqn))))) tm
       val lem1 = INST s1 (INST_TYPE ty lem0)
-      fun is_ev h = is_eq h andalso (fst (dest_const (fst (strip_comb (lhs h)))) = "eval" handle _ => false)
-      val evs = filter is_ev (strip_conj (fst (dest_imp (concl lem1))))
-      val s2 = List.concat (map (fn h => let val v = rhs (concl (SIMP_CONV (srw_ss()) (extra @ run_ss @ map ASSUME asl) (lhs h)))
-                                         in fst (match_term (rhs h) v) end) evs)
-  in INST s2 lem1 end;
+      val gvs = free_varsl (tm :: asl)
+      (* A variable the call does not determine, such as a word read from memory, is fixed by working out the left side of the
+         hypothesis that names it. Several passes, since one such word can give the address of the next. *)
+      fun pass th =
+        let val hs = strip_conj (fst (dest_imp (concl th)))
+            fun unknown h = List.exists (fn v => not (op_mem aconv v gvs)) (free_vars (rhs h))
+            fun try1 h = let val v = rhs (concl (SIMP_CONV (srw_ss()) (extra @ run_ss @ map ASSUME asl) (lhs h)))
+                         in fst (match_term (rhs h) v) end
+            val cands = filter (fn h => is_eq h andalso unknown h) hs
+        in case List.mapPartial (fn h => SOME (try1 h) handle _ => NONE) cands of
+             [] => th
+           | (sub :: _) => pass (INST sub th)
+        end
+  in pass lem1 end;
 fun call_tac lems extra (g as (asl, w)) =
   let val th = tryfind (fn tm => tryfind (inst_call asl extra tm) lems) (find_terms is_dc w)
   in (mp_tac th >> impl_tac >- simp (extra @ run_ss) >> disch_then strip_assume_tac >>
@@ -223,4 +233,77 @@ Proof
   rpt strip_tac >> rw[alu_body_def] >> run_tac [call_mulhu, call_cadd, call_csub, call_cmul] [flag, and63, and63c] >>
   imp_res_tac alu_op >> Cases_on `f` >> gvs[alu_opcode_def, alu_eval_def, panSemTheory.state_component_equality, and63, and63c] >>
   fs[mod64]
+QED
+
+Theorem call_alu:
+  t.code = vm_code /\ 3 <= t.clock /\ eval t e1 = SOME (ValWord op) /\ eval t e2 = SOME (ValWord x) /\ eval t e3 = SOME (ValWord y) /\
+  alu_of_opcode (w2n op) = SOME f ==>
+  ?ck. t.clock <= ck + 3 /\ ck <= t.clock /\
+    evaluate (DecCall rt One «alu» [e1; e2; e3] p1, t) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (alu_eval f x y)) (t with clock := ck)))
+Proof
+  rpt strip_tac >>
+  mp_tac (Q.INST [`t` |-> `dec_clock t with locals := FEMPTY |+ («op», ValWord op) |+ («x», ValWord x) |+ («y», ValWord y)`]
+            alu_correct) >>
+  impl_tac >- simp[dec_clock_def] >> strip_tac >> qexists_tac `ck` >> fs[dec_clock_def] >>
+  irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_alu] >>
+  simp[FUPDATE_LIST_THM, dec_clock_def] >> rpt (AP_TERM_TAC ORELSE AP_THM_TAC) >> simp[panSemTheory.state_component_equality]
+QED
+
+Theorem call_udiv:
+  t.code = vm_code /\ 65 <= t.clock /\ eval t e1 = SOME (ValWord x) /\ eval t e2 = SOME (ValWord y) /\
+  eval t e3 = SOME (ValWord wr) /\ y <> 0w ==>
+  evaluate (DecCall rt One «udiv» [e1; e2; e3] p1, t) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord (if wr <> 0w then word_mod x y else x // y)) (t with clock := t.clock - 65)))
+Proof
+  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_udiv] >>
+  simp[FUPDATE_LIST_THM, dec_clock_def] >> qmatch_goalsub_abbrev_tac `evaluate (udiv_body, t0)` >>
+  `evaluate (udiv_body, t0) = (SOME (Return (ValWord (if wr <> 0w then word_mod x y else x // y))),
+     t0 with <| locals := FEMPTY; clock := t0.clock - 64 |>)` by (irule udiv_correct >> simp[Abbr`t0`]) >>
+  simp[Abbr`t0`] >> rpt (AP_TERM_TAC ORELSE AP_THM_TAC) >> simp[panSemTheory.state_component_equality]
+QED
+
+Theorem call_store_le:
+  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\ eval t e3 = SOME (ValWord v) /\
+  (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\
+  (!k. k < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (a + n2w k) <> NONE) ==>
+  evaluate (DecCall rt One «store_le» [e1; e2; e3] p1, t) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord 0w)
+         (t with <| clock := t.clock - 1; memory := stores t.memory t.memaddrs t.be a v 0 (w2n n) |>)))
+Proof
+  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >>
+  rewrite_tac[lookup_store_le] >> simp[FUPDATE_LIST_THM, dec_clock_def] >> qmatch_goalsub_abbrev_tac `evaluate (store_le_body, t0)` >>
+  `evaluate (store_le_body, t0) = (SOME (Return (ValWord 0w)),
+     t0 with <| locals := FEMPTY; memory := stores t0.memory t0.memaddrs t0.be a v 0 (w2n n) |>)`
+    by (irule store_le_correct >> qunabbrev_tac `t0` >> gvs[]) >>
+  simp[Abbr`t0`] >> rpt (AP_TERM_TAC ORELSE AP_THM_TAC) >> simp[panSemTheory.state_component_equality]
+QED
+
+(* The forms vm_step uses: the ALU operation named by the opcode, and the bytes memory holds. *)
+Theorem call_alu_op:
+  t.code = vm_code /\ 3 <= t.clock /\ eval t e1 = SOME (ValWord op) /\ eval t e2 = SOME (ValWord x) /\ eval t e3 = SOME (ValWord y) /\
+  IS_SOME (alu_of_opcode (w2n op)) ==>
+  ?ck. t.clock <= ck + 3 /\ ck <= t.clock /\
+    evaluate (DecCall rt One «alu» [e1; e2; e3] p1, t) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (alu_eval (THE (alu_of_opcode (w2n op))) x y)) (t with clock := ck)))
+Proof
+  rpt strip_tac >> Cases_on `alu_of_opcode (w2n op)` >> fs[] >> irule call_alu >> simp[]
+QED
+
+Theorem call_load_mem:
+  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\
+  (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\
+  (!k. k < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (a + n2w k) <> NONE) ==>
+  evaluate (DecCall rt One «load_le» [e1; e2] p1, t) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord (load_le (λk. THE (mem_load_byte t.memory t.memaddrs t.be (a + n2w k))) 0 (w2n n)))
+                   (t with clock := t.clock - 1)))
+Proof
+  rpt strip_tac >> qpat_x_assum `n = _` SUBST_ALL_TAC >> irule call_load_le >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
+  TRY (EVAL_TAC >> NO_TAC) >> qexists_tac `a` >> conj_tac >> TRY (first_assum ACCEPT_TAC) >> BETA_TAC >> rpt strip_tac >> res_tac >>
+  Cases_on `mem_load_byte t.memory t.memaddrs t.be (a + n2w k)` >> fs[]
 QED
