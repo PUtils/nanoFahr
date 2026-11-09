@@ -42,7 +42,7 @@ val one01 = prove(``((1w && (if c then 1w else 0w) : word64) = if c then 1w else
 val mem_ss = [alu_of_opcode_def, one01, w2w32_0, w2n_eq_0, mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, flag,
               and01, or01b, w2w8, small8, dec1];
 val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call_is_alu, call_alu_op, call_udiv, call_fits,
-                 call_load_mem, call_store_le, call_goto];
+                 call_load_rep, call_store_le, call_goto];
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
     t.clock <= ck + 200 /\ ck <= t.clock /\
@@ -62,6 +62,8 @@ val setup_tac =
   qpat_x_assum `!j. j < 8 ==> _` (fn th =>
     map_every (fn j => mp_tac (Q.SPEC j th) >> simp_tac (srw_ss()) [] >> strip_tac) [`0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`]) >>
   fs[rep_def, layout_def, ctrl_def, stat_code_def] >>
+  qpat_assum `!i. i < 16 ==> t.memory (r + (n2w i << 3)) = _` (mp_tac o Q.SPEC `0`) >> simp_tac (srw_ss()) [] >> strip_tac >>
+  qpat_assum `!i. i < 16 ==> r + (n2w i << 3) IN _ /\ _` (mp_tac o Q.SPEC `0`) >> simp_tac (srw_ss()) [] >> strip_tac >>
   `p.code_len < 2 ** 64` by fs[] >>
   `n2w s.fuel <> (0w : word64) /\ (n2w s.pc : word64) <+ n2w p.code_len` by simp[nums] >>
   simp[vm_step_body_def] >> run_tac call_lems mem_ss;
@@ -78,16 +80,33 @@ val imm_forms = prove(``(imm_of_bytes b4 b5 b6 b7 = 0w <=>
   >- (rw[ext_eval_def] >> BBLAST_TAC)
   >> simp[w2n_w2w]);
 
+val imm_lt64 = prove(``w2n (imm_of_bytes b4 b5 b6 b7) < 2 ** 64``,
+  mp_tac (Q.ISPEC `imm_of_bytes b4 b5 b6 b7` w2n_lt) >> simp[]);
+
 val leaf_tac =
-  qpat_x_assum `!i. fetch _ _ = SOME _ ==> _` mp_tac >>
-  simp[fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms, implemented_def] >>
-  TRY strip_tac >>
+  (* Only the instruction hypothesis is simplified here, with the guards the evaluation left: for an instruction the VM does not
+     implement it becomes F. *)
+  qpat_x_assum `!i. fetch _ _ = SOME _ ==> _` (fn th => fn (asl, w) =>
+    let val th' = SIMP_RULE (srw_ss()) ([fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms,
+                                         implemented_def] @ map ASSUME asl) th
+    in if concl th' ~~ F then ACCEPT_TAC (CONTR w th') (asl, w) else ALL_TAC (asl, w) end) >>
   simp[panSemTheory.state_component_equality, PULL_EXISTS] >>
   simp[step_def, step_cost_1, fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms] >>
-  simp[exec_def, goto_def, set_reg_def, goto_mem_def] >>
+  simp[exec_def, goto_def, set_reg_def, goto_mem_def, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD,
+       in_bounds_def, width_bytes_def] >>
   TRY (`s.pc + 1 < 2 ** 64` by fs[]) >> TRY (simp[word_add_n2w, nums]) >> rw[] >>
-  TRY (simp[combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq]) >> rw[] >> fs[];
+  TRY (simp[combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD]) >>
+  rw[] >> fs[imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD, in_bounds_def, width_bytes_def];
 
 
 fun op_thm n = (``^(op_hyp n) ==> ^vm_concl``, setup_tac >> leaf_tac);
+
+(* Every opcode decode gives a meaning to. Any other byte is illegal, to the VM and to the machine. *)
+val valid_ops = ``[1n; 2; 3; 4; 5; 6; 7; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 26; 27; 28; 29; 30; 31; 32; 33; 34; 35; 36; 37;
+                   38; 39; 48; 49; 50; 51; 64; 65; 80; 81; 82; 83; 96; 97; 98; 99; 100; 101; 102; 104; 105; 106; 107; 108]``;
+val illegal_hyp = ``rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
+  s.pc < p.code_len /\ ~MEM (w2n (p.code_byte (8 * s.pc))) ^valid_ops /\
+  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
+  (!i. fetch p s.pc = SOME i ==> implemented i)``;
+val illegal_thm = (``^illegal_hyp ==> ^vm_concl``, setup_tac >> leaf_tac);
 end

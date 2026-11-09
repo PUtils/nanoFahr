@@ -321,3 +321,66 @@ Theorem code_bytes:
 Proof
   rw[rep_def, layout_def, code_addr] >> first_x_assum irule >> simp[]
 QED
+
+(* ---- The data-memory bytes a load/store touches ---- *)
+
+(* load_le reads the same word from two byte functions that agree over its range. *)
+Theorem load_le_cong:
+  !n f g a b. (!k. k < n ==> f (b + k) = g (a + k)) ==> load_le f b n = load_le g a n
+Proof
+  Induct >> rw[load_le_def] >>
+  `f b = g a` by (qpat_x_assum `!k. k < SUC n ==> _` (qspec_then `0` mp_tac) >> simp[]) >> simp[] >>
+  qpat_x_assum `!f g a b. _` (qspecl_then [`f`, `g`, `a + 1`, `b + 1`] mp_tac) >>
+  impl_tac >- (rw[] >> qpat_x_assum `!k. k < SUC n ==> _` (qspec_then `k + 1` mp_tac) >> simp[]) >> simp[]
+QED
+
+(* A byte inside the instance's memory, addressed as the VM addresses it (base + ea + k). *)
+Theorem rep_mem_byte:
+  (!j. j < msz ==> mem_load_byte M dm be (mb + n2w j) = SOME (sm j)) /\ w2n ea + k < msz ==>
+  mem_load_byte M dm be (mb + ea + n2w k) = SOME (sm (w2n ea + k))
+Proof
+  strip_tac >> `mb + ea + n2w k = mb + n2w (w2n ea + k)` by (Cases_on `ea` >> rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >> simp[]) >>
+  pop_assum SUBST1_TAC >> first_x_assum (qspec_then `w2n ea + k` mp_tac) >> simp[]
+QED
+
+(* Everything a load of w bytes from ea reads is readable, when ea + w is in bounds. *)
+Theorem rep_readable:
+  (!j. j < msz ==> mem_load_byte M dm be (mb + n2w j) = SOME (sm j)) /\ w2n ea + w <= msz ==>
+  !k. k < w ==> mem_load_byte M dm be (mb + ea + n2w k) <> NONE
+Proof
+  rpt strip_tac >> `w2n ea + k < msz` by decide_tac >> drule_all rep_mem_byte >> simp[]
+QED
+
+(* The value the VM loads (THE of the bytes) equals the machine's load_le on s.mem at ea. *)
+Theorem rep_load_value:
+  (!j. j < msz ==> mem_load_byte M dm be (mb + n2w j) = SOME (sm j)) /\ w2n ea + w <= msz ==>
+  load_le (\k. THE (mem_load_byte M dm be (mb + ea + n2w k))) 0 w = load_le sm (w2n ea) w
+Proof
+  rpt strip_tac >> irule load_le_cong >> rw[] >> `w2n ea + k < msz` by decide_tac >>
+  drule_all rep_mem_byte >> simp[]
+QED
+
+(* A load whose bytes come from the instance's memory: its value is the machine's load_le on s.mem, and readability is free. Folds
+   rep_readable + rep_load_value onto funs' call_load_mem so a load opcode's proof has rep-shaped hypotheses. *)
+Theorem call_load_rep:
+  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord (mb + ea)) /\ eval t e2 = SOME (ValWord n) /\
+  (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\
+  (!j. j < msz ==> mem_load_byte t.memory t.memaddrs t.be (mb + n2w j) = SOME (sm j)) /\ w2n ea + w2n n <= msz ==>
+  evaluate (DecCall rt One «load_le» [e1; e2] p1, t) =
+    (\(res',st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord (load_le sm (w2n ea) (w2n n))) (t with clock := t.clock - 1)))
+Proof
+  rpt strip_tac >>
+  `load_le (\k. THE (mem_load_byte t.memory t.memaddrs t.be (mb + ea + n2w k))) 0 (w2n n) = load_le sm (w2n ea) (w2n n)`
+     by (irule rep_load_value >> qexists_tac `msz` >> simp[]) >>
+  `!k. k < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (mb + ea + n2w k) <> NONE`
+     by (rpt strip_tac >> `w2n ea + k < msz`
+            by (qpat_x_assum `k < w2n n` mp_tac >> qpat_x_assum `w2n ea + w2n n <= msz` mp_tac >> DECIDE_TAC) >>
+         metis_tac[rep_readable]) >>
+  `evaluate (DecCall rt One «load_le» [e1; e2] p1, t) =
+     (\(res',st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+       (evaluate (p1, set_var rt (ValWord (load_le (\k. THE (mem_load_byte t.memory t.memaddrs t.be (mb + ea + n2w k))) 0 (w2n n)))
+          (t with clock := t.clock - 1)))`
+     by (irule call_load_mem >> rpt conj_tac >> (first_x_assum ACCEPT_TAC ORELSE asm_rewrite_tac[])) >>
+  pop_assum (fn th => rewrite_tac[th]) >> asm_rewrite_tac[]
+QED

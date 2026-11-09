@@ -41,8 +41,12 @@ fun inst_call asl extra tm lem =
   in pass lem1 end;
 fun call_tac lems extra (g as (asl, w)) =
   let val th = tryfind (fn tm => tryfind (inst_call asl extra tm) lems) (find_terms is_dc w)
-  in (mp_tac th >> impl_tac >- simp (extra @ run_ss) >> disch_then strip_assume_tac >>
-      pop_assum (fn th => once_rewrite_tac [th])) g end;
+  in (mp_tac th >> impl_tac >- (simp (extra @ run_ss) >> TRY (rpt conj_tac >> decide_tac)) >> disch_then (fn th0 =>
+        REPEAT_TCL CHOOSE_THEN (fn th =>
+          let val cs = CONJUNCTS th
+              val eqn = last cs
+              val side = map (SIMP_RULE (srw_ss()) []) (List.take (cs, length cs - 1))
+          in map_every assume_tac side >> once_rewrite_tac [eqn] end) th0)) g end;
 
 fun run_tac lems defs = rpt (CHANGED_TAC (simp (defs @ run_ss)) ORELSE call_tac lems defs ORELSE IF_CASES_TAC);
 
