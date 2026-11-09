@@ -30,11 +30,16 @@ fun inst_call asl extra tm lem =
          hypothesis that names it. Several passes, since one such word can give the address of the next. *)
       fun pass th =
         let val hs = strip_conj (fst (dest_imp (concl th)))
-            fun unknown h = List.exists (fn v => not (op_mem aconv v gvs)) (free_vars (rhs h))
-            fun try1 h = let val v = rhs (concl (SIMP_CONV (srw_ss()) (extra @ run_ss @ map ASSUME asl) (lhs h)))
-                         in fst (match_term (rhs h) v) end
-            val cands = filter (fn h => is_eq h andalso unknown h) hs
-        in case List.mapPartial (fn h => SOME (try1 h) handle _ => NONE) cands of
+            fun unknown t = List.exists (fn v => not (op_mem aconv v gvs)) (free_vars t)
+            fun try_eq h = let val v = rhs (concl (SIMP_CONV (srw_ss()) (extra @ run_ss @ map ASSUME asl) (lhs h)))
+                           in fst (match_term (rhs h) v) end
+            (* A hypothesis the arguments do not determine, such as the whole rep fact (fixing mem_size and s.mem), is pinned by
+               matching it against an assumption. *)
+            fun try_asm h = tryfind (fn a => fst (match_term h a)) asl
+            fun resolve h = if is_eq h then (SOME (try_eq h) handle _ => (SOME (try_asm h) handle _ => NONE))
+                            else (SOME (try_asm h) handle _ => NONE)
+            val cands = filter unknown hs
+        in case List.mapPartial resolve cands of
              [] => th
            | (sub :: _) => pass (INST sub th)
         end
