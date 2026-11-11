@@ -8,6 +8,10 @@ language and the ENOUGH! engine.
 to implement the machine. [TRUST.md](TRUST.md) says exactly what that covers and what it
 assumes, and there are real gaps: read it before relying on this.
 
+The machine is being moved to HOL4, with a VM in Pancake compiled by CakeML, to replace
+the C VM: see [below](#the-hol4-rewrite). Until that is finished, the Rocq specification
+and the C VM are what this repository runs.
+
 ## The machine
 
 - 16 registers of 64 bits, and one fixed-size, bounds-checked block of memory.
@@ -79,6 +83,20 @@ that what a file loads into meets the assumption the VM proofs start from.
 The C proofs rest on the axioms VST needs, which the model theorems do not, and on the
 assumptions listed in [TRUST.md](TRUST.md).
 
+## The HOL4 rewrite
+
+[`hol/`](hol/README.md) restates the machine in HOL4, with the security theorems, the
+file format and loader, and `file_safety`: for every file the loader accepts, the program
+holds only allowed capabilities, never writes outside its block, and stops within its
+fuel. No cheat, oracle or axiom, which the build checks.
+
+[`hol/vm/`](hol/vm/README.md) is the VM in Pancake. `vm_run_implements_run` proves its
+main loop does exactly what the machine's `run` does, through a theorem for each opcode
+and each illegal byte, for every program that uses no floats and no host calls. Not done
+yet: floats in software against `binary_ieee`, host calls through Pancake's foreign
+calls, the loader and several instances, joining the result to `file_safety` and to
+CakeML's compiler correctness, and then retiring [nf_vm.c](src/nf_vm.c).
+
 ## Writing and running programs
 
 ```bash
@@ -130,6 +148,7 @@ caught, including by the proofs about the C, and takes much longer.
 |---|---|
 | `theories/` | The specification and the proofs about it |
 | `theories/vst/` | The proofs about the C |
+| `hol/` | The HOL4 rewrite: the machine, its proofs, and the VM in Pancake |
 | `src/` | The C VM, its startup check and the file loader |
 | `tools/` | The assembler and a small runner |
 | `examples/` | Example programs |

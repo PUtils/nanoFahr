@@ -18,6 +18,7 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
 | [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
 | [`trial/`](trial/README.md) | The two Pancake trials: one instruction, then the main loop |
+| [`vm/`](vm/README.md) | **The VM in Pancake,** proved to implement `run`: see its README for what that covers |
 
 ## The machine
 
@@ -88,8 +89,8 @@ NaN in 64 and 32 bits (`nan64_bits`, `nan32_bits`); the machine's own NaN test i
 
 `endToEndScript.sml` proves `file_safety`: for every file the loader accepts and the host grants, under any host and float functions, its
 program holds only capabilities the host allowed, never changes memory outside its block over a whole run, always stops within its fuel,
-and, holding no capability, cannot be influenced by any host. The Pancake VM is to be proved to implement `step`, for this to cover the
-code that runs.
+and, holding no capability, cannot be influenced by any host. The Pancake VM is proved to implement `run` for programs without floats or host
+calls ([`vm/`](vm/README.md)); joining that to this, for it to cover the code that runs, is still to do.
 
 **`checksScript.sml` audits all 590 theorems** of these seven theories on every build. Besides oracles and axioms, it looks for a free
 variable named like a constant: HOL4 reads a name it does not know as a variable, so a statement mentioning a constant whose theory is not
