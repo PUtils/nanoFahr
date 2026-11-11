@@ -1,0 +1,129 @@
+(* The VM's main loop, vm_run, against the machine's run: by induction on fuel, from one property of vm_step. That property, vm_step_ok,
+   is what the per-opcode theorems prove together; until every opcode is proved it stays a hypothesis here. *)
+Theory vmLoop
+Ancestors
+  panSem panLang vmProg machine theorems calls vmStep
+Libs
+  preamble vmTacsLib
+
+(* One pass of vm_step, from any state rep relates to the machine, ends in a state related to what step gives. It is vm_step_stopped,
+   vm_step_no_fuel, vm_step_bad_pc and the opcode theorems, stated once. *)
+Definition vm_step_ok_def:
+  vm_step_ok fo (host : 'w hosts) (ffity : 'ffi itself) <=>
+    !k r m c (t : (64, 'ffi) panSem$state) p s (w:'w).
+      rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\
+      t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
+      (!i. fetch p s.pc = SOME i ==> implemented i) ==>
+      ?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
+        t.clock <= ck + 200 /\ ck <= t.clock /\
+        rep k r m c M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w
+End
+
+val lookup_vm_step = save_thm ("lookup_vm_step",
+  SIMP_CONV (srw_ss()) [lookup_code_def, vm_code_def, FLOOKUP_FUPDATE_LIST, ALOOKUP_def, shape_of_def]
+    ``lookup_code vm_code «vm_step» [ValWord a0]`` |> SIMP_RULE (srw_ss()) [FUPDATE_LIST_THM] |> GEN_ALL);
+
+Theorem call_vm_step:
+  vm_step_ok fo host (:'ffi) /\ (t : (64, 'ffi) panSem$state).code = vm_code /\ FLOOKUP t.locals «k» = SOME (ValWord k) /\
+  rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ (!i. fetch p s.pc = SOME i ==> implemented i) /\
+  201 <= t.clock ==>
+  ?ck M'. evaluate (DecCall rt One «vm_step» [Var Local «k»] p1, t) =
+      (\(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord 0w) (t with <| clock := ck; memory := M' |>))) /\
+      t.clock <= ck + 201 /\ ck < t.clock /\
+      rep k r m c M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w
+Proof
+  rw[vm_step_ok_def] >>
+  first_x_assum (qspecl_then [`k`, `r`, `m`, `c`, `dec_clock t with locals := FEMPTY |+ («k», ValWord k)`, `p`, `s`, `w`] mp_tac) >>
+  simp[dec_clock_def] >> strip_tac >>
+  qexistsl_tac [`ck`, `M'`] >> simp[] >>
+  irule EQ_TRANS >> irule_at Any deccall_word >>
+  simp[OPT_MMAP_def, eval_def, lookup_vm_step, dec_clock_def] >>
+  `t with <|locals := t.locals; memory := M'; clock := ck|> = t with <|memory := M'; clock := ck|>`
+     by simp[panSemTheory.state_component_equality] >> simp[]
+QED
+
+Theorem res_var_other[local]:
+  x <> y ==> FLOOKUP (res_var l (x, v)) y = FLOOKUP l y
+Proof
+  Cases_on `v` >> rw[res_var_def, FLOOKUP_UPDATE, DOMSUB_FLOOKUP_THM]
+QED
+
+(* The while loop inside vm_run, and the call to vm_step inside that. *)
+val is_con = fn c => fn t => (fst (dest_const (fst (strip_comb t))) = c) handle _ => false;
+val W = find_term (is_con "While") (rhs (concl vm_run_body_def));
+val CONT = rand (find_term (is_con "DecCall") W);
+
+(* A status that is not 0 ends the loop at once. *)
+Theorem loop_exit[local]:
+  FLOOKUP t.locals «s» = SOME (ValWord (stat_code st)) /\ st <> Running ==> evaluate (^W, t) = (NONE, t)
+Proof
+  rpt strip_tac >> ONCE_REWRITE_TAC [evaluate_def] >> simp[eval_def, asmTheory.word_cmp_def, stat_code_0]
+QED
+
+val mem_ss = [mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, flag];
+
+val cvs = Q.INST [`t` |-> `dec_clock t`, `rt` |-> `«z»`] (SPEC_ALL call_vm_step)
+  |> (fn th => INST [valOf (List.find (fn v => fst (dest_var v) = "p1") (free_vars (concl th))) |-> CONT] th);
+
+(* A machine already stopped: the loop is left with nothing changed. *)
+val stop_case = ONCE_REWRITE_TAC [evaluate_def] >> simp[eval_def, asmTheory.word_cmp_def, stat_code_0] >>
+  qexistsl_tac [`t.clock`, `t.memory`, `t.locals`] >> simp[run_stopped, panSemTheory.state_component_equality];
+
+(* A running machine: one pass calls vm_step and reads the status it left. *)
+val pass = ONCE_REWRITE_TAC [evaluate_def] >> simp[eval_def, asmTheory.word_cmp_def, stat_code_0] >>
+  mp_tac cvs >> impl_tac >- (simp[dec_clock_def] >> metis_tac[]) >> strip_tac >>
+  fs[dec_clock_def] >> simp (mem_ss @ run_ss) >>
+  `k + 16w IN t.memaddrs /\ M' (k + 16w) = Word (stat_code (FST (step fo host p s w)).stat)` by fs[layout_def, ctrl_def, rep_def] >>
+  simp (mem_ss @ run_ss @ [is_valid_value_def, lookup_kvar_def, shape_of_def]) >>
+  qmatch_goalsub_abbrev_tac `evaluate (_, t with <|locals := L; memory := _; clock := _|>)` >>
+  `FLOOKUP L «s» = SOME (ValWord (stat_code (FST (step fo host p s w)).stat)) /\ FLOOKUP L «k» = SOME (ValWord k)`
+     by simp[Abbr `L`, res_var_other, FLOOKUP_UPDATE] >>
+  Cases_on `step fo host p s w` >> rename1 `step fo host p s w = (s1, w1)` >> fs[] >> rveq >>
+  simp[run_def] >> reverse (Cases_on `s1.stat = Running`);
+
+(* The step stopped the machine: the loop ends after this pass. *)
+val stopped_after = `evaluate (^W, t with <|locals := L; memory := M'; clock := ck|>) = (NONE, t with <|locals := L; memory := M'; clock := ck|>)`
+    by (irule loop_exit >> simp[] >> qexists_tac `s1.stat` >> simp[]) >>
+  simp[] >> qexistsl_tac [`ck`, `M'`, `L`] >> simp[run_stopped];
+
+(* Still running: the step spent fuel, so the induction hypothesis covers the rest. *)
+val running_after = `s1.fuel < s.fuel` by (qspecl_then [`fo`, `host`, `p`, `s`, `w`] mp_tac step_progress >> simp[]) >>
+  `?n'. n = SUC n'` by (Cases_on `n` >> fs[]) >> rveq >>
+  qpat_x_assum `!m'. m' < _ ==> _` (qspec_then `s1.fuel` mp_tac) >> simp[] >>
+  disch_then (qspecl_then [`s1`, `t with <|locals := L; memory := M'; clock := ck|>`, `n'`] mp_tac) >>
+  impl_tac >- (simp[] >> first_assum ACCEPT_TAC) >>
+  strip_tac >> fs[] >> qexistsl_tac [`ck'`, `M''`, `lc`] >> simp[panSemTheory.state_component_equality];
+
+(* Each pass costs at most 203 ticks: the loop's, the call's, and vm_step's 200. *)
+Theorem loop_correct:
+  !f s (t : (64, 'ffi) panSem$state) n. vm_step_ok fo host (:'ffi) /\
+    s.fuel = f /\ f <= n /\ rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ t.code = vm_code /\
+    (!pc i. fetch p pc = SOME i ==> implemented i) /\ FLOOKUP t.locals «k» = SOME (ValWord k) /\
+    FLOOKUP t.locals «s» = SOME (ValWord (stat_code s.stat)) /\ 203 * (f + 1) <= t.clock ==>
+    ?ck M' lc. evaluate (^W, t) = (NONE, t with <|locals := lc; clock := ck; memory := M'|>) /\
+      FLOOKUP lc «k» = SOME (ValWord k) /\
+      FLOOKUP lc «s» = SOME (ValWord (stat_code (FST (run fo host (SUC n) p s w)).stat)) /\
+      rep k r m c M' t.memaddrs t.be p (FST (run fo host (SUC n) p s w)) /\ SND (run fo host (SUC n) p s w) = w
+Proof
+  completeInduct_on `f` >> rpt strip_tac >> reverse (Cases_on `s.stat = Running`) >- stop_case >>
+  pass >- stopped_after >> running_after
+QED
+
+(* vm_run, from a running machine with clock for every step it can take, returns the status of the stopped machine run gives, with
+   memory representing that machine. *)
+Theorem vm_run_correct:
+  vm_step_ok fo host (:'ffi) /\ rep k r m c (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\
+  layout k r m c t.memaddrs p /\ s.stat = Running /\ t.code = vm_code /\ t.locals = FEMPTY |+ («k», ValWord k) /\
+  (!pc i. fetch p pc = SOME i ==> implemented i) /\ 203 * (s.fuel + 1) <= t.clock ==>
+  ?ck M'. evaluate (vm_run_body, t) =
+      (SOME (Return (ValWord (stat_code (FST (run fo host (SUC s.fuel) p s w)).stat))),
+       t with <|locals := FEMPTY; clock := ck; memory := M'|>) /\
+    rep k r m c M' t.memaddrs t.be p (FST (run fo host (SUC s.fuel) p s w)) /\
+    SND (run fo host (SUC s.fuel) p s w) = w /\ (FST (run fo host (SUC s.fuel) p s w)).stat <> Running
+Proof
+  rpt strip_tac >> simp (vm_run_body_def :: run_ss) >>
+  qspecl_then [`s.fuel`, `s`, `t with locals := FEMPTY |+ («k», ValWord k) |+ («s», ValWord 0w)`, `s.fuel`] mp_tac loop_correct >>
+  simp[FLOOKUP_UPDATE, stat_code_def] >> impl_tac >- (rpt strip_tac >> first_assum irule >> metis_tac[]) >>
+  strip_tac >> simp (run_ss @ [size_of_shape_def]) >> qexistsl_tac [`ck`, `M'`] >> simp[termination]
+QED

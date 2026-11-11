@@ -41,8 +41,108 @@ val one01 = prove(``((1w && (if c then 1w else 0w) : word64) = if c then 1w else
 
 val mem_ss = [alu_of_opcode_def, one01, w2w32_0, w2n_eq_0, mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, flag,
               and01, or01b, w2w8, small8, dec1];
+(* call_load_rep as the load branches meet it. simp flattens the address m + (off + base) to m + off + base, so matching it against
+   mb + ea splits it in the wrong place: here the base is pinned by the local «m», and the offset is the address less it. The bytes are
+   those rep gives for the memory before the fuel store, which the frame condition shows the load does not see. *)
+val call_load_upd = prove(``
+  FLOOKUP t.locals «m» = SOME (ValWord mb) /\ t.memaddrs = dm /\ t.be = be /\
+  (!j. j < msz ==> mem_load_byte M0 dm be (mb + n2w j) = SOME (sm j)) /\ t.memory = (ka =+ wv) M0 /\
+  (!j. j < msz ==> byte_align (mb + n2w j) <> ka) /\
+  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\
+  (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\ w2n (a - mb) + w2n n <= msz ==>
+  evaluate (DecCall rt One «load_le» [e1; e2] p1, t) =
+    (\(res',st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord (load_le sm (w2n (a - mb)) (w2n n))) (t with clock := t.clock - 1)))``,
+  rpt strip_tac >>
+  `!j. j < msz ==> mem_load_byte t.memory t.memaddrs t.be (mb + n2w j) = SOME (sm j)`
+     by (rpt strip_tac >> rpt BasicProvers.VAR_EQ_TAC >> asm_rewrite_tac[] >> metis_tac[mlb_upd]) >>
+  mp_tac (Q.INST [`ea` |-> `a - mb`] (SPEC_ALL call_load_rep)) >> simp[]);
+
+(* After store_le writes n bytes at mb + ea, the data bytes read as the machine's mem_write says. *)
+val data_store = prove(``(!j. j < msz ==> mem_load_byte M dm be (mb + n2w j) = SOME (sm j)) /\ w2n ea + n <= msz /\ n <= 8 /\
+    msz < 2 ** 64 ==>
+  !j. j < msz ==> mem_load_byte (stores M dm be (mb + ea) v 0 n) dm be (mb + n2w j) = SOME (mem_write sm (w2n ea) n v j)``,
+  rpt strip_tac >>
+  `!i. i < n ==> mem_load_byte M dm be (mb + ea + n2w (0 + i)) <> NONE` by
+     (rpt strip_tac >> `w2n ea + i < msz` by decide_tac >> res_tac >> fs[GSYM word_add_n2w, n2w_w2n]) >>
+  mp_tac (Q.SPECL [`n`, `M`, `0`, `mb + n2w j`] (Q.INST [`a` |-> `mb + ea`] stores_load)) >>
+  impl_tac >- (simp[] >> first_assum ACCEPT_TAC) >> disch_then SUBST1_TAC >>
+  `!i. i < n ==> (mb + n2w j = mb + ea + n2w (0 + i) <=> j = w2n ea + i)` by
+     (rpt strip_tac >> `mb + ea + n2w (0 + i) = mb + n2w (w2n ea + i)` by simp[GSYM word_add_n2w, n2w_w2n] >>
+      pop_assum SUBST1_TAC >> `w2n ea + i < 2 ** 64 /\ j < 2 ** 64` by (fs[] >> decide_tac) >>
+      rw[WORD_EQ_ADD_LCANCEL] >> fs[]) >>
+  rw[mem_write_def]
+  >- (qpat_x_assum `!i. i < n ==> (_ <=> _)` (qspec_then `i` mp_tac) >> simp[] >> strip_tac >> rveq >>
+      simp[GSYM word_add_n2w] >> `i < 2 ** 64` by (fs[] >> decide_tac) >> simp[WORD_LEFT_ADD_DISTRIB])
+  >- (qpat_x_assum `!i. i < n ==> (_ <=> _)` (qspec_then `i` mp_tac) >> simp[] >> strip_tac >> fs[])
+  >> (qpat_x_assum `~ (?i. _)` mp_tac >> simp[] >> strip_tac >>
+      first_x_assum (qspec_then `j - w2n ea` mp_tac) >> impl_tac
+      >- (qabbrev_tac `d = j - w2n ea` >> `j = w2n ea + d` by (unabbrev_all_tac >> decide_tac) >> simp[GSYM word_add_n2w]) >>
+      strip_tac >> `j - w2n ea < n` by decide_tac >> fs[]));
+
+(* A store inside the data block leaves every word no data byte shares, and every byte of such a word. *)
+val store_frame = prove(``(!j. j < msz ==> byte_align (mb + n2w j) <> x) /\ w2n ea + n <= msz ==>
+  stores M dm be (mb + ea) v 0 n x = M x``,
+  rpt strip_tac >> irule stores_word >> rpt strip_tac >>
+  `w2n ea + i < msz` by decide_tac >> `mb + ea + n2w (0 + i) = mb + n2w (w2n ea + i)` by simp[GSYM word_add_n2w, n2w_w2n] >>
+  metis_tac[]);
+
+val store_frame_byte = prove(``(!j. j < msz ==> byte_align (mb + n2w j) <> byte_align u) /\ w2n ea + n <= msz /\ n <= 8 /\
+  (!i. i < n ==> mem_load_byte M dm be (mb + ea + n2w (0 + i)) <> NONE) ==>
+  mem_load_byte (stores M dm be (mb + ea) v 0 n) dm be u = mem_load_byte M dm be u``,
+  rpt strip_tac >> mp_tac (Q.SPECL [`n`, `M`, `0`, `u`] (Q.INST [`a` |-> `mb + ea`] stores_load)) >>
+  impl_tac >- (simp[] >> first_assum ACCEPT_TAC) >> disch_then SUBST1_TAC >> rw[] >>
+  qpat_x_assum `!j. j < msz ==> _` (qspec_then `w2n ea + i` mp_tac) >> simp[GSYM word_add_n2w]);
+
+(* call_store_le as the store branches meet it, pinned as call_load_upd is. What it gives back is the memory after the store with what
+   the leaves need of it: the data bytes are the machine's mem_write, and the control block, the registers and the code are as they
+   were. Its layout hypothesis is the one setup_tac leaves, unfolded, so that it is found among the assumptions. *)
+val call_store_upd = prove(``
+  FLOOKUP t.locals «m» = SOME (ValWord mb) /\ t.memaddrs = dm /\ t.be = be /\
+  (!j. j < msz ==> mem_load_byte M0 dm be (mb + n2w j) = SOME (sm j)) /\ t.memory = (ka =+ wv) M0 /\
+  (!j. j < msz ==> (byte_align (mb + n2w j) <> kk /\ byte_align (mb + n2w j) <> kk + 8w /\ byte_align (mb + n2w j) <> kk + 16w /\
+                    byte_align (mb + n2w j) <> kk + 24w /\ byte_align (mb + n2w j) <> kk + 32w /\ byte_align (mb + n2w j) <> kk + 40w /\
+                    byte_align (mb + n2w j) <> kk + 48w /\ byte_align (mb + n2w j) <> kk + 56w /\ byte_align (mb + n2w j) <> kk + 64w /\
+                    byte_align (mb + n2w j) <> kk + 72w) /\
+                   (!i. i < 16 ==> byte_align (mb + n2w j) <> rr + n2w i << 3) /\
+                   !j'. j' < 8 * cl ==> byte_align (mb + n2w j) <> byte_align (cc + n2w j')) /\
+  (!j. j < msz ==> byte_align (mb + n2w j) <> ka) /\ msz < 2 ** 64 /\
+  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\ eval t e3 = SOME (ValWord v) /\
+  (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\ w2n (a - mb) + w2n n <= msz ==>
+  ?M2. (!j. j < msz ==> mem_load_byte M2 dm be (mb + n2w j) = SOME (mem_write sm (w2n (a - mb)) (w2n n) v j)) /\
+    M2 kk = t.memory kk /\ M2 (kk + 8w) = t.memory (kk + 8w) /\ M2 (kk + 16w) = t.memory (kk + 16w) /\
+    M2 (kk + 24w) = t.memory (kk + 24w) /\ M2 (kk + 32w) = t.memory (kk + 32w) /\ M2 (kk + 40w) = t.memory (kk + 40w) /\
+    M2 (kk + 48w) = t.memory (kk + 48w) /\ M2 (kk + 56w) = t.memory (kk + 56w) /\ M2 (kk + 64w) = t.memory (kk + 64w) /\
+    M2 (kk + 72w) = t.memory (kk + 72w) /\
+    (!i. i < 16 ==> M2 (rr + n2w i << 3) = t.memory (rr + n2w i << 3)) /\
+    (!j. j < 8 * cl ==> mem_load_byte M2 dm be (cc + n2w j) = mem_load_byte t.memory dm be (cc + n2w j)) /\
+    evaluate (DecCall rt One «store_le» [e1; e2; e3] p1, t) =
+      (\(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord 0w) (t with <| clock := t.clock - 1; memory := M2 |>)))``,
+  let
+    val t_eval = irule call_store_le >> rw[]
+    val t_data = rpt strip_tac >> irule (data_store |> UNDISCH |> Q.SPEC `j` |> DISCH_ALL |> SIMP_RULE std_ss [AND_IMP_INTRO]) >>
+      conj_tac >- simp[] >> qexists_tac `msz` >> fs[]
+    val t_word = irule store_frame >> qexists_tac `msz` >> rw[] >> res_tac >> fs[]
+    val t_reg = rpt strip_tac >> irule store_frame >> qexists_tac `msz` >> rw[] >> res_tac >> fs[]
+    val t_code = rpt strip_tac >> irule store_frame_byte >> rpt conj_tac >- (first_assum ACCEPT_TAC) >- simp[] >>
+      qexists_tac `msz` >> rw[] >> res_tac >> fs[]
+  in
+    rpt strip_tac >>
+    `!j. j < msz ==> mem_load_byte t.memory t.memaddrs t.be (mb + n2w j) = SOME (sm j)`
+       by (rpt strip_tac >> rpt BasicProvers.VAR_EQ_TAC >> asm_rewrite_tac[] >> metis_tac[mlb_upd]) >>
+    qabbrev_tac `ea = a - mb` >> `a = mb + ea` by simp[Abbr `ea`] >> pop_assum SUBST_ALL_TAC >>
+    `w2n (mb + ea - mb) = w2n ea` by simp[] >> pop_assum SUBST_ALL_TAC >>
+    `!i. i < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (mb + ea + n2w (0 + i)) <> NONE`
+       by (rpt strip_tac >> `w2n ea + i < msz` by decide_tac >> res_tac >> fs[GSYM word_add_n2w, n2w_w2n]) >>
+    `!k'. k' < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (mb + ea + n2w k') <> NONE`
+       by (rpt strip_tac >> `w2n ea + k' < msz` by decide_tac >> res_tac >> fs[GSYM word_add_n2w, n2w_w2n]) >>
+    qexists_tac `stores t.memory t.memaddrs t.be (mb + ea) v 0 (w2n n)` >> `w2n n <= 8` by (fs[] >> rveq >> simp[]) >>
+    rpt BasicProvers.VAR_EQ_TAC >> rpt conj_tac >> FIRST (map (fn tc => tc >> NO_TAC) [t_eval, t_data, t_word, t_reg, t_code])
+  end);
+
 val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call_is_alu, call_alu_op, call_udiv, call_fits,
-                 call_load_rep, call_store_le, call_goto];
+                 call_load_upd, call_load_rep, call_store_upd, call_store_le, call_goto];
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
     t.clock <= ck + 200 /\ ck <= t.clock /\

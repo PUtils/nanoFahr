@@ -221,13 +221,29 @@ fun vm_step(1 k) {
     var 1 z = next(k, a, x);
     return 0;
   }
-  if ((op >=+ 4) && (op <=+ 7) && (r2z == 1)) {
+  // Each extension its own branch, the call followed at once by next: a call whose result flows on into more code leaves the
+  // proof carrying the call's whole result through the rest.
+  if ((op == 4) && (r2z == 1)) {
     var 1 x = reg(k, b);
-    var y = x & 4294967295;
-    if (op == 4) { var 1 e = sext8(x); y = e; }
-    if (op == 5) { var 1 e = sext16(x); y = e; }
-    if (op == 6) { var 1 e = sext32(x); y = e; }
-    var 1 z = next(k, a, y);
+    var 1 e = sext8(x);
+    var 1 z = next(k, a, e);
+    return 0;
+  }
+  if ((op == 5) && (r2z == 1)) {
+    var 1 x = reg(k, b);
+    var 1 e = sext16(x);
+    var 1 z = next(k, a, e);
+    return 0;
+  }
+  if ((op == 6) && (r2z == 1)) {
+    var 1 x = reg(k, b);
+    var 1 e = sext32(x);
+    var 1 z = next(k, a, e);
+    return 0;
+  }
+  if ((op == 7) && (r2z == 1)) {
+    var 1 x = reg(k, b);
+    var 1 z = next(k, a, x & 4294967295);
     return 0;
   }
   var 1 isalu = is_alu(op);
@@ -302,4 +318,14 @@ fun vm_step(1 k) {
   // Not yet: floats, and host calls. Everything else decodes to nothing.
   st (k + 16), 3;
   return 0;
+}
+
+// The main loop: step until the status is no longer 0, and return it.
+fun vm_run(1 k) {
+  var s = 0;
+  while (s == 0) {
+    var 1 z = vm_step(k);
+    s = lds 1 (k + 16);
+  }
+  return s;
 }
