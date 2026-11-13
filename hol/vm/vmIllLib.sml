@@ -7,7 +7,7 @@ open HolKernel Parse boolLib bossLib vmTacsLib vmOpsLib vmFloatLib;
 fun ill_hyp lo hi =
   let val b = ``w2n (p.code_byte (8 * s.pc))``
       val rng = ``^(numSyntax.term_of_int lo) <= ^b /\ ^b <= ^(numSyntax.term_of_int hi)``
-  in ``rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
+  in ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
        s.pc < p.code_len /\ ^rng /\
        t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
        (!i. fetch p s.pc = SOME i ==> implemented i)`` end;

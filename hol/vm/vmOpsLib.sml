@@ -103,7 +103,8 @@ val call_store_upd = prove(``
   (!j. j < msz ==> (byte_align (mb + n2w j) <> kk /\ byte_align (mb + n2w j) <> kk + 8w /\ byte_align (mb + n2w j) <> kk + 16w /\
                     byte_align (mb + n2w j) <> kk + 24w /\ byte_align (mb + n2w j) <> kk + 32w /\ byte_align (mb + n2w j) <> kk + 40w /\
                     byte_align (mb + n2w j) <> kk + 48w /\ byte_align (mb + n2w j) <> kk + 56w /\ byte_align (mb + n2w j) <> kk + 64w /\
-                    byte_align (mb + n2w j) <> kk + 72w) /\
+                    byte_align (mb + n2w j) <> kk + 72w /\ byte_align (mb + n2w j) <> kk + 80w /\ byte_align (mb + n2w j) <> kk + 88w /\
+                    byte_align (mb + n2w j) <> kk + 96w /\ byte_align (mb + n2w j) <> kk + 104w /\ byte_align (mb + n2w j) <> kk + 112w) /\
                    (!i. i < 16 ==> byte_align (mb + n2w j) <> rr + n2w i << 3) /\
                    !j'. j' < 8 * cl ==> byte_align (mb + n2w j) <> byte_align (cc + n2w j')) /\
   (!j. j < msz ==> byte_align (mb + n2w j) <> ka) /\ msz < 2 ** 64 /\
@@ -113,7 +114,10 @@ val call_store_upd = prove(``
     M2 kk = t.memory kk /\ M2 (kk + 8w) = t.memory (kk + 8w) /\ M2 (kk + 16w) = t.memory (kk + 16w) /\
     M2 (kk + 24w) = t.memory (kk + 24w) /\ M2 (kk + 32w) = t.memory (kk + 32w) /\ M2 (kk + 40w) = t.memory (kk + 40w) /\
     M2 (kk + 48w) = t.memory (kk + 48w) /\ M2 (kk + 56w) = t.memory (kk + 56w) /\ M2 (kk + 64w) = t.memory (kk + 64w) /\
-    M2 (kk + 72w) = t.memory (kk + 72w) /\
+    M2 (kk + 72w) = t.memory (kk + 72w) /\ M2 (kk + 80w) = t.memory (kk + 80w) /\ M2 (kk + 88w) = t.memory (kk + 88w) /\
+    M2 (kk + 96w) = t.memory (kk + 96w) /\ M2 (kk + 104w) = t.memory (kk + 104w) /\ M2 (kk + 112w) = t.memory (kk + 112w) /\
+    (!x. (!j. j < msz ==> byte_align (mb + n2w j) <> x) ==> M2 x = t.memory x) /\
+    (!u. (mem_load_byte M2 dm be u = NONE) <=> (mem_load_byte t.memory dm be u = NONE)) /\
     (!i. i < 16 ==> M2 (rr + n2w i << 3) = t.memory (rr + n2w i << 3)) /\
     (!j. j < 8 * cl ==> mem_load_byte M2 dm be (cc + n2w j) = mem_load_byte t.memory dm be (cc + n2w j)) /\
     evaluate (DecCall rt One «store_le» [e1; e2; e3] p1, t) =
@@ -125,6 +129,8 @@ val call_store_upd = prove(``
       conj_tac >- simp[] >> qexists_tac `msz` >> fs[]
     val t_word = irule store_frame >> qexists_tac `msz` >> rw[] >> res_tac >> fs[]
     val t_reg = rpt strip_tac >> irule store_frame >> qexists_tac `msz` >> rw[] >> res_tac >> fs[]
+    val t_frame = rpt strip_tac >> irule store_frame >> qexists_tac `msz` >> fs[]
+    val t_read = simp[readable_stores]
     val t_code = rpt strip_tac >> irule store_frame_byte >> rpt conj_tac >- (first_assum ACCEPT_TAC) >- simp[] >>
       qexists_tac `msz` >> rw[] >> res_tac >> fs[]
   in
@@ -138,7 +144,7 @@ val call_store_upd = prove(``
     `!k'. k' < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (mb + ea + n2w k') <> NONE`
        by (rpt strip_tac >> `w2n ea + k' < msz` by decide_tac >> res_tac >> fs[GSYM word_add_n2w, n2w_w2n]) >>
     qexists_tac `stores t.memory t.memaddrs t.be (mb + ea) v 0 (w2n n)` >> `w2n n <= 8` by (fs[] >> rveq >> simp[]) >>
-    rpt BasicProvers.VAR_EQ_TAC >> rpt conj_tac >> FIRST (map (fn tc => tc >> NO_TAC) [t_eval, t_data, t_word, t_reg, t_code])
+    rpt BasicProvers.VAR_EQ_TAC >> rpt conj_tac >> FIRST (map (fn tc => tc >> NO_TAC) [t_eval, t_data, t_word, t_reg, t_frame, t_read, t_code])
   end);
 
 val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call_is_alu, call_alu_op, call_udiv, call_fits,
@@ -146,9 +152,9 @@ val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
     t.clock <= ck + 200 /\ ck <= t.clock /\
-    rep k r m c M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
+    rep k r m c h M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
 
-fun op_hyp n = ``rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
+fun op_hyp n = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
   s.pc < p.code_len /\ p.code_byte (8 * s.pc) = n2w ^(numSyntax.term_of_int n) /\
   t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
   (!i. fetch p s.pc = SOME i ==> implemented i)``;
@@ -204,7 +210,7 @@ fun op_thm n = (``^(op_hyp n) ==> ^vm_concl``, setup_tac >> leaf_tac);
 (* Every opcode decode gives a meaning to. Any other byte is illegal, to the VM and to the machine. *)
 val valid_ops = ``[1n; 2; 3; 4; 5; 6; 7; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 26; 27; 28; 29; 30; 31; 32; 33; 34; 35; 36; 37;
                    38; 39; 48; 49; 50; 51; 64; 65; 80; 81; 82; 83; 96; 97; 98; 99; 100; 101; 102; 104; 105; 106; 107; 108]``;
-val illegal_hyp = ``rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
+val illegal_hyp = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
   s.pc < p.code_len /\ ~MEM (w2n (p.code_byte (8 * s.pc))) ^valid_ops /\
   t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
   (!i. fetch p s.pc = SOME i ==> implemented i)``;

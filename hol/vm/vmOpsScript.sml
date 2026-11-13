@@ -74,9 +74,9 @@ val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
     t.clock <= ck + 200 /\ ck <= t.clock /\
-    rep k r m c M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
+    rep k r m c h M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
 
-fun op_hyp n = ``rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
+fun op_hyp n = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
   s.pc < p.code_len /\ p.code_byte (8 * s.pc) = n2w ^(numSyntax.term_of_int n) /\
   t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
   (!i. fetch p s.pc = SOME i ==> implemented i)``;

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Runs the Pancake VM and the Rocq machine on the conformance vectors it covers so far, and compares every final state.
 
-Left out, and counted: host calls (opcodes 64 and 65) and floats (96 and up), which the VM does not have yet, and memory above 4 MiB,
-which the test buffer does not hold.
+Left out, and counted: floats (96 and up), which the VM does not have yet, and memory above 4 MiB, which the test buffer does not
+hold.
 
 usage: compare.py --ref build/nf_ref --vm hol/vm/test/vmtest
 """
@@ -18,7 +18,7 @@ import conformance  # noqa: E402
 def covered(v):
     mem_size, _, _, code = v[:4]
     ops = [code[i] for i in range(0, len(code), 8)]
-    return mem_size <= 4 << 20 and not any(op in (64, 65) or op >= 96 for op in ops)
+    return mem_size <= 4 << 20 and not any(op >= 96 for op in ops)
 
 
 def main():

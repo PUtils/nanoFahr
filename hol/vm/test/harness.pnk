@@ -1,5 +1,6 @@
 // Runs vm_step on conformance vectors: @next has C write the next vector into memory, @report has C print the final state.
-// Layout from @base: the control block at +0, the registers at +128, then from +1024 a 64-byte header, the code, and memory.
+// Layout from @base: the control block at +0, the registers at +128, the capability table at +256, the host scratch buffers at
+// +768 and +832, then from +1024 a 64-byte header, the code, and memory. The io limit is 32, as in tests/harness.h.
 fun main() {
   var k = @base;
   var buf = @base + 1024;
@@ -14,6 +15,7 @@ fun main() {
       var fuel = lds 1 (buf + 16);
       var clen = lds 1 (buf + 24);
       var mods = lds 1 (buf + 32);
+      var mask = lds 1 (buf + 40);
       var total = 64 + (clen << 3) + msz;
       @load(0, 0, buf, total);
       st k, 0;
@@ -26,6 +28,17 @@ fun main() {
       st (k + 56), (buf + 64);
       st (k + 64), clen;
       st (k + 72), mods;
+      var tn = 0;
+      var j = 0;
+      while (j <+ 64) {
+        if (((mask >>> j) & 1) == 1) { st (@base + 256 + (tn << 3)), j; tn = tn + 1; }
+        j = j + 1;
+      }
+      st (k + 80), (@base + 256);
+      st (k + 88), tn;
+      st (k + 96), 32;
+      st (k + 104), (@base + 768);
+      st (k + 112), (@base + 832);
       var i = 0;
       while (i <+ 16) { st (@base + 128 + (i << 3)), 0; i = i + 1; }
       var s = 0;

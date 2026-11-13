@@ -15,9 +15,16 @@ Definition stat_code_def:
   stat_code (Trapped HostFault) = 9w
 End
 
-(* The control block's ten words, the sixteen registers, the code bytes and the instance's memory bytes. *)
+(* Where the host calls' data is: the capability table's address and the capabilities it holds, and two scratch buffers. *)
+Datatype: hblk =
+  <| tb : word64 ; caps : word64 list ; sb : word64 ; ob : word64 |>
+End
+
+(* The control block's fifteen words, the sixteen registers, the code bytes, the instance's memory bytes, the capability table, and the
+   scratch buffers, which must be readable but hold anything. The table holds exactly the granted capabilities: a capability number
+   comes from a 32-bit immediate, so only those below 2 ** 32 matter. *)
 Definition rep_def:
-  rep k r m c (M : word64 -> 64 word_lab) dm be p s <=>
+  rep k r m c h (M : word64 -> 64 word_lab) dm be p s <=>
     M k = Word (n2w s.pc) /\ M (k + 8w) = Word (n2w s.fuel) /\ M (k + 16w) = Word (stat_code s.stat) /\
     (!v. s.stat = Halted v ==> M (k + 24w) = Word v) /\ M (k + 32w) = Word r /\ M (k + 40w) = Word m /\
     M (k + 48w) = Word (n2w p.mem_size) /\ M (k + 56w) = Word c /\ M (k + 64w) = Word (n2w p.code_len) /\
@@ -25,17 +32,31 @@ Definition rep_def:
     (!i. i < 16 ==> M (r + (n2w i << 3)) = Word (s.regs i)) /\
     (!j. j < 8 * p.code_len ==> mem_load_byte M dm be (c + n2w j) = SOME (p.code_byte j)) /\
     (!j. j < p.mem_size ==> mem_load_byte M dm be (m + n2w j) = SOME (s.mem j)) /\
-    s.pc < 2 ** 64 /\ s.fuel < 2 ** 64
+    s.pc < 2 ** 64 /\ s.fuel < 2 ** 64 /\
+    M (k + 80w) = Word h.tb /\ M (k + 88w) = Word (n2w (LENGTH h.caps)) /\ M (k + 96w) = Word (n2w p.io_cap) /\
+    M (k + 104w) = Word h.sb /\ M (k + 112w) = Word h.ob /\
+    (!i. i < LENGTH h.caps ==> M (h.tb + (n2w i << 3)) = Word (EL i h.caps)) /\
+    (!cap. cap < 2 ** 32 ==> (p.granted cap <=> MEM (n2w cap) h.caps)) /\
+    (!j. j < 24 + p.io_cap ==> mem_load_byte M dm be (h.sb + n2w j) <> NONE) /\
+    (!j. j < 16 + p.io_cap ==> mem_load_byte M dm be (h.ob + n2w j) <> NONE) /\
+    LENGTH h.caps < 2 ** 64 /\ p.io_cap < 2 ** 32
 End
 
 (* Where things are, which does not change: every word the VM writes is addressable, and no byte the VM reads as code or memory shares
    a word with the control block or a register, nor a memory byte with a code byte. *)
 Definition ctrl_def:
-  ctrl (k : word64) = [k; k + 8w; k + 16w; k + 24w; k + 32w; k + 40w; k + 48w; k + 56w; k + 64w; k + 72w]
+  ctrl (k : word64) = [k; k + 8w; k + 16w; k + 24w; k + 32w; k + 40w; k + 48w; k + 56w; k + 64w; k + 72w; k + 80w; k + 88w; k + 96w;
+                       k + 104w; k + 112w]
+End
+
+Definition scratch_apart_def:
+  scratch_apart k r m c h dm p a <=>
+    ~MEM a (ctrl k) /\ (!i. i < 16 ==> a <> r + (n2w i << 3)) /\ (!i. i < LENGTH h.caps ==> a <> h.tb + (n2w i << 3)) /\
+    (!j. j < 8 * p.code_len ==> a <> byte_align (c + n2w j)) /\ (!j. j < p.mem_size ==> a <> byte_align (m + n2w j))
 End
 
 Definition layout_def:
-  layout k r m c dm p <=>
+  layout k r m c h dm p <=>
     EVERY (\a. a IN dm) (ctrl k) /\
     (!i. i < 16 ==> r + (n2w i << 3) IN dm /\ ~MEM (r + (n2w i << 3)) (ctrl k)) /\
     (!j. j < 8 * p.code_len ==> ~MEM (byte_align (c + n2w j)) (ctrl k) /\
@@ -43,13 +64,50 @@ Definition layout_def:
     (!j. j < p.mem_size ==> ~MEM (byte_align (m + n2w j)) (ctrl k) /\
                             (!i. i < 16 ==> byte_align (m + n2w j) <> r + (n2w i << 3)) /\
                             (!j'. j' < 8 * p.code_len ==> byte_align (m + n2w j) <> byte_align (c + n2w j'))) /\
-    8 * p.code_len < 2 ** 64 /\ p.mem_size < 2 ** 64
+    8 * p.code_len < 2 ** 64 /\ p.mem_size < 2 ** 64 /\
+    (* The table is only read; every word the VM writes is elsewhere. *)
+    (!i. i < LENGTH h.caps ==> h.tb + (n2w i << 3) IN dm /\ ~MEM (h.tb + (n2w i << 3)) (ctrl k) /\
+                               (!j. j < 16 ==> h.tb + (n2w i << 3) <> r + (n2w j << 3)) /\
+                               (!j. j < p.mem_size ==> byte_align (m + n2w j) <> h.tb + (n2w i << 3))) /\
+    (* The scratch buffers share no word with anything else, nor with each other. *)
+    (!j. j < 24 + p.io_cap ==> scratch_apart k r m c h dm p (byte_align (h.sb + n2w j)) /\
+                               (!j'. j' < 16 + p.io_cap ==> byte_align (h.sb + n2w j) <> byte_align (h.ob + n2w j'))) /\
+    (!j. j < 16 + p.io_cap ==> scratch_apart k r m c h dm p (byte_align (h.ob + n2w j)))
 End
 
-(* What the VM implements so far: everything but the float instructions and the host calls. *)
+(* What the VM implements so far: everything but the float instructions. *)
 Definition implemented_def:
-  implemented (FBin _ _ _ _) = F /\ implemented (FCmp _ _ _ _) = F /\ implemented (FUn _ _ _) = F /\
-  implemented (Host _) = F /\ implemented (HostIo _) = F /\ implemented _ = T
+  implemented (FBin _ _ _ _) = F /\ implemented (FCmp _ _ _ _) = F /\ implemented (FUn _ _ _) = F /\ implemented _ = T
+End
+
+(* ---- The host, as the FFI oracle answers ---- *)
+
+(* A word's eight bytes, low first, as store_le writes them. *)
+Definition le8_def:
+  le8 (v : word64) = GENLIST (byte_of v) 8
+End
+
+(* The machine's hosts are what the oracle answers to @host and @hostio, given exactly what the VM gives it: the capability, the words,
+   the limit and the input bytes, and an output buffer of zeros, so the host sees nothing the machine does not show it. *)
+Definition ffi_hosts_def:
+  (ffi_hosts : 'ffi ffi_state hosts) =
+    <| h_word := \cap x y st.
+         case call_FFI st (ExtCall «host») (le8 (n2w cap) ++ le8 x ++ le8 y) (REPLICATE 8 0w) of
+         | FFI_return st' bs => (load_le (\i. EL i bs) 0 8, st')
+         | FFI_final _ => (0w, st) ;
+       h_bytes := \cap x inb lim st.
+         case call_FFI st (ExtCall «hostio») (le8 (n2w cap) ++ le8 x ++ le8 (n2w lim) ++ inb) (REPLICATE (16 + lim) 0w) of
+         | FFI_return st' bs =>
+             ((load_le (\i. EL i bs) 0 8, GENLIST (\i. EL (16 + i) bs) (w2n (load_le (\i. EL i bs) 8 8))), st')
+         | FFI_final _ => ((0w, []), st) |>
+End
+
+(* The trust placed in the embedder: to @host and @hostio its oracle always answers, with as many bytes as it was given. One that ended
+   the program instead would stop the VM with FinalFFI, which the machine has no counterpart for. Nothing else about the host is assumed. *)
+Definition host_ok_def:
+  host_ok (orc : 'ffi oracle) <=>
+    !nm f conf bs. nm = «host» \/ nm = «hostio» ==>
+      ?f' bs'. orc (ExtCall nm) f conf bs = Oracle_return f' bs' /\ LENGTH bs' = LENGTH bs
 End
 
 (* ---- Addresses ---- *)
@@ -74,7 +132,8 @@ QED
 
 Theorem ctrl_mem[simp]:
   MEM a (ctrl k) <=> a = k \/ a = k + 8w \/ a = k + 16w \/ a = k + 24w \/ a = k + 32w \/ a = k + 40w \/ a = k + 48w \/
-                     a = k + 56w \/ a = k + 64w \/ a = k + 72w
+                     a = k + 56w \/ a = k + 64w \/ a = k + 72w \/ a = k + 80w \/ a = k + 88w \/ a = k + 96w \/
+                     a = k + 104w \/ a = k + 112w
 Proof
   simp[ctrl_def] >> metis_tac[]
 QED
@@ -85,6 +144,14 @@ Theorem mlb_upd:
   byte_align u <> a ==> mem_load_byte ((a =+ w) M) dm be u = mem_load_byte M dm be u
 Proof
   rw[mem_load_byte_def, combinTheory.APPLY_UPDATE_THM]
+QED
+
+(* Storing a word anywhere never makes a readable byte unreadable: so the scratch buffers stay readable through every step, with no
+   reasoning about where the store was. *)
+Theorem readable_upd[simp]:
+  mem_load_byte M dm be u <> NONE ==> mem_load_byte ((a =+ Word v) M) dm be u <> NONE
+Proof
+  rw[mem_load_byte_def, combinTheory.APPLY_UPDATE_THM] >> every_case_tac >> gvs[]
 QED
 
 Theorem st_byte_word:
@@ -128,6 +195,20 @@ Proof
    >> Cases_on `u = a + n2w k` >> asm_rewrite_tac[]
    >- (IF_CASES_TAC >- (simp[] >> `k < dimword (:64)` by simp[] >> simp[]) >> fs[] >> first_x_assum (qspec_then `0` mp_tac) >> simp[])
    >> IF_CASES_TAC >> simp[] >> fs[] >> Cases_on `i` >> fs[] >> qpat_x_assum `!i. _ MOD _ = _ ==> _` (qspec_then `n'` mp_tac) >> simp[ADD1])
+QED
+
+Theorem readable_st_byte[local]:
+  (mem_load_byte (st_byte M dm be (w:word64) b) dm be u = NONE) <=> (mem_load_byte M dm be u = NONE)
+Proof
+  rw[st_byte_def, mem_load_byte_def, mem_store_byte_def] >> every_case_tac >> gvs[combinTheory.APPLY_UPDATE_THM] >>
+  every_case_tac >> gvs[]
+QED
+
+(* Nor does a run of byte stores. *)
+Theorem readable_stores[simp]:
+  !n M k u. (mem_load_byte (stores M dm be a v k n) dm be u = NONE) <=> (mem_load_byte M dm be u = NONE)
+Proof
+  Induct >> rw[stores_def, readable_st_byte]
 QED
 
 (* ---- Evaluation: the same tactics as funsScript.sml ---- *)
@@ -257,7 +338,7 @@ QED
 
 (* A machine that has stopped: the VM sees a non-zero status and changes nothing. *)
 Theorem vm_step_stopped:
-  rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat <> Running /\
+  rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat <> Running /\
   t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code ==>
   evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with locals := FEMPTY) /\ step fo host p s w = (s, w)
 Proof
@@ -267,7 +348,7 @@ QED
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
     t.clock <= ck + 200 /\ ck <= t.clock /\
-    rep k r m c M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
+    rep k r m c h M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
 
 (* rep, unfolded the way the leaves need it: every part read through the updates. *)
 fun rep_tac extra =
@@ -276,7 +357,7 @@ fun rep_tac extra =
   rw[] >> fs[] >> rpt (first_x_assum (drule_then strip_assume_tac)) >> fs[];
 
 Theorem vm_step_no_fuel:
-  rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel = 0 /\
+  rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel = 0 /\
   t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock ==> ^vm_concl
 Proof
   rw[step_def, step_cost_1] >> fs[rep_def, layout_def, ctrl_def, stat_code_def] >> simp[vm_step_body_def] >>
@@ -299,7 +380,7 @@ Proof
 QED
 
 Theorem vm_step_bad_pc:
-  rep k r m c t.memory t.memaddrs t.be p s /\ layout k r m c t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
+  rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
   ~(s.pc < p.code_len) /\ t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock ==> ^vm_concl
 Proof
   rw[step_def, step_cost_1] >> fs[rep_def, layout_def, ctrl_def, stat_code_def] >>
@@ -314,7 +395,7 @@ QED
 
 (* The facts the evaluation reads, in the forms it reads them: the eight code bytes and the words around them. *)
 Theorem code_bytes:
-  rep k r m c M dm be p s /\ layout k r m c dm p /\ s.pc < p.code_len /\ j < 8 ==>
+  rep k r m c h M dm be p s /\ layout k r m c h dm p /\ s.pc < p.code_len /\ j < 8 ==>
   mem_load_byte M dm be (c + (n2w s.pc << 3) + n2w j) = SOME (p.code_byte (8 * s.pc + j)) /\
   ~MEM (byte_align (c + (n2w s.pc << 3) + n2w j)) (ctrl k) /\
   (!i. i < 16 ==> byte_align (c + (n2w s.pc << 3) + n2w j) <> r + (n2w i << 3))

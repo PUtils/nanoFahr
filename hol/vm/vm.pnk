@@ -3,11 +3,15 @@
 // A control block at k holds, one word each:
 //   k+0 pc, k+8 fuel, k+16 status, k+24 the halt value,
 //   k+32 the registers' address, k+40 memory's address, k+48 the memory size,
-//   k+56 the code's address, k+64 the code length in instructions, k+72 the modules.
+//   k+56 the code's address, k+64 the code length in instructions, k+72 the modules,
+//   k+80 the capability table's address, k+88 its length in words, k+96 the io limit,
+//   k+104 and k+112 two scratch buffers for host calls, of 24 + and 16 + the io limit bytes.
+// The capability table holds the granted capability numbers, one word each, in any order.
 // Status: 0 running, 1 halted, 2 bad pc, 3 illegal, 4 memory fault, 5 division by zero, 6 bad capability, 7 out of fuel,
 //         8 too large, 9 host fault, the codes tests/harness.h prints.
 //
-// Floats other than comparison and ftoi, and host calls, are not here yet: they set status 3 for now.
+// Floats are not here yet: every float instruction sets status 3 for now. Host calls reach the embedder through
+// @host and @hostio, the only foreign calls, and only after every check the machine makes before its host runs.
 
 // Sign extension of the low 8, 16 and 32 bits.
 fun sext8(1 v) {
@@ -178,6 +182,38 @@ fun is_alu(1 op) {
   return 0;
 }
 
+// Whether cap is one of the n words from address t. Scans them all, with no early exit.
+fun has_cap(1 t, 1 n, 1 cap) {
+  var i = 0;
+  var g = 0;
+  while (i <+ n) {
+    var x = lds 1 (t + (i << 3));
+    if (x == cap) { g = 1; }
+    i = i + 1;
+  }
+  return g;
+}
+
+// n bytes from src to dst, which do not overlap.
+fun copy(1 dst, 1 src, 1 n) {
+  var i = 0;
+  while (i <+ n) {
+    st8 (dst + i), (ld8 (src + i));
+    i = i + 1;
+  }
+  return 0;
+}
+
+// n zero bytes from dst.
+fun zero(1 dst, 1 n) {
+  var i = 0;
+  while (i <+ n) {
+    st8 (dst + i), 0;
+    i = i + 1;
+  }
+  return 0;
+}
+
 fun vm_step(1 k) {
   var status = lds 1 (k + 16);
   if (status != 0) { return 0; }
@@ -315,7 +351,64 @@ fun vm_step(1 k) {
     var 1 z = goto(k, t);
     return 0;
   }
-  // Not yet: floats, and host calls. Everything else decodes to nothing.
+  // A word call: the host sees the capability, r1 and r2, and its answer goes to r0.
+  if ((op == 64) && (a == 0) && (b == 0) && (cc == 0)) {
+    var tb = lds 1 (k + 80);
+    var tn = lds 1 (k + 88);
+    var 1 g = has_cap(tb, tn, imm);
+    if (g == 0) { st (k + 16), 6; return 0; }
+    var sb = lds 1 (k + 104);
+    var ob = lds 1 (k + 112);
+    var 1 x1 = reg(k, 1);
+    var 1 x2 = reg(k, 2);
+    var 1 z1 = store_le(sb, 8, imm);
+    var 1 z2 = store_le(sb + 8, 8, x1);
+    var 1 z3 = store_le(sb + 16, 8, x2);
+    var 1 z4 = store_le(ob, 8, 0);
+    @host(sb, 24, ob, 8);
+    var 1 ret = load_le(ob, 8);
+    var 1 z = next(k, 0, ret);
+    return 0;
+  }
+  // A byte call: r1, r2 the input range, r3, r4 the output range, r5 a word for the host. Refused before the host runs if the
+  // capability is not granted, a range is outside memory, or a length is over the limit. The host answers with a word for r0, a
+  // length for r1, and that many bytes for the output range, and faults if the length is over r4.
+  if ((op == 65) && (a == 0) && (b == 0) && (cc == 0)) {
+    var tb = lds 1 (k + 80);
+    var tn = lds 1 (k + 88);
+    var 1 g = has_cap(tb, tn, imm);
+    if (g == 0) { st (k + 16), 6; return 0; }
+    var 1 xa = reg(k, 1);
+    var 1 xl = reg(k, 2);
+    var 1 ya = reg(k, 3);
+    var 1 yl = reg(k, 4);
+    var msz = lds 1 (k + 48);
+    var 1 ok1 = fits(xa, xl, msz);
+    var 1 ok2 = fits(ya, yl, msz);
+    if ((ok1 == 0) || (ok2 == 0)) { st (k + 16), 4; return 0; }
+    var lim = lds 1 (k + 96);
+    if ((xl >+ lim) || (yl >+ lim)) { st (k + 16), 8; return 0; }
+    var 1 x5 = reg(k, 5);
+    var sb = lds 1 (k + 104);
+    var ob = lds 1 (k + 112);
+    var m = lds 1 (k + 40);
+    var 1 z1 = store_le(sb, 8, imm);
+    var 1 z2 = store_le(sb + 8, 8, x5);
+    var 1 z3 = store_le(sb + 16, 8, yl);
+    var 1 z4 = copy(sb + 24, m + xa, xl);
+    var 1 z5 = zero(ob, 16 + yl);
+    @hostio(sb, 24 + xl, ob, 16 + yl);
+    var 1 ret = load_le(ob, 8);
+    var 1 len = load_le(ob + 8, 8);
+    if (len >+ yl) { st (k + 16), 9; return 0; }
+    var 1 z6 = copy(m + ya, ob + 16, len);
+    var r = lds 1 (k + 32);
+    st r, ret;
+    st (r + 8), len;
+    var 1 z = goto(k, pc + 1);
+    return 0;
+  }
+  // Not yet: floats. Everything else decodes to nothing.
   st (k + 16), 3;
   return 0;
 }
