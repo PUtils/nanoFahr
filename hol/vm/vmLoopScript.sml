@@ -2,9 +2,9 @@
    is what the per-opcode theorems prove together; until every opcode is proved it stays a hypothesis here. *)
 Theory vmLoop
 Ancestors
-  panSem panLang vmProg machine theorems calls vmStep
+  panSem panLang vmProg vmFloatProg machine theorems calls vmStep vmImpl
 Libs
-  preamble vmTacsLib
+  preamble vmTacsLib vmLookupLib
 
 (* What one pass may cost: vm_step's 200 for most instructions, and for a host call the scan of the capability table and the byte loops,
    each at most the io limit. *)
@@ -19,7 +19,7 @@ Definition vm_step_ok_def:
   vm_step_ok fo (ffity : 'ffi itself) <=>
     !k r m c h (t : (64, 'ffi) panSem$state) p s.
       rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\
-      t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ step_clock h p <= t.clock /\ host_ok t.ffi.oracle /\
+      t.locals = FEMPTY |+ («k», ValWord k) /\ core_in t.code /\ float_in t.code /\ step_clock h p <= t.clock /\ host_ok t.ffi.oracle /\
       (!i. fetch p s.pc = SOME i ==> implemented i) ==>
       ?ck M'. evaluate (vm_step_body, t) =
           (SOME (Return (ValWord 0w)),
@@ -48,12 +48,10 @@ Proof
   rpt (pairarg_tac >> fs[]) >> rw[] >> metis_tac[h_word_oracle, h_bytes_oracle, pairTheory.SND]
 QED
 
-val lookup_vm_step = save_thm ("lookup_vm_step",
-  SIMP_CONV (srw_ss()) [lookup_code_def, vm_code_def, FLOOKUP_FUPDATE_LIST, ALOOKUP_def, shape_of_def]
-    ``lookup_code vm_code «vm_step» [ValWord a0]`` |> SIMP_RULE (srw_ss()) [FUPDATE_LIST_THM] |> GEN_ALL);
+val lookup_vm_step = save_thm ("lookup_vm_step", lookup_from core_in_def core_code_def "vm_step");
 
 Theorem call_vm_step:
-  vm_step_ok fo (:'ffi) /\ (t : (64, 'ffi) panSem$state).code = vm_code /\ FLOOKUP t.locals «k» = SOME (ValWord k) /\
+  vm_step_ok fo (:'ffi) /\ core_in (t : (64, 'ffi) panSem$state).code /\ float_in t.code /\ FLOOKUP t.locals «k» = SOME (ValWord k) /\
   rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ (!i. fetch p s.pc = SOME i ==> implemented i) /\
   host_ok t.ffi.oracle /\ step_clock h p + 1 <= t.clock ==>
   ?ck M'. evaluate (DecCall rt One «vm_step» [Var Local «k»] p1, t) =
@@ -137,7 +135,7 @@ val running_after = `s1.fuel < s.fuel` by (qspecl_then [`fo`, `ffi_hosts`, `p`, 
 (* Each pass costs at most step_clock + 3 ticks: the loop's, the call's, and vm_step's. *)
 Theorem loop_correct:
   !f s (t : (64, 'ffi) panSem$state) n. vm_step_ok fo (:'ffi) /\
-    s.fuel = f /\ f <= n /\ rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ t.code = vm_code /\
+    s.fuel = f /\ f <= n /\ rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ core_in t.code /\ float_in t.code /\
     host_ok t.ffi.oracle /\
     (!pc i. fetch p pc = SOME i ==> implemented i) /\ FLOOKUP t.locals «k» = SOME (ValWord k) /\
     FLOOKUP t.locals «s» = SOME (ValWord (stat_code s.stat)) /\ (step_clock h p + 3) * (f + 1) <= t.clock ==>
@@ -155,7 +153,7 @@ QED
    memory representing that machine and the FFI state the host's world after it. *)
 Theorem vm_run_correct:
   vm_step_ok fo (:'ffi) /\ rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\
-  layout k r m c h t.memaddrs p /\ s.stat = Running /\ t.code = vm_code /\ t.locals = FEMPTY |+ («k», ValWord k) /\
+  layout k r m c h t.memaddrs p /\ s.stat = Running /\ core_in t.code /\ float_in t.code /\ t.locals = FEMPTY |+ («k», ValWord k) /\
   host_ok t.ffi.oracle /\
   (!pc i. fetch p pc = SOME i ==> implemented i) /\ (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
   ?ck M'. evaluate (vm_run_body, t) =

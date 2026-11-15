@@ -1,6 +1,6 @@
 Theory vmOpT105
 Ancestors
-  panSem panLang vmProg machine arith helpers calls funs vmStep
+  panSem panLang vmProg machine arith helpers calls funs vmStep vmImpl vmFloatProg vmFloatCalls
 Libs
   preamble vmOpsLib vmFloatLib
 

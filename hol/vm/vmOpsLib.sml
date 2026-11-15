@@ -39,8 +39,10 @@ val one01 = prove(``((1w && (if c then 1w else 0w) : word64) = if c then 1w else
   ((0w || (if c then 1w else 0w) : word64) = if c then 1w else 0w) /\ (((if c then 1w else 0w) || 0w : word64) = if c then 1w else 0w)``,
   Cases_on `c` >> EVAL_TAC);
 
-val mem_ss = [alu_of_opcode_def, one01, w2w32_0, w2n_eq_0, mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, flag,
+val mem_ss0 = [alu_of_opcode_def, one01, w2w32_0, w2n_eq_0, mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, flag,
               and01, or01b, w2w8, small8, dec1];
+(* is_op's test on a known opcode byte: membership, decided. *)
+val mem_ss = is_known_def :: is_known_byte :: known_ops_def :: mem_ss0;
 (* call_load_rep as the load branches meet it. simp flattens the address m + (off + base) to m + off + base, so matching it against
    mb + ea splits it in the wrong place: here the base is pinned by the local «m», and the offset is the address less it. The bytes are
    those rep gives for the memory before the fuel store, which the frame condition shows the load does not see. *)
@@ -48,7 +50,7 @@ val call_load_upd = prove(``
   FLOOKUP t.locals «m» = SOME (ValWord mb) /\ t.memaddrs = dm /\ t.be = be /\
   (!j. j < msz ==> mem_load_byte M0 dm be (mb + n2w j) = SOME (sm j)) /\ t.memory = (ka =+ wv) M0 /\
   (!j. j < msz ==> byte_align (mb + n2w j) <> ka) /\
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\
   (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\ w2n (a - mb) + w2n n <= msz ==>
   evaluate (DecCall rt One «load_le» [e1; e2] p1, t) =
     (\(res',st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
@@ -108,7 +110,7 @@ val call_store_upd = prove(``
                    (!i. i < 16 ==> byte_align (mb + n2w j) <> rr + n2w i << 3) /\
                    !j'. j' < 8 * cl ==> byte_align (mb + n2w j) <> byte_align (cc + n2w j')) /\
   (!j. j < msz ==> byte_align (mb + n2w j) <> ka) /\ msz < 2 ** 64 /\
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\ eval t e3 = SOME (ValWord v) /\
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\ eval t e3 = SOME (ValWord v) /\
   (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\ w2n (a - mb) + w2n n <= msz ==>
   ?M2. (!j. j < msz ==> mem_load_byte M2 dm be (mb + n2w j) = SOME (mem_write sm (w2n (a - mb)) (w2n n) v j)) /\
     M2 kk = t.memory kk /\ M2 (kk + 8w) = t.memory (kk + 8w) /\ M2 (kk + 16w) = t.memory (kk + 16w) /\
@@ -147,7 +149,7 @@ val call_store_upd = prove(``
     rpt BasicProvers.VAR_EQ_TAC >> rpt conj_tac >> FIRST (map (fn tc => tc >> NO_TAC) [t_eval, t_data, t_word, t_reg, t_frame, t_read, t_code])
   end);
 
-val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call_is_alu, call_alu_op, call_udiv, call_fits,
+val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call_is_op, call_is_alu, call_alu_op, call_udiv, call_fits,
                  call_load_upd, call_load_rep, call_store_upd, call_store_le, call_goto];
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
@@ -156,11 +158,10 @@ val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)
 
 fun op_hyp n = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
   s.pc < p.code_len /\ p.code_byte (8 * s.pc) = n2w ^(numSyntax.term_of_int n) /\
-  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
-  (!i. fetch p s.pc = SOME i ==> implemented i)``;
+  t.locals = FEMPTY |+ («k», ValWord k) /\ core_in t.code /\ 200 <= t.clock``;
 
 (* Lay out what the evaluation reads, run it, then read the machine's step and check rep at each end. *)
-val setup_tac =
+fun setup_lems lems ss =
   rpt strip_tac >>
   `!j. j < 8 ==> mem_load_byte t.memory t.memaddrs t.be (c + (n2w s.pc << 3) + n2w j) = SOME (p.code_byte (8 * s.pc + j)) /\
                  ~MEM (byte_align (c + (n2w s.pc << 3) + n2w j)) (ctrl k) /\
@@ -172,7 +173,9 @@ val setup_tac =
   qpat_assum `!i. i < 16 ==> r + (n2w i << 3) IN _ /\ _` (mp_tac o Q.SPEC `0`) >> simp_tac (srw_ss()) [] >> strip_tac >>
   `p.code_len < 2 ** 64` by fs[] >>
   `n2w s.fuel <> (0w : word64) /\ (n2w s.pc : word64) <+ n2w p.code_len` by simp[nums] >>
-  simp[vm_step_body_def] >> run_tac call_lems mem_ss;
+  simp[vm_step_body_def] >> run_tac lems ss;
+fun setup_with ss = setup_lems call_lems ss;
+val setup_tac = setup_with mem_ss;
 
 (* The machine's uses of the immediate, in the VM's form, so both sides normalise alike. *)
 val imm_forms = prove(``(imm_of_bytes b4 b5 b6 b7 = 0w <=>
@@ -190,12 +193,6 @@ val imm_lt64 = prove(``w2n (imm_of_bytes b4 b5 b6 b7) < 2 ** 64``,
   mp_tac (Q.ISPEC `imm_of_bytes b4 b5 b6 b7` w2n_lt) >> simp[]);
 
 val leaf_tac =
-  (* Only the instruction hypothesis is simplified here, with the guards the evaluation left: for an instruction the VM does not
-     implement it becomes F. *)
-  qpat_x_assum `!i. fetch _ _ = SOME _ ==> _` (fn th => fn (asl, w) =>
-    let val th' = SIMP_RULE (srw_ss()) ([fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms,
-                                         implemented_def] @ map ASSUME asl) th
-    in if concl th' ~~ F then ACCEPT_TAC (CONTR w th') (asl, w) else ALL_TAC (asl, w) end) >>
   simp[panSemTheory.state_component_equality, PULL_EXISTS] >>
   simp[step_def, step_cost_1, fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms] >>
   simp[exec_def, goto_def, set_reg_def, goto_mem_def, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD,
@@ -207,12 +204,15 @@ val leaf_tac =
 
 fun op_thm n = (``^(op_hyp n) ==> ^vm_concl``, setup_tac >> leaf_tac);
 
-(* Every opcode decode gives a meaning to. Any other byte is illegal, to the VM and to the machine. *)
-val valid_ops = ``[1n; 2; 3; 4; 5; 6; 7; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 26; 27; 28; 29; 30; 31; 32; 33; 34; 35; 36; 37;
-                   38; 39; 48; 49; 50; 51; 64; 65; 80; 81; 82; 83; 96; 97; 98; 99; 100; 101; 102; 104; 105; 106; 107; 108]``;
+(* Every byte decode does not know: is_op says so, and the VM traps before it reads anything else. Its hypothesis is turned into is_op's
+   test at once, since as 53 disequalities the arithmetic over it does not end, and in the form the byte load leaves, n2w (w2n b): as
+   w2w b the test is not recognised, and the evaluation runs on through every opcode. The machine's fetch is NONE. *)
 val illegal_hyp = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
-  s.pc < p.code_len /\ ~MEM (w2n (p.code_byte (8 * s.pc))) ^valid_ops /\
-  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock /\
-  (!i. fetch p s.pc = SOME i ==> implemented i)``;
-val illegal_thm = (``^illegal_hyp ==> ^vm_concl``, setup_tac >> leaf_tac);
+  s.pc < p.code_len /\ ~MEM (w2n (p.code_byte (8 * s.pc))) known_ops /\
+  t.locals = FEMPTY |+ («k», ValWord k) /\ core_in t.code /\ 200 <= t.clock``;
+val illegal_thm = (``^illegal_hyp ==> ^vm_concl``,
+  rpt strip_tac >> `fetch p s.pc = NONE` by (irule fetch_unknown >> first_assum ACCEPT_TAC) >>
+  qpat_x_assum `~MEM _ known_ops` (assume_tac o REWRITE_RULE [wordsTheory.w2w_def] o REWRITE_RULE [GSYM is_known_byte]) >>
+  setup_with mem_ss0 >>
+  qpat_x_assum `fetch _ _ = NONE` (fn th => simp[step_def, step_cost_1, th]) >> leaf_tac);
 end

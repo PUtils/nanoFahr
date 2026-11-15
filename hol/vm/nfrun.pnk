@@ -1,0 +1,150 @@
+// The whole program: loads a .nfb file, as fileScript.sml defines loading, and runs it on vm.pnk's VM. What the host provides
+// reaches it through foreign calls only, and its C side does nothing but move bytes:
+//   @args   64 bytes: the fuel, then the limits of fileScript.sml (max_code, max_mem, max_io, max_caps, allow_modules), then the
+//           file's length and the allow table's length, one word each
+//   @allow  the allow table, one byte per capability, nonzero when the host allows it
+//   @file   the file
+//   @done   32 bytes out, four words: 0, the status, the halt value and the pc when the program ran; 1 and the error when the file
+//           was refused, its number as nf_file.h gives it (8 for a capability not allowed); 2 when it does not fit in this
+//           program's memory
+// and @host and @hostio while the program runs.
+//
+// Memory, from @base: the control block at +0, the registers at +128, the @args words at +256, then from +320, each region
+// rounded up to whole words, the allow table, the file, the capability table, the two host scratch buffers, and the instance's
+// memory. TOPADDR is the end of memory: vmParseLib reads it as Pancake's TopAddr, which v3479's parser cannot spell.
+
+// 1 if the c capabilities from a, four bytes each, are strictly increasing.
+fun sorted(1 a, 1 c) {
+  var i = 1;
+  var ok = 1;
+  while (i <+ c) {
+    var 1 x = load_le(a + ((i - 1) << 2), 4);
+    var 1 y = load_le(a + (i << 2), 4);
+    if (y <=+ x) { ok = 0; }
+    i = i + 1;
+  }
+  return ok;
+}
+
+// Writes the c capabilities from a to the table at tb, one word each, and returns 1 if the allow table al of alen bytes allows
+// every one of them.
+fun grant(1 a, 1 c, 1 al, 1 alen, 1 tb) {
+  var i = 0;
+  var ok = 1;
+  while (i <+ c) {
+    var 1 x = load_le(a + (i << 2), 4);
+    st (tb + (i << 3)), x;
+    if (x <+ alen) {
+      if ((ld8 (al + x)) == 0) { ok = 0; }
+    } else {
+      ok = 0;
+    }
+    i = i + 1;
+  }
+  return ok;
+}
+
+// parse of fileScript.sml on the len bytes of the file at f, with the limits in the @args words at l. 0 if it accepts, else the
+// error's number in nf_file.h.
+fun parse(1 f, 1 len, 1 l) {
+  if (len <+ 56) { return 1; }
+  var 1 mg = load_le(f, 4);
+  if (mg != 1212237390) { return 2; }
+  var 1 vr = load_le(f + 4, 4);
+  if (vr != 1) { return 3; }
+  var 1 n = load_le(f + 8, 8);
+  var 1 m = load_le(f + 16, 8);
+  var 1 io = load_le(f + 24, 8);
+  var 1 c = load_le(f + 32, 8);
+  var 1 d = load_le(f + 40, 8);
+  var 1 ms = load_le(f + 48, 8);
+  if ((lds 1 (l + 8)) <+ n) { return 4; }
+  if ((lds 1 (l + 16)) <+ m) { return 4; }
+  if ((lds 1 (l + 24)) <+ io) { return 4; }
+  if ((lds 1 (l + 32)) <+ c) { return 4; }
+  if (m <+ d) { return 5; }
+  var body = len - 56;
+  if ((body >>> 2) <+ c) { return 6; }
+  var rest = body - (c << 2);
+  if ((rest >>> 3) <+ n) { return 6; }
+  if (d != (rest - (n << 3))) { return 6; }
+  var 1 so = sorted(f + 56, c);
+  if (so == 0) { return 7; }
+  if ((ms & (lds 1 (l + 40))) != ms) { return 9; }
+  return 0;
+}
+
+// The four words of @done, from a.
+fun report(1 a, 1 kind, 1 x, 1 y, 1 pc) {
+  var 1 z0 = store_le(a, 8, kind);
+  var 1 z1 = store_le(a + 8, 8, x);
+  var 1 z2 = store_le(a + 16, 8, y);
+  var 1 z3 = store_le(a + 24, 8, pc);
+  @done(a, 32, a, 0);
+  return 0;
+}
+
+fun main() {
+  var k = @base;
+  var a = @base + 256;
+  @args(a, 0, a, 64);
+  var fuel = lds 1 a;
+  var len = lds 1 (a + 48);
+  var alen = lds 1 (a + 56);
+  var d0 = @base + 320;
+  var top = TOPADDR;
+  if (top <+ d0) { var 1 r0 = report(a, 2, 0, 0, 0); return 0; }
+  var avail = top - d0;
+  if ((len >=+ 72057594037927936) || (alen >=+ 72057594037927936)) { var 1 r1 = report(a, 2, 0, 0, 0); return 0; }
+  var ra = ((alen + 7) >>> 3) << 3;
+  var rl = ((len + 7) >>> 3) << 3;
+  if (avail <+ (ra + rl)) { var 1 r2 = report(a, 2, 0, 0, 0); return 0; }
+  var al = d0;
+  var f = d0 + ra;
+  @allow(a, 0, al, alen);
+  @file(a, 0, f, len);
+  var 1 e = parse(f, len, a);
+  if (e != 0) { var 1 r3 = report(a, 1, e, 0, 0); return 0; }
+  var 1 n = load_le(f + 8, 8);
+  var 1 m = load_le(f + 16, 8);
+  var 1 io = load_le(f + 24, 8);
+  var 1 c = load_le(f + 32, 8);
+  var 1 d = load_le(f + 40, 8);
+  var 1 ms = load_le(f + 48, 8);
+  if ((io >=+ 4294967296) || (m >=+ 72057594037927936)) { var 1 r4 = report(a, 2, 0, 0, 0); return 0; }
+  var rs = ((io + 31) >>> 3) << 3;
+  var ro = ((io + 23) >>> 3) << 3;
+  var tb = f + rl;
+  if ((avail - (ra + rl)) <+ ((c << 3) + rs + ro + m)) { var 1 r5 = report(a, 2, 0, 0, 0); return 0; }
+  var 1 g = grant(f + 56, c, al, alen, tb);
+  if (g == 0) { var 1 r6 = report(a, 1, 8, 0, 0); return 0; }
+  var sb = tb + (c << 3);
+  var ob = sb + rs;
+  var mm = ob + ro;
+  var code = f + 56 + (c << 2);
+  var 1 z0 = copy(mm, code + (n << 3), d);
+  var 1 z1 = zero(mm + d, m - d);
+  st k, 0;
+  st (k + 8), fuel;
+  st (k + 16), 0;
+  st (k + 24), 0;
+  st (k + 32), (@base + 128);
+  st (k + 40), mm;
+  st (k + 48), m;
+  st (k + 56), code;
+  st (k + 64), n;
+  st (k + 72), ms;
+  st (k + 80), tb;
+  st (k + 88), c;
+  st (k + 96), io;
+  st (k + 104), sb;
+  st (k + 112), ob;
+  var i = 0;
+  while (i <+ 16) { st (@base + 128 + (i << 3)), 0; i = i + 1; }
+  var 1 s = vm_run(k);
+  var hv = 0;
+  if (s == 1) { hv = lds 1 (k + 24); }
+  var pcv = lds 1 k;
+  var 1 r7 = report(a, 0, s, hv, pcv);
+  return 0;
+}

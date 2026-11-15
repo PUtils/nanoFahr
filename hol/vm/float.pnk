@@ -1,0 +1,7 @@
+// The f64 module: fop runs one of its instructions, opcode op with fields a, b, cc and imm, on the instance whose control block is at k.
+//
+// Not here yet: every float instruction sets status 3, illegal.
+fun fop(1 k, 1 op, 1 a, 1 b, 1 cc, 1 imm) {
+  st (k + 16), 3;
+  return 0;
+}

@@ -6,10 +6,6 @@ open HolKernel Parse boolLib bossLib preamble wordsLib blastLib vmTacsLib
      panSemTheory panLangTheory vmProgTheory machineTheory arithTheory helpersTheory callsTheory funsTheory vmStepTheory vmOpsLib;
 
 val ext_leaf_tac =
-  qpat_x_assum `!i. fetch _ _ = SOME _ ==> _` (fn th => fn (asl, w) =>
-    let val th' = SIMP_RULE (srw_ss()) ([fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms,
-                                         implemented_def] @ map ASSUME asl) th
-    in if concl th' ~~ F then ACCEPT_TAC (CONTR w th') (asl, w) else ALL_TAC (asl, w) end) >>
   simp[panSemTheory.state_component_equality, PULL_EXISTS] >>
   simp[step_def, step_cost_1, fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms] >>
   simp[exec_def, goto_def, set_reg_def, goto_mem_def, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD,

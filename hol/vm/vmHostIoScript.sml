@@ -213,7 +213,7 @@ Proof
 QED
 
 Theorem call_copy_w:
-  t.code = vm_code /\ t.clock <> 0 /\ w2n nw <= t.clock - 1 /\
+  core_in t.code /\ t.clock <> 0 /\ w2n nw <= t.clock - 1 /\
   eval t e1 = SOME (ValWord dst) /\ eval t e2 = SOME (ValWord src) /\ eval t e3 = SOME (ValWord nw) /\
   (!j. j < w2n nw ==> mem_load_byte t.memory t.memaddrs t.be (dst + n2w j) <> NONE) /\
   (!j. j < w2n nw ==> mem_load_byte t.memory t.memaddrs t.be (src + n2w j) = SOME (bs j)) /\
@@ -232,7 +232,7 @@ Proof
 QED
 
 Theorem call_zero_w:
-  t.code = vm_code /\ t.clock <> 0 /\ w2n nw <= t.clock - 1 /\
+  core_in t.code /\ t.clock <> 0 /\ w2n nw <= t.clock - 1 /\
   eval t e1 = SOME (ValWord dst) /\ eval t e2 = SOME (ValWord nw) /\
   (!j. j < w2n nw ==> mem_load_byte t.memory t.memaddrs t.be (dst + n2w j) <> NONE) ==>
   evaluate (DecCall rt One «zero» [e1; e2] p1, t) =
@@ -402,7 +402,7 @@ val ok_tac =
   rpt strip_tac >> qunabbrev_tac `M5c` >> irule out_mem >> qexists_tac `msz` >> fs[] >> m4_mem;
 
 val hostio_seg_correct = store_thm ("hostio_seg_correct", ``
-  t.code = vm_code /\
+  core_in t.code /\
   FLOOKUP t.locals «k» = SOME (ValWord k) /\ FLOOKUP t.locals «pc» = SOME (ValWord pc) /\ FLOOKUP t.locals «imm» = SOME (ValWord imm) /\
   FLOOKUP t.locals «xa» = SOME (ValWord xa) /\ FLOOKUP t.locals «xl» = SOME (ValWord xl) /\
   FLOOKUP t.locals «ya» = SOME (ValWord ya) /\ FLOOKUP t.locals «yl» = SOME (ValWord yl) /\

@@ -10,7 +10,7 @@
 // Status: 0 running, 1 halted, 2 bad pc, 3 illegal, 4 memory fault, 5 division by zero, 6 bad capability, 7 out of fuel,
 //         8 too large, 9 host fault, the codes tests/harness.h prints.
 //
-// Floats are not here yet: every float instruction sets status 3 for now. Host calls reach the embedder through
+// Floats are float.pnk's: fop, which vm_step calls for every instruction of the f64 module. Host calls reach the embedder through
 // @host and @hostio, the only foreign calls, and only after every check the machine makes before its host runs.
 
 // Sign extension of the low 8, 16 and 32 bits.
@@ -214,6 +214,15 @@ fun zero(1 dst, 1 n) {
   return 0;
 }
 
+// Whether op is an opcode byte decode knows: every other byte is illegal, whatever its fields.
+fun is_op(1 op) {
+  if (((op >=+ 1) && (op <=+ 7)) || ((op >=+ 16) && (op <=+ 39)) || ((op >=+ 48) && (op <=+ 51)) || ((op >=+ 64) && (op <=+ 65)) ||
+      ((op >=+ 80) && (op <=+ 83)) || ((op >=+ 96) && (op <=+ 102)) || ((op >=+ 104) && (op <=+ 108))) {
+    return 1;
+  }
+  return 0;
+}
+
 fun vm_step(1 k) {
   var status = lds 1 (k + 16);
   if (status != 0) { return 0; }
@@ -231,6 +240,8 @@ fun vm_step(1 k) {
   var cc = ld8 (ia + 3);
   var imm = (ld8 (ia + 4)) | ((ld8 (ia + 5)) << 8) | ((ld8 (ia + 6)) << 16) | ((ld8 (ia + 7)) << 24);
   var mods = lds 1 (k + 72);
+  var 1 known = is_op(op);
+  if (known == 0) { st (k + 16), 3; return 0; }
   // Opcode 96 and up are the f64 module's: without it they decode to nothing.
   if ((op >=+ 96) && ((mods & 1) == 0)) { st (k + 16), 3; return 0; }
   var r3 = 0;
@@ -408,7 +419,12 @@ fun vm_step(1 k) {
     var 1 z = goto(k, pc + 1);
     return 0;
   }
-  // Not yet: floats. Everything else decodes to nothing.
+  // The f64 module's instructions, in float.pnk.
+  if (op >=+ 96) {
+    var 1 z = fop(k, op, a, b, cc, imm);
+    return 0;
+  }
+  // Everything else decodes to nothing.
   st (k + 16), 3;
   return 0;
 }

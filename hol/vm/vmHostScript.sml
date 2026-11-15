@@ -4,22 +4,13 @@ Theory vmHost
 Ancestors
   panSem panLang vmProg machine arith helpers calls hostFuns vmStep
 Libs
-  preamble wordsLib blastLib
+  preamble wordsLib blastLib vmLookupLib
 
 (* ---- Calls ---- *)
 
-local
-  val ss = [lookup_code_def, vm_code_def, FLOOKUP_FUPDATE_LIST, ALOOKUP_def, shape_of_def]
-  fun mk_mlstring s = ``strlit ^(stringSyntax.fromMLstring s)``
-in
-  fun lookup name n =
-    let val vs = List.tabulate (n, fn i => mk_var ("a" ^ Int.toString i, ``:word64``))
-        val args = listSyntax.mk_list (map (fn v => ``ValWord ^v``) vs, ``:64 v``)
-    in SIMP_CONV (srw_ss()) ss ``lookup_code vm_code ^(mk_mlstring name) ^args`` |> SIMP_RULE (srw_ss()) [FUPDATE_LIST_THM] |> GEN_ALL end
-end;
-val lookup_has_cap = save_thm ("lookup_has_cap", lookup "has_cap" 3);
-val lookup_copy = save_thm ("lookup_copy", lookup "copy" 3);
-val lookup_zero = save_thm ("lookup_zero", lookup "zero" 2);
+val lookup_has_cap = save_thm ("lookup_has_cap", lookup_from core_in_def core_code_def "has_cap");
+val lookup_copy = save_thm ("lookup_copy", lookup_from core_in_def core_code_def "copy");
+val lookup_zero = save_thm ("lookup_zero", lookup_from core_in_def core_code_def "zero");
 
 Theorem locals_same[local]:
   ((t : ('a, 'b) panSem$state) with <| locals := t.locals; memory := m; clock := c |>) = (t with <| memory := m; clock := c |>) /\
@@ -30,7 +21,7 @@ QED
 
 (* has_cap takes a tick for each entry of the table, and one for the call. *)
 Theorem call_has_cap:
-  t.code = vm_code /\ t.clock <> 0 /\ LENGTH caps <= t.clock - 1 /\ LENGTH caps < 2 ** 64 /\
+  core_in t.code /\ t.clock <> 0 /\ LENGTH caps <= t.clock - 1 /\ LENGTH caps < 2 ** 64 /\
   eval t e1 = SOME (ValWord tb) /\ eval t e2 = SOME (ValWord (n2w (LENGTH caps))) /\ eval t e3 = SOME (ValWord cap) /\
   (!j. j < LENGTH caps ==> tb + (n2w j << 3) IN t.memaddrs /\ t.memory (tb + (n2w j << 3)) = Word (EL j caps)) ==>
   evaluate (DecCall rt One «has_cap» [e1; e2; e3] p1, t) =
@@ -47,7 +38,7 @@ QED
 
 (* copy and zero take a tick for each byte, and one for the call, and leave memory as bytes_st says. *)
 Theorem call_zero:
-  t.code = vm_code /\ t.clock <> 0 /\ n <= t.clock - 1 /\ n < 2 ** 64 /\
+  core_in t.code /\ t.clock <> 0 /\ n <= t.clock - 1 /\ n < 2 ** 64 /\
   eval t e1 = SOME (ValWord dst) /\ eval t e2 = SOME (ValWord (n2w n)) /\
   (!j. j < n ==> mem_load_byte t.memory t.memaddrs t.be (dst + n2w j) <> NONE) ==>
   evaluate (DecCall rt One «zero» [e1; e2] p1, t) =
@@ -64,7 +55,7 @@ Proof
 QED
 
 Theorem call_copy:
-  t.code = vm_code /\ t.clock <> 0 /\ n <= t.clock - 1 /\ n < 2 ** 64 /\
+  core_in t.code /\ t.clock <> 0 /\ n <= t.clock - 1 /\ n < 2 ** 64 /\
   eval t e1 = SOME (ValWord dst) /\ eval t e2 = SOME (ValWord src) /\ eval t e3 = SOME (ValWord (n2w n)) /\
   (!j. j < n ==> mem_load_byte t.memory t.memaddrs t.be (dst + n2w j) <> NONE) /\
   (!j. j < n ==> mem_load_byte t.memory t.memaddrs t.be (src + n2w j) = SOME (bs j)) /\

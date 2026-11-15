@@ -119,8 +119,8 @@ val host_clock = ``300 + LENGTH h.caps + 3 * p.io_cap``;
 
 fun host_hyp n = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
   s.pc < p.code_len /\ p.code_byte (8 * s.pc) = n2w ^(numSyntax.term_of_int n) /\
-  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ ^host_clock <= t.clock /\
-  host_ok t.ffi.oracle /\ (!i. fetch p s.pc = SOME i ==> implemented i)``;
+  t.locals = FEMPTY |+ («k», ValWord k) /\ core_in t.code /\ ^host_clock <= t.clock /\
+  host_ok t.ffi.oracle``;
 
 val host_concl = ``?ck M'. evaluate (vm_step_body, t) =
      (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M'; ffi := SND (step fo ffi_hosts p s t.ffi) |>) /\

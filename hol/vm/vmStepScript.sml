@@ -75,11 +75,6 @@ Definition layout_def:
     (!j. j < 16 + p.io_cap ==> scratch_apart k r m c h dm p (byte_align (h.ob + n2w j)))
 End
 
-(* What the VM implements so far: everything but the float instructions. *)
-Definition implemented_def:
-  implemented (FBin _ _ _ _) = F /\ implemented (FCmp _ _ _ _) = F /\ implemented (FUn _ _ _) = F /\ implemented _ = T
-End
-
 (* ---- The host, as the FFI oracle answers ---- *)
 
 (* A word's eight bytes, low first, as store_le writes them. *)
@@ -339,7 +334,7 @@ QED
 (* A machine that has stopped: the VM sees a non-zero status and changes nothing. *)
 Theorem vm_step_stopped:
   rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat <> Running /\
-  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code ==>
+  t.locals = FEMPTY |+ («k», ValWord k) /\ core_in t.code ==>
   evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with locals := FEMPTY) /\ step fo host p s w = (s, w)
 Proof
   rw[step_def] >> fs[rep_def, layout_def, ctrl_def] >> simp[vm_step_body_def] >> run_tac call_lems mem_ss >>
@@ -358,7 +353,7 @@ fun rep_tac extra =
 
 Theorem vm_step_no_fuel:
   rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel = 0 /\
-  t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock ==> ^vm_concl
+  t.locals = FEMPTY |+ («k», ValWord k) /\ core_in t.code /\ 200 <= t.clock ==> ^vm_concl
 Proof
   rw[step_def, step_cost_1] >> fs[rep_def, layout_def, ctrl_def, stat_code_def] >> simp[vm_step_body_def] >>
   run_tac call_lems mem_ss >> simp[panSemTheory.state_component_equality, PULL_EXISTS] >> rw[rep_def] >>
@@ -381,7 +376,7 @@ QED
 
 Theorem vm_step_bad_pc:
   rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
-  ~(s.pc < p.code_len) /\ t.locals = FEMPTY |+ («k», ValWord k) /\ t.code = vm_code /\ 200 <= t.clock ==> ^vm_concl
+  ~(s.pc < p.code_len) /\ t.locals = FEMPTY |+ («k», ValWord k) /\ core_in t.code /\ 200 <= t.clock ==> ^vm_concl
 Proof
   rw[step_def, step_cost_1] >> fs[rep_def, layout_def, ctrl_def, stat_code_def] >>
   `p.code_len < 2 ** 64` by fs[] >>
@@ -444,7 +439,7 @@ QED
 (* A load whose bytes come from the instance's memory: its value is the machine's load_le on s.mem, and readability is free. Folds
    rep_readable + rep_load_value onto funs' call_load_mem so a load opcode's proof has rep-shaped hypotheses. *)
 Theorem call_load_rep:
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord (mb + ea)) /\ eval t e2 = SOME (ValWord n) /\
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord (mb + ea)) /\ eval t e2 = SOME (ValWord n) /\
   (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\
   (!j. j < msz ==> mem_load_byte t.memory t.memaddrs t.be (mb + n2w j) = SOME (sm j)) /\ w2n ea + w2n n <= msz ==>
   evaluate (DecCall rt One «load_le» [e1; e2] p1, t) =

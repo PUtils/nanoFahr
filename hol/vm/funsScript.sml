@@ -1,4 +1,4 @@
-(* The VM functions that call others or touch the control block: cmul, goto, next, reg, is_alu and alu. *)
+(* The VM functions that call others or touch the control block: cmul, goto, next, reg, is_alu, is_op and alu. *)
 Theory funs
 Ancestors
   panSem panLang vmProg machine arith helpers calls
@@ -65,7 +65,7 @@ Proof
 QED
 
 Theorem cmul_correct:
-  t.code = vm_code /\ t.clock <> 0 /\ t.locals = FEMPTY |+ («x», ValWord x) |+ («y», ValWord y) ==>
+  core_in t.code /\ t.clock <> 0 /\ t.locals = FEMPTY |+ («x», ValWord x) |+ («y», ValWord y) ==>
   ?ck. evaluate (cmul_body, t) = (SOME (Return (ValWord (alu_eval Cmul x y))), t with <| locals := FEMPTY; clock := ck |>) /\
        t.clock <= ck + 1 /\ ck <= t.clock
 Proof
@@ -112,18 +112,18 @@ Proof
 QED
 
 fun scall_tac lk helper =
-  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lk] >>
+  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lk >>
   simp[FUPDATE_LIST_THM, helper, dec_clock_def] >>
   rpt (AP_TERM_TAC ORELSE AP_THM_TAC) >> simp[panSemTheory.state_component_equality];
 
 Theorem call_goto:
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord tt) /\
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord tt) /\
   k + 64w IN t.memaddrs /\ t.memory (k + 64w) = Word clen /\ k IN t.memaddrs /\ k + 16w IN t.memaddrs ==>
   evaluate (DecCall rt One «goto» [e1; e2] p1, t) =
     (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
       (evaluate (p1, set_var rt (ValWord 0w) (t with <| clock := t.clock - 1; memory := goto_mem k tt clen t.memory |>)))
 Proof
-  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_goto] >>
+  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_goto >>
   simp[FUPDATE_LIST_THM, dec_clock_def] >> qmatch_goalsub_abbrev_tac `evaluate (goto_body, t0)` >>
   `evaluate (goto_body, t0) = (SOME (Return (ValWord 0w)), t0 with <| locals := FEMPTY; memory := goto_mem k tt clen t0.memory |>)`
     by (irule goto_correct >> simp[Abbr`t0`]) >>
@@ -131,29 +131,89 @@ Proof
 QED
 
 Theorem call_reg:
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord i) /\
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord i) /\
   k + 32w IN t.memaddrs /\ t.memory (k + 32w) = Word r /\ r + (i << 3) IN t.memaddrs /\ t.memory (r + (i << 3)) = Word v ==>
   evaluate (DecCall rt One «reg» [e1; e2] p1, t) =
     (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
       (evaluate (p1, set_var rt (ValWord v) (t with clock := t.clock - 1)))
 Proof
-  rpt strip_tac >> irule deccall_pure >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_reg] >>
+  rpt strip_tac >> irule deccall_pure >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_reg >>
   simp[FUPDATE_LIST_THM] >> irule EQ_TRANS >> irule_at Any reg_correct >> simp[dec_clock_def] >> metis_tac[]
 QED
 
 Theorem call_is_alu:
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord op) ==>
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord op) ==>
   evaluate (DecCall rt One «is_alu» [e1] p1, t) =
     (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
       (evaluate (p1, set_var rt (ValWord (if IS_SOME (alu_of_opcode (w2n op)) then 1w else 0w)) (t with clock := t.clock - 1)))
 Proof
-  rpt strip_tac >> irule deccall_pure >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_is_alu] >>
+  rpt strip_tac >> irule deccall_pure >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_is_alu >>
   simp[FUPDATE_LIST_THM] >> irule EQ_TRANS >> irule_at Any is_alu_correct >> simp[dec_clock_def] >> metis_tac[]
+QED
+
+(* ---- is_op: the opcode bytes decode knows ---- *)
+
+Definition known_ops_def:
+  known_ops = [1n; 2; 3; 4; 5; 6; 7; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 26; 27; 28; 29; 30; 31; 32; 33; 34; 35; 36; 37; 38; 39;
+               48; 49; 50; 51; 64; 65; 80; 81; 82; 83; 96; 97; 98; 99; 100; 101; 102; 104; 105; 106; 107; 108]
+End
+
+(* is_op's test, as the evaluation leaves it. *)
+Definition is_known_def:
+  is_known (op : word64) <=>
+    (1w <=+ op /\ op <=+ 7w) \/ (16w <=+ op /\ op <=+ 39w) \/ (48w <=+ op /\ op <=+ 51w) \/ (64w <=+ op /\ op <=+ 65w) \/
+    (80w <=+ op /\ op <=+ 83w) \/ (96w <=+ op /\ op <=+ 102w) \/ (104w <=+ op /\ op <=+ 108w)
+End
+
+(* For a byte, the test is membership: checked for each of the 256. *)
+Theorem is_known_256[local]:
+  !n. n < 256 ==> (is_known (n2w n) <=> MEM n known_ops)
+Proof
+  rpt (CHANGED_TAC (CONV_TAC (numLib.BOUNDED_FORALL_CONV EVAL))) >> simp[]
+QED
+
+Theorem is_known_byte:
+  !b : word8. is_known (w2w b) <=> MEM (w2n b) known_ops
+Proof
+  Cases >> fs[w2w_def, w2n_n2w, is_known_256]
+QED
+
+(* Any other byte decodes to nothing, whatever its fields. *)
+Theorem decode_unknown:
+  ~MEM op known_ops ==> decode op a b c imm = NONE
+Proof
+  rewrite_tac[known_ops_def, listTheory.MEM, DE_MORGAN_THM] >> strip_tac >>
+  asm_rewrite_tac[decode_def, LET_THM, alu_of_opcode_def] >> BETA_TAC >> asm_rewrite_tac[] >> rw[]
+QED
+
+Theorem fetch_unknown:
+  ~MEM (w2n (p.code_byte (8 * pc))) known_ops ==> fetch p pc = NONE
+Proof
+  strip_tac >> rewrite_tac[fetch_def, LET_THM] >> CONV_TAC (REDEPTH_CONV BETA_CONV) >> rewrite_tac[arithmeticTheory.ADD_CLAUSES] >>
+  COND_CASES_TAC >> rewrite_tac[] >> irule decode_unknown >> metis_tac[arithmeticTheory.MULT_COMM]
+QED
+
+Theorem is_op_correct:
+  t.locals = FEMPTY |+ («op», ValWord op) ==>
+  evaluate (is_op_body, t) = (SOME (Return (ValWord (if is_known op then 1w else 0w))), t with locals := FEMPTY)
+Proof
+  rw[is_op_body_def, is_known_def] >> body_tac [] >> fs[flag, or01, WORD_HIGHER_EQ, GSYM WORD_NOT_LOWER] >>
+  rw[] >> gvs[WORD_NOT_LOWER_EQUAL, GSYM WORD_NOT_LOWER] >> rpt (pop_assum mp_tac) >> rw[] >> fs[]
+QED
+
+Theorem call_is_op:
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord op) ==>
+  evaluate (DecCall rt One «is_op» [e1] p1, t) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord (if is_known op then 1w else 0w)) (t with clock := t.clock - 1)))
+Proof
+  rpt strip_tac >> irule deccall_pure >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_is_op >>
+  simp[FUPDATE_LIST_THM] >> irule EQ_TRANS >> irule_at Any is_op_correct >> simp[dec_clock_def] >> metis_tac[]
 QED
 
 (* Register a gets v, then the pc moves on by one. The register's word must not be the pc's or the code length's. *)
 Theorem next_correct:
-  t.code = vm_code /\ t.clock <> 0 /\ t.locals = FEMPTY |+ («k», ValWord k) |+ («a», ValWord a) |+ («v», ValWord v) /\
+  core_in t.code /\ t.clock <> 0 /\ t.locals = FEMPTY |+ («k», ValWord k) |+ («a», ValWord a) |+ («v», ValWord v) /\
   k + 32w IN t.memaddrs /\ t.memory (k + 32w) = Word r /\ r + (a << 3) IN t.memaddrs /\ r + (a << 3) <> k /\
   r + (a << 3) <> k + 64w /\ k IN t.memaddrs /\ t.memory k = Word pc /\ k + 64w IN t.memaddrs /\ t.memory (k + 64w) = Word clen /\
   k + 16w IN t.memaddrs ==>
@@ -166,7 +226,7 @@ Proof
 QED
 
 Theorem call_next:
-  t.code = vm_code /\ 2 <= t.clock /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord a) /\ eval t e3 = SOME (ValWord v) /\
+  core_in t.code /\ 2 <= t.clock /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord a) /\ eval t e3 = SOME (ValWord v) /\
   k + 32w IN t.memaddrs /\ t.memory (k + 32w) = Word r /\ r + (a << 3) IN t.memaddrs /\ r + (a << 3) <> k /\
   r + (a << 3) <> k + 64w /\ k IN t.memaddrs /\ t.memory k = Word pc /\ k + 64w IN t.memaddrs /\ t.memory (k + 64w) = Word clen /\
   k + 16w IN t.memaddrs ==>
@@ -175,7 +235,7 @@ Theorem call_next:
       (evaluate (p1, set_var rt (ValWord 0w)
          (t with <| clock := t.clock - 2; memory := goto_mem k (pc + 1w) clen ((r + (a << 3) =+ Word v) t.memory) |>)))
 Proof
-  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_next] >>
+  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_next >>
   simp[FUPDATE_LIST_THM, dec_clock_def] >> qmatch_goalsub_abbrev_tac `evaluate (next_body, t0)` >>
   `evaluate (next_body, t0) = (SOME (Return (ValWord 0w)),
      t0 with <| locals := FEMPTY; clock := t0.clock - 1; memory := goto_mem k (pc + 1w) clen ((r + (a << 3) =+ Word v) t0.memory) |>)`
@@ -184,7 +244,7 @@ Proof
 QED
 
 Theorem call_cmul:
-  t.code = vm_code /\ 2 <= t.clock /\ eval t e1 = SOME (ValWord x) /\ eval t e2 = SOME (ValWord y) ==>
+  core_in t.code /\ 2 <= t.clock /\ eval t e1 = SOME (ValWord x) /\ eval t e2 = SOME (ValWord y) ==>
   ?ck. t.clock <= ck + 2 /\ ck <= t.clock /\
     evaluate (DecCall rt One «cmul» [e1; e2] p1, t) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
@@ -193,7 +253,7 @@ Proof
   rpt strip_tac >>
   mp_tac (Q.INST [`t` |-> `dec_clock t with locals := FEMPTY |+ («x», ValWord x) |+ («y», ValWord y)`] cmul_correct) >>
   impl_tac >- simp[dec_clock_def] >> strip_tac >> qexists_tac `ck` >> fs[dec_clock_def] >>
-  irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_cmul] >>
+  irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_cmul >>
   simp[FUPDATE_LIST_THM, dec_clock_def] >> rpt (AP_TERM_TAC ORELSE AP_THM_TAC) >> simp[panSemTheory.state_component_equality]
 QED
 
@@ -225,7 +285,7 @@ QED
 
 (* The ALU, for any opcode that names an ALU operation. At most two clock ticks: cmul calls mulhu. *)
 Theorem alu_correct:
-  t.code = vm_code /\ 2 <= t.clock /\ t.locals = FEMPTY |+ («op», ValWord op) |+ («x», ValWord x) |+ («y», ValWord y) /\
+  core_in t.code /\ 2 <= t.clock /\ t.locals = FEMPTY |+ («op», ValWord op) |+ («x», ValWord x) |+ («y», ValWord y) /\
   alu_of_opcode (w2n op) = SOME f ==>
   ?ck. evaluate (alu_body, t) = (SOME (Return (ValWord (alu_eval f x y))), t with <| locals := FEMPTY; clock := ck |>) /\
        t.clock <= ck + 2 /\ ck <= t.clock
@@ -236,7 +296,7 @@ Proof
 QED
 
 Theorem call_alu:
-  t.code = vm_code /\ 3 <= t.clock /\ eval t e1 = SOME (ValWord op) /\ eval t e2 = SOME (ValWord x) /\ eval t e3 = SOME (ValWord y) /\
+  core_in t.code /\ 3 <= t.clock /\ eval t e1 = SOME (ValWord op) /\ eval t e2 = SOME (ValWord x) /\ eval t e3 = SOME (ValWord y) /\
   alu_of_opcode (w2n op) = SOME f ==>
   ?ck. t.clock <= ck + 3 /\ ck <= t.clock /\
     evaluate (DecCall rt One «alu» [e1; e2; e3] p1, t) =
@@ -247,18 +307,18 @@ Proof
   mp_tac (Q.INST [`t` |-> `dec_clock t with locals := FEMPTY |+ («op», ValWord op) |+ («x», ValWord x) |+ («y», ValWord y)`]
             alu_correct) >>
   impl_tac >- simp[dec_clock_def] >> strip_tac >> qexists_tac `ck` >> fs[dec_clock_def] >>
-  irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_alu] >>
+  irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_alu >>
   simp[FUPDATE_LIST_THM, dec_clock_def] >> rpt (AP_TERM_TAC ORELSE AP_THM_TAC) >> simp[panSemTheory.state_component_equality]
 QED
 
 Theorem call_udiv:
-  t.code = vm_code /\ 65 <= t.clock /\ eval t e1 = SOME (ValWord x) /\ eval t e2 = SOME (ValWord y) /\
+  core_in t.code /\ 65 <= t.clock /\ eval t e1 = SOME (ValWord x) /\ eval t e2 = SOME (ValWord y) /\
   eval t e3 = SOME (ValWord wr) /\ y <> 0w ==>
   evaluate (DecCall rt One «udiv» [e1; e2; e3] p1, t) =
     (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
       (evaluate (p1, set_var rt (ValWord (if wr <> 0w then word_mod x y else x // y)) (t with clock := t.clock - 65)))
 Proof
-  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> rewrite_tac[lookup_udiv] >>
+  rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >> drule_then (fn th => rewrite_tac[th]) lookup_udiv >>
   simp[FUPDATE_LIST_THM, dec_clock_def] >> qmatch_goalsub_abbrev_tac `evaluate (udiv_body, t0)` >>
   `evaluate (udiv_body, t0) = (SOME (Return (ValWord (if wr <> 0w then word_mod x y else x // y))),
      t0 with <| locals := FEMPTY; clock := t0.clock - 64 |>)` by (irule udiv_correct >> simp[Abbr`t0`]) >>
@@ -266,7 +326,7 @@ Proof
 QED
 
 Theorem call_store_le:
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\ eval t e3 = SOME (ValWord v) /\
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\ eval t e3 = SOME (ValWord v) /\
   (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\
   (!k. k < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (a + n2w k) <> NONE) ==>
   evaluate (DecCall rt One «store_le» [e1; e2; e3] p1, t) =
@@ -275,7 +335,7 @@ Theorem call_store_le:
          (t with <| clock := t.clock - 1; memory := stores t.memory t.memaddrs t.be a v 0 (w2n n) |>)))
 Proof
   rpt strip_tac >> irule EQ_TRANS >> irule_at Any deccall_word >> asm_rewrite_tac[] >> simp[OPT_MMAP_def] >>
-  rewrite_tac[lookup_store_le] >> simp[FUPDATE_LIST_THM, dec_clock_def] >> qmatch_goalsub_abbrev_tac `evaluate (store_le_body, t0)` >>
+  drule_then (fn th => rewrite_tac[th]) lookup_store_le >> simp[FUPDATE_LIST_THM, dec_clock_def] >> qmatch_goalsub_abbrev_tac `evaluate (store_le_body, t0)` >>
   `evaluate (store_le_body, t0) = (SOME (Return (ValWord 0w)),
      t0 with <| locals := FEMPTY; memory := stores t0.memory t0.memaddrs t0.be a v 0 (w2n n) |>)`
     by (irule store_le_correct >> qunabbrev_tac `t0` >> gvs[]) >>
@@ -284,7 +344,7 @@ QED
 
 (* The forms vm_step uses: the ALU operation named by the opcode, and the bytes memory holds. *)
 Theorem call_alu_op:
-  t.code = vm_code /\ 3 <= t.clock /\ eval t e1 = SOME (ValWord op) /\ eval t e2 = SOME (ValWord x) /\ eval t e3 = SOME (ValWord y) /\
+  core_in t.code /\ 3 <= t.clock /\ eval t e1 = SOME (ValWord op) /\ eval t e2 = SOME (ValWord x) /\ eval t e3 = SOME (ValWord y) /\
   IS_SOME (alu_of_opcode (w2n op)) ==>
   ?ck. t.clock <= ck + 3 /\ ck <= t.clock /\
     evaluate (DecCall rt One «alu» [e1; e2; e3] p1, t) =
@@ -295,7 +355,7 @@ Proof
 QED
 
 Theorem call_load_mem:
-  t.code = vm_code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\
+  core_in t.code /\ t.clock <> 0 /\ eval t e1 = SOME (ValWord a) /\ eval t e2 = SOME (ValWord n) /\
   (n = 1w \/ n = 2w \/ n = 4w \/ n = 8w) /\
   (!k. k < w2n n ==> mem_load_byte t.memory t.memaddrs t.be (a + n2w k) <> NONE) ==>
   evaluate (DecCall rt One «load_le» [e1; e2] p1, t) =

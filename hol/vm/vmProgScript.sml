@@ -1,36 +1,26 @@
-(* vm.pnk, parsed by CakeML's own Pancake parser, so the theorems are about the program the compiler gets. Each function becomes a constant
-   holding its body, and vm_code the table a Pancake state's code field holds. *)
+(* vm.pnk, the VM without the f64 module: each function a constant holding its body, and core_code their code-table entries. core_in
+   says a code table holds them: the proofs of vm_step and vm_run assume only that, so they hold whatever else the program has, such as
+   float.pnk or a main. Holmake does not see vm.pnk: touch this file after editing it. *)
 Theory vmProg
 Ancestors
   panSem panLang panPtreeConversion
 Libs
-  preamble
+  preamble vmParseLib
 
-val src = let val f = TextIO.openIn "vm.pnk" val s = TextIO.inputAll f in TextIO.closeIn f; s end;
-val parsed = EVAL “parse_topdecs_to_ast ^(stringSyntax.fromMLstring src)”;
-val decls = rhs (concl parsed) |> sumSyntax.dest_inl |> fst |> listSyntax.dest_list |> fst;
+val code = define_code "vm.pnk";
 
-fun field fd d =
-  let val sel = case fd of "name" => “\d. case d of Function fi => fi.name | _ => ARB”
-                         | "body" => “\d. case d of Function fi => fi.body | _ => ARB”
-                         | _ => “\d. case d of Function fi => fi.params | _ => ARB”
-  in rhs (concl (EVAL (mk_comb (inst [alpha |-> (hd (snd (dest_type (type_of d))))] sel, d)))) end;
-val funs = map (fn d => (stringSyntax.fromHOLstring (rhs (concl (EVAL “mlstring$explode ^(field "name" d)”))), d)) decls;
-
-(* One constant per function body, named after the function. *)
-val _ = List.app (fn (n, d) =>
-  let val body = inst [alpha |-> “:64”] (field "body" d)
-      val c = mk_var (n ^ "_body", type_of body)
-  in ignore (new_definition (n ^ "_body_def", mk_eq (c, body))) end) funs;
-
-(* What a state's code field holds: each function's parameters, body and result shape. *)
-val entries = map (fn (n, d) =>
-  let val ps = inst [alpha |-> “:64”] (field "params" d)
-      val c = prim_mk_const {Name = n ^ "_body", Thy = "vmProg"}
-  in pairSyntax.mk_pair (field "name" d, pairSyntax.list_mk_pair [ps, c, “One”]) end) funs;
-
-Definition vm_code_def:
-  vm_code = FEMPTY |++ ^(listSyntax.mk_list (entries, type_of (hd entries)))
+Definition core_code_def:
+  core_code = ^code
 End
 
-val _ = print ("parsed " ^ Int.toString (length funs) ^ " functions: " ^ String.concatWith ", " (map fst funs) ^ "\n");
+Definition core_in_def:
+  core_in (c : mlstring |-> (varname # shape) list # 64 panLang$prog # shape) <=>
+    !n e. ALOOKUP core_code n = SOME e ==> FLOOKUP c n = SOME e
+End
+
+(* Each function of vm.pnk, as a table holding core_code gives it. *)
+Theorem core_flookup:
+  core_in c /\ ALOOKUP core_code n = SOME e ==> FLOOKUP c n = SOME e
+Proof
+  rw[core_in_def]
+QED
