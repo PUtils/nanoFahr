@@ -145,6 +145,7 @@ fun main() {
   var hv = 0;
   if (s == 1) { hv = lds 1 (k + 24); }
   var pcv = lds 1 k;
-  var 1 r7 = report(a, 0, s, hv, pcv);
+  // From k + 32: four words vm_run leaves readable, which the @args words after its run may not be.
+  var 1 r7 = report(k + 32, 0, s, hv, pcv);
   return 0;
 }

@@ -327,7 +327,7 @@ Proof
   >> first_x_assum (qspec_then `j + 1` mp_tac) >> simp[]
 QED
 
-Theorem capw_file[local]:
+Theorem capw_file:
   56 + 4 * k + 4 <= LENGTH fb ==> capw (\j. EL (56 + j) fb) k = n2w (cap_at fb k)
 Proof
   strip_tac >> simp[capw_def, cap_at_def, header_bytes_def] >> irule EQ_TRANS >> irule_at Any le32_load >> simp[] >>
