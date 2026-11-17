@@ -1,0 +1,3 @@
+INCLUDES = .. ../.. $(CAKEMLDIR)/pancake/semantics $(CAKEMLDIR)/pancake/parser $(CAKEMLDIR)/pancake/proofs $(CAKEMLDIR)/misc \
+           $(CAKEMLDIR)/compiler/backend/arm8/proofs
+HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
