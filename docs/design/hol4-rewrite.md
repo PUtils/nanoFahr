@@ -54,9 +54,9 @@ what exists, what is missing, and what it waits on.
 3. **Several instances.** The machine has `sys_step` and `sys_run`, and the C VM `nf_sys_step` and `nf_sys_run`, proved in `System.v` and
    `SysRun.v` with `c_non_interference`. The Pancake VM runs one instance. Missing: deciding whether the rewrite keeps several instances
    in one VM or leaves scheduling to the embedder, then the Pancake loop and its proof against `sys_run`. A design question first.
-4. **Tests against the new VM.** `hol/vm/test` runs `vm.pnk` on 10,077 conformance vectors, leaving out host calls, floats and memory
-   above 4 MiB; floats are tested by a random comparison with the reference, not by the vectors. Missing: the float and host-call vectors,
-   the system and file vectors, and memory above 4 MiB, through a harness that runs the compiled runner. Needs the float work committed.
+4. **Tests against the new VM.** Done 2026-11-17 but for several instances: `hol/vm/test/run.sh` runs the compiled VM on all 20,571
+   conformance vectors a buffer can hold, floats and host calls included, against the Rocq machine, and the compiled runner on 12,037
+   whole files against the C loader and VM. Left: `tests/system.py`, which waits for step 3.
 5. **Retiring.** Tag the Rocq and C version; remove `theories/`, `src/`, the C tests, VST and CompCert from the build; rewrite the README
    and TRUST.md around the HOL4 proofs and their assumptions. Also missing: the C API that `nf_vm.h` gives embedders (OpenDoctrines among
    them), which a Pancake program called through `main` does not offer. Being called from C is one of the gaps the trial found. Last.

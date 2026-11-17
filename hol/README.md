@@ -143,7 +143,8 @@ What is not covered yet:
   theorem can join the two provers, and the Rocq machine is being retired.
 - **The three float conversions** are not tested, for the reason above. Their definitions are `machine_ieee`'s, unchanged.
 - **The test harness** around the machine, reading vectors and printing states, is checked only by agreeing with the other runners.
-- **Several instances and the file loader** have their own vectors, `tests/system.py` and `tests/file.py`, not run here yet.
+- **Several instances** have their own vectors, `tests/system.py`, not run yet. The file loader's are run against the Pancake runner,
+  in [`vm/test`](vm/test/run.sh).
 
 ## Building
 

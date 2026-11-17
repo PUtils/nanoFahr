@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Runs the Pancake runner, nfrun.pnk's main with the VM, on whole files, and compares what it hands @done with the C VM's loader and
+nf_step on the same file.
+
+The files: tests/file.py's, hostile and valid, whose code is mostly random bytes; and files built from the conformance programs of
+tests/conformance.py, so the loaded program does real work, host calls and floats included, from memory the file's data fills.
+Each line is "fuel max_code max_mem max_io max_caps allow_modules allow_hex file_hex".
+
+usage: files.py --ref hol/vm/test/file_ref --vm hol/vm/test/nfruntest [--count N]
+"""
+import argparse
+import os
+import random
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "..", "tests"))
+import conformance  # noqa: E402
+import file as filevec  # noqa: E402
+
+FUEL = 2000
+
+
+def from_program(rng, v):
+    """A file running conformance vector v's code, with its capabilities requested and data filling part of its memory."""
+    mem_size, fuel, mask, code = v[:4]
+    caps = [i for i in range(64) if (mask >> i) & 1]
+    data = rng.randbytes(rng.randrange(min(mem_size, 64) + 1))
+    f = filevec.build(len(code) // 8, mem_size, rng.choice([0, 8, 32, 64]), caps, code, data,
+                      modules=conformance.modules_of(v))
+    allow = bytes(1 if i in caps or rng.randrange(4) == 0 else 0 for i in range(max(caps, default=-1) + 1 + rng.randrange(3)))
+    if caps and rng.randrange(10) == 0:
+        allow = bytes(0 if i == rng.choice(caps) else b for i, b in enumerate(allow))
+    lim = (4096, 1 << 20, 4096, 64, 3)
+    return min(fuel, 100000), lim, allow, f
+
+
+def line(fuel, lim, allow, f):
+    return f"{fuel} " + " ".join(map(str, lim)) + f" {allow.hex() or '-'} {f.hex() or '-'}"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--ref", required=True)
+    ap.add_argument("--vm", required=True)
+    ap.add_argument("--count", type=int, default=2000)
+    ap.add_argument("--seed", type=int, default=20261117)
+    ap.add_argument("--jobs", type=int, default=4)
+    args = ap.parse_args()
+    rng = random.Random(args.seed)
+
+    vectors = [(FUEL, lim, rng.choice([b"", b"\1" * 40]), f) for lim, f in filevec.directed()]
+    for _ in range(args.count):
+        f = filevec.valid(rng)
+        for _ in range(rng.choice([0, 0, 1, 1, 2, 3])):
+            f = filevec.mutate(rng, f)
+        vectors.append((FUEL, filevec.LIMITS, filevec.allow_table(rng, f), f))
+    dirs, rand, loops = conformance.generate(3000, 300, 20261102)
+    progs = [v for v in dirs + rand + loops if v[0] <= 1 << 20 and len(v[3]) // 8 <= 4096]
+    vectors += [from_program(rng, v) for v in rng.sample(progs, min(args.count, len(progs)))]
+    lines = [line(*v) for v in vectors]
+
+    want = subprocess.run([args.ref], input="\n".join(lines) + "\n", capture_output=True, text=True).stdout.splitlines()
+    if len(want) != len(lines):
+        print(f"FAIL the reference answered {len(want)} of {len(lines)}")
+        return 1
+    env = dict(os.environ)
+
+    def one(l):
+        r = subprocess.run([args.vm], input=l + "\n", capture_output=True, text=True, env=env)
+        return r.stdout.strip() if r.returncode == 0 else f"exit {r.returncode} {r.stderr[:100]}"
+
+    with ThreadPoolExecutor(args.jobs) as ex:
+        got = list(ex.map(one, lines))
+    bad = [i for i in range(len(lines)) if got[i] != want[i]]
+    kinds = {}
+    for w in want:
+        k = w.split()[0] + ":" + w.split()[1]
+        kinds[k] = kinds.get(k, 0) + 1
+    print(f"{len(lines)} files; outcomes (kind:code) {dict(sorted(kinds.items()))}")
+    if bad:
+        print(f"FAIL {len(bad)} differ")
+        for i in bad[:5]:
+            print(f"  file {i}: {lines[i][:200]}\n    runner {got[i]}\n    C      {want[i]}")
+        return 1
+    print("PASS the Pancake runner agrees with the C loader and VM on every file")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -47,16 +47,16 @@ and proves it equal to `ieee_ops` (or, for comparison and float-to-int, to the m
 induction; [`vmFloatCallsScript.sml`](vmFloatCallsScript.sml) proves `fop`, the entry point `vm_step` calls, and `vmOpT96` to
 `vmOpT108` join it to `step`.
 
-Tested: [`test/`](test) runs `vm.pnk` on the conformance vectors through a small harness. It agrees with the Rocq machine on all 10,077
-vectors it covers; those with host calls, floats or memory above 4 MiB are left out. Eight bugs planted in it: seven were caught, and the
-eighth, a carry in the divider, was never needed and is gone.
+Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
 
-**The runner and the loader.** `main` in `nfrun.pnk` reads the arguments, the allow list and the file through foreign calls, parses
-and loads the file, grants its capabilities and runs it. **`main_correct`** in [`nfrunMainScript.sml`](nfrunMainScript.sml): from any
-start with enough memory and clock, main calls `@done` with what `nfrun_out` gives, which is `run` on `loaded_prog` and
-`loaded_state` for an accepted, granted file. **`main_safe`** in [`nfrunSafeScript.sml`](nfrunSafeScript.sml) joins that to
-`file_safety` in [`endToEndScript.sml`](../endToEndScript.sml): what main reports is a rejection, a refused grant, or the end of a run
-that holds only allowed capabilities, never writes outside its memory, has stopped, and, holding no capability, is the same under any host.
+- **The VM** ([`compare.py`](test/compare.py)) runs `vm.pnk` and `float.pnk` on the conformance vectors through a small harness. It
+  agrees with the Rocq machine on all 20,571 vectors with memory a buffer can hold, floats and host calls included; the 160 asking for
+  4 GiB or more are left out. Eight bugs planted in it: seven were caught, and the eighth, a carry in the divider, was never needed and
+  is gone.
+- **The runner** ([`files.py`](test/files.py)) runs all of `nfrun.pnk`, the loader included, on 12,037 whole files: `tests/file.py`'s
+  hostile and valid files, and files made from the conformance programs, whose data fills part of memory. On each, what main hands
+  `@done`, the final registers and the memory agree with the C loader and `nf_step`. Every refusal and every ending occurs. Three bugs
+  planted in the loader (a grant bound, the magic number, the data copied short) were all caught.
 
 ## What is not proved yet
 

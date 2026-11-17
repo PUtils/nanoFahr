@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Runs the Pancake VM and the Rocq machine on the conformance vectors it covers so far, and compares every final state.
 
-Left out, and counted: floats (96 and up), which the VM does not have yet, and memory above 4 MiB, which the test buffer does not
-hold.
+Left out, and counted: memory above the --max-mem limit, which the test buffer does not hold.
 
 usage: compare.py --ref build/nf_ref --vm hol/vm/test/vmtest
 """
@@ -15,25 +14,25 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import conformance  # noqa: E402
 
 
-def covered(v):
-    mem_size, _, _, code = v[:4]
-    ops = [code[i] for i in range(0, len(code), 8)]
-    return mem_size <= 4 << 20 and not any(op >= 96 for op in ops)
+def covered(v, max_mem):
+    return v[0] <= max_mem
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
     ap.add_argument("--vm", required=True)
+    ap.add_argument("--max-mem", type=int, default=4 << 20)
+    ap.add_argument("--heap", default="64")
     args = ap.parse_args()
     dirs, rand, loops = conformance.generate(3000, 300, 20261102)
     vectors = dirs + rand + loops
-    kept = [v for v in vectors if covered(v)]
+    kept = [v for v in vectors if covered(v, args.max_mem)]
     lines = [conformance.to_line(v) for v in kept]
     text = "\n".join(lines) + "\n"
     want = subprocess.run([args.ref], input=text, capture_output=True, text=True)
     got = subprocess.run([args.vm], input=text, capture_output=True, text=True,
-                         env=dict(os.environ, CML_HEAP_SIZE="64", CML_STACK_SIZE="64"))
+                         env=dict(os.environ, CML_HEAP_SIZE=args.heap, CML_STACK_SIZE="64"))
     w, g = want.stdout.splitlines(), got.stdout.splitlines()
     bad = [i for i in range(len(w)) if i >= len(g) or g[i] != w[i]]
     endings = {}
