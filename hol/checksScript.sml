@@ -6,9 +6,9 @@
      SORTED in parse_serialize, before sorting was an ancestor. *)
 Theory checks
 Ancestors
-  machine theorems isolation encoding file floatSpec endToEnd sorting
+  machine theorems isolation encoding file floatSpec floatRound floatWord floatOps endToEnd sorting
 
-val theories = ["machine", "theorems", "isolation", "encoding", "file", "floatSpec", "endToEnd"];
+val theories = ["machine", "theorems", "isolation", "encoding", "file", "floatSpec", "floatRound", "floatWord", "floatOps", "endToEnd"];
 
 fun suspicious th =
   List.filter (fn v => let val n = fst (dest_var v) in

@@ -2,7 +2,7 @@
    is aligned, and every address main uses is @base plus a number below 2 ** 64, so each fact about addresses is one about offsets. *)
 Theory nfrunMain
 Ancestors
-  panSem panLang vmProg machine helpers calls nfrunProg file funs vmStep vmHost hostFuns nfrunFuns alignment vmLoop vmImpl vmStepAll
+  panSem panLang vmProg machine helpers calls nfrunProg file funs vmStep vmHost hostFuns nfrunFuns alignment vmLoop vmStepAll floatSpec
   panProps
 Libs
   preamble blastLib intLib vmTacsLib vmLookupLib
@@ -302,16 +302,16 @@ QED
 Theorem vm_run_spare:
   rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\
   layout k r m c h t.memaddrs p /\ s.stat = Running /\ core_in t.code /\ float_in t.code /\ t.locals = FEMPTY |+ («k», ValWord k) /\
-  host_ok t.ffi.oracle /\ (!pc i. fetch p pc = SOME i ==> implemented i) /\ (step_clock h p + 3) * (s.fuel + 1) + x <= t.clock ==>
+  host_ok t.ffi.oracle /\ (step_clock h p + 3) * (s.fuel + 1) + x <= t.clock ==>
   ?ck M'. x <= ck /\ evaluate (vm_run_body, t) =
-      (SOME (Return (ValWord (stat_code (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat))),
-       t with <|locals := FEMPTY; clock := ck; memory := M'; ffi := SND (run fo ffi_hosts (SUC s.fuel) p s t.ffi)|>) /\
-    rep k r m c h M' t.memaddrs t.be p (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)) /\
-    (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
+      (SOME (Return (ValWord (stat_code (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat))),
+       t with <|locals := FEMPTY; clock := ck; memory := M'; ffi := SND (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)|>) /\
+    rep k r m c h M' t.memaddrs t.be p (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
+    (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
 Proof
   strip_tac >>
   qspecl_then [`k`, `r`, `m`, `c`, `h`, `t with clock := t.clock - x`, `p`, `s`] mp_tac
-    (Q.GENL [`k`, `r`, `m`, `c`, `h`, `t`, `p`, `s`] (Q.INST [`fo` |-> `fo`] vm_run_implements_run)) >>
+    (Q.GENL [`k`, `r`, `m`, `c`, `h`, `t`, `p`, `s`] vm_run_implements_run) >>
   impl_tac >- (simp[] >> first_assum ACCEPT_TAC) >> simp[] >> strip_tac >>
   drule (INST_TYPE [alpha |-> ``:64``] panPropsTheory.evaluate_add_clock_eq) >> simp[] >>
   disch_then (qspec_then `x` mp_tac) >>
@@ -323,13 +323,13 @@ QED
 Theorem call_vm_run:
   rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\
   core_in t.code /\ float_in t.code /\ eval t e1 = SOME (ValWord k) /\ t.clock <> 0 /\
-  host_ok t.ffi.oracle /\ (!pc i. fetch p pc = SOME i ==> implemented i) /\ (step_clock h p + 3) * (s.fuel + 1) + x <= t.clock - 1 ==>
-  ?ck M'. x <= ck /\ rep k r m c h M' t.memaddrs t.be p (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)) /\
-    (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running /\
+  host_ok t.ffi.oracle /\ (step_clock h p + 3) * (s.fuel + 1) + x <= t.clock - 1 ==>
+  ?ck M'. x <= ck /\ rep k r m c h M' t.memaddrs t.be p (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
+    (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running /\
     evaluate (DecCall rt One «vm_run» [e1] p1, (t : (64, 'ffi) panSem$state)) =
     (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
-      (evaluate (p1, set_var rt (ValWord (stat_code (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat))
-                       (t with <| clock := ck; memory := M'; ffi := SND (run fo ffi_hosts (SUC s.fuel) p s t.ffi) |>)))
+      (evaluate (p1, set_var rt (ValWord (stat_code (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat))
+                       (t with <| clock := ck; memory := M'; ffi := SND (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi) |>)))
 Proof
   strip_tac >>
   qspecl_then [`k`, `r`, `m`, `c`, `h`, `dec_clock t with locals := FEMPTY |+ («k», ValWord k)`, `p`, `s`, `x`] mp_tac
@@ -461,25 +461,28 @@ Theorem go_correct:
   FLOOKUP (s : (64, 'ffi) panSem$state).locals «k» = SOME (ValWord s.base_addr) /\ aligned 3 s.base_addr /\
   rep s.base_addr (s.base_addr + 128w) m c h (zr (s.base_addr + 128w) 0 s.memory) s.memaddrs s.be p st /\
   layout s.base_addr (s.base_addr + 128w) m c h s.memaddrs p /\ st.stat = Running /\
-  core_in s.code /\ float_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\ (!pc i. fetch p pc = SOME i ==> implemented i) /\
+  core_in s.code /\ float_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
   (step_clock h p + 3) * (st.fuel + 1) + 30 <= s.clock ==>
   ?s'. evaluate (main_go, s) =
-         (FST (outcome (SND (run fo ffi_hosts (SUC st.fuel) p st s.ffi))
-                (done_call (SND (run fo ffi_hosts (SUC st.fuel) p st s.ffi)) (run_out (FST (run fo ffi_hosts (SUC st.fuel) p st s.ffi))))),
+         (FST (outcome (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi))
+                (done_call (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi)) (run_out (FST (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi))))),
           s') /\
-       s'.ffi = SND (outcome (SND (run fo ffi_hosts (SUC st.fuel) p st s.ffi))
-                (done_call (SND (run fo ffi_hosts (SUC st.fuel) p st s.ffi)) (run_out (FST (run fo ffi_hosts (SUC st.fuel) p st s.ffi)))))
+       s'.ffi = SND (outcome (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi))
+                (done_call (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi)) (run_out (FST (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi)))))
 Proof
   strip_tac >> rewrite_tac[main_go_def, GSYM regs_loop_def] >> simp run_ss >>
   `!j. j < 16 ==> s.base_addr + 128w + n2w (8 * j) IN s.memaddrs` by (fs[layout_def, shl3]) >>
-  `!j. j < 16 ==> n2w (8 * j) + s.base_addr + 128w IN s.memaddrs` by metis_tac[WORD_ADD_ASSOC, WORD_ADD_COMM] >>
+  (* metis_tac here took the whole context and an hour *)
+  `!j. j < 16 ==> n2w (8 * j) + s.base_addr + 128w IN s.memaddrs` by (rpt strip_tac >>
+    `n2w (8 * j) + s.base_addr + 128w = s.base_addr + 128w + n2w (8 * j)` by simp[] >> pop_assum SUBST1_TAC >>
+    qpat_x_assum `!j. j < 16 ==> s.base_addr + 128w + n2w (8 * j) IN s.memaddrs` irule >> simp[]) >>
   DEP_REWRITE_TAC [regs0] >> conj_tac >- simp[FLOOKUP_UPDATE] >> simp[] >>
   qmatch_goalsub_abbrev_tac `evaluate (DecCall «s» One «vm_run» [Var Local «k»] rest, s2)` >>
   qspecl_then [`s.base_addr`, `s.base_addr + 128w`, `m`, `c`, `h`, `s2`, `p`, `st`, `10`, `Var Local «k»`, `«s»`, `rest`]
     mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `t`, `p`, `s`, `x`, `e1`, `rt`, `p1`] (Q.INST [`fo` |-> `fo`] call_vm_run)) >>
   impl_tac >- (simp[Abbr`s2`, FLOOKUP_UPDATE, eval_def] >> first_assum ACCEPT_TAC) >>
   simp[Abbr`s2`] >> strip_tac >> simp[] >>
-  Cases_on `run fo ffi_hosts (SUC st.fuel) p st s.ffi` >> fs[] >>
+  Cases_on `run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi` >> fs[] >>
   `EVERY (\a. a IN s.memaddrs) (ctrl s.base_addr)` by fs[layout_def] >> fs[ctrl_def] >>
   qpat_assum `rep _ _ _ _ _ M' _ _ _ _` (strip_assume_tac o REWRITE_RULE [rep_def]) >>
   simp[Abbr`rest`] >> simp (mem_load_def :: run_ss) >>
@@ -957,10 +960,10 @@ Theorem load_correct:
   file_at s.memory s.memaddrs F (s.base_addr + n2w (320 + 8 * ra)) fb /\
   (!j. j < LENGTH allow ==> mem_load_byte s.memory s.memaddrs F (s.base_addr + 320w + n2w j) = SOME (EL j allow)) /\
   core_in s.code /\ float_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
-  (!pc ins. fetch (loaded_prog fb i) pc = SOME ins ==> implemented ins) /\ fuel < 2 ** 64 /\
+  fuel < 2 ** 64 /\
   (303 + i.i_cap_count + 3 * i.i_io_cap) * (fuel + 1) + 2 * i.i_cap_count + i.i_mem_size + 100 <= s.clock ==>
-  ?s'. evaluate (main_load, s) = (FST (main_end (load_out fo fuel allow fb i s.ffi)), s') /\
-       s'.ffi = SND (main_end (load_out fo fuel allow fb i s.ffi))
+  ?s'. evaluate (main_load, s) = (FST (main_end (load_out ieee_ops fuel allow fb i s.ffi)), s') /\
+       s'.ffi = SND (main_end (load_out ieee_ops fuel allow fb i s.ffi))
 Proof
   ld_pre >> grant_tac
   >- (ok_tac0 >> copy_tac >> zero_tac >> stores_tac >> go_tac) >>
@@ -1057,8 +1060,7 @@ val rep_rd_tac = gen_tac >> strip_tac >> SIMP_TAC (srw_ss()) [] >> qpat_assum `_
 val acc_hyp = fn (g as (asl, w)) =>
   let val pa = hd (filter (fn t => (is_eq t andalso same_const (fst (strip_comb (lhs t))) ``parse``) handle _ => false) asl)
       val iv = rand (rhs pa)
-      val h = hd (filter (fn t => is_forall t andalso can (find_term (fn x => same_const x ``Accepted``)) t andalso
-                                  can (find_term (fn x => same_const x ``implemented``)) t) asl)
+      val h = hd (filter (fn t => is_forall t andalso can (find_term (fn x => same_const x ``Accepted``)) t ) asl)
   in mp_tac (SPEC iv (ASSUME h)) g end;
 val lc_side = FIRST [
   first_assum ACCEPT_TAC,
@@ -1078,8 +1080,7 @@ val lc_sides = FIRST [
 (* main, from the state the program starts in: it reads @args, @allow and @file, and hands @done what nfrun_out says, in the FFI
    state the three fills leave. It assumes the host fills each buffer with the bytes it names, whatever the buffer held; that the
    lengths in @args are those of the allow table and the file; that memory runs from @base to TOPADDR without wrapping, every word
-   in it holding a word; that it fits what main lays out; that the clock covers the run; and that the loaded program has no float
-   instruction, which vm_run does not yet implement. *)
+   in it holding a word; that it fits what main lays out; and that the clock covers the run. The machine's float functions are IEEE's. *)
 Theorem main_correct:
 
   (t : (64, 'ffi) panSem$state).locals = FEMPTY /\ aligned 3 t.base_addr /\ t.top_addr = t.base_addr + n2w (8 * nw) /\
@@ -1093,11 +1094,10 @@ Theorem main_correct:
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
-       (!pc ins. fetch (loaded_prog fb i) pc = SOME ins ==> implemented ins) /\
        (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
   ?ffi0 t'. ffi0.oracle = t.ffi.oracle /\
-    evaluate (main_body, t) = (FST (main_end (nfrun_out fo ab allow fb ffi0)), t') /\
-    t'.ffi = SND (main_end (nfrun_out fo ab allow fb ffi0))
+    evaluate (main_body, t) = (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)), t') /\
+    t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
 Proof
   strip_tac >> qabbrev_tac `B = t.base_addr` >>
   `8 * nw < 18446744073709551616` by (qpat_x_assum `w2n _ + _ < _` mp_tac >> intLib.ARITH_TAC) >>

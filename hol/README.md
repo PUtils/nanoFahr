@@ -13,6 +13,8 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | [`encodingScript.sml`](encodingScript.sml) | **The encoding is a bijection,** restating `theories/Encoding.v` |
 | [`fileScript.sml`](fileScript.sml) | **The `.nfb` format and loader,** restating `theories/File.v` |
 | [`floatSpecScript.sml`](floatSpecScript.sml) | **IEEE 754 as the machine's float functions,** from HOL4's `machine_ieee`, restating `theories/FloatSpec.v` without its axioms |
+| [`floatRoundScript.sml`](floatRoundScript.sml), [`floatWordScript.sml`](floatWordScript.sml) | Rounding to nearest even and the word lemmas the float routines rest on |
+| [`floatOpsScript.sml`](floatOpsScript.sml) | **The VM's software floats on words,** each proved equal to `ieee_ops` |
 | [`endToEndScript.sml`](endToEndScript.sml) | **From a file to a finished run:** what holds of every file the loader accepts |
 | [`checksScript.sml`](checksScript.sml) | Fails the build if any theorem rests on an oracle or axiom, or has a free variable named like a constant |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
@@ -89,8 +91,8 @@ NaN in 64 and 32 bits (`nan64_bits`, `nan32_bits`); the machine's own NaN test i
 
 `endToEndScript.sml` proves `file_safety`: for every file the loader accepts and the host grants, under any host and float functions, its
 program holds only capabilities the host allowed, never changes memory outside its block over a whole run, always stops within its fuel,
-and, holding no capability, cannot be influenced by any host. The Pancake VM is proved to implement `run` for programs without floats or host
-calls ([`vm/`](vm/README.md)); joining that to this, for it to cover the code that runs, is still to do.
+and, holding no capability, cannot be influenced by any host. The Pancake VM is proved to implement `run` for every program, its floats
+software proved against `ieee_ops` ([`vm/`](vm/README.md)); joining that to this, for it to cover the code that runs, is still to do.
 
 **`checksScript.sml` audits all 590 theorems** of these seven theories on every build. Besides oracles and axioms, it looks for a free
 variable named like a constant: HOL4 reads a name it does not know as a variable, so a statement mentioning a constant whose theory is not
@@ -127,8 +129,8 @@ Float bugs planted in `floatSpecScript.sml`: a different canonical NaN breaks a 
 with its operands swapped, and square root replaced by division, are each caught by the comparison.
 
 **CakeML's Arm64 backend in v3479 cannot run float arithmetic:** a program that reaches one exits with an error. The runner is built for
-x86-64 to test floats, and runs on Apple Silicon under Rosetta. This bears on the implementation: the VM's floats were already to be
-software, proved against `binary_ieee`, and this rules out relying on CakeML's floats on Arm64 in any case.
+x86-64 to test floats, and runs on Apple Silicon under Rosetta. This bears on the implementation: the VM's floats are
+software, proved against `binary_ieee`, which rules out relying on CakeML's floats on Arm64 in any case.
 
 The comparison was checked by planting six bugs in `machineScript.sml`, rebuilding and comparing again. Five were caught: an arithmetic
 shift filling with zeros, signed division rounding down, a bad jump moving the pc, `hostio` checking sizes before bounds, and `bnz`

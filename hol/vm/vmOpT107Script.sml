@@ -1,7 +1,7 @@
 Theory vmOpT107
 Ancestors
-  panSem panLang vmProg machine arith helpers calls funs vmStep vmImpl vmFloatProg vmFloatCalls
+  panSem panLang vmProg machine arith helpers calls funs vmStep vmFloatProg vmFloatCalls floatSpec
 Libs
   preamble vmOpsLib vmFloatLib
 
-Theorem vm_step_op107 = prove (trap_thm 107);
+Theorem vm_step_op107 = prove (float_thm 107);

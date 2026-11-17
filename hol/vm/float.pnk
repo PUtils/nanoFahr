@@ -1,7 +1,362 @@
-// The f64 module: fop runs one of its instructions, opcode op with fields a, b, cc and imm, on the instance whose control block is at k.
+// The f64 module, in software: fop runs one of its instructions, opcode op with fields a, b, cc and imm, on the instance whose control
+// block is at k. Every result is floatSpec's ieee_ops, IEEE 754 round to nearest even with one canonical NaN.
 //
-// Not here yet: every float instruction sets status 3, illegal.
+// A finite non-zero result is built as a sign s, a word j and an exponent y, the result's magnitude being j * 2^y units of the format's
+// smallest subnormal. j is exact when even; when odd, the exact value lies strictly between j - 1 and j + 1 units ("sticky"). rnd rounds
+// that, given j at least 2^(t+2), so that the bits it drops always include the sticky one and the one above it. Exponents are passed
+// biased by 4096, which keeps every one of them, and every step computing them, unsigned.
+
+// The index of the highest set bit of x, which is not 0.
+fun top(1 x) {
+  var v = x;
+  var n = 0;
+  if ((v >>> 32) != 0) { n = n + 32; v = v >>> 32; }
+  if ((v >>> 16) != 0) { n = n + 16; v = v >>> 16; }
+  if ((v >>> 8) != 0) { n = n + 8; v = v >>> 8; }
+  if ((v >>> 4) != 0) { n = n + 4; v = v >>> 4; }
+  if ((v >>> 2) != 0) { n = n + 2; v = v >>> 2; }
+  if ((v >>> 1) != 0) { n = n + 1; }
+  return n;
+}
+
+// v shifted right by d, with a 1 or'ed in if any bit set is lost.
+fun shr_jam(1 v, 1 d) {
+  if (d >=+ 63) {
+    if (v != 0) { return 1; }
+    return 0;
+  }
+  var r = v >>> d;
+  if ((v & ((1 << d) - 1)) != 0) { r = r | 1; }
+  return r;
+}
+
+// Rounds sign s, j and y, as above, to the format with t fraction bits and w exponent bits. yb is y + 4096. 2^(t+2) <= j < 2^63.
+fun rnd(1 s, 1 j, 1 yb, 1 t, 1 w) {
+  var 1 l = top(j);
+  var e = 0;
+  if ((yb + l) >=+ (t + 4096)) { e = (yb + l) - (t + 4096); }
+  var sh = (e + 4096) - yb;
+  var q = 0;
+  var up = 0;
+  if (sh <+ 64) {
+    q = j >>> sh;
+    var r = j & ((1 << sh) - 1);
+    var half = (1 << sh) >>> 1;
+    if (r >+ half) { up = 1; }
+    if ((r == half) && ((q & 1) == 1)) { up = 1; }
+  }
+  var mt = q + up;
+  var be = e + 1;
+  if (mt == (1 << (t + 1))) {
+    mt = 1 << t;
+    be = be + 1;
+  }
+  if (mt <+ (1 << t)) { be = 0; }
+  var emax = (1 << w) - 1;
+  if (be >=+ emax) { return (s << (t + w)) | (emax << t); }
+  return (s << (t + w)) | (be << t) | (mt & ((1 << t) - 1));
+}
+
+// The significand of a finite f64, the implicit bit included.
+fun mant(1 x) {
+  var f = x & ((1 << 52) - 1);
+  if (((x >>> 52) & 2047) == 0) { return f; }
+  return f | (1 << 52);
+}
+
+// Its exponent, 1 for a subnormal: the value is mant x * 2^(expo x - 1) units.
+fun expo(1 x) {
+  var e = (x >>> 52) & 2047;
+  if (e == 0) { return 1; }
+  return e;
+}
+
+fun fadd(1 x, 1 y) {
+  var mask = (1 << 63) - 1;
+  var inf = 2047 << 52;
+  var ax = x & mask;
+  var ay = y & mask;
+  if ((ax >+ inf) || (ay >+ inf)) { return 4095 << 51; }
+  if (ax == inf) {
+    if ((ay == inf) && (x != y)) { return 4095 << 51; }
+    return x;
+  }
+  if (ay == inf) { return y; }
+  if ((ax == 0) && (ay == 0)) {
+    if (x == y) { return x; }
+    return 0;
+  }
+  var big = x;
+  var small = y;
+  if (ay >+ ax) {
+    big = y;
+    small = x;
+  }
+  var 1 mb = mant(big);
+  var 1 eb = expo(big);
+  var 1 ms = mant(small);
+  var 1 es = expo(small);
+  var a1 = mb << 9;
+  var 1 b1 = shr_jam(ms << 9, eb - es);
+  var jj = a1 + b1;
+  if (((big ^ small) >>> 63) != 0) { jj = a1 - b1; }
+  if (jj == 0) { return 0; }
+  var yy = eb + 4086;
+  if (jj <+ (1 << 54)) {
+    var 1 l = top(jj);
+    jj = jj << (62 - l);
+    yy = (eb + l) + 4024;
+  }
+  var 1 r = rnd(big >>> 63, jj, yy, 52, 11);
+  return r;
+}
+
+fun fmul(1 x, 1 y) {
+  var mask = (1 << 63) - 1;
+  var inf = 2047 << 52;
+  var ax = x & mask;
+  var ay = y & mask;
+  if ((ax >+ inf) || (ay >+ inf)) { return 4095 << 51; }
+  var s = (x ^ y) >>> 63;
+  if (ax == inf) {
+    if (ay == 0) { return 4095 << 51; }
+    return (s << 63) | inf;
+  }
+  if (ay == inf) {
+    if (ax == 0) { return 4095 << 51; }
+    return (s << 63) | inf;
+  }
+  if ((ax == 0) || (ay == 0)) { return s << 63; }
+  var 1 mx = mant(x);
+  var 1 ex = expo(x);
+  var 1 my = mant(y);
+  var 1 ey = expo(y);
+  var lo = mx * my;
+  var 1 hi = mulhu(mx, my);
+  var yy = 0;
+  var jj = 0;
+  if (hi == 0) {
+    var 1 l = top(lo);
+    if (l <+ 63) {
+      jj = lo << (62 - l);
+      yy = (ex + ey + l) + 2958;
+    } else {
+      var 1 j1 = shr_jam(lo, 1);
+      jj = j1;
+      yy = (ex + ey) + 3021;
+    }
+  } else {
+    var 1 lh = top(hi);
+    var s2 = lh + 2;
+    jj = (hi << (64 - s2)) + (lo >>> s2);
+    if ((lo & ((1 << s2) - 1)) != 0) { jj = jj | 1; }
+    yy = (ex + ey + s2) + 3020;
+  }
+  var 1 r = rnd(s, jj, yy, 52, 11);
+  return r;
+}
+
+// floor (mx * 2^61 / my) for mx and my in [2^52, 2^53), twice over with the remainder's sticky bit: in [2^61, 2^63).
+fun qdiv(1 mx, 1 my) {
+  var q = 0;
+  var rem = mx;
+  var i = 62;
+  while (i != 0) {
+    i = i - 1;
+    q = q << 1;
+    if (rem >=+ my) {
+      rem = rem - my;
+      q = q | 1;
+    }
+    rem = rem << 1;
+  }
+  q = q << 1;
+  if (rem != 0) { q = q | 1; }
+  return q;
+}
+
+fun fdiv(1 x, 1 y) {
+  var mask = (1 << 63) - 1;
+  var inf = 2047 << 52;
+  var ax = x & mask;
+  var ay = y & mask;
+  if ((ax >+ inf) || (ay >+ inf)) { return 4095 << 51; }
+  var s = (x ^ y) >>> 63;
+  if (ax == inf) {
+    if (ay == inf) { return 4095 << 51; }
+    return (s << 63) | inf;
+  }
+  if (ay == inf) { return s << 63; }
+  if (ay == 0) {
+    if (ax == 0) { return 4095 << 51; }
+    return (s << 63) | inf;
+  }
+  if (ax == 0) { return s << 63; }
+  var 1 mx = mant(x);
+  var 1 ex = expo(x);
+  var 1 my = mant(y);
+  var 1 ey = expo(y);
+  var 1 lx = top(mx);
+  var 1 ly = top(my);
+  var 1 jj = qdiv(mx << (52 - lx), my << (52 - ly));
+  var 1 r = rnd(s, jj, ((ex + lx) + 5108) - (ey + ly), 52, 11);
+  return r;
+}
+
+// floor (sqrt (m * 2^66)) for m in [2^52, 2^54), twice over with the remainder's sticky bit: in [2^60, 2^61).
+fun qsqrt(1 m) {
+  var rem = 0;
+  var root = 0;
+  var i = 60;
+  while (i != 0) {
+    i = i - 1;
+    var pair = 0;
+    if (i >=+ 33) { pair = (m >>> ((i << 1) - 66)) & 3; }
+    rem = (rem << 2) | pair;
+    var trial = (root << 2) | 1;
+    if (rem >=+ trial) {
+      rem = rem - trial;
+      root = (root << 1) | 1;
+    } else {
+      root = root << 1;
+    }
+  }
+  root = root << 1;
+  if (rem != 0) { root = root | 1; }
+  return root;
+}
+
+fun fsqrt(1 x) {
+  var mask = (1 << 63) - 1;
+  var inf = 2047 << 52;
+  var ax = x & mask;
+  if (ax >+ inf) { return 4095 << 51; }
+  if (x == inf) { return x; }
+  if (ax == 0) { return x; }
+  if ((x >>> 63) != 0) { return 4095 << 51; }
+  var 1 m0 = mant(x);
+  var 1 e = expo(x);
+  var 1 l = top(m0);
+  var m = m0 << (52 - l);
+  var a = e + l + 1;
+  if ((a & 1) != 0) {
+    m = m << 1;
+    a = a - 1;
+  }
+  var 1 jj = qsqrt(m);
+  var 1 r = rnd(0, jj, (a >>> 1) + 4572, 52, 11);
+  return r;
+}
+
+// int_to_fp64 of the signed word x.
+fun fitof(1 x) {
+  if (x == 0) { return 0; }
+  var s = x >>> 63;
+  var n = x;
+  if (s != 0) { n = 0 - x; }
+  var 1 l = top(n);
+  var jj = n >>> 1;
+  var yy = 5171;
+  if (l <+ 63) {
+    jj = n << (62 - l);
+    yy = l + 5108;
+  }
+  var 1 r = rnd(s, jj, yy, 52, 11);
+  return r;
+}
+
+// fp64_to_fp32, in the low half, a zero keeping its sign as floatSpec's to_single says.
+fun ftos(1 x) {
+  var mask = (1 << 63) - 1;
+  var inf = 2047 << 52;
+  var ax = x & mask;
+  var s = x >>> 63;
+  if (ax >+ inf) { return 511 << 22; }
+  if (ax == inf) { return (s << 31) | (255 << 23); }
+  if (ax == 0) { return s << 31; }
+  var 1 m = mant(x);
+  var 1 e = expo(x);
+  var 1 l = top(m);
+  var 1 r = rnd(s, m << (62 - l), (e + l) + 3108, 23, 8);
+  return r;
+}
+
+// fp32_to_fp64 of the low half, a zero keeping its sign as floatSpec's of_single says.
+fun stof(1 x) {
+  var x32 = x & 4294967295;
+  var a32 = x32 & 2147483647;
+  var s = x32 >>> 31;
+  if (a32 >+ (255 << 23)) { return 4095 << 51; }
+  if (a32 == (255 << 23)) { return (s << 63) | (2047 << 52); }
+  if (a32 == 0) { return s << 63; }
+  var f = x32 & ((1 << 23) - 1);
+  var e = (x32 >>> 23) & 255;
+  var m = f | (1 << 23);
+  if (e == 0) {
+    m = f;
+    e = 1;
+  }
+  var 1 l = top(m);
+  var 1 r = rnd(s, m << (62 - l), (e + l) + 4958, 52, 11);
+  return r;
+}
+
+// fcmp_eval: 0 if either is a NaN, otherwise the comparison of f_key, in which a negative float's key is minus its low 63 bits.
+fun fcmp(1 op, 1 x, 1 y) {
+  var mask = (1 << 63) - 1;
+  var inf = 2047 << 52;
+  var ax = x & mask;
+  var ay = y & mask;
+  if ((ax >+ inf) || (ay >+ inf)) { return 0; }
+  var kx = ax;
+  if ((x >>> 63) != 0) { kx = 0 - ax; }
+  var ky = ay;
+  if ((y >>> 63) != 0) { ky = 0 - ay; }
+  if (op == 100) { if (kx < ky) { return 1; } return 0; }
+  if (op == 101) { if ((kx < ky) || (kx == ky)) { return 1; } return 0; }
+  if (kx == ky) { return 1; }
+  return 0;
+}
+
+// f_to_long: truncates, a NaN gives 0, and anything out of range the nearest end.
+fun ftoi(1 x) {
+  var mask = (1 << 63) - 1;
+  var ax = x & mask;
+  if (ax >+ (2047 << 52)) { return 0; }
+  var e = (x >>> 52) & 2047;
+  var m = (x & ((1 << 52) - 1)) | (1 << 52);
+  var neg = x >>> 63;
+  if (e <+ 1023) { return 0; }
+  if (e >=+ 1086) {
+    if (neg == 0) { return mask; }
+    return 1 << 63;
+  }
+  var v = 0;
+  if (e <+ 1075) { v = m >>> (1075 - e); } else { v = m << (e - 1075); }
+  if (neg == 0) { return v; }
+  return 0 - v;
+}
+
 fun fop(1 k, 1 op, 1 a, 1 b, 1 cc, 1 imm) {
-  st (k + 16), 3;
+  var ok = 0;
+  if ((op <=+ 102) && (a <+ 16) && (b <+ 16) && (cc <+ 16) && (imm == 0)) { ok = 1; }
+  if ((op >=+ 104) && (a <+ 16) && (b <+ 16) && (cc == 0) && (imm == 0)) { ok = 1; }
+  if (ok == 0) {
+    st (k + 16), 3;
+    return 0;
+  }
+  var 1 x = reg(k, b);
+  var 1 y = reg(k, cc);
+  if (op == 96) { var 1 v96 = fadd(x, y); var 1 z96 = next(k, a, v96); return 0; }
+  if (op == 97) { var 1 v97 = fadd(x, y ^ (1 << 63)); var 1 z97 = next(k, a, v97); return 0; }
+  if (op == 98) { var 1 v98 = fmul(x, y); var 1 z98 = next(k, a, v98); return 0; }
+  if (op == 99) { var 1 v99 = fdiv(x, y); var 1 z99 = next(k, a, v99); return 0; }
+  if (op <=+ 102) { var 1 vc = fcmp(op, x, y); var 1 zc = next(k, a, vc); return 0; }
+  if (op == 104) { var 1 v104 = fsqrt(x); var 1 z104 = next(k, a, v104); return 0; }
+  if (op == 105) { var 1 v105 = fitof(x); var 1 z105 = next(k, a, v105); return 0; }
+  if (op == 106) { var 1 v106 = ftoi(x); var 1 z106 = next(k, a, v106); return 0; }
+  if (op == 107) { var 1 v107 = ftos(x); var 1 z107 = next(k, a, v107); return 0; }
+  var 1 v108 = stof(x);
+  var 1 z108 = next(k, a, v108);
   return 0;
 }

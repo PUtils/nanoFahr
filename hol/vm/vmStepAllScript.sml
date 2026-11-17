@@ -2,7 +2,7 @@
    theorem, and vm_step_ill covers every other. With it, vm_run is proved against run with nothing assumed of vm_step. *)
 Theory vmStepAll
 Ancestors
-  panSem panLang vmProg vmFloatProg machine theorems calls funs vmStep vmImpl vmLoop rich_list
+  panSem panLang vmProg vmFloatProg machine theorems calls funs vmStep vmLoop rich_list floatSpec
   vmOpT1 vmOpT2 vmOpT3 vmOpT4 vmOpT5 vmOpT6 vmOpT7 vmOpT16 vmOpT17 vmOpT18 vmOpT19 vmOpT20 vmOpT21 vmOpT22 vmOpT23 vmOpT24
   vmOpT25 vmOpT26 vmOpT27 vmOpT28 vmOpT29 vmOpT30 vmOpT31 vmOpT32 vmOpT33 vmOpT34 vmOpT35 vmOpT36 vmOpT37 vmOpT38 vmOpT39 vmOpT48
   vmOpT49 vmOpT50 vmOpT51 vmOpT64 vmOpT65 vmOpT80 vmOpT81 vmOpT82 vmOpT83 vmOpT96 vmOpT97 vmOpT98 vmOpT99 vmOpT100 vmOpT101
@@ -43,7 +43,7 @@ fun pick_tac (asl, w) =
   in (if n = 64 orelse n = 65 then irule th >> simp[] else irule lift_old >> irule th >> simp[]) (asl, w) end;
 
 Theorem vm_step_correct:
-  vm_step_ok fo (:'ffi)
+  vm_step_ok ieee_ops (:'ffi)
 Proof
   rewrite_tac[vm_step_ok_def, step_clock_def] >> rpt strip_tac >>
   Cases_on `s.stat = Running`
@@ -57,18 +57,18 @@ Proof
   qexistsl_tac [`t.clock`, `t.memory`] >> simp[panSemTheory.state_component_equality] >> simp[step_def]
 QED
 
-(* vm_run, with nothing assumed of vm_step: from a running machine with clock for every step it can take, it returns the status of the
+(* vm_run, with nothing assumed of vm_step, the machine's float functions being IEEE's: from a running machine with clock for every step it can take, it returns the status of the
    stopped machine run gives, its memory representing that machine and the FFI state the host's world after it. The hosts are what the
    oracle answers to @host and @hostio, and host_ok is all that is assumed of the oracle. *)
 Theorem vm_run_implements_run:
   rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\
   layout k r m c h t.memaddrs p /\ s.stat = Running /\ core_in t.code /\ float_in t.code /\ t.locals = FEMPTY |+ («k», ValWord k) /\
-  host_ok t.ffi.oracle /\ (!pc i. fetch p pc = SOME i ==> implemented i) /\ (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
+  host_ok t.ffi.oracle /\ (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
   ?ck M'. evaluate (vm_run_body, t) =
-      (SOME (Return (ValWord (stat_code (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat))),
-       t with <|locals := FEMPTY; clock := ck; memory := M'; ffi := SND (run fo ffi_hosts (SUC s.fuel) p s t.ffi)|>) /\
-    rep k r m c h M' t.memaddrs t.be p (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)) /\
-    (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
+      (SOME (Return (ValWord (stat_code (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat))),
+       t with <|locals := FEMPTY; clock := ck; memory := M'; ffi := SND (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)|>) /\
+    rep k r m c h M' t.memaddrs t.be p (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
+    (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
 Proof
   rpt strip_tac >> irule vm_run_correct >> simp[vm_step_correct] >> metis_tac[]
 QED

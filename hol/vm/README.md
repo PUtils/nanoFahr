@@ -23,15 +23,15 @@ exactly, and are the definitions to read first when judging these proofs.
 
 **`vm_run_implements_run`** in [`vmStepAllScript.sml`](vmStepAllScript.sml): from Pancake memory representing a running machine, with
 enough clock, `vm_run` returns the status of the machine `run` stops in, and leaves memory representing that machine and the world as
-`run` leaves it. It holds for every program whose instructions are all **implemented**, which is every instruction except float
-arithmetic, float comparison and conversion, `host` and `hostio`. No cheat, oracle or axiom.
+`run` leaves it, for every program, with the machine's float functions those of [`floatSpec`](../floatSpecScript.sml) (`ieee_ops`:
+IEEE 754 binary64 and binary32, round to nearest even, one canonical NaN). No cheat, oracle or axiom.
 
 It is built from one theorem per case, each the loop body against `step`:
 
 | Theory | What it proves |
 |---|---|
 | [`vmStep`](vmStepScript.sml) | The stopped machine, no fuel, and a pc outside the code |
-| `vmOpT0` to `vmOpT108` | Each of the 53 opcodes, every trap included, and bytes 0 and 103; an opcode not implemented is shown to set status 3, and is excluded by the hypothesis |
+| `vmOpT0` to `vmOpT108` | Each of the 53 opcodes, every trap included, and bytes 0 and 103 |
 | `vmOpIll8` to `vmOpIll109` | The six ranges of bytes no instruction has, which trap as illegal |
 | [`vmStepAll`](vmStepAllScript.sml) | `vm_step_correct`: every byte is one of those cases (`byte_split`, checked for all 256), so one step is always right |
 | [`vmLoop`](vmLoopScript.sml) | `vm_run_correct`: from correct steps, the loop is right, by induction on `run` |
@@ -41,15 +41,18 @@ each function of `vm.pnk` from exactly the locals a call gives it, and [`arithSc
 alone: `mulhu` through four 32-bit products, checked arithmetic through HOL's overflow theorems, `cmul` through 128-bit words, signed and
 unsigned division through the shift-and-subtract loop.
 
+Floats are software, in [`float.pnk`](float.pnk). [`floatOpsScript.sml`](../floatOpsScript.sml) gives each routine a mirror on words
+and proves it equal to `ieee_ops` (or, for comparison and float-to-int, to the machine's own definitions);
+[`floatPanScript.sml`](floatPanScript.sml) proves each Pancake body computes its mirror, the division and square-root loops by
+induction; [`vmFloatCallsScript.sml`](vmFloatCallsScript.sml) proves `fop`, the entry point `vm_step` calls, and `vmOpT96` to
+`vmOpT108` join it to `step`.
+
 Tested: [`test/`](test) runs `vm.pnk` on the conformance vectors through a small harness. It agrees with the Rocq machine on all 10,077
 vectors it covers; those with host calls, floats or memory above 4 MiB are left out. Eight bugs planted in it: seven were caught, and the
 eighth, a carry in the divider, was never needed and is gone.
 
 ## What is not proved yet
 
-- **Floats and host calls** are not implemented: they set status 3, and the theorem says nothing about a program that uses them. Floats are
-  to be software, proved against `binary_ieee` (CakeML v3479 cannot run float arithmetic on Arm64 anyway); host calls go through
-  Pancake's foreign calls.
 - **The compiled code.** The theorem is about Pancake's semantics. It is not yet joined to CakeML's compiler correctness theorem, which
   would carry it to the machine code.
 - **Several instances and the loader.** The theorem starts from memory that already represents a machine; nothing yet proves that loading

@@ -18,6 +18,19 @@ Definition canon32_def:
   canon32 (r:word32) = if 0x7F800000w <+ (r && 0x7FFFFFFFw) then 0x7FC00000w else r
 End
 
+(* machine_ieee converts between f64 and f32 through the reals, where a zero has no sign: -0 comes out +0, and so does a negative value
+   too small for an f32. IEEE 754 keeps the sign, as Rocq's FloatSpec.v and nf_vm.c do; these put it back. Only a zero result can have
+   lost it, and every zero result of a negative operand is -0. *)
+Definition to_single_def:
+  to_single (x:word64) : word32 =
+    let r = fp64_to_fp32 roundTiesToEven x in if r = 0w /\ word_msb x then 0x80000000w else r
+End
+
+Definition of_single_def:
+  of_single (x:word32) : word64 =
+    let r = fp32_to_fp64 x in if r = 0w /\ word_msb x then 0x8000000000000000w else r
+End
+
 (* The machine's float functions. An f32 is the low 32 bits of a register, with the top 32 zero on output and ignored on input. *)
 Definition ieee_ops_def:
   ieee_ops =
@@ -27,8 +40,8 @@ Definition ieee_ops_def:
        f_div := (\x y. canon64 (fp64_div roundTiesToEven x y)) ;
        f_sqrt := (\x. canon64 (fp64_sqrt roundTiesToEven x)) ;
        f_of_long := (\x. canon64 (int_to_fp64 roundTiesToEven (w2i x))) ;
-       f_to_single := (\x. w2w (canon32 (fp64_to_fp32 roundTiesToEven x))) ;
-       f_of_single := (\x. canon64 (fp32_to_fp64 (w2w x))) |>
+       f_to_single := (\x. w2w (canon32 (to_single x))) ;
+       f_of_single := (\x. canon64 (of_single (w2w x))) |>
 End
 
 (* ---- The bit test is IEEE's NaN ---- *)
