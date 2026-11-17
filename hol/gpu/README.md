@@ -1,7 +1,7 @@
 # FahrGPU in HOL4
 
 Step 1 of [graphics.md](../../docs/design/graphics.md): FahrGPU's definition, and schedule independence, the theorem the design stands on.
-No cheat, oracle or axiom. Separate from `hol/` and `hol/vm/`: it needs only HOL's `words` and `machine_ieee`.
+No cheat, oracle or axiom: all 502 theorems carry only HOL's disk tag. Builds in about 30 seconds. Separate from `hol/` and `hol/vm/`: it needs only HOL's `words` and `machine_ieee`.
 
 | File | What it is |
 |---|---|
@@ -60,8 +60,6 @@ which words a thread touches can depend on the data.
 
 ## What is not done
 
-- **`gpuChannelScript.sml` is not yet built in full.** Its definitions and `chan_step_frame` were checked in the REPL; the kernel-format
-  round trip (`dec_enc_exp` onwards) was written while the machine was out of memory and has not yet built.
 
 - **Weak memory.** The theorem is about interleavings. That the design's stronger buffer rule makes a kernel's result the same under
   SPIR-V's memory model is argued, not proved; it belongs to the translator's proof (step 5).

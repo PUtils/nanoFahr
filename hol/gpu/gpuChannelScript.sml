@@ -367,9 +367,10 @@ Theorem dec_enc_stmt:
   !s f r. stmt_fits s /\ LENGTH (enc_stmt s) <= f ==> dec_stmt f (enc_stmt s ++ r) = SOME (s, r)
 Proof
   Induct >> rw[enc_stmt_def, stmt_fits_def] >> Cases_on `f` >>
-  simp_tac (srw_ss()) [dec_stmt_def, enum_small, enum_mod, num2aop_aop2num, GSYM APPEND_ASSOC] >>
-  rpt (qpat_x_assum `!f r. _` (qspec_then `n` assume_tac)) >>
-  gs[dec_enc_space, dec_enc_exp]
+  simp[dec_stmt_def, enum_small, enum_mod, num2aop_aop2num, dec_enc_space, dec_enc_exp] >>
+  rpt (qpat_x_assum `!f r. _` (qspec_then `n` assume_tac)) >> gs[dec_enc_space, dec_enc_exp] >>
+  REWRITE_TAC[GSYM APPEND_ASSOC] >>
+  ASM_SIMP_TAC arith_ss [dec_enc_space, dec_enc_exp, optionTheory.option_case_def, pairTheory.pair_case_thm]
 QED
 
 (* A kernel the loader accepts whose numbers fit reads back as itself, from its words and from its bytes. *)
@@ -377,8 +378,9 @@ Theorem dec_enc_kernel:
   kernel_ok k /\ stmt_fits k.body /\ k.shared < dimword (:32) ==> dec_kernel (enc_kernel k) = SOME k
 Proof
   rw[enc_kernel_def, dec_kernel_def] >>
+  `<| body := k.body ; shared := k.shared |> = k` by rw[gpuMachineTheory.kernel_component_equality] >>
   qspecl_then [`k.body`, `LENGTH (enc_stmt k.body)`, `[]`] mp_tac dec_enc_stmt >> rw[] >>
-  rw[theorem "kernel_component_equality"]
+  fs[]
 QED
 
 Definition bytes_of_def:
@@ -397,7 +399,7 @@ Proof
   Induct >> rw[bytes_of_def] >> Cases_on `j`
   >- (`q = 0 \/ q = 1 \/ q = 2 \/ q = 3` by decide_tac >> rw[]) >>
   `4 * SUC n + q = SUC (SUC (SUC (SUC (4 * n + q))))` by decide_tac >>
-  pop_assum SUBST1_TAC >> fs[]
+  pop_assum SUBST1_TAC >> fs[bytes_of_def]
 QED
 
 (* The words a kernel's bytes are read as, at any address of the instance's memory that holds them, are the kernel's words. *)
@@ -409,6 +411,7 @@ Proof
     by (rw[] >> `4 * j + q < 4 * LENGTH ws` by decide_tac >> res_tac >> fs[el_bytes_of]) >>
   first_assum (qspec_then `0` mp_tac) >> first_assum (qspec_then `1` mp_tac) >>
   first_assum (qspec_then `2` mp_tac) >> first_assum (qspec_then `3` mp_tac) >>
+  `EL (4 * j) (bytes_of ws) = byte (EL j ws) 0` by (qspecl_then [`ws`, `j`, `0`] mp_tac el_bytes_of >> simp[]) >>
   simp[get_word_def, get_word_bytes]
 QED
 
