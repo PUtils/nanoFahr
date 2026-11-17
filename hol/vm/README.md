@@ -51,14 +51,19 @@ Tested: [`test/`](test) runs `vm.pnk` on the conformance vectors through a small
 vectors it covers; those with host calls, floats or memory above 4 MiB are left out. Eight bugs planted in it: seven were caught, and the
 eighth, a carry in the divider, was never needed and is gone.
 
+**The runner and the loader.** `main` in `nfrun.pnk` reads the arguments, the allow list and the file through foreign calls, parses
+and loads the file, grants its capabilities and runs it. **`main_correct`** in [`nfrunMainScript.sml`](nfrunMainScript.sml): from any
+start with enough memory and clock, main calls `@done` with what `nfrun_out` gives, which is `run` on `loaded_prog` and
+`loaded_state` for an accepted, granted file. **`main_safe`** in [`nfrunSafeScript.sml`](nfrunSafeScript.sml) joins that to
+`file_safety` in [`endToEndScript.sml`](../endToEndScript.sml): what main reports is a rejection, a refused grant, or the end of a run
+that holds only allowed capabilities, never writes outside its memory, has stopped, and, holding no capability, is the same under any host.
+
 ## What is not proved yet
 
-- **The compiled code.** The theorem is about Pancake's semantics. It is not yet joined to CakeML's compiler correctness theorem, which
-  would carry it to the machine code.
-- **Several instances and the loader.** The theorem starts from memory that already represents a machine; nothing yet proves that loading
-  a file sets that up, or covers instances side by side.
-- **`file_safety`.** The VM result is not joined to [`endToEndScript.sml`](../endToEndScript.sml) yet. Until all of this is done,
-  `src/nf_vm.c` is still the VM that runs.
+- **The compiled code.** The theorems are about Pancake's semantics. They are not yet joined to CakeML's compiler correctness theorem,
+  which would carry them to the machine code ([plan](../../docs/design/hol4-compiled-code.md)).
+- **Several instances.** Main runs one instance; nothing covers instances side by side. Until both are done, `src/nf_vm.c` is still the
+  VM that runs.
 
 ## Building
 

@@ -49,9 +49,8 @@ what exists, what is missing, and what it waits on.
    and registers. Missing: `main_correct` restated as `semantics_decls` (it is about `evaluate (main_body, t)`), the code side conditions
    discharged by evaluation on the whole program (`vm.pnk`, `float.pnk`, the runner), and the start state that theorem assumes shown to
    meet `main_correct`'s hypotheses. Independent of the rest; the largest step.
-2. **Joining `file_safety`.** `main_correct` says main hands `@done` what `nfrun_out` gives, and `nfrun_out` is `run` on `loaded_prog`
-   and `loaded_state`; `file_safety` in `endToEndScript.sml` is about that same run. Missing: one theorem saying the outcome main reports
-   is that of a run `file_safety` holds of. Small, after the float work is committed.
+2. **Joining `file_safety`.** Done 2026-11-17: `main_safe` in `hol/vm/nfrunSafeScript.sml` says what main reports is a rejection, a
+   refused grant, or the end of a run of `loaded_prog` from `loaded_state` that `file_safety` holds of, with no oracle or axiom.
 3. **Several instances.** The machine has `sys_step` and `sys_run`, and the C VM `nf_sys_step` and `nf_sys_run`, proved in `System.v` and
    `SysRun.v` with `c_non_interference`. The Pancake VM runs one instance. Missing: deciding whether the rewrite keeps several instances
    in one VM or leaves scheduling to the embedder, then the Pancake loop and its proof against `sys_run`. A design question first.
