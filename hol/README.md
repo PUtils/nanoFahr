@@ -21,6 +21,7 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
 | [`trial/`](trial/README.md) | The two Pancake trials: one instruction, then the main loop |
 | [`vm/`](vm/README.md) | **The VM in Pancake,** proved to implement `run`: see its README for what that covers |
+| [`gpu/`](gpu/README.md) | **FahrGPU,** the second machine: its definition, schedule independence and the channel |
 
 ## The machine
 

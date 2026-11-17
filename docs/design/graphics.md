@@ -1,6 +1,6 @@
 # Graphics and GPU compute: FahrGPU
 
-**Status: design, 2026-11-17. No code yet.** Comes after the first public Fahr and the HOL4 rewrite's compiler join; the ENOUGH! engine,
+**Status: design, 2026-11-17. Step 1 done: the definition and schedule independence are in [`hol/gpu`](../../hol/gpu/README.md).** Comes after the first public Fahr and the HOL4 rewrite's compiler join; the ENOUGH! engine,
 designed after that release, is its first large user. Replaces an earlier version of this page that made GPU work a module of the
 nanoFahr machine; why it changed is at the end.
 
@@ -68,6 +68,27 @@ order. A real GPU's schedule is one of those interleavings, so any conformant GP
 runs threads in. A kernel that breaks the write rules is refused at load where it can be seen, and where it cannot, the specification
 says its result is what the fixed order gives, and the GPU backend is not used for it until its translator can prove the kernel keeps
 the rules.
+
+**What the proof made precise** (step 1, [`hol/gpu`](../../hol/gpu/README.md)):
+
+- **Atomics return nothing.** An atomic that returned the old value would let a thread see the order atomics ran in. A counter that
+  hands out slots is then library code over a prefix sum, not an atomic.
+- **"Atomic" means updates that commute, one kind per word.** Two atomic adds to a word commute; an atomic min and an atomic max on the
+  same word do not, and are a conflict. In the proof an update is any function of the old word, and the rule is that updates by
+  different threads to one word commute; a store is the constant function, so two stores of the same value do not conflict either.
+- **Two rules, of different strength.** The interleaving theorem needs only race freedom: in no reachable state can two threads both
+  step with conflicting accesses. That allows communication through a buffer across a barrier, since threads on either side of one are
+  never both able to step. The design's rule for buffers is stronger, no thread reads a buffer word another thread writes at all,
+  because a GPU's workgroup barrier orders only workgroup memory and the interleaving model does not show a weaker memory. Both are
+  defined; the design's implies race freedom, which is what schedule independence assumes.
+- **Barriers wait only for threads that have not finished.** So nothing deadlocks: when no thread can step, every thread has finished,
+  and the fixed order always ends. Shader languages instead make a barrier outside uniform control flow undefined, so the loader
+  refuses a barrier inside an `if`; loops are uniform, their bounds being the dispatch's.
+- **Integer division follows WGSL** (by zero, and `int_min / -1`, give the dividend; their remainders 0), shifts take the amount
+  modulo 32, float to integer truncates and saturates with NaN giving 0, and workgroup memory starts at zero, so translation is one
+  instruction for one.
+- **The fixed order** is "step the lowest-numbered thread that can step": thread 0 runs to its barrier, then thread 1, and so on, and
+  each workgroup finishes before the next starts.
 
 ### The channel
 
@@ -142,7 +163,7 @@ dispatches on the CPU and compares hashes, so a driver bug is a reported mismatc
 
 1. **FahrGPU's definition** in HOL: buffers, the instruction set, the execution model and its rules, totality, the channel. Then
    schedule independence, which is the theorem the design stands on; if it does not go through, the rules change before anything else
-   is built.
+   is built. **Done** ([`hol/gpu`](../../hol/gpu/README.md)): it went through without weakening the rules, with the precisions above.
 2. **The interpreter,** in Pancake, proved: every platform can compute on FahrGPU, slowly.
 3. **The channel** in the nanoFahr VM and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
    `sys_run` it builds on.
