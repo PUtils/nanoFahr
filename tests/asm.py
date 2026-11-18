@@ -2,7 +2,7 @@
 """Checks the assembler and the runner on the compiled binaries.
 
 - encoding: every instruction form, with an encoder written apart from nfas from the table
-  in theories/Machine.v
+  in hol/machineScript.sml
 - labels, data and capabilities end up where the format says
 - bad source is refused with a message, and writes no file
 - the example programs print what they should, and a file is refused without --allow

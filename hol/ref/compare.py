@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Runs the HOL4 machine and the Rocq one on the same conformance vectors and compares every final state.
+"""Runs the HOL4 machine on the conformance vectors and compares every final state with the retired Rocq machine's, as tests/golden.py
+recorded them.
 
 The vectors are tests/conformance.py's, with its seed. The runner's float arithmetic is the specification's own, but it has no conversion
 between integers and floats or between f64 and f32, so vectors with opcode 105, 107 or 108 anywhere in their code are left out, and
 counted.
 
-usage: compare.py --ref build/nf_ref --hol hol/ref/nfhol_ref [--count N] [--loops N] [--seed S]
+usage: compare.py --ref tests/oracle/nf_ref --hol hol/ref/nfhol_ref [--count N] [--loops N] [--seed S]
 """
 import argparse
 import os

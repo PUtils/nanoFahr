@@ -1,6 +1,6 @@
 /* The C side of nfrun.pnk: everything the verified program cannot do itself, which is reading the command line and the file, the
    host's two capabilities, and exiting. It moves bytes and decides nothing about the file: nfrun.pnk parses it, grants its
-   capabilities and runs it. Usage and exit status are those of tools/nfrun.c.
+   capabilities and runs it. Usage and exit status are those of the retired C runner, tools/nfrun.c.
 
    Capabilities it can provide, and only when --allow names them:
      1  hostio: write the input bytes to stdout. Returns how many were written.

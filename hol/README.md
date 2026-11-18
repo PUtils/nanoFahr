@@ -1,7 +1,7 @@
 # nanoFahr in HOL4
 
-The [rewrite](../docs/design/hol4-rewrite.md) of nanoFahr: the machine, and later the VM and its proofs, in HOL4 and Pancake. Until it is
-finished, the Rocq and C version in `theories/` and `src/` is still the one that runs.
+The [rewrite](../docs/design/hol4-rewrite.md) of nanoFahr: the machine, the VM and their proofs, in HOL4 and Pancake. It replaced the Rocq
+and C version, which the tag `rocq-c-final` keeps; the Rocq files named below are there.
 
 ## What is here
 
@@ -18,7 +18,7 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | [`endToEndScript.sml`](endToEndScript.sml) | **From a file to a finished run:** what holds of every file the loader accepts |
 | [`checksScript.sml`](checksScript.sml) | Fails the build if any theorem rests on an oracle or axiom, or has a free variable named like a constant |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
-| [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
+| [`ref/compare.py`](ref/compare.py) | Runs it on the conformance vectors and compares every final state with the Rocq machine's, as recorded in `tests/golden` |
 | [`trial/`](trial/README.md) | The two Pancake trials: one instruction, then the main loop |
 | [`vm/`](vm/README.md) | **The VM in Pancake,** proved to implement `run`: see its README for what that covers |
 | [`gpu/`](gpu/README.md) | **FahrGPU,** the second machine: its definition, schedule independence and the channel |
@@ -93,7 +93,8 @@ NaN in 64 and 32 bits (`nan64_bits`, `nan32_bits`); the machine's own NaN test i
 `endToEndScript.sml` proves `file_safety`: for every file the loader accepts and the host grants, under any host and float functions, its
 program holds only capabilities the host allowed, never changes memory outside its block over a whole run, always stops within its fuel,
 and, holding no capability, cannot be influenced by any host. The Pancake VM is proved to implement `run` for every program, its floats
-software proved against `ieee_ops` ([`vm/`](vm/README.md)); joining that to this, for it to cover the code that runs, is still to do.
+software proved against `ieee_ops` ([`vm/`](vm/README.md)), and `main_safe` in `vm/nfrunSafeScript.sml` joins the runner to this,
+so it covers the code that runs.
 
 **`checksScript.sml` audits all 590 theorems** of these seven theories on every build. Besides oracles and axioms, it looks for a free
 variable named like a constant: HOL4 reads a name it does not know as a variable, so a statement mentioning a constant whose theory is not
@@ -141,7 +142,7 @@ is invisible to the machine.
 What is not covered yet:
 
 - **What the agreement is.** The translated machine is proved equal to `machineScript.sml`; the comparison with Rocq is tested. No
-  theorem can join the two provers, and the Rocq machine is being retired.
+  theorem can join the two provers, and the Rocq machine is retired: its answers are recorded in `tests/golden`.
 - **The three float conversions** are not tested, for the reason above. Their definitions are `machine_ieee`'s, unchanged.
 - **The test harness** around the machine, reading vectors and printing states, is checked only by agreeing with the other runners.
 - **Several instances** have their own vectors, `tests/system.py`, not run yet. The file loader's are run against the Pancake runner,
@@ -155,5 +156,5 @@ The versions are microFahr's pins: HOL4 `1fd05b5`, CakeML `v3479`, and the `v347
 export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
 (cd ref && $HOLDIR/bin/Holmake refProgTheory)    # about 6 minutes, writes ref/nfhol_ref.sexp
 (cd ref && cake --sexp=true --target=x64 < nfhol_ref.sexp > nfhol_ref_x64.S && cc -arch x86_64 -O2 -o nfhol_ref_x64 nfhol_ref_x64.S path/to/basis_ffi.c)
-python3 ref/compare.py --ref ../build/nf_ref --hol ref/nfhol_ref_x64
+python3 ref/compare.py --ref ../tests/oracle/nf_ref --hol ref/nfhol_ref_x64
 ```

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Checks the C VM against the specification on generated programs.
+"""Checks a VM against the specification on generated programs. hol/vm/test/compare.py uses its vectors.
 
-Every implementation must print the same final state as the OCaml extracted from
-theories/Step.v. The run fails if the vectors did not do real work: every opcode
+Every implementation must print the same final state as the reference, now the retired
+Rocq machine's recorded answers (tests/oracle/nf_ref). The run fails if the vectors did not do real work: every opcode
 must finish without trapping, every ending must occur, and programs must run for a
 meaningful number of instructions. Agreement on code never reached proves nothing.
 
-usage: conformance.py --ref BIN --vm BIN [--vm BIN ...] [--interp OUT.c]
+usage: conformance.py --ref BIN --vm BIN [--vm BIN ...]
 """
 
 import argparse
@@ -29,7 +29,7 @@ ALL_OPCODES = {1, 2, 3, *EXT, *ALU, *DIV, *MEM, *FLOATS, 48, 49, 50, 51, 64, 65}
 ALL_ENDINGS = set(range(1, 10))
 IO_CAP = 32  # NF_TEST_IO_CAP in tests/harness.h
 LYING_CAP = 7  # NF_TEST_LYING_CAP in tests/harness.h
-F64_MODULE = 1  # module_f64 in theories/Machine.v
+F64_MODULE = 1  # module_f64 in hol/machineScript.sml
 # Each kind of float: zeros, ones, subnormals, the ends of the range, infinities, NaNs with
 # different payloads and signs, the edges of 64-bit integers, and values that round.
 FLOAT_EDGES = [0, 2**63, 0x3FF0000000000000, 0xBFF0000000000000, 0x3FE0000000000000, 0x3FF8000000000000,
@@ -51,11 +51,6 @@ MIN_LOOP_MEDIAN = 200
 MIN_HOST_CALLS = 200
 MIN_BYTE_CALLS = 100
 
-# Vectors above these sizes stay out of the interpreter build, which embeds them.
-INTERP_MAX_CODE = 4096
-INTERP_MAX_MEM = 4096
-INTERP_PAIR_EVERY = 16
-PAIR_OPCODES = {28, 29, 30, 31, 80, 81, 82, 83, *FLOATS}
 
 
 def ins(op, a=0, b=0, c=0, imm=0):
@@ -367,24 +362,6 @@ def run_bin(binary, text, extra=()):
     return subprocess.run([binary, *extra], input=text, capture_output=True, text=True)
 
 
-def write_interp(path, vectors):
-    """A C program with the vectors built in, because CompCert's interpreter has no
-    files. Each vector gets a memory block of exactly its size, so going past the end
-    is undefined behaviour, where the interpreter stops."""
-    with open(path, "w") as f:
-        f.write('#include "nf_vm.c"\n#include "nf_sqrt.c"\n#include "harness.h"\n')
-        for i, (mem_size, _, _, code) in enumerate(v[:4] for v in vectors):
-            f.write(f"static const uint8_t c{i}[] = {{{','.join(map(str, code)) or '0'}}};\n")
-            if mem_size:
-                f.write(f"static uint8_t m{i}[{mem_size}];\n")
-        f.write("int main(void) {\n")
-        for i, vec in enumerate(vectors):
-            mem_size, fuel, mask, code = vec[:4]
-            mem = f"m{i}" if mem_size else "0"
-            f.write(f"  run_vector(c{i}, {len(code) // 8}ULL, {mem}, {mem_size}ULL, {fuel}ULL, {mask}ULL, {modules_of(vec)}ULL, 0);\n")
-        f.write("  return 0;\n}\n")
-
-
 def compare(name, got, want, lines):
     got_lines, want_lines = got.splitlines(), want.splitlines()
     if got_lines == want_lines:
@@ -454,7 +431,6 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
     ap.add_argument("--vm", action="append", required=True)
-    ap.add_argument("--interp", help="write the interpreter program here")
     ap.add_argument("--count", type=int, default=3000)
     ap.add_argument("--loops", type=int, default=300)
     ap.add_argument("--seed", type=int, default=20261102)
@@ -486,16 +462,6 @@ def main():
         print("FAIL coverage: no VM ran to completion")
         return 1
     ok = check_vectors(coverage, ref.stdout.splitlines(), vectors, len(dirs), len(rand)) and ok
-
-    if args.interp:
-        small = lambda v: len(v[3]) <= INTERP_MAX_CODE and v[0] <= INTERP_MAX_MEM
-        # The interpreter is slow, and the pairs of edge values would take it most of an hour.
-        ends_in_pair = lambda v: len(v[3]) >= 16 and v[3][-16] in PAIR_OPCODES
-        pairs = [v for v in dirs if small(v) and ends_in_pair(v)]
-        subset = [v for v in dirs if small(v) and not ends_in_pair(v)] + pairs[::INTERP_PAIR_EVERY] + rand[:150] + loops[:30]
-        write_interp(args.interp, subset)
-        with open(args.interp + ".lines", "w") as f:
-            f.write("\n".join(to_line(v) for v in subset) + "\n")
 
     return 0 if ok else 1
 

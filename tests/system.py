@@ -2,7 +2,7 @@
 """Checks the multi-instance layer on the compiled binary.
 
 Three things, each of which has to be able to fail:
-- agreement: the C layer gives the same result as sys_step in theories/Step.v
+- agreement: the VM gives the same result as sys_step in hol/machineScript.sml
 - non-interference: with no capabilities held by the others, changing the others
   leaves instance 0 and the world exactly as they were, as non_interference says
 - control: when the others do hold capabilities the channel really exists. Without

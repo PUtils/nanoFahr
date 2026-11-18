@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Runs the Pancake VM and the Rocq machine on the conformance vectors it covers so far, and compares every final state.
+"""Runs the Pancake VM on the conformance vectors and compares every final state with the retired Rocq machine's, as tests/golden.py
+recorded them.
 
 Left out, and counted: memory above the --max-mem limit, which the test buffer does not hold.
 
-usage: compare.py --ref build/nf_ref --vm hol/vm/test/vmtest
+usage: compare.py --ref tests/oracle/nf_ref --vm hol/vm/test/vmtest
 """
 import argparse
 import os

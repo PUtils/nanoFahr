@@ -20,15 +20,15 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] Prove the C VM implements the specification, with VST
 - [x] Multi-instance layer in C, proved per step and tested for non-interference
 - [x] A theorem stating `non_interference` for the C layer directly
-- [ ] A verified `main`, to reach VST's whole-program soundness theorem and join it to
-      CompCert's, for one theorem from source to machine code
-- [ ] Report the Apple Silicon stack alignment defect to CompCert upstream
 - [x] Host calls that exchange data: see [the design](design/host-data.md)
 - [x] Assembler, file format and example programs: see [the guide](assembly.md)
 - [x] The file loader proved in C, and joined to the VM's starting assumption
-- [ ] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
+- [x] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
       version: see [the plan](design/hol4-rewrite.md). Decided 2026-11-06, for licensing and so MicroFahr's proof targets the real machine.
-      The two open items above belong to the version being retired.
+      Done 2026-11-18: the runner's machine code is proved, and the Rocq and C version is the tag `rocq-c-final`.
+- [ ] Prove the two heap facts `nfrun_compiled_correct` still assumes, and a theorem for calling the VM from C
+- [ ] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
+      have an oracle again
 
 ## 2. Speed
 
@@ -130,11 +130,11 @@ implemented. What is claimed differs by target:
 
 | Tier | Targets | What is claimed today |
 |---|---|---|
-| Proved and tested | `aarch64-macos` | C proofs were checked against this configuration, and CompCert's theorem applies |
-| Tested with CompCert, 64-bit | `aarch64-linux`, `x86_64-linux`, `rv64-linux`, `x86_64-macos` | Passes the conformance tests, mostly under emulation. The C proofs were not rerun for these |
-| Tested with CompCert, 32-bit | `x86_32-linux`, `arm-linux`, `ppc-linux` (big endian) | Passes, without the vectors above 16 MB. The C proofs assume 64-bit pointers, so they may need real changes |
-| CompCert supports, not run yet | `x86_64-cygwin`, BSD, `rv32-linux`, `armeb-linux`, bare-metal EABI, `ppc-eabi-diab` | Nothing yet: see [ci/README.md](../ci/README.md) |
-| CompCert does not support | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
+| Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
+| CakeML has a backend, not built yet | x86-64, RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
+| No CakeML backend | WebAssembly, 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
+
+The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 
 [Optional modules](design/instructions.md#modules) exist: a module that is off traps `Illegal`,
 and `f64` is the first. Compiling a module out of the binary is not built yet. Memory size is a parameter, and

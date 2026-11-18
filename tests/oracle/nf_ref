@@ -1,0 +1,3 @@
+#!/bin/sh
+# The retired nf_ref, replayed from tests/golden: see tests/golden.py.
+exec python3 "$(dirname "$0")/../golden.py" --as nf_ref "$@"

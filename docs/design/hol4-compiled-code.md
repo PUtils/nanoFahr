@@ -67,7 +67,7 @@ programs:
 The result is `nfrun_from_word_0`: 37,484 bytes of code and 173 bitmap words, as constants. The theory also writes
 `nfrun_compiled.S`, the assembly of the same constants, which `cv_arm8_export` prints, as `cake` does.
 
-The build takes about 2 minutes and 2.6 GB of memory, most of it loading CakeML's theories. The experiment of 2026-11-16 took
+The build takes about 5 minutes and 2.7 GB of memory, most of it loading CakeML's theories. The experiment of 2026-11-16 took
 2 hours because the machine was swapping.
 
 The theory's HTML rendering is switched off (`TheoryPP.include_html_docs`), as CakeML does. With it on, the build writes 6.7 GB.
@@ -145,4 +145,4 @@ This binary is built from the proved program, so it needs no `TOPADDR` substitut
 
 - The test harnesses for `vm.pnk` alone and for `vm_sys_run` are still compiled by `cake`. They test the Pancake. The theorem is
   about the runner.
-- `rt/nfrt.c`, the real C side, is not yet linked with `nfrun_compiled.S`. Only the test FFI is.
+- `rt/nfrt.c`, the real C side, is linked with `nfrun_compiled.S` as `build/nfrun`, and passes `tests/asm.py`. It is not proved.

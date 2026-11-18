@@ -1,7 +1,7 @@
 # The VM in Pancake
 
 The implementation of [the machine](../machineScript.sml), written in Pancake and proved, step by step, to do what `step` says. Compiled
-by CakeML's verified compiler, it replaces `src/nf_vm.c`. The approach was tried first in [`../trial`](../trial/README.md).
+by CakeML's verified compiler, it replaced the C VM, `src/nf_vm.c` at the tag `rocq-c-final`. The approach was tried first in [`../trial`](../trial/README.md).
 
 ## Layout
 
@@ -61,7 +61,7 @@ induction; [`vmFloatCallsScript.sml`](vmFloatCallsScript.sml) proves `fop`, the 
 Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
 
 - **The VM** ([`compare.py`](test/compare.py)) runs `vm.pnk` and `float.pnk` on the conformance vectors through a small harness. It
-  agrees with the Rocq machine on all 20,571 vectors with memory a buffer can hold, floats and host calls included; the 160 asking for
+  agrees with the Rocq machine's recorded answers on all 20,571 vectors with memory a buffer can hold, floats and host calls included; the 160 asking for
   4 GiB or more are left out. Eight bugs planted in it: seven were caught, and the eighth, a carry in the divider, was never needed and
   is gone.
 - **The runner** ([`files.py`](test/files.py)) runs all of `nfrun.pnk`, the loader included, on 12,037 whole files: `tests/file.py`'s
@@ -91,10 +91,17 @@ CakeML does not do for a Pancake program. What stays a hypothesis is listed in
 The compile writes `compiled/nfrun_compiled.S`. `test/run.sh` builds a binary from it and runs `files.py` on the same 12,037 files,
 and it agrees with the C loader and VM on all of them.
 
-## What is not proved yet
+## The C side
 
-- **The C API.** `src/nf_vm.c` is still the VM that embedders call. A Pancake program called through `main` offers nothing like
-  `nf_vm.h`.
+[`rt/`](rt) holds the C each program needs. Neither file is proved; both move bytes and decide nothing the machine decides.
+
+- **[`nfrt.c`](rt/nfrt.c)** is the runner's: the command line, reading the file, the two hosts, and exiting. Linked with
+  `compiled/nfrun_compiled.S`, it is `build/nfrun`, and `test/run.sh` runs `tests/asm.py` on it.
+- **[`nf_vm.c`](rt/nf_vm.c) and [`nf_vm.h`](rt/nf_vm.h)** are the C API, over [`api.pnk`](api.pnk)'s exported entry points to
+  `vm_step`, `vm_run` and `vm_sys_run`. The VM reaches only its own memory, so `nf_new` lays each instance out there, apart from every
+  other, and gives the caller pointers to fill in. `test/run.sh` runs every conformance vector and `tests/system.py` through it, and
+  [`api_test.c`](test/api_test.c) shows each rule of the header. CakeML proves nothing about calling an exported function from C, so
+  the API has the Pancake theorems and not the machine-code one: [TRUST.md](../../TRUST.md) says what that leaves.
 
 ## Building
 

@@ -470,7 +470,7 @@ static void ascii(char *s)
 
 static void directive(const char *name, char *rest)
 {
-    /* Static, because a large frame hits the CompCert defect described in TRUST.md. */
+    /* Static, to keep the stack frame small. */
     static char *arg[256];
     int n;
     int i;

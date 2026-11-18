@@ -60,9 +60,11 @@ what exists, what is missing, and what it waits on.
 4. **Tests against the new VM.** Done 2026-11-17, and for several instances 2026-11-18: `hol/vm/test/run.sh` runs the compiled VM on all 20,571
    conformance vectors a buffer can hold, floats and host calls included, against the Rocq machine, and the compiled runner on 12,037
    whole files against the C loader and VM, and `tests/system.py` against `vm_sys_run`.
-5. **Retiring.** Tag the Rocq and C version; remove `theories/`, `src/`, the C tests, VST and CompCert from the build; rewrite the README
-   and TRUST.md around the HOL4 proofs and their assumptions. Also missing: the C API that `nf_vm.h` gives embedders (OpenDoctrines among
-   them), which a Pancake program called through `main` does not offer. Being called from C is one of the gaps the trial found. Last.
+5. **Retiring.** Done 2026-11-18. The Rocq and C version is the tag `rocq-c-final`; `theories/`, `src/`, `ref/`, `bench/`, `ci/`
+   and the C tests are gone, and the README and TRUST.md describe the HOL4 proofs and their assumptions. The tests compare with the
+   Rocq and C oracles' answers, recorded once in `tests/golden` before they were removed. `nfas` keeps its own unverified copy of
+   `parse` in `tools/nf_file.c`. The C API is `hol/vm/rt/nf_vm.h`, over Pancake's exported functions: proved at Pancake's level, but
+   CakeML has no theorem for calling an exported function from C.
 
 ## Open, and to find out early
 

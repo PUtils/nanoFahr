@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Runs the Pancake runner, nfrun.pnk's main with the VM, on whole files, and compares what it hands @done with the C VM's loader and
-nf_step on the same file.
+"""Runs the Pancake runner, nfrun.pnk's main with the VM, on whole files, and compares what it hands @done with what the retired C loader
+and nf_step gave on the same file, as tests/golden.py recorded it.
 
 The files: tests/file.py's, hostile and valid, whose code is mostly random bytes; and files built from the conformance programs of
 tests/conformance.py, so the loaded program does real work, host calls and floats included, from memory the file's data fills.
 Each line is "fuel max_code max_mem max_io max_caps allow_modules allow_hex file_hex".
 
-usage: files.py --ref hol/vm/test/file_ref --vm hol/vm/test/nfruntest [--count N]
+usage: files.py --ref tests/oracle/file_ref --vm hol/vm/test/nfruntest [--count N]
 """
 import argparse
 import os
