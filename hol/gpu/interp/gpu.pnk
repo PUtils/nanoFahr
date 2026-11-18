@@ -1,0 +1,273 @@
+// FahrGPU's interpreter, in Pancake: a dispatch run in the schedule hol/gpu/gpuSweepScript.sml proves is the fixed order.
+//
+// Every cell is a 64-bit word; a 32-bit value is held zero-extended. A control block at k holds, one cell each:
+//   k+0 the registers' address, k+8 registers per thread, k+16 the frames' address, k+24 the stack counts' address,
+//   k+32 frames per thread, k+40 the kernel body's node, k+48 the buffer table (two cells per buffer: address, size in words),
+//   k+56 its length, k+64 the workgroup memory's address, k+72 its size in words, k+80 the loop bounds' address, k+88 their number,
+//   k+96 the workgroup size, k+104 the number of workgroups,
+// and, for the thread being run:
+//   k+112 its registers' address, k+120 its global id, k+128 its local id, k+136 its workgroup's id, k+144 the workgroup size and
+//   k+152 the number of workgroups as 32-bit values, k+160 its frames' address, k+168 the address of its stack count, k+176 the
+//   workgroup being run.
+//
+// A kernel is a tree of nodes, each a tag cell then its fields:
+//   statements: 0 Skip | 1 Set r e | 2 Load r sp e | 3 Store sp e1 e2 | 4 Atomic op sp e1 e2 | 5 Barrier | 6 Seq s1 s2
+//               | 7 If e s1 s2 | 8 Loop r b s
+//   expressions: 0 Const w | 1 Reg r | 2 GlobalId | 3 LocalId | 4 GroupId | 5 GroupSize | 6 NumGroups | 7 Un op e | 8 Bin op e1 e2
+// where a child is the address of its node, and a space sp is 0 for workgroup memory and b + 1 for the dispatch's buffer b.
+// A frame is five cells: 0 then the statement (Run s), or 1, the body, r, i and n (Iter r i n body).
+//
+// Operations on values are un, bin and atom, in gpuops.pnk.
+
+// The value of the expression at node e, for the thread being run.
+fun ev(1 k, 1 e) {
+  var tag = lds 1 e;
+  if (tag == 0) { return lds 1 (e + 8); }
+  if (tag == 1) {
+    var rg = lds 1 (k + 112);
+    var r = lds 1 (e + 8);
+    return lds 1 (rg + (r << 3));
+  }
+  if (tag == 2) { return lds 1 (k + 120); }
+  if (tag == 3) { return lds 1 (k + 128); }
+  if (tag == 4) { return lds 1 (k + 136); }
+  if (tag == 5) { return lds 1 (k + 144); }
+  if (tag == 6) { return lds 1 (k + 152); }
+  if (tag == 7) {
+    var 1 x = ev(k, lds 1 (e + 16));
+    var 1 u = un(lds 1 (e + 8), x);
+    return u;
+  }
+  var 1 a = ev(k, lds 1 (e + 16));
+  var 1 b = ev(k, lds 1 (e + 24));
+  var 1 c = bin(lds 1 (e + 8), a, b);
+  return c;
+}
+
+// The address of word i of space sp, or 0 if it has none.
+fun loc(1 k, 1 sp, 1 i) {
+  if (sp == 0) {
+    var wsz = lds 1 (k + 72);
+    if (i <+ wsz) {
+      var w = lds 1 (k + 64);
+      return w + (i << 3);
+    }
+    return 0;
+  }
+  var b = sp - 1;
+  var nb = lds 1 (k + 56);
+  if (b <+ nb) {
+    var bt = (lds 1 (k + 48)) + (b << 4);
+    var sz = lds 1 (bt + 8);
+    if (i <+ sz) {
+      var base = lds 1 bt;
+      return base + (i << 3);
+    }
+  }
+  return 0;
+}
+
+// One step of the thread being run: 0 if it has finished, 1 if it waits at a barrier (and nothing is done), 2 if it took a step.
+fun step(1 k) {
+  var spa = lds 1 (k + 168);
+  var sp = lds 1 spa;
+  if (sp == 0) { return 0; }
+  var f = (lds 1 (k + 160)) + ((sp - 1) * 40);
+  var kind = lds 1 f;
+  var s = lds 1 (f + 8);
+  if (kind != 0) {
+    var i = lds 1 (f + 24);
+    var n = lds 1 (f + 32);
+    if (i <+ n) {
+      var rg = lds 1 (k + 112);
+      var r = lds 1 (f + 16);
+      st (rg + (r << 3)), (i & 4294967295);
+      st (f + 24), (i + 1);
+      st (f + 40), 0;
+      st (f + 48), s;
+      st spa, (sp + 1);
+      return 2;
+    }
+    st spa, (sp - 1);
+    return 2;
+  }
+  var tag = lds 1 s;
+  if (tag == 5) { return 1; }
+  if (tag == 0) {
+    st spa, (sp - 1);
+    return 2;
+  }
+  if (tag == 1) {
+    var 1 v = ev(k, lds 1 (s + 16));
+    var rg = lds 1 (k + 112);
+    var r = lds 1 (s + 8);
+    st (rg + (r << 3)), v;
+    st spa, (sp - 1);
+    return 2;
+  }
+  if (tag == 2) {
+    var 1 i = ev(k, lds 1 (s + 24));
+    var 1 a = loc(k, lds 1 (s + 16), i);
+    var v = 0;
+    if (a != 0) { v = lds 1 a; }
+    var rg = lds 1 (k + 112);
+    var r = lds 1 (s + 8);
+    st (rg + (r << 3)), v;
+    st spa, (sp - 1);
+    return 2;
+  }
+  if (tag == 3) {
+    var 1 i = ev(k, lds 1 (s + 16));
+    var 1 v = ev(k, lds 1 (s + 24));
+    var 1 a = loc(k, lds 1 (s + 8), i);
+    if (a != 0) { st a, v; }
+    st spa, (sp - 1);
+    return 2;
+  }
+  if (tag == 4) {
+    var 1 i = ev(k, lds 1 (s + 24));
+    var 1 v = ev(k, lds 1 (s + 32));
+    var 1 a = loc(k, lds 1 (s + 16), i);
+    if (a != 0) {
+      var 1 w = atom(lds 1 (s + 8), v, lds 1 a);
+      st a, w;
+    }
+    st spa, (sp - 1);
+    return 2;
+  }
+  if (tag == 6) {
+    st (f + 8), (lds 1 (s + 16));
+    st (f + 40), 0;
+    st (f + 48), (lds 1 (s + 8));
+    st spa, (sp + 1);
+    return 2;
+  }
+  if (tag == 7) {
+    var 1 c = ev(k, lds 1 (s + 8));
+    if (c != 0) { st (f + 8), (lds 1 (s + 16)); } else { st (f + 8), (lds 1 (s + 24)); }
+    return 2;
+  }
+  var b = lds 1 (s + 16);
+  var n = 0;
+  var nbd = lds 1 (k + 88);
+  if (b <+ nbd) {
+    var bd = lds 1 (k + 80);
+    n = lds 1 (bd + (b << 3));
+  }
+  st f, 1;
+  st (f + 8), (lds 1 (s + 24));
+  st (f + 16), (lds 1 (s + 8));
+  st (f + 24), 0;
+  st (f + 32), n;
+  return 2;
+}
+
+// Run the thread until it waits at a barrier or finishes.
+fun seg(1 k) {
+  var r = 2;
+  while (r == 2) {
+    var 1 x = step(k);
+    r = x;
+  }
+  return r;
+}
+
+// Thread j's turn in a sweep: pass the barrier it waits at, if any, and run to the next.
+fun visit(1 k, 1 j) {
+  var nr = lds 1 (k + 8);
+  st (k + 112), ((lds 1 k) + ((j * nr) << 3));
+  var gs = lds 1 (k + 96);
+  var g = lds 1 (k + 176);
+  st (k + 120), (((g * gs) + j) & 4294967295);
+  st (k + 128), (j & 4294967295);
+  st (k + 136), (g & 4294967295);
+  var d = lds 1 (k + 32);
+  st (k + 160), ((lds 1 (k + 16)) + ((j * d) * 40));
+  st (k + 168), ((lds 1 (k + 24)) + (j << 3));
+  var 1 r = step(k);
+  if (r == 1) {
+    var spa = lds 1 (k + 168);
+    st spa, ((lds 1 spa) - 1);
+  }
+  if (r != 0) {
+    var 1 z = seg(k);
+  }
+  return 0;
+}
+
+// One sweep: every thread of the workgroup, in order.
+fun sweep(1 k) {
+  var gs = lds 1 (k + 96);
+  var j = 0;
+  while (j <+ gs) {
+    var 1 z = visit(k, j);
+    j = j + 1;
+  }
+  return 0;
+}
+
+// 1 if some thread of the workgroup has not finished.
+fun live(1 k) {
+  var gs = lds 1 (k + 96);
+  var sc = lds 1 (k + 24);
+  var j = 0;
+  var l = 0;
+  while (j <+ gs) {
+    if ((lds 1 (sc + (j << 3))) != 0) { l = 1; }
+    j = j + 1;
+  }
+  return l;
+}
+
+// A workgroup's start: its memory 0, and every thread at the body with its registers 0.
+fun start(1 k) {
+  var w = lds 1 (k + 64);
+  var wsz = lds 1 (k + 72);
+  var i = 0;
+  while (i <+ wsz) {
+    st (w + (i << 3)), 0;
+    i = i + 1;
+  }
+  var gs = lds 1 (k + 96);
+  var nr = lds 1 (k + 8);
+  var rg = lds 1 k;
+  var n = gs * nr;
+  i = 0;
+  while (i <+ n) {
+    st (rg + (i << 3)), 0;
+    i = i + 1;
+  }
+  var fr = lds 1 (k + 16);
+  var sc = lds 1 (k + 24);
+  var d = lds 1 (k + 32);
+  var body = lds 1 (k + 40);
+  var j = 0;
+  while (j <+ gs) {
+    var f = fr + ((j * d) * 40);
+    st f, 0;
+    st (f + 8), body;
+    st (sc + (j << 3)), 1;
+    j = j + 1;
+  }
+  return 0;
+}
+
+// The dispatch: workgroup by workgroup, each swept until all its threads have finished.
+fun dispatch(1 k) {
+  st (k + 144), ((lds 1 (k + 96)) & 4294967295);
+  st (k + 152), ((lds 1 (k + 104)) & 4294967295);
+  var ng = lds 1 (k + 104);
+  var g = 0;
+  while (g <+ ng) {
+    st (k + 176), g;
+    var 1 z = start(k);
+    var 1 l = live(k);
+    while (l != 0) {
+      var 1 y = sweep(k);
+      var 1 m = live(k);
+      l = m;
+    }
+    g = g + 1;
+  }
+  return 0;
+}
