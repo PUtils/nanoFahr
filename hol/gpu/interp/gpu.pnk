@@ -68,6 +68,7 @@ fun loc(1 k, 1 sp, 1 i) {
 }
 
 // One step of the thread being run: 0 if it has finished, 1 if it waits at a barrier (and nothing is done), 2 if it took a step.
+// Every case reads all it needs before it writes anything, which keeps its proof to one memory.
 fun step(1 k) {
   var spa = lds 1 (k + 168);
   var sp = lds 1 spa;
@@ -136,18 +137,24 @@ fun step(1 k) {
     return 2;
   }
   if (tag == 6) {
-    st (f + 8), (lds 1 (s + 16));
+    var s1 = lds 1 (s + 8);
+    var s2 = lds 1 (s + 16);
+    st (f + 8), s2;
     st (f + 40), 0;
-    st (f + 48), (lds 1 (s + 8));
+    st (f + 48), s1;
     st spa, (sp + 1);
     return 2;
   }
   if (tag == 7) {
     var 1 c = ev(k, lds 1 (s + 8));
-    if (c != 0) { st (f + 8), (lds 1 (s + 16)); } else { st (f + 8), (lds 1 (s + 24)); }
+    var t1 = lds 1 (s + 16);
+    var t2 = lds 1 (s + 24);
+    if (c != 0) { st (f + 8), t1; } else { st (f + 8), t2; }
     return 2;
   }
+  var lr = lds 1 (s + 8);
   var b = lds 1 (s + 16);
+  var body = lds 1 (s + 24);
   var n = 0;
   var nbd = lds 1 (k + 88);
   if (b <+ nbd) {
@@ -155,8 +162,8 @@ fun step(1 k) {
     n = lds 1 (bd + (b << 3));
   }
   st f, 1;
-  st (f + 8), (lds 1 (s + 24));
-  st (f + 16), (lds 1 (s + 8));
+  st (f + 8), body;
+  st (f + 16), lr;
   st (f + 24), 0;
   st (f + 32), n;
   return 2;
