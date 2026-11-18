@@ -53,10 +53,10 @@ what exists, what is missing, and what it waits on.
    refused grant, or the end of a run of `loaded_prog` from `loaded_state` that `file_safety` holds of, with no oracle or axiom.
 3. **Several instances.** Done 2026-11-18, as [hol4-several-instances.md](hol4-several-instances.md) designs it: `vm_step` and
    `vm_run` carry a frame, `vm_sys_run` in `hol/vm/sys.pnk` is proved against `sys_run` (`vm_sys_run_correct`), and
-   `vm_sys_non_interference` carries `non_interference` to the Pancake. Not yet in the compiled runner or its tests.
-4. **Tests against the new VM.** Done 2026-11-17 but for several instances: `hol/vm/test/run.sh` runs the compiled VM on all 20,571
+   `vm_sys_non_interference` carries `non_interference` to the Pancake. `hol/vm/test/run.sh` runs `tests/system.py` against it.
+4. **Tests against the new VM.** Done 2026-11-17, and for several instances 2026-11-18: `hol/vm/test/run.sh` runs the compiled VM on all 20,571
    conformance vectors a buffer can hold, floats and host calls included, against the Rocq machine, and the compiled runner on 12,037
-   whole files against the C loader and VM. Left: `tests/system.py`, which waits for step 3.
+   whole files against the C loader and VM, and `tests/system.py` against `vm_sys_run`.
 5. **Retiring.** Tag the Rocq and C version; remove `theories/`, `src/`, the C tests, VST and CompCert from the build; rewrite the README
    and TRUST.md around the HOL4 proofs and their assumptions. Also missing: the C API that `nf_vm.h` gives embedders (OpenDoctrines among
    them), which a Pancake program called through `main` does not offer. Being called from C is one of the gaps the trial found. Last.

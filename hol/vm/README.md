@@ -68,6 +68,11 @@ Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
   hostile and valid files, and files made from the conformance programs, whose data fills part of memory. On each, what main hands
   `@done`, the final registers and the memory agree with the C loader and `nf_step`. Every refusal and every ending occurs. Three bugs
   planted in the loader (a grant bound, the magic number, the data copied short) were all caught.
+- **Several instances** ([`sysharness.pnk`](test/sysharness.pnk), [`sys_ffi.c`](test/sys_ffi.c)) runs `vm_sys_run` under
+  [`tests/system.py`](../../tests/system.py), laying each system out as `sys_layout` asks. It agrees with `sys_step` on 400 systems of up
+  to four instances sharing one world, and passes the non-interference check and its control, as the C VM does. Five bugs planted were
+  all caught: entries skipped, the wrong instance stepped, the schedule cut short, instances sharing registers, and a store writing one
+  byte past an instance's memory. The last passes `compare.py`, where nothing lies after memory, and only this test sees it.
 
 ## What is not proved yet
 

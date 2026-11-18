@@ -95,7 +95,7 @@ main loop does exactly what the machine's `run` does, through a theorem for each
 and each illegal byte, floats in software against `binary_ieee` and host calls through
 Pancake's foreign calls included. `vm_sys_run_correct` does the same for several
 instances in one memory against `sys_run`, and carries `non_interference` to the Pancake.
-Not done yet: running `tests/system.py` against it, joining the result to CakeML's
+`tests/system.py` runs against it. Not done yet: joining the result to CakeML's
 compiler correctness, and then retiring [nf_vm.c](src/nf_vm.c).
 
 ## Writing and running programs
