@@ -1,13 +1,14 @@
 # FahrGPU in HOL4
 
 Step 1 of [graphics.md](../../docs/design/graphics.md): FahrGPU's definition, and schedule independence, the theorem the design stands on.
-No cheat, oracle or axiom: all 502 theorems carry only HOL's disk tag. Builds in about 30 seconds. Separate from `hol/` and `hol/vm/`: it needs only HOL's `words` and `machine_ieee`.
+No cheat, oracle or axiom: all 550 theorems carry only HOL's disk tag. Builds in about 35 seconds. Separate from `hol/` and `hol/vm/`: it needs only HOL's `words` and `machine_ieee`.
 
 | File | What it is |
 |---|---|
 | [`gpuMachineScript.sml`](gpuMachineScript.sml) | **The machine:** the execution model, the values and their exact arithmetic, the kernels, `dispatch`, and the loader's syntactic check |
 | [`gpuSchedScript.sml`](gpuSchedScript.sml) | **Schedule independence:** interleavings, the write rules, and the proof |
 | [`gpuChannelScript.sml`](gpuChannelScript.sml) | **The channel:** the kernel format and the six operations, as a sequential semantics over a byte memory and the GPU state |
+| [`gpuSweepScript.sml`](gpuSweepScript.sml) | **The interpreter's schedule** (step 2), proved to be the fixed order |
 
 ## The machine
 
@@ -58,6 +59,18 @@ which words a thread touches can depend on the data.
 | `chan_step_frame` | No operation changes the instance's memory size or a buffer's size, or removes a buffer or kernel, or takes buffers past the grant; only Download writes the instance's memory, and only inside its range |
 | `dec_enc_kernel`, `load_kernel_bytes` | A kernel the loader accepts reads back from its encoding, and LoadKernel of its bytes loads exactly it |
 
+`gpuSweepScript.sml`, the schedule FahrGPU's interpreter will run:
+
+| Theorem | What it says |
+|---|---|
+| `groups_fixed` | For any ranked threads that start uniformly: workgroup by workgroup, sweeping the threads in order, each passing the barrier it waits at and running alone until the next, ends in exactly the fixed order's state |
+| `dispatch_sweep` | So every dispatch, racy ones included, is computed by that schedule |
+
+The fixed order as written looks at every thread before every step; the sweep costs one step per step. The proof is that each step
+the sweep takes is the lowest-numbered thread that can step (`fpath`): threads already visited wait at a barrier the visited thread
+has not reached, and earlier workgroups have finished. It needs every thread to start the same way at barriers (`uniform_start`),
+which kernels do, since all threads start at the body.
+
 ## What is not done
 
 
@@ -66,6 +79,7 @@ which words a thread touches can depend on the data.
 - **Checking the rules.** `dispatch_ok` is semantic. Nothing yet decides it from a kernel; a checker or the translator has to prove it.
 - **The dispatch frame theorem**, that a dispatch changes only the buffers it names, which the two-machine proof needs.
 - **Testing.** The arithmetic has been evaluated on a few values, not run against a conformance suite.
+- **The interpreter itself** (the rest of step 2): the Pancake code that runs the sweep, and its proof.
 
 ## Building
 
