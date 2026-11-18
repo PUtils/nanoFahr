@@ -100,3 +100,19 @@ Proof
   simp (run_ss @ [panSemTheory.eval_def, FLOOKUP_UPDATE, set_var_def, gpuMachineTheory.eval_def]) >>
   qexists_tac `c3` >> fs[dec_clock_def] >> simp[state_component_equality]
 QED
+
+(* A call of ev, from a caller whose context the control block holds: it gives eval, using at most ecost e + 1 of the clock. *)
+Theorem call_ev_ok:
+  gpu_in t.code /\ ops_ok t.code (:'ffi) /\ exp_at t.memory ro x e /\ ro SUBSET t.memaddrs /\
+  ctx_at t.memory t.memaddrs k nr env th /\ exp_regs nr e /\
+  eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord x) /\ ecost e + 1 <= (t : (64, 'ffi) panSem$state).clock ==>
+  ?ck. t.clock - (ecost e + 1) <= ck /\ ck < t.clock /\
+       !rt p1. evaluate (DecCall rt One «ev» [e1; e2] p1, t) =
+                 (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+                   (evaluate (p1, set_var rt (ValWord (w2w (eval env th e))) (t with clock := ck)))
+Proof
+  strip_tac >>
+  qspecl_then [`e`, `dec_clock t with locals := FEMPTY |+ («k», ValWord k) |+ («e», ValWord x)`, `x`] mp_tac ev_correct >>
+  impl_tac >- fs[dec_clock_def] >> disch_then (qx_choose_then `c1` strip_assume_tac) >>
+  qexists_tac `c1` >> fs[dec_clock_def] >> rpt gen_tac >> irule call_ev >> fs[dec_clock_def]
+QED

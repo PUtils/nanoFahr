@@ -162,9 +162,9 @@ QED
 
 Theorem layout_apart:
   layout rd k ro env bt bd baddr w g rg nr fb d spa ==>
-  (r < nr /\ i < d /\ j < 5 ==> (rcell rg r = fcell fb i j <=> F) /\ (fcell fb i j = rcell rg r <=> F)) /\
-  (r < nr ==> (rcell rg r = spa <=> F) /\ (spa = rcell rg r <=> F)) /\
-  (i < d /\ j < 5 ==> (fcell fb i j = spa <=> F) /\ (spa = fcell fb i j <=> F))
+  (!r i j. r < nr /\ i < d /\ j < 5 ==> (rcell rg r = fcell fb i j <=> F) /\ (fcell fb i j = rcell rg r <=> F)) /\
+  (!r. r < nr ==> (rcell rg r = spa <=> F) /\ (spa = rcell rg r <=> F)) /\
+  (!i j. i < d /\ j < 5 ==> (fcell fb i j = spa <=> F) /\ (spa = fcell fb i j <=> F))
 Proof
   rw[layout_def, rcell_def, fcell_def] >> metis_tac[]
 QED
@@ -199,4 +199,24 @@ Proof
                                      qpat_assum `!c. c < 25 ==> _` (qspec_then c mp_tac) >> simp_tac (srw_ss()) [])
                             [`6`, `7`, `8`, `9`]) >>
   fs[mem_at_def] >> rw[] >> metis_tac[]
+QED
+
+(* Popping the top frame, perhaps with registers changed: the count says one less, the frames below are where they were. *)
+Theorem thr_pop:
+  thr_at M dm ro k nr d env rg fb spa th /\ th.cont = fr :: c /\ ro SUBSET rd /\ (!c. c < 25 ==> k + n2w (8 * c) IN rd) /\
+  (!x. x IN rd ==> M' x = M x) /\ M' spa = Word (n2w (LENGTH c)) /\
+  (!r. r < nr ==> M' (rcell rg r) = Word (w2w (regs' r))) /\
+  (!i j. i < LENGTH c /\ j < 5 ==> M' (fcell fb i j) = M (fcell fb i j)) ==>
+  thr_at M' dm ro k nr d env rg fb spa (th with <|cont := c; regs := regs'|>)
+Proof
+  strip_tac >> irule thr_at_new >> simp[] >>
+  qpat_assum `thr_at _ _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [thr_at_def]) >> rfs[] >> rpt conj_tac
+  >- fs[rcell_def]
+  >- (rpt strip_tac >> qpat_x_assum `!i. i < SUC (LENGTH c) ==> _` (qspec_then `i` mp_tac) >> simp[EL_APPEND1] >>
+      strip_tac >>
+      `frame_at M' ro (fb + n2w (40 * i)) (EL i (REVERSE c)) <=> frame_at M ro (fb + n2w (40 * i)) (EL i (REVERSE c))`
+        suffices_by simp[] >>
+      irule frame_at_same >> fs[GSYM fcell_def, SUBSET_DEF])
+  >- fs[cdepth_def] >>
+  qexistsl_tac [`M`, `rd`, `th`] >> simp[thr_at_def]
 QED
