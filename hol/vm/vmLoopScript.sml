@@ -23,7 +23,7 @@ Definition vm_step_ok_def:
       ?ck M'. evaluate (vm_step_body, t) =
           (SOME (Return (ValWord 0w)),
            t with <| locals := FEMPTY; clock := ck; memory := M'; ffi := SND (step fo ffi_hosts p s t.ffi) |>) /\
-        t.clock <= ck + step_clock h p /\ ck <= t.clock /\
+        frame k r m h p M' t.memory /\ t.clock <= ck + step_clock h p /\ ck <= t.clock /\
         rep k r m c h M' t.memaddrs t.be p (FST (step fo ffi_hosts p s t.ffi))
 End
 
@@ -56,7 +56,7 @@ Theorem call_vm_step:
   ?ck M'. evaluate (DecCall rt One «vm_step» [Var Local «k»] p1, t) =
       (\(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord 0w) (t with <| clock := ck; memory := M'; ffi := SND (step fo ffi_hosts p s t.ffi) |>))) /\
-      t.clock <= ck + (step_clock h p + 1) /\ ck < t.clock /\
+      frame k r m h p M' t.memory /\ t.clock <= ck + (step_clock h p + 1) /\ ck < t.clock /\
       rep k r m c h M' t.memaddrs t.be p (FST (step fo ffi_hosts p s t.ffi))
 Proof
   rw[vm_step_ok_def] >>
@@ -114,7 +114,7 @@ val pass = ONCE_REWRITE_TAC [evaluate_def] >> simp[eval_def, asmTheory.word_cmp_
 val stopped_after =
   `evaluate (^W, t with <|locals := L; memory := M'; clock := ck; ffi := w1|>) = (NONE, t with <|locals := L; memory := M'; clock := ck; ffi := w1|>)`
     by (irule loop_exit >> simp[] >> qexists_tac `s1.stat` >> simp[]) >>
-  simp[] >> qexistsl_tac [`ck`, `M'`, `L`] >> simp[run_stopped, panSemTheory.state_component_equality];
+  simp[] >> qexistsl_tac [`ck`, `M'`, `L`] >> simp[run_stopped, panSemTheory.state_component_equality] >> fs[];
 
 (* The rest of the clock covers the rest of the fuel: (s1.fuel + 1) passes fit in what s.fuel + 1 passes left after one. *)
 val clk_tac = TRY (conj_tac >- fs[]) >>
@@ -129,7 +129,8 @@ val running_after = `s1.fuel < s.fuel` by (qspecl_then [`fo`, `ffi_hosts`, `p`, 
   qpat_x_assum `!m'. m' < _ ==> _` (qspec_then `s1.fuel` mp_tac) >> simp[] >>
   disch_then (qspecl_then [`s1`, `t with <|locals := L; memory := M'; clock := ck; ffi := w1|>`, `n'`] mp_tac) >>
   impl_tac >- (simp[] >> clk_tac) >>
-  strip_tac >> fs[] >> qexistsl_tac [`ck'`, `M''`, `lc`] >> simp[panSemTheory.state_component_equality];
+  strip_tac >> fs[] >> qexistsl_tac [`ck'`, `M''`, `lc`] >> simp[panSemTheory.state_component_equality] >>
+  irule frame_trans >> qexists_tac `M'` >> fs[];
 
 (* Each pass costs at most step_clock + 3 ticks: the loop's, the call's, and vm_step's. *)
 Theorem loop_correct:
@@ -140,7 +141,7 @@ Theorem loop_correct:
     FLOOKUP t.locals «s» = SOME (ValWord (stat_code s.stat)) /\ (step_clock h p + 3) * (f + 1) <= t.clock ==>
     ?ck M' lc. evaluate (^W, t) =
         (NONE, t with <|locals := lc; clock := ck; memory := M'; ffi := SND (run fo ffi_hosts (SUC n) p s t.ffi)|>) /\
-      FLOOKUP lc «k» = SOME (ValWord k) /\
+      FLOOKUP lc «k» = SOME (ValWord k) /\ frame k r m h p M' t.memory /\
       FLOOKUP lc «s» = SOME (ValWord (stat_code (FST (run fo ffi_hosts (SUC n) p s t.ffi)).stat)) /\
       rep k r m c h M' t.memaddrs t.be p (FST (run fo ffi_hosts (SUC n) p s t.ffi))
 Proof
@@ -158,11 +159,11 @@ Theorem vm_run_correct:
   ?ck M'. evaluate (vm_run_body, t) =
       (SOME (Return (ValWord (stat_code (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat))),
        t with <|locals := FEMPTY; clock := ck; memory := M'; ffi := SND (run fo ffi_hosts (SUC s.fuel) p s t.ffi)|>) /\
-    rep k r m c h M' t.memaddrs t.be p (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)) /\
+    frame k r m h p M' t.memory /\ rep k r m c h M' t.memaddrs t.be p (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)) /\
     (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
 Proof
   rpt strip_tac >> simp (vm_run_body_def :: run_ss) >>
   qspecl_then [`s.fuel`, `s`, `t with locals := FEMPTY |+ («k», ValWord k) |+ («s», ValWord 0w)`, `s.fuel`] mp_tac loop_correct >>
   simp[FLOOKUP_UPDATE, stat_code_def] >> TRY (impl_tac >- (rw[] >> metis_tac[])) >>
-  strip_tac >> simp (run_ss @ [size_of_shape_def]) >> qexistsl_tac [`ck`, `M'`] >> simp[termination]
+  strip_tac >> simp (run_ss @ [size_of_shape_def]) >> qexistsl_tac [`ck`, `M'`] >> simp[termination] >> fs[]
 QED

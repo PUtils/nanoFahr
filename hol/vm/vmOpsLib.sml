@@ -153,7 +153,7 @@ val call_lems = [call_reg, call_next, call_sext8, call_sext16, call_sext32, call
                  call_load_upd, call_load_rep, call_store_upd, call_store_le, call_goto];
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
-    t.clock <= ck + 200 /\ ck <= t.clock /\
+    frame k r m h p M' t.memory /\ t.clock <= ck + 200 /\ ck <= t.clock /\
     rep k r m c h M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
 
 fun op_hyp n = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
@@ -192,6 +192,23 @@ val imm_forms = prove(``(imm_of_bytes b4 b5 b6 b7 = 0w <=>
 val imm_lt64 = prove(``w2n (imm_of_bytes b4 b5 b6 b7) < 2 ** 64``,
   mp_tac (Q.ISPEC `imm_of_bytes b4 b5 b6 b7` w2n_lt) >> simp[]);
 
+(* The frame conjunct: every word the step does not write is as it was. What is not written gives, through wr_facts, the disequalities
+   the updates need, the registers' among them in the literal forms the evaluation leaves; then the updates, or a lemma for what a call
+   wrote (deps), or a frame fact already in the assumptions, as a call's store leaves one. *)
+fun is_frame th = (let val (v, b) = dest_forall (concl th) val (_, c) = dest_imp b val (l, r) = dest_eq c
+                   in is_comb l andalso rand l ~~ v andalso is_comb r andalso rand r ~~ v end) handle HOL_ERR _ => false;
+fun frame_with deps extra =
+  simp_tac std_ss [frame_def] >> rpt strip_tac >> imp_res_tac wr_facts >> fs[ctrl_def] >>
+  qpat_assum `!i. i < 16 ==> _` (fn th =>
+    map_every (fn i => assume_tac (SIMP_RULE (srw_ss()) [] (Q.SPEC i th)))
+      [`1`, `2`, `3`, `4`, `5`, `6`, `7`, `8`, `9`, `10`, `11`, `12`, `13`, `14`, `15`]) >>
+  FIRST [simp[combinTheory.APPLY_UPDATE_THM] >> NO_TAC,
+         simp[combinTheory.APPLY_UPDATE_THM] >> DEP_REWRITE_TAC deps >> simp (combinTheory.APPLY_UPDATE_THM :: extra) >> NO_TAC,
+         simp[combinTheory.APPLY_UPDATE_THM] >>
+           FIRST_X_ASSUM (fn th => if is_frame th then mp_tac (SPEC ``a:word64`` th) else NO_TAC) >>
+           impl_tac >- (rpt strip_tac >> fs[] >> NO_TAC) >> simp[combinTheory.APPLY_UPDATE_THM] >> NO_TAC];
+val frame_tac = frame_with [] [];
+
 val leaf_tac =
   simp[panSemTheory.state_component_equality, PULL_EXISTS] >>
   simp[step_def, step_cost_1, fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms] >>
@@ -199,7 +216,8 @@ val leaf_tac =
        in_bounds_def, width_bytes_def, ext_eval_def, mem_write_def] >>
   TRY (`s.pc + 1 < 2 ** 64` by fs[]) >> TRY (simp[word_add_n2w, nums]) >> rw[] >>
   TRY (simp[combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD]) >>
-  rw[] >> fs[imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD, in_bounds_def, width_bytes_def, ext_eval_def, mem_write_def];
+  rw[] >> fs[imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD, in_bounds_def, width_bytes_def, ext_eval_def, mem_write_def] >>
+  TRY frame_tac;
 
 
 fun op_thm n = (``^(op_hyp n) ==> ^vm_concl``, setup_tac >> leaf_tac);

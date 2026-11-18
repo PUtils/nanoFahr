@@ -124,7 +124,7 @@ fun host_hyp n = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c 
 
 val host_concl = ``?ck M'. evaluate (vm_step_body, t) =
      (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M'; ffi := SND (step fo ffi_hosts p s t.ffi) |>) /\
-    t.clock <= ck + ^host_clock /\ ck <= t.clock /\
+    frame k r m h p M' t.memory /\ t.clock <= ck + ^host_clock /\ ck <= t.clock /\
     rep k r m c h M' t.memaddrs t.be p (FST (step fo ffi_hosts p s t.ffi))``;
 (* A word call, from the setup to the end of the evaluation. *)
 val host_word_tac = host_setup_tac >>
@@ -159,7 +159,7 @@ val host_rep_tac =
   TRY (`s.pc + 1 < 2 ** 64` by fs[]) >> TRY (simp[word_add_n2w, nums]) >> rw[] >>
   simp[combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq, reg0_eq, reg0_ne, host_word_frame, host_word_bytes,
        le8_len, write_bytearray_readable] >>
-  rw[] >> fs[reg0_eq];
+  rw[] >> fs[reg0_eq] >> TRY (frame_with [host_word_frame] [le8_len]);
 
 (* opcode 64: a well-formed call closes by the host closer; the rest, with a field that is not zero, by the opcodes' own. *)
 val host_word_thm = (``^(host_hyp 64) ==> ^host_concl``,
