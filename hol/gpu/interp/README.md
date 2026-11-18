@@ -11,17 +11,33 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | [`gpuEvScript.sml`](gpuEvScript.sml) | **`ev_correct`:** the expression evaluator computes `eval`, by induction on the expression |
 | [`gpuThrScript.sml`](gpuThrScript.sml) | What stores do to the representation: the kernel and the control block untouched, frames and registers by name, popping a frame |
 | [`gpuStepScript.sml`](gpuStepScript.sml) | **`loc_correct`** (the cell of the word an access names, or 0) and **`step_correct`:** one thread step against `kstep` |
+| [`gpuSegScript.sml`](gpuSegScript.sml) | **`seg_correct`:** `seg`, a thread run until it waits or finishes, against `tseg` |
+| [`gpuGrpScript.sml`](gpuGrpScript.sml) | The workgroup in memory (`grp_at`, `glayout`), and **`visit_correct`:** one thread's turn against `tvisit` |
+| [`gpuSwpScript.sml`](gpuSwpScript.sml) | **`sweep_correct`**, **`live_correct`** and **`start_correct`:** a sweep, the liveness test, and a workgroup's start |
+| [`gpuSimScript.sml`](gpuSimScript.sml) | The thread-level runs (`tseg` ... `tgroups`) against `gpuSweep`'s schedule (`seg` ... `groups`), and **`dispatch_tgroups`** |
+| [`gpuDispScript.sml`](gpuDispScript.sml) | The phase and group loops, and **`interp_dispatch`:** the interpreter against FahrGPU's `dispatch` |
 
 ## What is proved
 
-**`step_correct`:** from memory representing the thread being run (its context, registers and frame stack, `thr_at`), the words it
-can name (`mem_at`) and the loop bounds, laid out apart (`layout`), `step` returns 0, 1 or 2 as `kstep` finishes, waits at a barrier or
-steps; and when it steps, memory represents the thread and the memory `kstep` gives, nothing having changed but the thread's cells and
-the words it can name. Every case of `kstep`, out-of-range accesses included. It assumes `ops_ok` of the value operations and nothing
-else; there is no cheat, oracle or axiom.
+**`interp_dispatch`:** started on memory that holds a dispatch (the control block, the kernel as a tree, every thread's registers,
+frame stack and count, the buffers and the loop bounds, laid out apart: `dlayout`), with clock enough (`grclk`), `dispatch` returns,
+and every word of every buffer the dispatch names holds what FahrGPU's `dispatch` gives for it. It assumes `ops_ok` of the value
+operations and nothing else; there is no cheat, oracle or axiom.
 
-The proof was developed in HOL's proof manager and is replayed in the theory file step by step, so `gpuStep` takes several minutes to
-build.
+It is built up loop by loop, each against a function on one thread or one workgroup:
+
+- **`step_correct`:** one step against `kstep`, every case, out-of-range accesses included.
+- **`seg_correct`**, **`visit_correct`**, **`sweep_correct`:** a thread run to its next barrier, one thread's turn, and a sweep, against
+  `tseg`, `tvisit` and `tsweep`; each changes only its own thread's cells, the words it can name, and the six cells that say which
+  thread is being run.
+- **`live_correct`**, **`start_correct`**, **`phase_loop`**, **`group_loop`:** the liveness test, a workgroup's start (its memory 0, its
+  threads at the body), the sweeps until no thread is live, and the workgroups in turn.
+- **`dispatch_tgroups`** (`gpuSim`): those functions compute what `gpuSweep`'s `groups` does, and so FahrGPU's `dispatch`, with the
+  fuel `dispatch` uses; and every workgroup has finished once its turn ends (from `groups_sim`), which is why the interpreter's loop
+  until no thread is live stops where `phases` does.
+
+The longer proofs were developed in HOL's proof manager and are replayed in the theory files step by step, so `gpuStep` takes several
+minutes to build.
 
 ## Tested
 
@@ -36,10 +52,11 @@ a signed comparison made unsigned, signed division rounding down, an atomic min 
 
 ## Not done
 
-- **Proofs:** the loops (`seg`, `visit`, `sweep`, `live`, `start`, `dispatch`) against the sweep, with the representation of the
-  whole workgroup; and the operations, discharging `ops_ok`.
+- **The operations:** discharging `ops_ok`, the integer operations proved against `unop`, `binop` and `aop`.
 - **Floats:** binary32 in software, proved against `machine_ieee`.
-- **The loader,** which builds the tree from a kernel's words, and the channel.
+- **The loader,** which builds the tree and the layout from a kernel's words, and so meets `interp_dispatch`'s assumptions; and the
+  channel.
+- **The clock:** `grclk` is a function of the run, not a bound in closed form.
 
 ## Building
 

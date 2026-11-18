@@ -165,19 +165,16 @@ dispatches on the CPU and compares hashes, so a driver bug is a reported mismatc
 1. **FahrGPU's definition** in HOL: buffers, the instruction set, the execution model and its rules, totality, the channel. Then
    schedule independence, which is the theorem the design stands on; if it does not go through, the rules change before anything else
    is built. **Done** ([`hol/gpu`](../../hol/gpu/README.md)): it went through without weakening the rules, with the precisions above.
-2. **The interpreter,** in Pancake, proved: every platform can compute on FahrGPU, slowly. **Started:** its schedule is proved to be
-   the fixed order ([`gpuSweep`](../../hol/gpu/README.md)): workgroup by workgroup, a sweep over the threads in order, each passing
-   its barrier and running alone to the next, one step of work per step of the definition, for every dispatch, racy ones included.
-   Still to do, in order:
-   - **The layout:** each thread's registers and frame stack in Pancake memory, their sizes worked out by the loader from the kernel
-     (the highest register named, and the nesting depth), so the format needs no new fields; buffers as words, and one workgroup
-     memory, zeroed for each workgroup.
-   - **Integer and f32 arithmetic in Pancake.** Pancake has no division and no floats: division is a shift-and-subtract loop, as in the
-     VM; binary32 is software on 64-bit words, where a product of two significands fits exactly, proved against `machine_ieee`, as
-     `float.pnk` is for binary64.
-   - **The thread step,** proved against `kstep` from the layout, then the sweep's loops against `seg`, `visit`, `sweep`, `phases` and
-     `groups`, by induction as the VM's loop is.
-   - **Testing:** compiled by `cake`, run on kernels, and compared with `dispatch` evaluated in HOL.
+2. **The interpreter,** in Pancake, proved: every platform can compute on FahrGPU, slowly. **Done, but for the operations and the
+   loader** ([`hol/gpu/interp`](../../hol/gpu/interp/README.md)): its schedule is proved to be the fixed order
+   ([`gpuSweep`](../../hol/gpu/README.md)): workgroup by workgroup, a sweep over the threads in order, each passing its barrier and
+   running alone to the next, for every dispatch, racy ones included. The interpreter runs that schedule and is proved to compute
+   FahrGPU's `dispatch` (`interp_dispatch`), from memory laid out as the loader will lay it out and assuming its value operations
+   correct; it agrees with the definition, run in Python, on 15,000 random kernels. Still to do:
+   - **The operations:** integers proved; binary32 in software on 64-bit words, where a product of two significands fits exactly,
+     proved against `machine_ieee`, as `float.pnk` is for binary64.
+   - **The loader:** the tree and the layout from a kernel's words, each thread's registers and frame stack sized from the kernel
+     (the highest register named, and the nesting depth), so the format needs no new fields.
 3. **The channel** in the nanoFahr VM and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
