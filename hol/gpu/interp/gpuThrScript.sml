@@ -135,3 +135,68 @@ Proof
                              [`14`, `15`, `16`, `17`, `18`, `19`, `20`, `21`]) >>
   fs[thr_at_def, ctx_at_def, regs_at_def] >> rpt strip_tac >> rfs[] >> metis_tac[]
 QED
+
+(* ---- Cells by name ---- *)
+
+(* Cell j of frame i, and register r's cell: names the proofs rewrite addresses into, so that stores to them are told apart by these
+   lemmas rather than by word arithmetic. *)
+Definition fcell_def:
+  fcell fb i j = fb + n2w (40 * i + 8 * j) : word64
+End
+
+Definition rcell_def:
+  rcell rg r = rg + n2w (8 * r) : word64
+End
+
+Theorem fcell_11:
+  40 * d < 2 ** 64 /\ i < d /\ i' < d /\ j < 5 /\ j' < 5 ==> (fcell fb i j = fcell fb i' j' <=> i = i' /\ j = j')
+Proof
+  rw[fcell_def, frame_cell_11] >> intLib.ARITH_TAC
+QED
+
+Theorem rcell_11:
+  8 * nr < 2 ** 64 /\ r < nr /\ r' < nr ==> (rcell rg r = rcell rg r' <=> r = r')
+Proof
+  rw[rcell_def, reg_cell_11]
+QED
+
+Theorem layout_apart:
+  layout rd k ro env bt bd baddr w g rg nr fb d spa ==>
+  (r < nr /\ i < d /\ j < 5 ==> (rcell rg r = fcell fb i j <=> F) /\ (fcell fb i j = rcell rg r <=> F)) /\
+  (r < nr ==> (rcell rg r = spa <=> F) /\ (spa = rcell rg r <=> F)) /\
+  (i < d /\ j < 5 ==> (fcell fb i j = spa <=> F) /\ (spa = fcell fb i j <=> F))
+Proof
+  rw[layout_def, rcell_def, fcell_def] >> metis_tac[]
+QED
+
+Theorem tcell_cells:
+  (r < nr ==> tcell rg nr fb d spa (rcell rg r)) /\ (i < d /\ j < 5 ==> tcell rg nr fb d spa (fcell fb i j)) /\
+  tcell rg nr fb d spa spa
+Proof
+  rw[tcell_def, rcell_def, fcell_def] >> metis_tac[]
+QED
+
+(* A frame's cells, by name. *)
+Theorem frame_at_cells:
+  (frame_at M ro (fb + n2w (40 * i)) (Run s) <=> M (fcell fb i 0) = Word 0w /\ ?a. M (fcell fb i 1) = Word a /\ stmt_at M ro a s) /\
+  (frame_at M ro (fb + n2w (40 * i)) (Iter r c n s) <=>
+     M (fcell fb i 0) = Word 1w /\ (?a. M (fcell fb i 1) = Word a /\ stmt_at M ro a s) /\ M (fcell fb i 2) = Word (n2w r) /\
+     M (fcell fb i 3) = Word (n2w c) /\ M (fcell fb i 4) = Word (n2w n) /\ c <= n /\ n < 2 ** 32)
+Proof
+  rw[frame_at_def, fcell_def, add_assoc]
+QED
+
+(* Stores to the thread's cells leave the memory's words, the buffer table and the control block alone. *)
+Theorem mem_at_tcells:
+  mem_at M dm k env bt baddr w g m /\ layout rd k ro env bt bd baddr w g rg nr fb d spa /\
+  (!x. ~tcell rg nr fb d spa x ==> M' x = M x) ==> mem_at M' dm k env bt baddr w g m
+Proof
+  strip_tac >> qpat_assum `layout _ _ _ _ _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [layout_def]) >>
+  `!x. x IN rd ==> M' x = M x` by metis_tac[] >>
+  `!a. vloc env g a ==> M' (addr baddr w a) = M (addr baddr w a)` by metis_tac[] >>
+  `M' (k + 48w) = M (k + 48w) /\ M' (k + 56w) = M (k + 56w) /\ M' (k + 64w) = M (k + 64w) /\ M' (k + 72w) = M (k + 72w)`
+    by (rpt conj_tac >| map (fn c => qpat_assum `!x. x IN rd ==> _` irule >>
+                                     qpat_assum `!c. c < 25 ==> _` (qspec_then c mp_tac) >> simp_tac (srw_ss()) [])
+                            [`6`, `7`, `8`, `9`]) >>
+  fs[mem_at_def] >> rw[] >> metis_tac[]
+QED
