@@ -74,12 +74,27 @@ Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
   all caught: entries skipped, the wrong instance stepped, the schedule cut short, instances sharing registers, and a store writing one
   byte past an instance's memory. The last passes `compare.py`, where nothing lies after memory, and only this test sees it.
 
+## The compiled code
+
+**`nfrun_compiled_correct`** in [`compiled/nfrunCompiledScript.sml`](compiled/nfrunCompiledScript.sml) carries `main_correct` to
+machine code. The runner (`vm.pnk`, `float.pnk` and `nfrun.pnk`) is compiled to Arm64 by evaluating CakeML's backend in the logic
+([`nfrunCompileScript.sml`](compiled/nfrunCompileScript.sml)). Started in a machine state that the loader and CakeML's start-up code
+have set up, those bytes do one of two things:
+
+- they behave as `main` does;
+- or they stop early for lack of stack or heap.
+
+[`arm8BackendScript.sml`](compiled/arm8BackendScript.sml) proves CakeML's Arm64-specialised backend equal to its backend, which
+CakeML does not do for a Pancake program. What stays a hypothesis is listed in
+[hol4-compiled-code.md](../../docs/design/hol4-compiled-code.md).
+
+The compile writes `compiled/nfrun_compiled.S`. `test/run.sh` builds a binary from it and runs `files.py` on the same 12,037 files,
+and it agrees with the C loader and VM on all of them.
+
 ## What is not proved yet
 
-- **The compiled code.** The theorems are about Pancake's semantics. They are not yet joined to CakeML's compiler correctness theorem,
-  which would carry them to the machine code ([plan](../../docs/design/hol4-compiled-code.md)).
-- **Several instances.** Main runs one instance; nothing covers instances side by side. Until both are done, `src/nf_vm.c` is still the
-  VM that runs.
+- **The C API.** `src/nf_vm.c` is still the VM that embedders call. A Pancake program called through `main` offers nothing like
+  `nf_vm.h`.
 
 ## Building
 
@@ -88,5 +103,6 @@ export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
 $HOLDIR/bin/Holmake -j2
 ```
 
-About 70 theories, a few hours in all. On a 16 GB machine use `-j2`: memory, not CPU, is the limit. **Holmake does not see
+About 70 theories, a few hours in all. The compiled code is built apart, in `compiled/`, after the rest: `cd compiled &&
+$HOLDIR/bin/Holmake`. That takes about 5 minutes. On a 16 GB machine use `-j2`: memory, not CPU, is the limit. **Holmake does not see
 `vm.pnk`:** after editing it, `touch vmProgScript.sml`, or the proofs are checked against the old code.

@@ -43,12 +43,15 @@ Everything the README and TRUST.md promise, in this order:
 Planned 2026-11-16, when the Pancake VM was proved to implement `run` for every program, floats included, at `ieee_ops`. Each step says
 what exists, what is missing, and what it waits on.
 
-1. **The compiled code.** Every VM theorem is about Pancake's semantics. CakeML's `pan_to_target_compile_semantics`
-   (`pancake/proofs/pan_to_targetProofScript.sml`) carries a program's `semantics_decls s «main»` to the machine code, given that
-   compilation succeeds, `pancake_good_code`, distinct names and parameters, the target's configuration lemmas, and the starting memory
-   and registers. Missing: `main_correct` restated as `semantics_decls` (it is about `evaluate (main_body, t)`), the code side conditions
-   discharged by evaluation on the whole program (`vm.pnk`, `float.pnk`, the runner), and the start state that theorem assumes shown to
-   meet `main_correct`'s hypotheses. Independent of the rest; the largest step.
+1. **The compiled code.** Done 2026-11-18, as [hol4-compiled-code.md](hol4-compiled-code.md) describes:
+   `nfrun_compiled_correct` in `hol/vm/compiled/nfrunCompiledScript.sml`. The runner is compiled to Arm64 in the logic. Machine code
+   started from that compiled runner behaves as `main` does, or stops early for lack of stack or heap. CakeML's
+   `pan_to_target_compile_semantics` is used for this step, with its code side conditions discharged. Its start state meets
+   `main_correct`'s hypotheses. What stays a hypothesis:
+   - the machine layout, which every CakeML end-to-end theorem keeps;
+   - two facts about the heap;
+   - the C side's contract;
+   - that the file fits.
 2. **Joining `file_safety`.** Done 2026-11-17: `main_safe` in `hol/vm/nfrunSafeScript.sml` says what main reports is a rejection, a
    refused grant, or the end of a run of `loaded_prog` from `loaded_state` that `file_safety` holds of, with no oracle or axiom.
 3. **Several instances.** Done 2026-11-18, as [hol4-several-instances.md](hol4-several-instances.md) designs it: `vm_step` and

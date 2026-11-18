@@ -17,3 +17,8 @@ cc -O2 -std=c11 -ffp-contract=off -Isrc -Itests -o $T/file_ref $T/file_ref.c src
 python3 $T/compare.py --ref build/nf_ref --vm $T/vmtest
 python3 $T/files.py --ref $T/file_ref --vm $T/nfruntest --count 6000
 python3 tests/system.py --ref build/nf_ref --vm $T/systest
+# The runner as compiled in the logic (hol/vm/compiled, nfrunCompileTheory), the bytes nfrun_compiled_correct is about, when built.
+if [ -f hol/vm/compiled/nfrun_compiled.S ]; then
+  cc -O2 -o $T/nfrunlogic hol/vm/compiled/nfrun_compiled.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c"
+  python3 $T/files.py --ref $T/file_ref --vm $T/nfrunlogic --count 6000
+fi

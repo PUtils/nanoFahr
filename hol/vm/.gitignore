@@ -11,3 +11,4 @@ test/file_ref
 test/sys_all.pnk
 test/sys.S
 test/systest
+test/nfrunlogic
