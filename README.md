@@ -103,8 +103,9 @@ make test CAKE=path/to/cake-arm8-64
 
 `make proofs` checks every theory, a few hours the first time; use at most two jobs on a 16 GB machine. `make test` runs
 [hol/vm/test/run.sh](hol/vm/test/run.sh): the VM on 20,571 conformance vectors, the runner on 12,037 whole files, several instances under
-`tests/system.py`, the same through the C API, and the assembler with the compiled runner. The VM is compared with the answers of the
-retired Rocq specification and C loader, recorded in [tests/golden](tests/golden.py) before they were removed.
+`tests/system.py`, the same through the C API, and the assembler with the compiled runner. The VM is compared with the HOL4 specification run as
+a program ([hol/ref](hol/README.md#tested-against-the-rocq-machine)), whose every answer is checked against those of the retired Rocq
+specification and C loader, recorded in [tests/golden](tests/golden.py) before they were removed.
 
 ## Layout
 

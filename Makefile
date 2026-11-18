@@ -1,7 +1,7 @@
 # The proofs are HOL4's, built by Holmake; the programs are built from what they compile to. docs/setup.md says how to get HOL4,
 # CakeML and the cake binary, at the versions the proofs are checked with.
 #
-#   make proofs     every theory: the machine and its theorems, the Pancake VM, and the compiled runner (hours, once)
+#   make proofs     every theory: the machine and its theorems, the reference, the Pancake VM, and the compiled runner (hours, once)
 #   make tools      build/nfas, the assembler, and build/nfrun, the runner compiled in the logic
 #   make lib        build/libnfvm.a, the VM for embedding, with hol/vm/rt/nf_vm.h
 #   make test       hol/vm/test/run.sh
@@ -18,6 +18,7 @@ all: proofs tools lib test
 
 proofs:
 	cd hol && $(HOLMAKE) $(HOLJ)
+	cd hol/ref && $(HOLMAKE) $(HOLJ)
 	cd hol/vm && $(HOLMAKE) $(HOLJ)
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)
 
