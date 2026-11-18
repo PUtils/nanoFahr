@@ -26,6 +26,16 @@ enough clock, `vm_run` returns the status of the machine `run` stops in, and lea
 `run` leaves it, for every program, with the machine's float functions those of [`floatSpec`](../floatSpecScript.sml) (`ieee_ops`:
 IEEE 754 binary64 and binary32, round to nearest even, one canonical NaN). No cheat, oracle or axiom.
 
+It also gives a frame: `vm_run` writes only the words `wr` names, which are the control block, the registers, the instance's memory and
+the two scratch buffers. Everything else in memory comes out as it went in.
+
+**`vm_sys_run_correct`** in [`vmSysScript.sml`](vmSysScript.sml): several instances in one Pancake memory, run by `vm_sys_run` in
+[`sys.pnk`](sys.pnk) over a schedule of instance numbers, end exactly as the machine's `sys_run` says, with the host's world threaded
+through every instance's calls. `sys_layout` is the assumption to read: each instance laid out as one alone, no instance writing a word
+another reads (instances may share code or a capability table), and the arrays naming the instances and the schedule written by none.
+`vm_sys_non_interference` carries `non_interference` to the Pancake: if no other instance holds a capability, instance `i` ends in the
+same machine state, and the world the same, whatever the others hold.
+
 It is built from one theorem per case, each the loop body against `step`:
 
 | Theory | What it proves |
@@ -35,6 +45,7 @@ It is built from one theorem per case, each the loop body against `step`:
 | `vmOpIll8` to `vmOpIll109` | The six ranges of bytes no instruction has, which trap as illegal |
 | [`vmStepAll`](vmStepAllScript.sml) | `vm_step_correct`: every byte is one of those cases (`byte_split`, checked for all 256), so one step is always right |
 | [`vmLoop`](vmLoopScript.sml) | `vm_run_correct`: from correct steps, the loop is right, by induction on `run` |
+| [`vmSys`](vmSysScript.sml) | `rep_frame`, then `vm_sys_run_correct` by induction on the schedule: one instance's step leaves every other's `rep` |
 
 Below them, [`helpersScript.sml`](helpersScript.sml), [`funsScript.sml`](funsScript.sml) and [`callsScript.sml`](callsScript.sml) prove
 each function of `vm.pnk` from exactly the locals a call gives it, and [`arithScript.sml`](arithScript.sml) the arithmetic about words

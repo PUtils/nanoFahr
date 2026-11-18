@@ -51,9 +51,9 @@ what exists, what is missing, and what it waits on.
    meet `main_correct`'s hypotheses. Independent of the rest; the largest step.
 2. **Joining `file_safety`.** Done 2026-11-17: `main_safe` in `hol/vm/nfrunSafeScript.sml` says what main reports is a rejection, a
    refused grant, or the end of a run of `loaded_prog` from `loaded_state` that `file_safety` holds of, with no oracle or axiom.
-3. **Several instances.** The machine has `sys_step` and `sys_run`, and the C VM `nf_sys_step` and `nf_sys_run`, proved in `System.v` and
-   `SysRun.v` with `c_non_interference`. The Pancake VM runs one instance. Missing: deciding whether the rewrite keeps several instances
-   in one VM or leaves scheduling to the embedder, then the Pancake loop and its proof against `sys_run`. A design question first.
+3. **Several instances.** Done 2026-11-18, as [hol4-several-instances.md](hol4-several-instances.md) designs it: `vm_step` and
+   `vm_run` carry a frame, `vm_sys_run` in `hol/vm/sys.pnk` is proved against `sys_run` (`vm_sys_run_correct`), and
+   `vm_sys_non_interference` carries `non_interference` to the Pancake. Not yet in the compiled runner or its tests.
 4. **Tests against the new VM.** Done 2026-11-17 but for several instances: `hol/vm/test/run.sh` runs the compiled VM on all 20,571
    conformance vectors a buffer can hold, floats and host calls included, against the Rocq machine, and the compiled runner on 12,037
    whole files against the C loader and VM. Left: `tests/system.py`, which waits for step 3.

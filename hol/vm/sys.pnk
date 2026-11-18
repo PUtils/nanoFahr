@@ -1,0 +1,16 @@
+// Several instances in one Pancake memory: run each entry of a schedule as one vm_step of the instance it names.
+//
+// ks holds n words, word i being instance i's control block. The schedule is len words from sp, each an instance number.
+// Returns 1 at the first entry naming no instance, with the steps before it done, and 0 otherwise. The same contract as
+// nf_sys_run in the C VM.
+fun vm_sys_run(1 ks, 1 n, 1 sp, 1 len) {
+  var j = 0;
+  while (j <+ len) {
+    var i = lds 1 (sp + (j << 3));
+    if (i >=+ n) { return 1; }
+    var k = lds 1 (ks + (i << 3));
+    var 1 z = vm_step(k);
+    j = j + 1;
+  }
+  return 0;
+}

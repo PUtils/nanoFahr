@@ -92,10 +92,11 @@ fuel. No cheat, oracle or axiom, which the build checks.
 
 [`hol/vm/`](hol/vm/README.md) is the VM in Pancake. `vm_run_implements_run` proves its
 main loop does exactly what the machine's `run` does, through a theorem for each opcode
-and each illegal byte, for every program that uses no floats and no host calls. Not done
-yet: floats in software against `binary_ieee`, host calls through Pancake's foreign
-calls, the loader and several instances, joining the result to `file_safety` and to
-CakeML's compiler correctness, and then retiring [nf_vm.c](src/nf_vm.c).
+and each illegal byte, floats in software against `binary_ieee` and host calls through
+Pancake's foreign calls included. `vm_sys_run_correct` does the same for several
+instances in one memory against `sys_run`, and carries `non_interference` to the Pancake.
+Not done yet: running `tests/system.py` against it, joining the result to CakeML's
+compiler correctness, and then retiring [nf_vm.c](src/nf_vm.c).
 
 ## Writing and running programs
 
