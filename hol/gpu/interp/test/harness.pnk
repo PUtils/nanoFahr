@@ -1,0 +1,17 @@
+// Runs dispatch on test images: @next has C write the next image from @base, the control block first, and put 1 in cell 24 if there
+// was one; @report has C print the image after the dispatch.
+fun main() {
+  var k = @base;
+  var running = 1;
+  while (running == 1) {
+    @next(0, 0, k, 4194304);
+    var more = lds 1 (k + 192);
+    if (more == 0) {
+      running = 0;
+    } else {
+      var 1 z = dispatch(k);
+      @report(0, 0, k, 4194304);
+    }
+  }
+  return 0;
+}
