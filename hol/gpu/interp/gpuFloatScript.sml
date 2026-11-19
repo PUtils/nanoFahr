@@ -1183,3 +1183,45 @@ Proof
     pop_assum SUBST1_TAC >> `0 <= &rr / 2r pow k /\ &rr / 2 pow k < 1` by simp[REAL_LE_DIV, REAL_LT_LDIV_EQ] >>
     pop_assum mp_tac >> pop_assum mp_tac >> REAL_ARITH_TAC]
 QED
+
+Definition ftoi_w_def:
+  ftoi_w (x:word32) uns =
+    if fp32_isNan x then 0w else
+    let neg = word_msb x in let big = (190 <= eexp x) in let mg = tval (mant x) (eexp x) in
+    if ~uns then
+      (if neg then (if big \/ 2 ** 31 <= mg then 0x80000000w else -n2w mg)
+       else (if big \/ 2 ** 31 <= mg then 0x7FFFFFFFw else n2w mg))
+    else (if neg then 0w else if big \/ 2 ** 32 <= mg then 0xFFFFFFFFw else n2w mg)
+End
+
+Theorem tval_big:
+  fexp x < 255 /\ 190 <= eexp x ==> 2 ** 63 <= tval (mant x) (eexp x)
+Proof
+  rw[tval_def, eexp_def, mant_def] >>
+  `2n ** 40 <= 2 ** (fexp x - 150)` by (rewrite_tac[MATCH_MP EXP_BASE_LE_MONO (DECIDE ``1n < 2``)] >> decide_tac) >>
+  `8388608 * 2 ** 40 <= (ffrac x + 8388608) * 2 ** (fexp x - 150)` by (irule LESS_MONO_MULT2 >> asm_rewrite_tac[] >> decide_tac) >>
+  pop_assum mp_tac >> EVAL_TAC >> rewrite_tac[]
+QED
+
+(* Developed in the proof manager and replayed. *)
+val _ = g `ftoi_w x F = f2i x /\ ftoi_w x T = f2u x`;
+val _ = e (rewrite_tac[ftoi_w_def, f2i_def, f2u_def] >> Cases_on `fp32_isNan x` >> asm_rewrite_tac[] >>
+  simp_tac std_ss [LET_THM, fp32_to_int_def, combinTheory.o_THM, float_to_int_def] >>
+  pop_assum mp_tac >> rewrite_tac[nan_bits2] >> strip_tac >>
+  `fexp x < 255 \/ (fexp x = 255 /\ ffrac x = 0)` by metis_tac[fin_or_255]);
+val _ = e (drule fp32_unpack >> disch_then (fn th => rewrite_tac[th]) >>
+   qspecl_then [`mant x`, `eexp x`] assume_tac (Q.GENL [`m`, `e`] floor_val) >>
+   qabbrev_tac `vv = &mant x * (2 pow (eexp x + 362) / 2r pow 512)` >>
+   simp_tac (srw_ss()) [sign_field] >> Cases_on `word_msb x` >> asm_rewrite_tac[REAL_MUL_LID, GSYM REAL_NEG_MINUS1, INT_CEILING_NEG]);
+val _ = e (`190 <= eexp x ==> 2 ** 63 <= tval (mant x) (eexp x)` by metis_tac[tval_big] >> qabbrev_tac `mg = tval (mant x) (eexp x)` >>
+   pop_assum mp_tac >> rewrite_tac[EVAL ``2n ** 63``] >> strip_tac >>
+   rw[sat_def, integer_wordTheory.i2w_def] >> fs[] >> TRY intLib.ARITH_TAC);
+val _ = e (`190 <= eexp x ==> 2 ** 63 <= tval (mant x) (eexp x)` by metis_tac[tval_big] >> qabbrev_tac `mg = tval (mant x) (eexp x)` >>
+   pop_assum mp_tac >> rewrite_tac[EVAL ``2n ** 63``] >> strip_tac >>
+   rw[sat_def, integer_wordTheory.i2w_def] >> fs[] >> TRY intLib.ARITH_TAC);
+val _ = e (drule fv_special >> asm_rewrite_tac[] >> disch_then (fn th => rewrite_tac[th]) >> simp_tac (srw_ss()) [] >>
+    `190 <= eexp x` by (rewrite_tac[eexp_def] >> asm_rewrite_tac[] >> EVAL_TAC) >> asm_rewrite_tac[]);
+val _ = e (rewrite_tac[int_min_def]);
+
+val ftoi_correct = save_thm ("ftoi_correct", top_thm ());
+val _ = drop ();
