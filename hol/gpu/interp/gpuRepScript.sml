@@ -27,11 +27,21 @@ Definition exp_at_def:
      ?b c. cell M ro (a + 16w) b /\ exp_at M ro b e1 /\ cell M ro (a + 24w) c /\ exp_at M ro c e2)
 End
 
-(* Every register an expression names is below nr. *)
+(* The operations gpuops.pnk has: every integer one, and float negation and absolute value. The other float operations wait for
+   binary32 in software. *)
+Definition un_impl_def:
+  un_impl op <=> unop2num op < 4
+End
+
+Definition bin_impl_def:
+  bin_impl op <=> binop2num op < 19
+End
+
+(* Every register an expression names is below nr, and every operation it uses is one gpuops.pnk has. *)
 Definition exp_regs_def:
   exp_regs nr (Reg r) = (r < nr) /\
-  exp_regs nr (Un op e) = exp_regs nr e /\
-  exp_regs nr (Bin op e1 e2) = (exp_regs nr e1 /\ exp_regs nr e2) /\
+  exp_regs nr (Un op e) = (un_impl op /\ exp_regs nr e) /\
+  exp_regs nr (Bin op e1 e2) = (bin_impl op /\ exp_regs nr e1 /\ exp_regs nr e2) /\
   exp_regs nr _ = T
 End
 
@@ -59,19 +69,19 @@ Definition op_clock_def:
 End
 
 (* The value operations, as calls: un, bin and atom take an operation's number and 32-bit values zero-extended, give the result the
-   definition does, zero-extended, change nothing else, and use at most op_clock. gpuops.pnk's are proved to; the interpreter's proofs
-   assume only this of them. *)
+   definition does, zero-extended, change nothing else, and use at most op_clock, for every operation gpuops.pnk has. gpuOps proves
+   gpuops.pnk's do; the interpreter's proofs assume only this of them. *)
 Definition ops_ok_def:
   ops_ok (code : mlstring |-> (varname # shape) list # 64 panLang$prog # shape) (:'ffi) <=>
     (!(t : (64, 'ffi) panSem$state) rt p1 e1 e2 op x.
-       t.code = code /\ op_clock <= t.clock /\
+       t.code = code /\ op_clock <= t.clock /\ un_impl op /\
        eval t e1 = SOME (ValWord (n2w (unop2num op))) /\ eval t e2 = SOME (ValWord (w2w x)) ==>
        ?ck. t.clock - op_clock <= ck /\ ck < t.clock /\
             evaluate (DecCall rt One «un» [e1; e2] p1, t) =
               (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
                 (evaluate (p1, set_var rt (ValWord (w2w (unop op x))) (t with clock := ck)))) /\
     (!(t : (64, 'ffi) panSem$state) rt p1 e1 e2 e3 op x y.
-       t.code = code /\ op_clock <= t.clock /\
+       t.code = code /\ op_clock <= t.clock /\ bin_impl op /\
        eval t e1 = SOME (ValWord (n2w (binop2num op))) /\ eval t e2 = SOME (ValWord (w2w x)) /\
        eval t e3 = SOME (ValWord (w2w y)) ==>
        ?ck. t.clock - op_clock <= ck /\ ck < t.clock /\
@@ -127,7 +137,8 @@ Definition stmt_at_def:
      ?x. cell M ro (a + 24w) x /\ stmt_at M ro x s)
 End
 
-(* What the loader guarantees of a kernel: its registers are below nr, and the numbers it holds fit in a cell. *)
+(* What the loader guarantees of a kernel: its registers are below nr, it uses only operations gpuops.pnk has, and the numbers it
+   holds fit in a cell. *)
 Definition sp_ok_def:
   sp_ok (Buf b) = (b < 2 ** 32) /\ sp_ok Shared = T
 End

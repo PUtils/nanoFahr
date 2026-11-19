@@ -2,7 +2,7 @@
    tgroups, and so, by gpuSim, against FahrGPU's dispatch. *)
 Theory gpuDisp
 Ancestors
-  panSem panLang gpuProg gpuMachine gpuSched gpuSweep gpuRep gpuEv gpuThr gpuStep gpuSeg gpuGrp gpuSwp gpuSim
+  panSem panLang gpuProg gpuMachine gpuSched gpuSweep gpuRep gpuEv gpuThr gpuStep gpuSeg gpuGrp gpuSwp gpuSim gpuOps
 Libs
   preamble wordsLib gpuTacsLib
 
@@ -380,8 +380,8 @@ val dispatch_correct = save_thm ("dispatch_correct", top_thm ());
 val _ = drop ();
 
 (* ---- The interpreter computes FahrGPU's dispatch ----
-   Started on a laid-out control block with clock enough, dispatch returns, and every word of every buffer the dispatch names
-   holds what FahrGPU's dispatch says it does. *)
+   Started on a laid-out control block with clock enough, and with gpu.pnk and gpuops.pnk in the code table, dispatch returns, and
+   every word of every buffer the dispatch names holds what FahrGPU's dispatch says it does. *)
 val _ = g `env = denv kern bufs handles bounds ngroups gs /\ 0 < ngroups /\ ngroups < dimword (:64) /\ 0 < gs /\ gs < dimword (:64) /\
    t.locals = FEMPTY |+ («k», ValWord k) /\ (!c. c < 25 ==> k + n2w (8 * c) IN (t : (64, 'ffi) panSem$state).memaddrs) /\
    t.memory k = Word RB /\ t.memory (k + 8w) = Word (n2w nr) /\ t.memory (k + 16w) = Word FB /\ t.memory (k + 24w) = Word SB /\
@@ -390,13 +390,13 @@ val _ = g `env = denv kern bufs handles bounds ngroups gs /\ 0 < ngroups /\ ngro
    taddrs t.memaddrs env RB nr FB d SB /\ stmt_at t.memory ro ba kern.body /\ sdepth kern.body <= d /\ stmt_ok nr kern.body /\
    mem_at t.memory t.memaddrs k env bt baddr w 0 mi /\ (!h i. mi (G h i) = buf_mem bufs (G h i)) /\
    bounds_at t.memory t.memaddrs k env bd /\ dlayout rd k ro env bt bd baddr w RB nr FB d SB /\ ro SUBSET t.memaddrs /\
-   gpu_in t.code /\ ops_ok t.code (:'ffi) /\
+   gpu_in t.code /\ ops_in t.code /\
    grclk env (dispatch_fuel env kern + 1) (dispatch_fuel env kern) nr 0 ngroups (init_thread kern) (buf_mem bufs) <= t.clock ==>
    ?ck M'. evaluate (dispatch_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; clock := ck; memory := M'|>) /\
            !b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
                  M' (baddr (EL b handles) + n2w (8 * i)) =
                  Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))`;
-val _ = e (strip_tac >> mp_tac (Q.INST [`kern` |-> `kern`] dispatch_tgroups) >> (impl_tac >- simp[]) >> strip_tac >>
+val _ = e (strip_tac >> drule ops_in_ok >> strip_tac >> mp_tac (Q.INST [`kern` |-> `kern`] dispatch_tgroups) >> (impl_tac >- simp[]) >> strip_tac >>
    mp_tac init_ok >> (impl_tac >- simp[]) >> strip_tac >>
    `env.gs = gs /\ env.ngroups = ngroups /\ env.handles = handles /\ env.sizes = buf_size bufs` by simp[denv_def] >>
    qabbrev_tac `fk = dispatch_fuel env kern` >>
