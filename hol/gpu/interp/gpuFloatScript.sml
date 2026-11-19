@@ -1249,3 +1249,85 @@ Proof
       strip_tac >> `(&n:real) = &r pow 2` by (qpat_x_assum `r * r = n` (SUBST1_TAC o SYM) >> rewrite_tac[REAL_OF_NUM_POW, EXP_2]) >>
       pop_assum SUBST1_TAC >> irule POW_2_SQRT >> rewrite_tac[REAL_POS]]]
 QED
+
+Definition sqrt_parts_def:
+  sqrt_parts m ex =
+    let m1 = m * 2 ** nsh m in let k1 = ex + 200 - nsh m in
+    let m2 = (if ODD k1 then 2 * m1 else m1) in let k2 = (if ODD k1 then k1 - 1 else k1) in
+    let mm = m2 * 2 ** 30 in let r = ROOT 2 mm in (r, r * r <> mm, k2 DIV 2 + 322)
+End
+
+Theorem sqrt_scale:
+  k = 2 * h ==> sqrt (&mm * (2 pow (k + 132) / 2 pow 512)) = sqrt (&mm) * (2 pow (h + 322) / 2r pow 512)
+Proof
+  strip_tac >> `0 <= 2 pow (h + 322) / 2r pow 512` by simp_tac std_ss [REAL_LE_DIV, REAL_POW_LE, REAL_ARITH ``0r <= 2``] >>
+  `2 pow (k + 132) / 2 pow 512 = (2 pow (h + 322) / 2r pow 512) pow 2` by
+     (`2r pow 512 <> 0` by simp_tac std_ss [POW_NZ, REAL_ARITH ``2r <> 0``] >>
+      `(2r pow (h + 322)) pow 2 = 2 pow (k + 132) * 2 pow 512` by
+         (rewrite_tac[GSYM REAL_POW_ADD, REAL_POW_POW] >> AP_TERM_TAC >> decide_tac) >>
+      rewrite_tac[REAL_POW_DIV] >> pop_assum (fn th => rewrite_tac[th]) >> pop_assum mp_tac >>
+      qabbrev_tac `dD = 2r pow 512` >> qabbrev_tac `xX = 2r pow (k + 132)` >> rpt (pop_assum kall_tac) >>
+      RealField.REAL_FIELD_TAC) >>
+  pop_assum SUBST1_TAC >> `0 <= (&mm:real)` by rewrite_tac[REAL_POS] >>
+  `0 <= (2 pow (h + 322) / 2r pow 512) pow 2` by simp_tac std_ss [REAL_LE_POW2] >>
+  mp_tac (Q.SPECL [`&mm`, `(2 pow (h + 322) / 2r pow 512) pow 2`] SQRT_MUL) >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >>
+  disch_then (fn th => rewrite_tac[th]) >> AP_TERM_TAC >> irule POW_2_SQRT >> first_assum ACCEPT_TAC
+QED
+
+(* Developed in the proof manager and replayed. *)
+val _ = g `0 < m /\ m < 2 ** 24 /\ 1 <= ex /\ ex <= 254 ==>
+  ?r sk e d. sqrt_parts m ex = (r, sk, e) /\
+    sqrt (&m * (2 pow (ex + 362) / 2 pow 512)) = (&r + d) * (2 pow e / 2r pow 512) /\
+    0 <= d /\ d < 1 /\ (sk <=> d <> 0) /\ 2 ** 25 <= r /\ r < 2 ** 63 /\ 62 <= e`;
+val _ = e (strip_tac >> rewrite_tac[sqrt_parts_def, LET_DEF] >> BETA_TAC >>
+   mp_tac (Q.INST [] nsh_ok) >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+   qabbrev_tac `t = nsh m` >> qabbrev_tac `m1 = m * 2 ** t` >> qabbrev_tac `k1 = ex + 200 - t`);
+val _ = e (sg `?m2 k2. (if ODD k1 then 2 * m1 else m1) = m2 /\ (if ODD k1 then k1 - 1 else k1) = k2 /\
+       m2 * 2 ** k2 = m1 * 2 ** k1 /\ EVEN k2 /\ 2 ** 23 <= m2 /\ m2 < 2 ** 25 /\ 177 <= k2 /\ k2 <= k1`);
+val _ = e (Cases_on `ODD k1` >> asm_rewrite_tac[]);
+val _ = e (MAP_EVERY qexists_tac [`2 * m1`, `k1 - 1`] >> rewrite_tac[]);
+val _ = e (`k1 = SUC (k1 - 1)` by (qunabbrev_tac `k1` >> decide_tac));
+val _ = e (`EVEN (k1 - 1)` by (qpat_x_assum `ODD k1` mp_tac >> qpat_assum `k1 = SUC _` (fn th => CONV_TAC (LAND_CONV (ONCE_REWRITE_CONV [th]))) >>
+                         rewrite_tac[ODD, GSYM EVEN_ODD]) >>
+   `m1 * 2 ** k1 = 2 * m1 * 2 ** (k1 - 1)` by (qpat_assum `k1 = SUC _` (fn th => CONV_TAC (LAND_CONV (ONCE_REWRITE_CONV [th]))) >>
+                         simp_tac arith_ss [EXP]) >>
+   qpat_x_assum `k1 = SUC _` kall_tac >> asm_rewrite_tac[] >> RULE_ASSUM_TAC (REWRITE_RULE [EVAL ``2n ** 23``, EVAL ``2n ** 24``]) >>
+   rewrite_tac[EVAL ``2n ** 23``, EVAL ``2n ** 25``] >> qunabbrev_tac `k1` >> decide_tac);
+val _ = e (MAP_EVERY qexists_tac [`m1`, `k1`] >> rewrite_tac[] >> asm_rewrite_tac[EVEN_ODD] >>
+   RULE_ASSUM_TAC (REWRITE_RULE [EVAL ``2n ** 23``, EVAL ``2n ** 24``]) >>
+   rewrite_tac[EVAL ``2n ** 23``, EVAL ``2n ** 25``] >> qunabbrev_tac `k1` >> decide_tac);
+val _ = e (qpat_x_assum `(if _ then 2 * _ else _) = _` (fn th => rewrite_tac[th]) >> qpat_x_assum `(if _ then _ - 1 else _) = _` (fn th => rewrite_tac[th]) >>
+   qabbrev_tac `mm = m2 * 2 ** 30` >> qabbrev_tac `r = ROOT 2 mm` >>
+   qspec_then `mm` strip_assume_tac (Q.GEN `n` sqrt_root) >>
+   `k2 = 2 * (k2 DIV 2)` by (qpat_x_assum `EVEN k2` mp_tac >> rewrite_tac[EVEN_EXISTS] >> strip_tac >> asm_rewrite_tac[] >> simp_tac arith_ss []));
+val _ = e (sg `m * 2 ** (ex + 362) = mm * 2 ** (k2 + 132)`);
+val _ = e (`ex + 362 = t + k1 + 162` by (qunabbrev_tac `k1` >> decide_tac));
+val _ = e (`m * 2 ** (ex + 362) = (m1 * 2 ** k1) * 2 ** 162` by (pop_assum SUBST1_TAC >> qunabbrev_tac `m1` >> rewrite_tac[EXP_ADD, MULT_ASSOC]));
+val _ = e (`2n ** 30 * 2 ** (k2 + 132) = 2 ** k2 * 2 ** 162` by (rewrite_tac[GSYM EXP_ADD] >> AP_TERM_TAC >> decide_tac));
+val _ = e (`mm * 2 ** (k2 + 132) = (m2 * 2 ** k2) * 2 ** 162` by (qunabbrev_tac `mm` >> pop_assum (fn th => rewrite_tac[GSYM MULT_ASSOC, th])));
+val _ = e (qpat_x_assum `mm * _ = _` SUBST1_TAC >> qpat_x_assum `m * _ = _` SUBST1_TAC >> qpat_x_assum `m2 * _ = _` SUBST1_TAC >> rewrite_tac[]);
+val _ = e (MAP_EVERY qexists_tac [`r`, `r * r <> mm`, `k2 DIV 2 + 322`, `d`] >> rewrite_tac[] >>
+   `&m * (2 pow (ex + 362) / 2 pow 512) = &mm * (2 pow (k2 + 132) / 2r pow 512)` by
+      (rewrite_tac[real_div, REAL_MUL_ASSOC] >> AP_THM_TAC >> AP_TERM_TAC >>
+       rewrite_tac[REAL_OF_NUM_POW, REAL_OF_NUM_MUL, REAL_OF_NUM_EQ] >> first_assum ACCEPT_TAC) >>
+   pop_assum SUBST1_TAC >>
+   qpat_assum `k2 = 2 * _` (fn th => rewrite_tac[MATCH_MP sqrt_scale th]) >>
+   qpat_x_assum `sqrt _ = _` (fn th => rewrite_tac[th]) >>
+   `r ** 2 <= mm /\ mm < SUC r ** 2` by (qunabbrev_tac `r` >> irule logrootTheory.ROOT >> decide_tac) >>
+   `2 ** 53 <= mm /\ mm < 2 ** 55` by (qunabbrev_tac `mm` >> RULE_ASSUM_TAC (REWRITE_RULE [EVAL ``2n ** 23``, EVAL ``2n ** 25``]) >>
+       rewrite_tac[EVAL ``2n ** 30``, EVAL ``2n ** 53``, EVAL ``2n ** 55``] >> decide_tac) >>
+   qunabbrev_tac `r` >> rewrite_tac[] >> rpt conj_tac);
+val sq_tac = FIRST [first_assum ACCEPT_TAC, decide_tac,
+  (metis_tac[] >> NO_TAC),
+  (CCONTR_TAC >> `SUC (ROOT 2 mm) <= 2 ** 25` by (pop_assum mp_tac >> rewrite_tac[EVAL ``2n ** 25``] >> decide_tac) >>
+   `SUC (ROOT 2 mm) ** 2 <= (2 ** 25) ** 2` by (rewrite_tac[EXP_2] >> irule LESS_MONO_MULT2 >> conj_tac >> first_assum ACCEPT_TAC) >>
+   qpat_x_assum `mm < SUC _ ** 2` mp_tac >> qpat_x_assum `2 ** 53 <= mm` mp_tac >> pop_assum mp_tac >>
+   rewrite_tac[EVAL ``(2n ** 25) ** 2``, EVAL ``2n ** 53``] >> decide_tac),
+  (CCONTR_TAC >> `2 ** 63 <= ROOT 2 mm` by (pop_assum mp_tac >> rewrite_tac[NOT_LESS]) >>
+   `(2 ** 63) ** 2 <= ROOT 2 mm ** 2` by (rewrite_tac[EXP_2] >> irule LESS_MONO_MULT2 >> conj_tac >> first_assum ACCEPT_TAC) >>
+   qpat_x_assum `ROOT 2 mm ** 2 <= mm` mp_tac >> qpat_x_assum `mm < 2 ** 55` mp_tac >> pop_assum mp_tac >>
+   rewrite_tac[EVAL ``(2n ** 63) ** 2``, EVAL ``2n ** 55``] >> decide_tac)];
+val _ = (e sq_tac; e sq_tac; e sq_tac; e sq_tac; e sq_tac; e sq_tac);
+
+val sqrt_parts_ok = save_thm ("sqrt_parts_ok", top_thm ());
+val _ = drop ();
