@@ -622,3 +622,106 @@ val _ = e (strip_tac >> simp_tac std_ss [fdiv_w_def, LET_THM] >> rewrite_tac[fdi
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >> TRY triv_tac >> fdiv_leaf_tac);
 val fdiv_correct = save_thm ("fdiv_correct", top_thm ());
 val _ = drop ();
+
+(* ---- fadd: the tail from aa on proved once over numbers, then the eight cases of which operand is larger and which are subnormal ---- *)
+
+val deca = find_term (fn t => (let val (f, args) = strip_comb t in fst (dest_const f) = "Dec" andalso length args = 4 andalso
+                                   Term.compare (hd args, ``«aa»``) = EQUAL end) handle _ => false) (rhs (concl fadd_body_def));
+val zx2 = prove(``((w2w (a:word32) ?? w2w (b:word32) : word64) && 0x80000000w = 0w <=> (word_msb a <=> word_msb b)) /\
+   ((w2w (a:word32) : word64) && 0x80000000w = w2w (a && 0x80000000w)) /\
+   ((w2w (x:word32) : word64) && w2w (y:word32) && 0x80000000w = w2w (x && y && 0x80000000w))``, rpt conj_tac >> BBLAST_TAC);
+val zx3 = prove(``((0x80000000w && (w2w (a:word32) ?? w2w (b:word32)) : word64) = 0w <=> (word_msb a <=> word_msb b)) /\
+   ((w2w (x:word32) : word64) && w2w (0x80000000w && (y:word32)) = w2w (0x80000000w && x && y)) /\
+   ((0x80000000w && w2w (a:word32) : word64) = w2w (0x80000000w && a))``, rpt conj_tac >> BBLAST_TAC);
+val n2w0 = prove(``X < 2 ** 64 ==> (((n2w X : word64) = 0w) <=> X = 0)``, strip_tac >> fs[]);
+val add_le = prove(``MB <= MA * 2 ** (EA - EB) /\ (39 <= EA - EB ==> 2 ** 23 <= MA) ==>
+   274877906944 * MB DIV 2 ** (EA - EB) <= 274877906944 * MA /\
+   (274877906944 * MB MOD 2 ** (EA - EB) <> 0 ==> 274877906944 * MB DIV 2 ** (EA - EB) + 1 <= 274877906944 * MA) /\
+   (64 <= EA - EB ==> 1 <= 274877906944 * MA)``,
+  strip_tac >> qabbrev_tac `D = EA - EB` >> `0 < 2n ** D` by simp[] >>
+  `274877906944 * MB <= 274877906944 * MA * 2 ** D` by (rewrite_tac[GSYM MULT_ASSOC] >> simp[]) >>
+  qabbrev_tac `BB = 274877906944 * MB` >> qabbrev_tac `AA = 274877906944 * MA` >> qabbrev_tac `P = 2n ** D` >>
+  `BB = BB DIV P * P + BB MOD P /\ BB MOD P < P` by metis_tac[DIVISION] >>
+  qabbrev_tac `BQ = BB DIV P` >> qabbrev_tac `R = BB MOD P` >> rpt conj_tac
+  >- (CCONTR_TAC >> `AA + 1 <= BQ` by decide_tac >>
+      `(AA + 1) * P <= BQ * P` by (irule LESS_MONO_MULT >> first_assum ACCEPT_TAC) >>
+      pop_assum (assume_tac o REWRITE_RULE [RIGHT_ADD_DISTRIB, MULT_LEFT_1]) >> decide_tac)
+  >- (strip_tac >> CCONTR_TAC >> `AA <= BQ` by decide_tac >>
+      `AA * P <= BQ * P` by (irule LESS_MONO_MULT >> first_assum ACCEPT_TAC) >> decide_tac) >>
+  strip_tac >> `2 ** 23 <= MA` by (first_x_assum irule >> decide_tac) >> `0 < MA` by (irule LESS_LESS_EQ_TRANS >> qexists_tac `2 ** 23` >> conj_tac >- simp[] >> first_assum ACCEPT_TAC) >> qunabbrev_tac `AA` >> decide_tac);
+fun call_tac2 lems extra dtac (g as (asl, w)) =
+  let val th0 = tryfind (fn tm => tryfind (gpuTacsLib.inst_call asl extra tm) lems) (find_terms gpuTacsLib.is_dc w)
+      val th = INST [``sg:word32`` |-> ``0x80000000w && (aw:word32)``, ``zs:word32`` |-> ``0w:word32``, ``e:num`` |-> ``(EA:num) + 324``] th0
+  in (mp_tac th >> impl_tac >- dtac >> disch_then (fn th0 =>
+        REPEAT_TCL CHOOSE_THEN (fn th =>
+          let val cs = CONJUNCTS th
+              val eqn = last cs
+              val side = map (SIMP_RULE (srw_ss()) []) (List.take (cs, length cs - 1))
+          in map_every assume_tac side >> once_rewrite_tac [eqn] end) th0)) g end;
+val _ = g `FLOOKUP t.locals «ma» = SOME (ValWord (n2w MA)) /\ FLOOKUP t.locals «ea» = SOME (ValWord (n2w EA)) /\
+   FLOOKUP t.locals «mb» = SOME (ValWord (n2w MB)) /\ FLOOKUP t.locals «eb» = SOME (ValWord (n2w EB)) /\
+   FLOOKUP t.locals «a» = SOME (ValWord (w2w (aw : word32))) /\ FLOOKUP t.locals «b» = SOME (ValWord (w2w (bw : word32))) /\
+   FLOOKUP t.locals «x» = SOME (ValWord (w2w (x : word32))) /\ FLOOKUP t.locals «y» = SOME (ValWord (w2w (y : word32))) /\
+   ops_in t.code /\ MA < 2 ** 24 /\ MB < 2 ** 24 /\ EB <= EA /\ EA <= 254 /\ MB <= MA * 2 ** (EA - EB) /\
+   (39 <= EA - EB ==> 2 ** 23 <= MA) /\ 132 <= t.clock ==>
+   ?L ck. t.clock - 132 <= ck /\ ck <= t.clock /\
+     evaluate (^deca, (t : (64, 'ffi) panSem$state)) =
+       (SOME (Return (ValWord (w2w (let (q, sk) = add_parts MA EA MB EB (word_msb aw <> word_msb bw) in
+          if q = 0 then x && y && 0x80000000w else rnd_w (aw && 0x80000000w) 0w q sk (EA + 324))))),
+        t with <|locals := L; clock := ck|>)`;
+val _ = e (strip_tac >> simp_tac std_ss [add_parts_def, LET_THM] >>
+   `274877906944 * MA < 2 ** 62 /\ 274877906944 * MB < 2 ** 62` by (qpat_x_assum `MA < _` mp_tac >> qpat_x_assum `MB < _` mp_tac >> simp[]) >>
+   `274877906944 * MA < 2 ** 64 /\ 274877906944 * MB < 2 ** 64` by fs[] >>
+   `274877906944 * MA < 18446744073709551616 /\ 274877906944 * MB < 18446744073709551616` by fs[] >>
+   drule_all add_le >> strip_tac >>
+   `274877906944 * MA + 274877906944 * MB DIV 2 ** (EA - EB) < 18446744073709551616` by
+      (`274877906944 * MB DIV 2 ** (EA - EB) <= 274877906944 * MB` by simp[DIV_LESS_EQ] >> fs[]) >>
+   qspecl_then [`MA`, `MB`, `EA`, `EB`, `word_msb aw <> word_msb bw`, `FST (add_parts MA EA MB EB (word_msb aw <> word_msb bw))`,
+                `SND (add_parts MA EA MB EB (word_msb aw <> word_msb bw))`] mp_tac
+     (Q.GENL [`ma`, `mb`, `ea`, `eb`, `diff`, `q`, `sk`] add_val) >>
+   impl_tac >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> rewrite_tac[pairTheory.PAIR]) >> strip_tac >>
+   qpat_x_assum `_ < 2 ** 63` (assume_tac o SIMP_RULE std_ss [add_parts_def, LET_THM]) >>
+   qpat_x_assum `SND _ ==> _` (assume_tac o SIMP_RULE std_ss [add_parts_def, LET_THM]) >>
+   `(n2w EA : word64) + -1w * n2w EB = n2w (EA - EB)` by (irule wsub >> first_assum ACCEPT_TAC) >>
+   `((n2w (EA - EB) : word64) <+ 64w <=> EA - EB < 64) /\ (EA - EB) MOD 18446744073709551616 = EA - EB` by
+      (rewrite_tac[word_lo_n2w] >> `EA - EB < 18446744073709551616` by decide_tac >> simp[]) >>
+   `!k. 274877906944 * MB DIV 2 ** k < 2 ** 64 /\ 274877906944 * MB MOD 2 ** k < 2 ** 64` by
+      (gen_tac >> `274877906944 * MB DIV 2 ** k <= 274877906944 * MB /\ 274877906944 * MB MOD 2 ** k <= 274877906944 * MB` by
+         simp[DIV_LESS_EQ, MOD_LESS_EQ] >> decide_tac) >>
+   rpt (CHANGED_TAC (ASSUM_LIST (fn ths => simp ([WORD_MUL_LSL, word_mul_n2w, gpuTacsLib.flag, flag_ops, zx2, zx3, shl1, mask_n2w,
+          WORD_AND_EXP_SUB1, lsr_n2w, wsub, neg1, n2w0, LESS_MOD] @ filter (fn th => not (is_forall (concl th)) orelse
+             (is_forall (concl th) andalso not (is_imp (snd (strip_forall (concl th)))))) ths @ ss))) ORELSE IF_CASES_TAC) >>
+   TRY (simp[state_component_equality] >> fs[] >> NO_TAC) >> fs[] >> call_tac2 [call_rnd] [] (simp (zx3 :: word_add_n2w :: run_ss) >> fs[] >> rpt conj_tac >> TRY decide_tac >> NO_TAC) >> simp ss >>
+   simp[state_component_equality] >> fs[]);
+val fadd_tail = save_thm ("fadd_tail", top_thm ());
+val _ = drop ();
+val zx4 = prove(``(((w2w (a:word32) : word64) <+ w2w (b:word32)) <=> a <+ b) /\ (((w2w (a:word32) : word64) = w2w (b:word32)) <=> a = b) /\
+                  ((w2w (a:word32) : word64) <> w2w (b:word32) <=> a <> b)``, rpt conj_tac >> BBLAST_TAC);
+val fexp_fin = prove(``~(0x7F800000w <+ 0x7FFFFFFFw && x) /\ ~(0x7FFFFFFFw && x = 0x7F800000w) ==> fexp x < 255 /\ mant x < 2 ** 24 /\ eexp x <= 254``,
+  once_rewrite_tac[WORD_AND_COMM] >> rewrite_tac[mag_cases] >> strip_tac >>
+  `fexp x < 256` by rewrite_tac[fexp_lt] >> `fexp x < 255` by (Cases_on `ffrac x = 0` >> fs[] >> decide_tac) >>
+  drule eexp_range >> strip_tac >> asm_rewrite_tac[mant_lt]);
+fun fin2 v = qspec_then v mp_tac (Q.GEN `x` fexp_fin) >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> strip_tac;
+fun ord_try a b =
+  `fexp ^b * 2 ** 23 + ffrac ^b <= fexp ^a * 2 ** 23 + ffrac ^a` by
+     (rewrite_tac[GSYM mag_le] >> once_rewrite_tac[WORD_AND_COMM] >> metis_tac[WORD_LOWER_ANTISYM]) >>
+  qspecl_then [`^a`, `^b`] mp_tac (Q.GENL [`x`, `y`] mag_order) >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+  `39 <= eexp ^a - eexp ^b ==> 2 ** 23 <= mant ^a` by (rewrite_tac[mant_def, eexp_def] >> rw[]) >>
+  qmatch_goalsub_abbrev_tac `evaluate (D, ts)` >>
+  qspecl_then [`ts`, `mant ^a`, `eexp ^a`, `mant ^b`, `eexp ^b`, `^a`, `^b`, `x`, `y`] mp_tac
+    (Q.GENL [`t`, `MA`, `EA`, `MB`, `EB`, `aw`, `bw`, `x`, `y`] fadd_tail) >>
+  qunabbrev_tac `D` >>
+  impl_tac >- (simp[Abbr `ts`, FLOOKUP_UPDATE] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> fs[mant_def, eexp_def]) >>
+  strip_tac >> asm_rewrite_tac[] >> simp ss >> simp[state_component_equality] >> qunabbrev_tac `ts` >> fs[];
+val fadd_leaf_tac =
+  RULE_ASSUM_TAC (REWRITE_RULE [DE_MORGAN_THM]) >> rpt (qpat_x_assum `_ /\ _` strip_assume_tac) >>
+  fin2 `x` >> fin2 `y` >> FIRST [ord_try ``y:word32`` ``x:word32``, ord_try ``x:word32`` ``y:word32``];
+val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\ ops_in t.code /\ 140 <= t.clock ==>
+   ?L ck. t.clock - 140 <= ck /\ ck <= t.clock /\
+     evaluate (fadd_body, (t : (64, 'ffi) panSem$state)) =
+       (SOME (Return (ValWord (w2w (fadd_w x y)))), t with <|locals := L; clock := ck|>)`;
+val _ = e (strip_tac >> simp_tac std_ss [fadd_w_def, LET_THM] >> rewrite_tac[fadd_body_def] >> Q.ABBREV_TAC `D = ^deca` >>
+   rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, zx4, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >>
+   TRY triv_tac >> fadd_leaf_tac);
+val fadd_correct = save_thm ("fadd_correct", top_thm ());
+val _ = drop ();
