@@ -79,3 +79,8 @@ These are hypotheses of `nfrun_compiled_correct`. [hol4-compiled-code.md](docs/d
   which the theorem allows: it is a stop, not an escape.
 - **Other targets.** The compiled code and its theorem are for Arm64. CakeML has backends for x86-64, RISC-V, MIPS and Silver, but
   nothing here is compiled or proved for them, and there is none for WebAssembly or 32-bit Arm.
+- **GPU results.** FahrGPU has no GPU backend yet, but when it does, nothing here will prove that a vendor's driver, shader compiler
+  and GPU compute FahrGPU's definition, and testing only samples it. So the design grants FahrGPU at one of three levels
+  ([graphics.md](docs/design/graphics.md#how-much-a-program-trusts-the-gpu)). At the proved level nothing runs on a GPU. At the
+  display level a GPU only fills buffers that are shown and never come back to the program. At the compute level a program's
+  results rest on the vendor, and its trust report says so. Isolation holds at every level.
