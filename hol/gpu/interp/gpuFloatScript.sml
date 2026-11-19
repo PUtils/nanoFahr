@@ -2,7 +2,7 @@
    gpuops.pnk computes, proved against machine_ieee. *)
 Theory gpuFloat
 Ancestors
-  machine_ieee binary_ieee real arithmetic words bit integer gpuRound gpuMachine
+  machine_ieee binary_ieee real arithmetic words bit integer integer_word intreal gpuRound gpuMachine
 Libs
   wordsLib realLib blastLib RealField proofManagerLib
 
@@ -1102,4 +1102,52 @@ Proof
   conj_tac >- (rewrite_tac[fp32_isNan_def, combinTheory.o_THM, float_is_nan_def] >> strip_tac >>
                rw[float_compare_def] >> BasicProvers.EVERY_CASE_TAC >> fs[]) >>
   strip_tac >> mp_tac fcompare_key >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> disch_then (fn th => rewrite_tac[th]) >> rw[] >> intLib.ARITH_TAC
+QED
+
+(* ---- Integer to float ---- *)
+
+Definition itof_w_def:
+  itof_w (x:word32) uns =
+    if x = 0w then 0w else
+    let neg = (~uns /\ word_msb x) in let mg = (if neg then w2n (-x) else w2n x) in
+    rnd_w (if neg then 0x80000000w else 0w) 0w (mg * 2 ** 31) F 481
+End
+
+Theorem int_val:
+  real_of_int (w2i (x:word32)) = (if word_msb x then -1 else 1) * &(if word_msb x then w2n (-x) else w2n x)
+Proof
+  rw[w2i_def, real_of_int_neg, real_of_int_num] >> REAL_ARITH_TAC
+QED
+
+Theorem itof_correct:
+  itof_w x F = int_to_fp32 roundTiesToEven (w2i x) /\ itof_w x T = int_to_fp32 roundTiesToEven (&w2n x)
+Proof
+  rewrite_tac[itof_w_def, int_to_fp32_def, real_to_fp32_def, real_to_float_def, combinTheory.o_THM] >>
+  rewrite_tac[EVAL ``roundTiesToEven = roundTowardNegative``] >> simp_tac std_ss [LET_THM] >>
+  `!s m. 0 < m /\ m < 2 ** 32 ==>
+      float_to_fp32 (float_round roundTiesToEven F ((if s then -1 else 1) * &m)) =
+      rnd_w (if s then 0x80000000w else 0w) 0w (m * 2 ** 31) F 481` by
+     (rpt strip_tac >>
+      qspecl_then [`m * 2 ** 31`, `F`, `481`, `0`, `s`, `F`] mp_tac (Q.GENL [`q`, `sk`, `e`, `d`, `s`, `toneg`] rnd_spec_round) >>
+      impl_tac >- (`0 < m * 2 ** 31 /\ m * 2 ** 31 < 2 ** 63` by (rewrite_tac[EVAL ``2n ** 63``, EVAL ``2n ** 31``] >>
+                      qpat_x_assum `m < _` mp_tac >> qpat_x_assum `0 < m` mp_tac >> rewrite_tac[EVAL ``2n ** 32``] >> decide_tac) >>
+                   asm_rewrite_tac[] >> simp_tac (srw_ss()) []) >>
+      `(&(m * 2 ** 31) + 0) * (2 pow 481 / 2 pow 512) = &m : real` by
+         (rewrite_tac[REAL_ADD_RID, GSYM REAL_OF_NUM_MUL, GSYM REAL_OF_NUM_POW] >>
+          `2r pow 512 = 2 pow 31 * 2 pow 481` by (rewrite_tac[GSYM REAL_POW_ADD] >> simp_tac arith_ss []) >>
+          `2r pow 481 <> 0 /\ 2r pow 31 <> 0` by simp_tac std_ss [POW_NZ, REAL_ARITH ``2r <> 0``] >>
+          qpat_x_assum `2r pow 512 = _` SUBST1_TAC >> rpt (pop_assum mp_tac) >> RealField.REAL_FIELD_TAC) >>
+      pop_assum (fn th => rewrite_tac[th]) >> disch_then (fn th => rewrite_tac[th]) >>
+      rewrite_tac[rnd_w_pos] >> simp_tac std_ss [LET_THM] >> rw[zero_bits, float_to_fp32_fp32_to_float]) >>
+  `float_to_fp32 (float_round roundTiesToEven F 0) = 0w` by
+     (`2 * abs 0r <= ulp (:23 # 8)` by simp_tac (srw_ss()) [ulp_positive] >>
+      drule round_roundTiesToEven_is_plus_zero >> disch_then (fn th => rewrite_tac[th, zero_bits])) >>
+  `w2n x < 2 ** 32 /\ w2n (-x) < 2 ** 32` by (`w2n x < dimword (:32) /\ w2n (-x) < dimword (:32)` by rewrite_tac[w2n_lt] >> fs[]) >>
+  Cases_on `x = 0w` >> asm_rewrite_tac[] >- (EVAL_TAC >> asm_rewrite_tac[intrealTheory.real_of_int_num] >> EVAL_TAC >> asm_rewrite_tac[]) >>
+  `0 < w2n x /\ 0 < w2n (-x)` by (rewrite_tac[GSYM NOT_ZERO_LT_ZERO, w2n_eq_0] >> asm_rewrite_tac[WORD_NEG_EQ_0]) >>
+  rewrite_tac[int_val, real_of_int_num] >> conj_tac >| [
+    first_x_assum (qspecl_then [`word_msb x`, `if word_msb x then w2n (-x) else w2n x`] mp_tac) >>
+    impl_tac >- (Cases_on `word_msb x` >> asm_rewrite_tac[]) >> rewrite_tac[EVAL ``2n ** 31``] >> disch_then (fn th => rewrite_tac[th]),
+    first_x_assum (qspecl_then [`F`, `w2n x`] mp_tac) >> impl_tac >- asm_rewrite_tac[] >>
+    rewrite_tac[EVAL ``2n ** 31``, REAL_MUL_LID] >> disch_then (fn th => rewrite_tac[th])]
 QED
