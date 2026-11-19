@@ -83,6 +83,27 @@ cannot be proved. Only benchmarks can show real speed.
 - Inline code in Fahr, not microFahr: `lang nano { ... }`, the analog of C's `asm volatile`. An optimiser may not move or remove a block. It declares the
   registers it uses and the variables it reads and writes, and what comes out of it counts as unproved. The sandbox holds whatever a block does. No C
   blocks for now, as compiling them would need a C compiler inside Fahr's.
+
+  `lang fahrgpu` is the second language, for [FahrGPU](design/graphics.md). Proposed, not designed. A kernel does not run in place. It runs
+  on FahrGPU, on many threads, and only on buffers given to it through the channel, so the block is a named kernel that is dispatched,
+  not inline code. Besides its body, it states:
+  - how many threads run it, and the workgroup size;
+  - which buffers it gets, and whether each holds `i32`, `u32` or `f32`;
+  - where the program waits for its result, since a dispatch is queued.
+
+  ```
+  lang fahrgpu kernel blur(src: buf f32, dst: buf f32) workgroup 64 {
+      // FahrGPU text
+  }
+
+  dispatch blur(n, a, b);
+  wait;
+  ```
+
+  The loader rejects a kernel that breaks the barrier rule (`kernel_ok`), whatever the block says. It does not check race freedom: a
+  kernel that races still touches only its buffers, but its result may depend on the order the threads ran in. What comes out counts
+  as unproved, unless Fahr shows the kernel is race-free. It is the escape hatch, as `asm` is. Ordinary Fahr compiled to FahrGPU is
+  step 6 of graphics.md. The text inside the block needs a small text form for kernels, which does not exist yet.
 - Loops in Fahr, not microFahr: a loop not proved to end is a compile error, unless it is marked `unbound`.
   ```
   while (true) {

@@ -101,8 +101,8 @@ depends on how fast the machine is.
 A file can be read with its proofs folded away, and the trust report lists only the first two layers.
 
 **Definitions are programs.** They are written as functions in a syntax close to Fahr's, so a programmer reads them as code.
-They run: a definition can be evaluated, and examples written next to it are checked, the way [Examples.v](../../theories/Examples.v)
-pins down what `add` computes. Examples are part of the specification. A reader who does not follow the definition can still check
+They run: a definition can be evaluated, and examples written next to it are checked, the way `theories/Examples.v` pinned down
+what `add` computes in the Rocq version (kept under the tag `rocq-c-final`). Examples are part of the specification. A reader who does not follow the definition can still check
 that it gives the answers they expect.
 
 **Theorems read as sentences.** Keywords instead of symbols: `for all`, `exists`, `if … then`, `and`, `or`, `not`. No implicit
@@ -151,6 +151,37 @@ not `fs`, `gvs` and `irule`. Short aliases may exist for experts typing, but the
 **Proofs depend on stated facts.** A step's `by` list is the set of facts it may use. Default rule sets are small and versioned, so
 a library change breaks a proof only where it changes a fact the proof named.
 
+## Proofs from other provers
+
+The prover accepts three kinds of proof, not just its own. Each kind is accepted for a different reason, and the trust report says
+which one a theorem rests on.
+
+| Kind | Examples | How it is accepted | What it adds to trust |
+|---|---|---|---|
+| **Our own format** | The language above | Checked by our kernel | Nothing |
+| **The same logic** | HOL4, HOL Light, Isabelle/HOL | Imported as theorems with their proofs, through OpenTheory or HOL4's own theory files, and checked by our kernel again | Nothing. The logic is the same, so the proof is replayed, not believed |
+| **A different logic** | Rocq, Lean | The statement is translated into HOL, and the other prover's kernel checks the original proof | That prover's kernel, and the translation of the statement |
+
+**HOL4 comes for free.** Under option A, below, HOL4's theories are already native, so every proof in `hol/` stays usable and is
+not ported. Under option B they are imported and checked again. A user can write a new proof in either form, and our format is a
+choice, not a requirement.
+
+**Rocq is harder, because its logic differs.** Rocq's logic is dependent type theory, and it is constructive by default, so its
+proofs cannot be replayed step by step in HOL. They can still be accepted, on these terms:
+
+- **Rocq's kernel checks the proof,** with `coqchk` run on the compiled files, at a pinned version. The trust report names it, as it
+  names any axiom: "rests on Rocq 9.x's kernel". This is loud, as in [Strict](#strict). It is not hidden.
+- **Only statements that translate exactly are accepted:** a fragment whose meaning is the same in both logics. That covers natural
+  numbers, integers, booleans, lists, records, plain inductive types, and first-order statements about them. A statement outside
+  it, such as one quantifying over `Prop` or one using universes, is refused, not approximated.
+- **The translation of the statement is the risky part,** not the proof. A wrong translation proves something other than what is
+  claimed. So the translator prints both versions side by side for review, and examples on both sides check that the definitions
+  compute the same answers. That is what the old Rocq specification and the C VM did for each other, over 20,571 vectors.
+- **Re-checking without Rocq is a later option,** through a shared format such as Dedukti, which can express both logics. It would
+  replace "rests on Rocq's kernel" with "rests on our checker", for the proofs it can translate.
+
+Lean fits the same row as Rocq.
+
 ## Options for getting there
 
 | | What | For | Against |
@@ -174,6 +205,8 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
 5. **Certificates** and a separate checker.
 6. **The verified kernel,** option B, if step 2's limits are reached.
 7. **Proofs about Fahr programs,** with Fahr's semantics as definitions in the same language.
+8. **Rocq proofs,** for the fragment that translates exactly, checked by Rocq's kernel and named in the trust report. HOL4 needs no
+   step of its own: it is native under option A, and imported with the certificates of step 5 under option B.
 
 ## Problems still open
 
