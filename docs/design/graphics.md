@@ -342,6 +342,46 @@ through existing cross-compilers (SPIRV-Cross, Naga), which, like the drivers, a
 FahrGPU, with every rule exact. The library's command format is language-neutral, so that ENOUGH!'s mix of languages in one game, through
 the web runtime, all speak it. Frames are presented from GPU buffers and never come back to the CPU.
 
+## What exactness costs on a GPU
+
+FahrGPU gives the same bits everywhere, and GPU APIs do not promise that. The SPIR-V and WGSL specifications allow division to be
+2.5 ULP off and square root to be approximate, let subnormals be flushed to zero, let `a * b + c` be fused into one rounding, and leave
+some integer cases undefined. So the translator writes out what the hardware does not guarantee. Each row is a cost a kernel pays on
+a GPU and not in the definition:
+
+| What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
+|---|---|---|---|
+| `a * b + c` rounds twice | Fuse it into one rounding | Every float operation marked `NoContraction` in SPIR-V; the cross-compilers must keep it | Small: the fused instruction is lost |
+| Division and square root correctly rounded | Up to 2.5 ULP off, or approximate | The hardware result corrected by one step of exact arithmetic, or the operation in software on integers, as `float.pnk` does | The largest: several to tens of instructions per `/` and `sqrt` |
+| Subnormals kept | Flush them to zero | The feature bit that keeps them (Vulkan's `shaderDenormPreserveFloat32`, D3D12's shader model 6.2 mode) where the device has it; otherwise those operations emulated | None with the bit; large without it |
+| One canonical NaN | Any NaN, with any payload | A check after float operations whose bits can be seen: a store, a conversion, a bit operation. Not after every operation, since a comparison cannot tell NaNs apart | A compare and a select per visible result |
+| A load outside a buffer reads 0, a store outside does nothing | Undefined, or whatever robust buffer access gives, which is not always 0 | A bounds check on every buffer and workgroup access the translator cannot prove in range | A compare and a select per access, often removed by proof |
+| Division by zero and `int_min / -1` give the dividend | Undefined in SPIR-V | A guard on each integer division | A compare and a select |
+| Shifts take the amount modulo 32 | Undefined for 32 or more | The amount masked with `& 31` | One instruction |
+| Float to integer truncates and saturates, NaN gives 0 | Undefined when out of range | A clamp before the conversion | A few instructions |
+
+Most rows are a compare or a mask, cheap on a GPU, whose cost is memory and not arithmetic. Division and square root are the real
+cost, and subnormals on a device without the feature bit. A kernel heavy in those runs slower than the same shader written by hand;
+how much slower is the first thing to measure on real cards (step 5). The exactness is not optional: a backend that skipped any row
+would give a different frame on a different card, which is what the design exists to rule out.
+
+## Testing across APIs and cards
+
+Correctness of our side is proved once, not tested per platform: the translator computes the definition, given SPIR-V's
+specification. What is tested is everything below that line, where bugs are the vendors' but ours to notice.
+
+**Each backend, yes. Each version, no.** A backend is FahrGPU's host code for one API: Vulkan, Metal, D3D12, D3D11, OpenGL ES 3.1
+compute and WebGPU, as in the table above. Each has its own buffer, dispatch and present code, and each but Vulkan goes through a
+cross-compiler to a different shader language, so each is tested. Versions are not: every backend names one minimum version and the features it needs, and
+the host probes for them at start. A device or driver that lacks one is not used for that backend, so there is no matrix of versions
+to test, only "has what we need" or "falls back".
+
+**A spread of cards, not every card.** The conformance suite (kernels and frames compared with the interpreter, bit for bit) runs on
+every backend, on each GPU vendor we can reach, NVIDIA, AMD, Intel, Apple, Qualcomm and Arm, and on a few generations of each. That
+catches the bugs a vendor's compiler has across its cards. A card nobody tested still runs the same kernels, and the audit mode, which
+reruns a sample of dispatches on the CPU and compares hashes, turns a bug there into a report instead of silent drift. A backend that
+fails the suite on a device is put on a deny list for it, and that device falls back to the next backend or the interpreter.
+
 ## What is proved, and what is someone else's
 
 | Claim | Who answers for it |
@@ -354,9 +394,8 @@ the web runtime, all speak it. Frames are presented from GPU buffers and never c
 | SPIR-V cross-compilers, shader compilers, drivers and GPUs do what their specifications say | Their authors and the vendors |
 | The platform's pixel copy and display timing | A few trusted lines per port |
 
-We still test the vendors' side, because a bug is ours to notice even when it is theirs to fix: a conformance suite of kernels and
-frames run against FahrGPU's interpreter on every backend and GPU we can reach, and an optional audit mode that reruns a sample of
-dispatches on the CPU and compares hashes, so a driver bug is a reported mismatch and not silent drift.
+We still test the vendors' side, because a bug is ours to notice even when it is theirs to fix, as
+[Testing across APIs and cards](#testing-across-apis-and-cards) describes.
 
 ## Order
 
