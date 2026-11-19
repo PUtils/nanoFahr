@@ -62,12 +62,79 @@ Everything about it is chosen to fit a GPU, where nanoFahr is chosen to fit a CP
   be, and otherwise make the kernel's result undefined only in the sense below.
 - **No host.** A kernel calls nothing. Its only way out is a buffer the CPU side downloads, or one the display presents.
 
+### Writing a kernel
+
+A kernel is written in the same style as Fahr and as [the prover](prover.md): braces, `;`, types before names, and `if`, `for`
+and calls doing what a programmer expects. This is the text form of the kernel tree in
+[`gpuMachineScript.sml`](../../hol/gpu/gpuMachineScript.sml), one construct for one, so what a reader sees is what the machine runs.
+In a Fahr program it sits in a `lang fahrgpu` block ([roadmap](../roadmap.md)).
+
+| Written as | In the definition | What it does |
+|---|---|---|
+| `kernel name(buf f32 src, buf u32 dst, bound n) { ... }` | `kernel` | Buffers are the dispatch's, in order; bounds are its loop bounds |
+| `u32 x = e;` and `x = e;` | `Set r e` | A thread's own register, named |
+| `f32 v = src[i];` | `Load r (Buf 0) i` | Out of range reads 0 |
+| `dst[i] = v;` | `Store (Buf 1) i v` | Out of range does nothing |
+| `atomic_add(dst[i], v);`, also `_umin`, `_umax`, `_smin`, `_smax`, `_and`, `_or`, `_xor` | `Atomic op sp i v` | Returns nothing |
+| `shared u32 tile[64];` | `kernel.shared` | Workgroup memory, zero at the start of the dispatch |
+| `barrier();` | `Barrier` | Waits for the threads of its workgroup that have not finished |
+| `if (c) { ... } else { ... }` | `If c s1 s2` | `c` is true when not 0 |
+| `for (u32 i = 0; i < n; i++) { ... }` | `Loop r k body` | `n` must be a `bound`: loops end because the dispatch says how often they run |
+| `global_id`, `local_id`, `group_id`, `group_size`, `num_groups` | `GlobalId` ... | Which thread this is |
+| `+ - * / % & \| ^ << >> == != < <=`, `as f32`, `as i32`, `as u32`, `sqrt` | `Bin`, `Un` | The operations above, exact; a word is `i32`, `u32` or `f32` as each operation reads it |
+
+There is no `while`, no `return`, no call and no pointer. The loader refuses a `barrier()` inside an `if`. `read` and `edit` on a
+buffer, as in Fahr, are the compiler's: they let it refuse a kernel that writes a buffer it promised only to read, and the machine
+itself sees buffers in order.
+
+**The write rules, shown.** One kernel per rule:
+
+```
+// Fine: each thread writes its own word.
+kernel scale(buf f32 v, bound n) {
+    if (global_id < n) {
+        v[global_id] = v[global_id] * 2.0;
+    }
+}
+
+// Fine: many threads update one word, but with atomic adds, which commute, so the order does not matter.
+kernel histogram(buf u32 pixels, buf u32 counts) {
+    atomic_add(counts[pixels[global_id] >> 24], 1);
+}
+
+// Breaks the rules: every thread stores to word 0, so the result is whichever thread wrote last. Not race-free, and
+// the GPU backend is never used for it.
+kernel last_one_wins(buf u32 out) {
+    out[0] = global_id;
+}
+
+// Refused at load: a barrier inside an if, which shader languages leave undefined.
+kernel refused(buf u32 out) {
+    if (local_id == 0) {
+        barrier();
+    }
+}
+```
+
 **The theorem that makes it a GPU machine: schedule independence.** The definition runs threads in one fixed order. Proved once, in HOL:
 for a kernel that keeps the rules above, every interleaving of its threads that respects the barriers gives the same buffers as that
 order. A real GPU's schedule is one of those interleavings, so any conformant GPU computes the definition's answer, whatever order it
 runs threads in. A kernel that breaks the write rules is refused at load where it can be seen, and where it cannot, the specification
 says its result is what the fixed order gives, and the GPU backend is not used for it until its translator can prove the kernel keeps
 the rules.
+
+Written in the prover's style, the theorem is `dispatch_schedule_independence` in
+[`gpuSchedScript.sml`](../../hol/gpu/gpuSchedScript.sml):
+
+```
+theorem dispatch_schedule_independence(kernel k, buffers bufs, shape d, schedule sched)
+    requires dispatch_ok(k, bufs, d)                    // the write rules hold, and the shape fits
+    requires all_finished(run_with(sched, k, bufs, d))  // a GPU's order that ran every thread to the end
+    ensures  buffers_after(run_with(sched, k, bufs, d)) == dispatch(k, bufs, d)
+```
+
+`dispatch` is the fixed order, so whatever order a GPU picks, it leaves the buffers `dispatch` gives. The same file proves that no
+order runs longer than the threads' ranks, and that the fixed order itself always finishes every thread.
 
 **What the proof made precise** (step 1, [`hol/gpu`](../../hol/gpu/README.md)):
 
@@ -93,16 +160,30 @@ the rules.
 
 ### The channel
 
-The nanoFahr program reaches its FahrGPU instance through one capability and a few operations, as host calls on that capability:
+The nanoFahr program reaches its FahrGPU instance through one capability, and six operations as host calls on it. In Fahr they read
+as calls on the capability; [`gpuChannelScript.sml`](../../hol/gpu/gpuChannelScript.sml) defines each one:
 
-| Operation | Meaning |
-|---|---|
-| `create n` | A new buffer of `n` words, all zero; returns its handle |
-| `upload b, off, a, len` | Copy `len` words from the program's memory at `a` into buffer `b` at `off` |
-| `load kernel` | Check a kernel's bytes as above; returns its handle, or why it was refused |
-| `dispatch k, grid, buffers, bounds` | Run kernel `k` over the grid, on the buffers named, with the loop bounds given |
-| `download b, off, a, len` | Copy words from buffer `b` into the program's memory |
-| `present b, w, h` | Show buffer `b` as a `w` by `h` image on the display the capability grants |
+```
+host gpu = 6;                                             // the capability, granted before the program starts
+
+buffer b = gpu.create(n);                                 // n words, all zero
+gpu.upload(b, offset, data);                              // words from the program's memory into b
+kernel k = gpu.load(scale);                               // checks the kernel; refused if it breaks a rule it can see
+gpu.dispatch(k, groups, 64, [b], [n]);                    // groups workgroups of 64 threads, on [b], with bounds [n]
+gpu.download(b, offset, data);                            // words from b into the program's memory
+gpu.present(image, width, height);                        // shows a buffer, one word per pixel
+```
+
+Each call answers with a handle, `ok`, or why it was refused: no such buffer or kernel, no room in the grant, a range outside the
+buffer or the program's memory, a kernel the loader rejects, too much work for the grant, or a shape that does not fit. A refused
+call changes nothing. In Fahr that is a `match`:
+
+```
+match (gpu.load(scale)) {
+    kernel k  => { gpu.dispatch(k, groups, 64, [b], [n]); }
+    refused r => { print("kernel refused\n"); }
+}
+```
 
 **Its meaning is sequential.** Operations take effect in the order the program makes them, and a download gives exactly what the
 definition says is in the buffer at that point. The program cannot tell that the implementation queues uploads and dispatches and runs
@@ -116,6 +197,123 @@ nanoFahr instance, the FahrGPU instance and the queue between them, and its run 
 nanoFahr VM's frame theorem says the CPU side touches only its own memory; FahrGPU's matching theorem says a dispatch touches only the
 buffers it was given. Non-interference follows as it does for several nanoFahr instances: two programs each with their own FahrGPU
 instance cannot affect each other through it.
+
+## Examples, both machines
+
+Each example is the two halves of one program: the kernel, which runs on FahrGPU, and the Fahr code around it, which runs on
+nanoFahr and drives FahrGPU through the channel. The syntax is illustrative until Fahr's is settled; the constructs are the
+definition's.
+
+### Adding up a large array
+
+The kernel adds the numbers of each workgroup in its workgroup memory and writes one partial sum per workgroup. The CPU adds the
+partial sums.
+
+```
+lang fahrgpu {
+    // One partial sum per workgroup of 256 threads. steps is log2(256) = 8, passed as a bound.
+    kernel partial_sums(read buf u32 values, edit buf u32 sums, bound steps) {
+        shared u32 tile[256];
+        // u32 adds wrap, so the sums are exact while every value is below 2^24.
+        tile[local_id] = values[global_id];        // out of range reads 0, so a short last group is fine
+        barrier();
+        for (u32 i = 0; i < steps; i++) {
+            u32 stride = group_size >> (i + 1);
+            if (local_id < stride) {
+                tile[local_id] = tile[local_id] + tile[local_id + stride];
+            }
+            barrier();                              // outside the if: every thread of the group reaches it
+        }
+        if (local_id == 0) {
+            sums[group_id] = tile[0];               // one word per workgroup: no two threads write the same word
+        }
+    }
+}
+```
+
+Why it keeps the rules: between two barriers, thread `t` writes only `tile[t]`, and reads `tile[t + stride]` only from a thread that
+is idle in that pass. Only thread 0 of each group writes `sums`, each to its own word.
+
+```
+host gpu = 6;
+@G ((N + 255) / 256)                                // workgroups
+
+u64 total(read u32[N] data) {
+    buffer values = gpu.create(N);
+    buffer sums = gpu.create(G);
+    gpu.upload(values, 0, data);
+    kernel k = gpu.load(partial_sums);
+    gpu.dispatch(k, G, 256, [values, sums], [8]);
+
+    u32[G] partial = 0;
+    gpu.download(sums, 0, partial);                 // waits for the dispatch, then copies
+    u64 t = 0;
+    for (i64 g = 0; g < G; g++) {
+        t = t + partial[g] as u64;
+    }
+    ret t;
+}
+```
+
+Note what is not here: no fence, no event and no "wait for the GPU". The channel's meaning is sequential, so `download` sees the
+dispatch before it, and the queue that makes it fast is invisible to the program.
+
+### Drawing a gradient
+
+The kernel fills an image, one thread per pixel. The CPU presents it. The frame never comes back to the CPU.
+
+```
+lang fahrgpu {
+    // One word per pixel: 8 bits each of red, green, blue and alpha. The pixel format is not fixed yet.
+    kernel gradient(edit buf u32 image, bound width, bound height) {
+        u32 x = global_id % width;
+        u32 y = global_id / width;
+        if (y < height) {
+            u32 red = x * 255 / width;
+            u32 green = y * 255 / height;
+            image[global_id] = red | (green << 8) | (128 << 16) | (255 << 24);
+        }
+    }
+}
+```
+
+```
+host gpu = 6;
+
+void draw() {
+    buffer image = gpu.create(W * H);
+    kernel k = gpu.load(gradient);
+    gpu.dispatch(k, (W * H + 63) / 64, 64, [image], [W, H]);
+    gpu.present(image, W, H);
+}
+```
+
+`width` and `height` are bounds although no loop uses them: bounds are how a dispatch passes numbers to a kernel. The result is the
+same image on Metal, Vulkan, WebGPU and the interpreter on MS-DOS, since every operation in it is exact.
+
+### What a reader can prove about them
+
+In the prover's style, the claims these examples rest on read as contracts:
+
+```
+theorem total_is_the_sum(u32[N] data)
+    requires forall num i where i < N: data[i] < 2^24     // so no partial sum wraps
+    ensures  total(data) == sum(data)
+{
+    have partial[g] == sum(data[256 * g .. 256 * g + 256])    by partial_sums, dispatch_schedule_independence;
+    ...
+}
+
+theorem gradient_is_the_same_everywhere(backend a, backend b)
+    requires conformant(a) and conformant(b)
+    ensures  frame(a, draw) == frame(b, draw)
+{
+    dispatch_schedule_independence(gradient, ...);   // both give dispatch's buffers
+}
+```
+
+The second needs no reasoning about colours at all: it follows from schedule independence and exact arithmetic, which is the point of
+the design.
 
 ## Running it
 

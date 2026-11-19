@@ -84,26 +84,31 @@ cannot be proved. Only benchmarks can show real speed.
   registers it uses and the variables it reads and writes, and what comes out of it counts as unproved. The sandbox holds whatever a block does. No C
   blocks for now, as compiling them would need a C compiler inside Fahr's.
 
-  `lang fahrgpu` is the second language, for [FahrGPU](design/graphics.md). Proposed, not designed. A kernel does not run in place. It runs
-  on FahrGPU, on many threads, and only on buffers given to it through the channel, so the block is a named kernel that is dispatched,
-  not inline code. Besides its body, it states:
-  - how many threads run it, and the workgroup size;
-  - which buffers it gets, and whether each holds `i32`, `u32` or `f32`;
-  - where the program waits for its result, since a dispatch is queued.
+  `lang fahrgpu` is the second language, for [FahrGPU](design/graphics.md). Proposed; its kernel text and the channel calls are
+  sketched in [graphics.md](design/graphics.md#writing-a-kernel), with examples of both halves. A kernel does not run in place: it
+  runs on FahrGPU, on many threads, and only on buffers given to it through the channel, so the block declares named kernels that the
+  program loads and dispatches, not inline code. The dispatch, not the kernel, says how many workgroups run and how many threads each
+  has, which buffers the kernel gets, and its loop bounds. The program never waits explicitly: the channel's meaning is sequential, so
+  a `download` sees every dispatch before it.
 
   ```
-  lang fahrgpu kernel blur(read buf f32 src, edit buf f32 dst) workgroup 64 {
-      // FahrGPU text
+  lang fahrgpu {
+      kernel scale(edit buf f32 v, bound n) {
+          if (global_id < n) {
+              v[global_id] = v[global_id] * 2.0;
+          }
+      }
   }
 
-  dispatch blur(n, a, b);
-  wait;
+  kernel k = gpu.load(scale);
+  gpu.dispatch(k, (n + 63) / 64, 64, [b], [n]);
+  gpu.download(b, 0, data);
   ```
 
-  The loader rejects a kernel that breaks the barrier rule (`kernel_ok`), whatever the block says. It does not check race freedom: a
-  kernel that races still touches only its buffers, but its result may depend on the order the threads ran in. What comes out counts
-  as unproved, unless Fahr shows the kernel is race-free. It is the escape hatch, as `asm` is. Ordinary Fahr compiled to FahrGPU is
-  step 6 of graphics.md. The text inside the block needs a small text form for kernels, which does not exist yet.
+  The loader refuses a kernel with a barrier inside an `if` (`kernel_ok`), whatever the block says. It cannot always see a race: a
+  kernel that races still touches only its buffers, and its result is defined as the fixed order's, but the GPU backend is not used
+  for it until race freedom is shown. What comes out of a block counts as unproved unless Fahr proves the kernel race-free. It is the
+  escape hatch, as `asm` is. Ordinary Fahr compiled to FahrGPU is step 6 of graphics.md.
 - Loops in Fahr, not microFahr: a loop not proved to end is a compile error, unless it is marked `unbound`.
   ```
   while (true) {
