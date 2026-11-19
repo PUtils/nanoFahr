@@ -230,3 +230,395 @@ val _ = e (qunabbrev_tac `D` >> qmatch_goalsub_abbrev_tac `evaluate (_, ts2)` >>
    qpat_x_assum `t.locals = _` kall_tac >> fs[]);
 val rnd_correct = save_thm ("rnd_correct", top_thm ());
 val _ = drop ();
+
+(* ---- udiv64: restoring division, as udiv32 in gpuOps but over 64 bits ---- *)
+
+Theorem or_low:
+  ((w : word64) << 1) || (v && 1w) = (w << 1) + (v && 1w)
+Proof
+  blastLib.BBLAST_TAC
+QED
+
+Theorem and_one:
+  (n2w n : word64) && 1w = n2w (n MOD 2)
+Proof
+  ACCEPT_TAC (REWRITE_RULE [EXP_1, DECIDE ``2 - 1 = 1n``] (INST_TYPE [alpha |-> ``:64``] (Q.SPECL [`1`, `n`] WORD_AND_EXP_SUB1)))
+QED
+
+Theorem shift_in:
+  X < 2 ** 64 ==>
+  ((n2w R : word64) << 1) || ((n2w X >>> i) && 1w) = n2w (2 * R + X DIV 2 ** i MOD 2)
+Proof
+  strip_tac >> rewrite_tac[or_low] >> drule lsr_n2w >> disch_then (fn th => rewrite_tac [th]) >>
+  rewrite_tac[and_one, WORD_MUL_LSL, word_mul_n2w, word_add_n2w] >> simp[]
+QED
+
+Theorem bit_clear:
+  (n2w D << SUC i) && ((1w : word64) << i) = 0w
+Proof
+  rw[fcpTheory.CART_EQ, word_and_def, word_lsl_def, fcpTheory.FCP_BETA, word_0] >> CCONTR_TAC >> fs[] >>
+  qpat_x_assum `1w ' _` mp_tac >> qabbrev_tac `j = i' - i` >> `j < 64 /\ 0 < j` by simp[Abbr `j`] >>
+  simp[word_index, bitTheory.BIT_def, bitTheory.BITS_THM] >> Cases_on `j` >> fs[EXP] >>
+  `1 < 2 * 2 ** n` by (`0 < 2 ** n` by simp[] >> decide_tac) >> simp[LESS_DIV_EQ_ZERO]
+QED
+
+Theorem or_bit:
+  (n2w (D * 2 ** SUC i) : word64) || (1w << i) = n2w (D * 2 ** SUC i + 2 ** i)
+Proof
+  `(n2w (D * 2 ** SUC i) : word64) = n2w D << SUC i` by simp[WORD_MUL_LSL, word_mul_n2w] >>
+  `(1w : word64) << i = n2w (2 ** i)` by simp[WORD_MUL_LSL, word_mul_n2w] >>
+  metis_tac[WORD_ADD_OR, word_add_n2w, bit_clear]
+QED
+
+Theorem div_step:
+  0 < y ==>
+  let r = 2 * (n DIV 2 MOD y) + n MOD 2 in
+  n MOD y = (if y <= r then r - y else r) /\ n DIV y = 2 * (n DIV 2 DIV y) + (if y <= r then 1 else 0)
+Proof
+  strip_tac >> simp_tac std_ss [LET_THM] >> qabbrev_tac `m = n DIV 2` >> qabbrev_tac `b = n MOD 2` >>
+  `n = 2 * m + b /\ b < 2` by (simp[Abbr `m`, Abbr `b`] >> metis_tac[DIVISION, MULT_COMM, ADD_COMM, DECIDE ``0 < 2n``]) >>
+  `m = m DIV y * y + m MOD y /\ m MOD y < y` by metis_tac[DIVISION] >>
+  qabbrev_tac `d = m DIV y` >> qabbrev_tac `c = m MOD y` >>
+  `n = (2 * d + (if y <= 2 * c + b then 1 else 0)) * y + (if y <= 2 * c + b then 2 * c + b - y else 2 * c + b)`
+    by (rw[] >> decide_tac) >>
+  pop_assum (fn th => once_rewrite_tac [th]) >> conj_tac >| [irule MOD_MULT, irule DIV_MULT] >> rw[] >> decide_tac
+QED
+
+Theorem dbl:
+  (2 * d + 0n) * 2 ** i = d * 2 ** SUC i /\ (2 * d + 1n) * 2 ** i = d * 2 ** SUC i + 2 ** i
+Proof
+  simp_tac std_ss [EXP, RIGHT_ADD_DISTRIB, MULT_ASSOC] >> metis_tac[MULT_COMM, MULT_ASSOC]
+QED
+
+val ss = [panSemTheory.eval_def, mem_load_def, set_var_def, word_add_n2w] @ run_ss;
+val udiv_while = find_term (fn t => is_comb t andalso (fst (dest_const (fst (strip_comb t))) = "While" handle _ => false))
+                           (rhs (concl udiv64_body_def));
+
+(* The loop: i bits to go, the quotient and remainder of the bits above them so far. *)
+val _ = g `!i (t : (64, 'ffi) panSem$state).
+    i <= 64 /\ X < 2 ** 64 /\ 0 < Y /\ Y < 2 ** 32 /\
+    FLOOKUP t.locals «i» = SOME (ValWord (n2w i)) /\ FLOOKUP t.locals «x» = SOME (ValWord (n2w X)) /\
+    FLOOKUP t.locals «y» = SOME (ValWord (n2w Y)) /\
+    FLOOKUP t.locals «q» = SOME (ValWord (n2w (X DIV 2 ** i DIV Y * 2 ** i))) /\
+    FLOOKUP t.locals «rem» = SOME (ValWord (n2w (X DIV 2 ** i MOD Y))) /\ i <= t.clock ==>
+    ?L. evaluate (^udiv_while, t) = (NONE, t with <|locals := L; clock := t.clock - i|>) /\
+        FLOOKUP L «q» = SOME (ValWord (n2w (X DIV Y))) /\ FLOOKUP L «rem» = SOME (ValWord (n2w (X MOD Y)))`;
+val _ = e (Induct >> rpt strip_tac);
+val _ = e (simp[Once evaluate_def] >> fs ss >> qexists_tac `t.locals` >> fs[] >> simp[state_component_equality]);
+val _ = e (`(n2w (SUC i) : word64) <> 0w /\ t.clock <> 0` by simp[]);
+val _ = e (`(n2w (SUC i) : word64) - 1w = n2w i /\ w2n (n2w i : word64) = i` by (simp[ADD1, GSYM word_add_n2w])>>
+   qabbrev_tac `wq : word64 = n2w (X DIV 2 ** SUC i DIV Y * 2 ** SUC i)` >>
+   qabbrev_tac `wr : word64 = n2w (X DIV 2 ** SUC i MOD Y)` >> qabbrev_tac `wx : word64 = n2w X` >>
+   qabbrev_tac `wy : word64 = n2w Y` >> qabbrev_tac `wi : word64 = n2w (SUC i)`);
+val _ = e (`wi + -1w = n2w i` by (simp[Abbr `wi`, ADD1, GSYM word_add_n2w]) >>
+   qpat_x_assum `!t'. _` (fn ih => simp[Once evaluate_def] >> simp (dec_clock_def :: ss) >> assume_tac ih));
+val _ = e (`wr << 1 || 1w && wx >>> i = n2w (2 * (X DIV 2 ** SUC i MOD Y) + X DIV 2 ** i MOD 2)`
+     by (simp_tac std_ss [Abbr `wr`, Abbr `wx`] >> once_rewrite_tac [WORD_AND_COMM] >> irule shift_in >>
+         qpat_x_assum `X < 2 ** 64` mp_tac >> simp[]) >>
+   pop_assum (fn th => rewrite_tac [th]) >>
+   `X DIV 2 ** i DIV 2 = X DIV 2 ** SUC i` by simp[EXP, DIV_DIV_DIV_MULT]);
+val _ = e (mp_tac (Q.SPECL [`Y`, `X DIV 2 ** i`] (Q.GENL [`y`, `n`] div_step)) >> impl_tac >- simp[] >>
+   asm_rewrite_tac [] >> simp_tac std_ss [LET_THM] >> strip_tac >>
+   qabbrev_tac `r = 2 * (X DIV 2 ** SUC i MOD Y) + X DIV 2 ** i MOD 2` >>
+   `X DIV 2 ** SUC i MOD Y < Y /\ X DIV 2 ** i MOD 2 < 2` by simp[] >>
+   `r < 2 * Y` by simp[Abbr `r`] >>
+   `(n2w r <+ wy <=> r < Y)` by (simp[Abbr `wy`, word_lo_n2w] >> qpat_x_assum `Y < 2 ** 32` mp_tac >> simp[]));
+val qv_tac = fn neg =>
+  `X DIV 2 ** i DIV Y * 2 ** i = X DIV 2 ** SUC i DIV Y * 2 ** SUC i + (if Y <= r then 2 ** i else 0)`
+     by (qpat_x_assum `X DIV 2 ** i DIV Y = _` (fn th => rewrite_tac [th]) >>
+         qpat_assum (if neg then `~(Y <= r)` else `Y <= r`) (fn th => rewrite_tac [th]) >>
+         rewrite_tac [dbl] >> rewrite_tac [ADD_0]);
+val _ = e (Cases_on `r < Y` >| [`~(Y <= r)` by decide_tac >> qv_tac true, `Y <= r` by decide_tac >> qv_tac false]);
+val _ = e (qpat_x_assum `!t'. _` (fn ih => simp (dec_clock_def :: ss) >> assume_tac ih));
+val close_tac =
+  qmatch_goalsub_abbrev_tac `evaluate (_, ts)` >>
+  qpat_x_assum `!t'. _` (qspec_then `ts` mp_tac) >>
+  impl_tac >- simp[Abbr `ts`, FLOOKUP_UPDATE, Abbr `wq`, Abbr `wx`, Abbr `wy`] >>
+  strip_tac >> qexists_tac `L` >> fs[Abbr `ts`, FLOOKUP_UPDATE] >> simp[state_component_equality];
+val _ = e close_tac;
+val _ = e (`-1w * wy + n2w r = n2w (r - Y)` by (simp_tac std_ss [Abbr `wy`] >> irule sub_n2w >> decide_tac));
+val _ = e (`wq || 1w << i = n2w (X DIV 2 ** SUC i DIV Y * 2 ** SUC i + 2 ** i)` by simp_tac std_ss [Abbr `wq`, or_bit]);
+val _ = e (qpat_x_assum `!t'. _` (fn ih => simp (dec_clock_def :: ss) >> assume_tac ih));
+val _ = e close_tac;
+val udiv64_loop = save_thm ("udiv64_loop", top_thm ());
+val _ = drop ();
+
+Theorem udiv64_correct:
+  t.locals = FEMPTY |+ («x», ValWord (n2w X)) |+ («y», ValWord (n2w Y)) /\
+  X < 2 ** 64 /\ 0 < Y /\ Y < 2 ** 32 /\ 64 <= t.clock ==>
+  ?L. evaluate (udiv64_body, (t : (64, 'ffi) panSem$state)) =
+      (SOME (Return (ValWord (n2w (X DIV Y)))), t with <|locals := L; clock := t.clock - 64|>)
+Proof
+  strip_tac >> simp ([udiv64_body_def] @ ss) >> qmatch_goalsub_abbrev_tac `evaluate (_, ts)` >>
+  qspecl_then [`64`, `ts`] mp_tac (Q.INST [`X` |-> `X`, `Y` |-> `Y`] udiv64_loop) >>
+  impl_tac >- (simp[Abbr `ts`, FLOOKUP_UPDATE] >> qpat_x_assum `X < 2 ** 64` mp_tac >> simp[LESS_DIV_EQ_ZERO]) >>
+  strip_tac >> simp[Abbr `ts`] >> fs[FLOOKUP_UPDATE] >> simp (ss @ [empty_locals_def]) >> simp[state_component_equality]
+QED
+
+(* ---- Calls ---- *)
+
+Theorem fops_lookup:
+  ops_in c ==>
+  FLOOKUP c «rnd» = SOME ([(«sg», One); («zs», One); («q», One); («sk», One); («e», One)], rnd_body, One) /\
+  FLOOKUP c «udiv64» = SOME ([(«x», One); («y», One)], udiv64_body, One) /\
+  FLOOKUP c «fmul» = SOME ([(«x», One); («y», One)], fmul_body, One) /\
+  FLOOKUP c «fdiv» = SOME ([(«x», One); («y», One)], fdiv_body, One) /\
+  FLOOKUP c «fadd» = SOME ([(«x», One); («y», One)], fadd_body, One) /\
+  FLOOKUP c «fsqrt» = SOME ([(«x», One)], fsqrt_body, One) /\
+  FLOOKUP c «itof» = SOME ([(«x», One); («uns», One)], itof_body, One) /\
+  FLOOKUP c «ftoi» = SOME ([(«x», One); («uns», One)], ftoi_body, One) /\
+  FLOOKUP c «fkey» = SOME ([(«x», One)], fkey_body, One) /\
+  FLOOKUP c «fcmp» = SOME ([(«op», One); («x», One); («y», One)], fcmp_body, One)
+Proof
+  rw[ops_in_def] >> first_x_assum irule >> simp[ops_code_def]
+QED
+
+(* A call of a function whose body returns v using the clock down to ck (as in gpuOps). *)
+Theorem fcall_fn:
+  FLOOKUP t.code f = SOME (ps, body, One) /\ OPT_MMAP (eval t) es = SOME args /\
+  ALL_DISTINCT (MAP FST ps) /\ LIST_REL (\p a. SND p = shape_of a) ps args /\ t.clock <> 0 /\
+  (?L. evaluate (body, dec_clock t with locals := FEMPTY |++ ZIP (MAP FST ps, args)) =
+         (SOME (Return (ValWord v)), (dec_clock t with locals := FEMPTY |++ ZIP (MAP FST ps, args)) with <|locals := L; clock := ck|>)) /\
+  ck < t.clock ==>
+  evaluate (DecCall rt One f es p1, (t : (64, 'ffi) panSem$state)) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord v) (t with clock := ck)))
+Proof
+  rpt strip_tac >> simp[Once evaluate_def, lookup_code_def, shape_of_def] >>
+  fs[fix_clock_def, dec_clock_def, shape_of_def] >>
+  `t with <|locals := t.locals; clock := ck|> = t with clock := ck` by simp[state_component_equality] >> simp[]
+QED
+
+Theorem call_rnd:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (sg : word32))) /\ eval t e2 = SOME (ValWord (w2w (zs : word32))) /\
+  eval t e3 = SOME (ValWord (n2w q)) /\ eval t e4 = SOME (ValWord skw) /\ eval t e5 = SOME (ValWord (n2w e)) /\
+  0 < q /\ q < 2 ** 63 /\ (skw <> 0w ==> 2 ** 25 <= q) /\ 62 <= e /\ e < 2 ** 32 /\ 131 <= t.clock ==>
+  ?ck. t.clock - 131 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «rnd» [e1; e2; e3; e4; e5] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (rnd_w sg zs q (skw <> 0w) e))) (t with clock := ck)))
+Proof
+  strip_tac >> drule fops_lookup >> strip_tac >>
+  qspecl_then [`dec_clock t with locals := FEMPTY |+ («sg», ValWord (w2w sg)) |+ («zs», ValWord (w2w zs)) |+ («q», ValWord (n2w q)) |+
+                («sk», ValWord skw) |+ («e», ValWord (n2w e))`, `sg`, `zs`, `q`, `skw`, `e`] mp_tac
+    (Q.GENL [`t`, `sg`, `zs`, `q`, `skw`, `e`] rnd_correct) >>
+  impl_tac >- (simp[dec_clock_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> decide_tac) >>
+  strip_tac >> qexists_tac `ck` >> fs[dec_clock_def] >> irule fcall_fn >>
+  simp[OPT_MMAP_def, FUPDATE_LIST_THM, shape_of_def, dec_clock_def] >> qexists_tac `L` >> simp[state_component_equality]
+QED
+
+Theorem call_udiv64:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (n2w X)) /\ eval t e2 = SOME (ValWord (n2w Y)) /\
+  X < 2 ** 64 /\ 0 < Y /\ Y < 2 ** 32 /\ 65 <= t.clock ==>
+  evaluate (DecCall rt One «udiv64» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord (n2w (X DIV Y))) (t with clock := t.clock - 65)))
+Proof
+  strip_tac >> drule fops_lookup >> strip_tac >>
+  qspecl_then [`dec_clock t with locals := FEMPTY |+ («x», ValWord (n2w X)) |+ («y», ValWord (n2w Y))`, `X`, `Y`] mp_tac
+    (Q.GENL [`t`, `X`, `Y`] udiv64_correct) >>
+  impl_tac >- simp[dec_clock_def] >>
+  strip_tac >> irule fcall_fn >> simp[OPT_MMAP_def, FUPDATE_LIST_THM, shape_of_def, dec_clock_def] >>
+  fs[dec_clock_def] >> qexists_tac `L` >> simp[state_component_equality]
+QED
+
+(* ---- fmul ---- *)
+
+val zx_bits = prove(``((0x7FFFFFFFw && w2w (a:word32) : word64) = w2w (0x7FFFFFFFw && a)) /\
+   ((0x7F800000w <+ (w2w (a:word32) : word64)) <=> 0x7F800000w <+ a) /\
+   (((w2w (a:word32) : word64) = 0x7F800000w) <=> a = 0x7F800000w) /\
+   (((w2w (a:word32) : word64) = 0w) <=> a = 0w) /\
+   ((0x80000000w && (w2w (a:word32) ?? w2w (b:word32)) : word64) = w2w (0x80000000w && (a ?? b))) /\
+   ((w2w (a:word32) || 0x7F800000w : word64) = w2w (a || 0x7F800000w)) /\
+   ((0x7F800000w || w2w (a:word32) : word64) = w2w (a || 0x7F800000w))``, rpt conj_tac >> BBLAST_TAC);
+val lsr_w2w = prove(``(w2w (x:word32) : word64) >>> n = n2w (w2n x DIV 2 ** n)``,
+  rewrite_tac[w2w_def] >> irule lsr_n2w >> assume_tac (INST_TYPE [alpha |-> ``:32``] w2n_lt) >> pop_assum (qspec_then `x` mp_tac) >> simp[]);
+val and_mask = prove(``(n2w (2 ** k - 1) && n2w a : word64) = n2w (a MOD 2 ** k)``,
+  once_rewrite_tac[WORD_AND_COMM] >> rewrite_tac[WORD_AND_EXP_SUB1]);
+val fields64 = prove(``((255w && ((w2w (x:word32) : word64) >>> 23)) = n2w (fexp x)) /\ ((8388607w && w2w x : word64) = n2w (ffrac x))``,
+  rewrite_tac[lsr_w2w, fexp_def, ffrac_def] >> conj_tac >-
+    (qspecl_then [`8`, `w2n x DIV 2 ** 23`] mp_tac (Q.GENL [`k`, `a`] and_mask) >> simp[]) >>
+  qspecl_then [`23`, `w2n x`] mp_tac (Q.GENL [`k`, `a`] and_mask) >> simp[w2w_def]);
+val or_top = prove(``a < 2 ** 23 ==> (8388608w || n2w a : word64) = n2w (2 ** 23 + a)``,
+  strip_tac >> rewrite_tac[GSYM word_add_n2w] >>
+  `(n2w a : word64) = 8388607w && n2w a` by (qspecl_then [`23`, `a`] mp_tac (Q.GENL [`k`, `a`] and_mask) >> simp[]) >>
+  pop_assum SUBST1_TAC >> simp_tac std_ss [EVAL ``(n2w (2 ** 23) : word64)``] >> BBLAST_TAC);
+val fexp_w0 = prove(``((n2w (fexp x) : word64) = 0w) <=> fexp x = 0``,
+  `fexp x < 18446744073709551616` by (mp_tac (Q.SPEC `x` (GEN_ALL fexp_lt)) >> simp[]) >> simp[]);
+val or_ffrac = prove(``(n2w (ffrac x) || 0x800000w : word64) = n2w (2 ** 23 + ffrac x)``,
+  once_rewrite_tac[WORD_OR_COMM] >> irule or_top >> rewrite_tac[fexp_lt]);
+val fin_facts = prove(``~(0x7F800000w <+ 0x7FFFFFFFw && x) /\ ~(0x7FFFFFFFw && x = 0x7F800000w) /\ ~(0x7FFFFFFFw && x = 0w) ==>
+     0 < mant x /\ mant x < 2 ** 24 /\ 1 <= eexp x /\ eexp x <= 254``,
+  once_rewrite_tac[WORD_AND_COMM] >> rewrite_tac[mag_cases] >> strip_tac >>
+  `fexp x < 256` by rewrite_tac[fexp_lt] >> `fexp x < 255` by (Cases_on `ffrac x = 0` >> fs[] >> decide_tac) >>
+  drule eexp_range >> strip_tac >> `mant x <> 0` by asm_rewrite_tac[mant_zero] >> rewrite_tac[mant_lt] >> decide_tac);
+val ss = [panSemTheory.eval_def, set_var_def, word_add_n2w] @ run_ss;
+val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\ ops_in t.code /\ 140 <= t.clock ==>
+   ?L ck. t.clock - 140 <= ck /\ ck <= t.clock /\
+     evaluate (fmul_body, (t : (64, 'ffi) panSem$state)) =
+       (SOME (Return (ValWord (w2w (fmul_w x y)))), t with <|locals := L; clock := ck|>)`;
+val _ = e (strip_tac >> simp_tac std_ss [fmul_w_def, LET_THM] >> rewrite_tac[fmul_body_def] >>
+   rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC));
+val triv_tac = qexists_tac `FEMPTY` >> qexists_tac `t.clock` >> simp[state_component_equality] >> NO_TAC;
+fun fin_of v = qspec_then v mp_tac (Q.GEN `x` fin_facts) >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac;
+val prod_tac =
+  `0 < mant x * mant y /\ mant x * mant y < 2 ** 63` by
+     (rewrite_tac[ZERO_LESS_MULT] >> conj_tac >- (conj_tac >> first_assum ACCEPT_TAC) >>
+      irule LESS_EQ_LESS_TRANS >> qexists_tac `2 ** 24 * 2 ** 24` >> conj_tac >- EVAL_TAC >> irule LESS_MONO_MULT2 >> decide_tac);
+fun mant_rw v =
+  TRY (qpat_assum `fexp ^v = 0` (fn th => `ffrac ^v = mant ^v` by simp[mant_def, th]) >> pop_assum (fn th => rewrite_tac[th])) >>
+  TRY (qpat_assum `fexp ^v <> 0` (fn th => `2 ** 23 + ffrac ^v = mant ^v /\ fexp ^v = eexp ^v` by simp[mant_def, eexp_def, th]) >>
+       pop_assum (fn th => rewrite_tac[th]));
+val rnd_leaf_tac =
+  RULE_ASSUM_TAC (REWRITE_RULE [DE_MORGAN_THM]) >> rpt (qpat_x_assum `_ /\ _` strip_assume_tac) >>
+  fin_of `x` >> fin_of `y` >> prod_tac >> mant_rw ``x:word32`` >> mant_rw ``y:word32`` >>
+  qmatch_goalsub_abbrev_tac `evaluate (DecCall _ _ _ _ pp, ts)` >>
+  qspecl_then [`ts`, `Var Local «sg»`, `Var Local «sg»`, `Panop Mul [Var Local «ma»; Var Local «mb»]`, `Const 0w`,
+               `Op Add [Var Local «ea»; Var Local «eb»; Const 212w]`,
+               `0x80000000w && (x ?? y)`, `0x80000000w && (x ?? y)`, `mant x * mant y`, `0w`, `eexp x + (eexp y + 212)`, `«res»`, `pp`]
+    mp_tac (Q.GENL [`t`, `e1`, `e2`, `e3`, `e4`, `e5`, `sg`, `zs`, `q`, `skw`, `e`, `rt`, `p1`] call_rnd) >>
+  impl_tac >- (simp ([Abbr `ts`, FLOOKUP_UPDATE, word_mul_n2w] @ ss) >> fs[eexp_def, word_add_n2w] >> decide_tac) >>
+  strip_tac >> asm_rewrite_tac[] >> qunabbrev_tac `pp` >> simp ([empty_locals_def] @ ss) >>
+  simp[state_component_equality] >> qunabbrev_tac `ts` >> fs[];
+val _ = e (FIRST [triv_tac, triv_tac]);
+val _ = e (FIRST [triv_tac]);
+val _ = e triv_tac;
+val _ = e triv_tac;
+val _ = e rnd_leaf_tac;
+val _ = e rnd_leaf_tac;
+val _ = e rnd_leaf_tac;
+val _ = e rnd_leaf_tac;
+val fmul_correct = save_thm ("fmul_correct", top_thm ());
+val _ = drop ();
+
+(* ---- fdiv: both significands normalised by shl_loop, the quotient from udiv64, then rnd ---- *)
+
+val _ = g `!n (t : (64, 'ffi) panSem$state) M Kv. LOG2 M + n = 23 /\ 0 < M /\ n <= Kv /\ Kv < 2 ** 64 /\ m <> k /\
+    FLOOKUP t.locals m = SOME (ValWord (n2w M)) /\ FLOOKUP t.locals k = SOME (ValWord (n2w Kv)) /\ n <= t.clock ==>
+    ?L. evaluate (While (Cmp Lower (Var Local m) (Const 0x800000w))
+           (Seq (Seq (Annot a1 l1) (Assign Local m (Shift Lsl (Var Local m) (Const 1w))))
+                (Seq (Annot a2 l2) (Assign Local k (Op Sub [Var Local k; Const 1w])))), t) =
+          (NONE, t with <|locals := L; clock := t.clock - n|>) /\
+        FLOOKUP L m = SOME (ValWord (n2w (M * 2 ** n))) /\ FLOOKUP L k = SOME (ValWord (n2w (Kv - n))) /\
+        !v. v <> m /\ v <> k ==> FLOOKUP L v = FLOOKUP t.locals v`;
+val _ = e (Induct >> rpt strip_tac >> drule log2_prop >> strip_tac);
+val _ = e (`LOG2 M = 23` by decide_tac >> `2 ** 23 <= M /\ M < 2 ** 64` by (fs[] >> irule LESS_TRANS >> qexists_tac `2 ** 24` >> simp[]) >>
+   `~((n2w M : word64) <+ 0x800000w)` by (rfs[word_lo_n2w] >> fs[]) >>
+   simp[Once evaluate_def] >> fs ss >> qexists_tac `t.locals` >> simp[state_component_equality]);
+val _ = e (`M < 2 ** 23` by (irule LESS_LESS_EQ_TRANS >> qexists_tac `2 ** SUC (LOG2 M)` >> asm_rewrite_tac[] >> asm_simp_tac arith_ss [EXP_BASE_LE_MONO]) >>
+   `(n2w M : word64) <+ 0x800000w` by (rfs[word_lo_n2w] >> fs[]) >>
+   `t.clock <> 0` by decide_tac);
+val _ = e (`(n2w Kv : word64) + -1w = n2w (Kv - 1)` by (rewrite_tac[GSYM word_sub_def] >> qspecl_then [`Kv`, `1`] mp_tac (INST_TYPE [alpha |-> ``:64``] n2w_sub) >> impl_tac >- decide_tac >> disch_then (fn th => rewrite_tac[th])));
+val _ = e (`(n2w M : word64) << 1 = n2w (M * 2)` by simp[WORD_MUL_LSL, word_mul_n2w]);
+val _ = e (qpat_x_assum `!t'. _` (fn ih => simp[Once evaluate_def] >> qpat_assum `m <> k` (fn th => simp (th :: GSYM th :: dec_clock_def :: ss)) >> assume_tac ih));
+val _ = e (qmatch_goalsub_abbrev_tac `evaluate (_, ts)` >>
+   first_x_assum (qspecl_then [`ts`, `M * 2`, `Kv - 1`] mp_tac));
+val _ = e (impl_tac >- (simp[Abbr `ts`, FLOOKUP_UPDATE] >> rpt conj_tac >> TRY decide_tac >> TRY (fs[] >> NO_TAC) >>
+     `LOG2 (2 * M) = LOG2 M + 1` by (`2 * M = M * 2 ** 1` by simp[] >> pop_assum SUBST1_TAC >> irule log2_mult >> decide_tac) >>
+     decide_tac));
+val _ = e (strip_tac >> qexists_tac `L` >> fs[Abbr `ts`, FLOOKUP_UPDATE] >>
+   `M * 2 * 2 ** n = M * 2 ** SUC n /\ Kv - 1 - n = Kv - SUC n /\ t.clock - 1 - n = t.clock - SUC n` by simp[EXP] >>
+   fs[] >> simp[state_component_equality]);
+val shl_loop = save_thm ("shl_loop", top_thm ());
+val _ = drop ();
+
+val triv_tac = qexists_tac `FEMPTY` >> qexists_tac `t.clock` >> simp[state_component_equality] >> NO_TAC;
+fun fin_of v = qspec_then v mp_tac (Q.GEN `x` fin_facts) >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac;
+val prod_tac =
+  `0 < mant x * mant y /\ mant x * mant y < 2 ** 63` by
+     (rewrite_tac[ZERO_LESS_MULT] >> conj_tac >- (conj_tac >> first_assum ACCEPT_TAC) >>
+      irule LESS_EQ_LESS_TRANS >> qexists_tac `2 ** 24 * 2 ** 24` >> conj_tac >- EVAL_TAC >> irule LESS_MONO_MULT2 >> decide_tac);
+fun mant_rw v =
+  TRY (qpat_assum `fexp ^v = 0` (fn th => `ffrac ^v = mant ^v` by simp[mant_def, th]) >> pop_assum (fn th => rewrite_tac[th])) >>
+  TRY (qpat_assum `fexp ^v <> 0` (fn th => `2 ** 23 + ffrac ^v = mant ^v /\ fexp ^v = eexp ^v` by simp[mant_def, eexp_def, th]) >>
+       pop_assum (fn th => rewrite_tac[th]));
+
+fun is_ev_while t = (let val (f, args) = strip_comb t in fst (dest_const f) = "evaluate" andalso
+                      fst (dest_const (fst (strip_comb (fst (pairSyntax.dest_pair (hd args)))))) = "While" end) handle _ => false;
+fun closed_in w t = List.all (fn v => op_mem aconv v (free_vars w)) (free_vars t);
+val shl_pat = (lhs o hd o strip_conj o snd o strip_exists o snd o dest_imp o snd o strip_forall o concl) shl_loop;
+fun loop_tac nq mq kq (g as (asl, w)) =
+  let val tm = hd (filter (closed_in w) (find_terms is_ev_while w))
+      val (s1, _) = match_term (rator (rand (rator (rator (rator shl_pat))))) (rator tm) handle _ =>
+                    match_term (fst (pairSyntax.dest_pair (rand shl_pat))) (fst (pairSyntax.dest_pair (rand tm)))
+      val st = snd (pairSyntax.dest_pair (rand tm))
+      val th = INST s1 (SPEC_ALL shl_loop)
+  in (qspecl_then [nq, `^st`, mq, kq] mp_tac (GENL [``n:num``, ``t : (64, 'ffi) panSem$state``, ``M:num``, ``Kv:num``] th)) g end;
+val nsh_facts = prove(``0 < m /\ m < 2 ** 24 ==> LOG2 m + nsh m = 23 /\ nsh m <= 23 /\ 2 ** 23 <= m * 2 ** nsh m /\ m * 2 ** nsh m < 2 ** 24``,
+  strip_tac >> drule_all nsh_ok >> strip_tac >> asm_rewrite_tac[] >>
+  `2 ** LOG2 m <= m /\ m < 2 ** SUC (LOG2 m)` by (irule log2_prop >> first_assum ACCEPT_TAC) >>
+  `LOG2 m < 24` by (`2n ** LOG2 m < 2 ** 24` by decide_tac >> fs[EXP_BASE_LT_MONO]) >> rewrite_tac[nsh_def] >> decide_tac);
+fun nsh_of v = qspec_then v mp_tac (Q.GEN `m` nsh_facts) >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> strip_tac;
+fun lp_tac nq mq kq =
+  loop_tac nq mq kq >>
+  impl_tac >- (ASSUM_LIST (fn ths => simp (filter (is_forall o concl) ths @ [FLOOKUP_UPDATE])) >> fs[eexp_def] >> decide_tac) >>
+  strip_tac >> asm_rewrite_tac[] >> ASSUM_LIST (fn ths => simp (filter (is_forall o concl) ths @ ss));
+val udiv_call_tac =
+  qmatch_goalsub_abbrev_tac `(«n», ValWord (n2w NX))` >>
+  qmatch_goalsub_abbrev_tac `evaluate (DecCall «qd» One «udiv64» _ pq, ts)` >>
+  qspecl_then [`ts`, `Var Local «n»`, `Var Local «mb»`, `NX`, `B`, `«qd»`, `pq`] mp_tac
+    (Q.GENL [`t`, `e1`, `e2`, `X`, `Y`, `rt`, `p1`] call_udiv64) >>
+  impl_tac >- (fs[Abbr `ts`, FLOOKUP_UPDATE, eval_def] >> fs[Abbr `NX`]) >>
+  disch_then (fn th => rewrite_tac[th]) >> qunabbrev_tac `pq` >> qunabbrev_tac `ts` >>
+  ASSUM_LIST (fn ths => simp (filter (is_forall o concl) ths @ [WORD_MUL_LSL, word_mul_n2w] @ ss));
+val rem_ne = prove(``NX < 2 ** 64 /\ 0 < B ==> ((NX MOD 18446744073709551616 <> B * (NX DIV B) MOD 18446744073709551616) <=> NX MOD B <> 0)``,
+  strip_tac >> once_rewrite_tac[MULT_COMM] >> `NX = NX DIV B * B + NX MOD B` by metis_tac[DIVISION] >>
+  qabbrev_tac `D = NX DIV B * B` >> qabbrev_tac `R = NX MOD B` >>
+  `NX MOD 18446744073709551616 = NX /\ D MOD 18446744073709551616 = D` by (conj_tac >> irule LESS_MOD >> fs[]) >>
+  asm_rewrite_tac[] >> decide_tac);
+val dp_tac =
+  qspecl_then [`mant x`, `eexp x`, `mant y`, `eexp y`] mp_tac (Q.GENL [`mx`, `ex`, `my`, `ey`] div_parts_ok) >>
+  impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+  qpat_assum `div_parts _ _ _ _ = _` (fn th => rewrite_tac[th]) >> simp_tac std_ss [] >>
+  qpat_assum `Abbrev (A = _)` (fn a => qpat_assum `Abbrev (B = _)` (fn b =>
+     qpat_x_assum `div_parts _ _ _ _ = _` (mp_tac o REWRITE_RULE (map (GSYM o REWRITE_RULE [markerTheory.Abbrev_def]) [a, b]) o
+                                           SIMP_RULE std_ss [div_parts_def, LET_THM]))) >>
+  asm_rewrite_tac[] >> strip_tac >>
+  `q = NX DIV B /\ (sk <=> NX MOD B <> 0)` by (qunabbrev_tac `NX` >> fs[]);
+val wsub = prove(``QQ <= PP ==> (n2w PP + -1w * n2w QQ : word64) = n2w (PP - QQ)``,
+  strip_tac >> once_rewrite_tac[WORD_ADD_COMM] >> irule sub_n2w >> first_assum ACCEPT_TAC);
+val neg1 = prove(``1 <= R ==> (n2w R + -1w : word64) = n2w (R - 1)``, strip_tac >> irule neg_n2w >> first_assum ACCEPT_TAC);
+val exp_tac =
+  qmatch_goalsub_abbrev_tac `n2w PP + -1w * n2w QQ` >>
+  `QQ <= PP` by (qunabbrev_tac `PP` >> qunabbrev_tac `QQ` >> decide_tac) >>
+  qpat_x_assum `QQ <= PP` (fn th => rewrite_tac[MATCH_MP wsub th]) >>
+  TRY (`1 <= PP - QQ` by (qunabbrev_tac `PP` >> qunabbrev_tac `QQ` >> decide_tac) >>
+       qpat_x_assum `1 <= _` (fn th => rewrite_tac[MATCH_MP neg1 th])) >>
+  AP_TERM_TAC >> qunabbrev_tac `PP` >> qunabbrev_tac `QQ` >> qpat_x_assum `_ = e` (SUBST1_TAC o SYM) >> decide_tac;
+val wsubc = prove(``QQ <= PP + CC ==> (n2w PP + -1w * n2w QQ + n2w CC : word64) = n2w (PP + CC - QQ)``,
+  strip_tac >> rewrite_tac[GSYM WORD_ADD_ASSOC] >> CONV_TAC (LAND_CONV (RAND_CONV (REWR_CONV WORD_ADD_COMM))) >>
+  rewrite_tac[WORD_ADD_ASSOC, word_add_n2w] >> irule wsub >> first_assum ACCEPT_TAC);
+val wfix_tac =
+  qmatch_goalsub_abbrev_tac `n2w PP + -1w * n2w QQ + n2w CC = n2w RR` >>
+  `QQ <= PP + CC` by (map_every qunabbrev_tac [`PP`, `QQ`, `CC`] >> decide_tac) >>
+  qpat_x_assum `QQ <= _` (fn th => rewrite_tac[MATCH_MP wsubc th]) >> AP_TERM_TAC >>
+  map_every qunabbrev_tac [`PP`, `QQ`, `CC`, `RR`] >> decide_tac;
+val fdiv_leaf_tac =
+  RULE_ASSUM_TAC (REWRITE_RULE [DE_MORGAN_THM]) >> rpt (qpat_x_assum `_ /\ _` strip_assume_tac) >>
+  fin_of `x` >> fin_of `y` >> mant_rw ``x:word32`` >> mant_rw ``y:word32`` >>
+  nsh_of `mant x` >> nsh_of `mant y` >> lp_tac `nsh (mant x)` `mant x` `eexp x + 64` >> lp_tac `nsh (mant y)` `mant y` `eexp y + 64` >>
+  qabbrev_tac `A = mant x * 2 ** nsh (mant x)` >> qabbrev_tac `B = mant y * 2 ** nsh (mant y)` >>
+  `((n2w A : word64) <+ n2w B <=> A < B)` by (rewrite_tac[word_lo_n2w] >> fs[]) >> pop_assum (fn th => rewrite_tac[th, gpuTacsLib.flag]) >>
+  Cases_on `A < B` >> asm_rewrite_tac[] >> simp ([WORD_MUL_LSL, word_mul_n2w] @ ss) >>
+  udiv_call_tac >>
+  `NX < 2 ** 64 /\ 0 < B` by fs[Abbr `NX`] >> drule_all rem_ne >> disch_then (fn th => rewrite_tac[th, gpuTacsLib.flag]) >>
+  Cases_on `NX MOD B <> 0` >> asm_rewrite_tac[] >> simp ss >>
+  dp_tac >>
+  qmatch_goalsub_abbrev_tac `evaluate (DecCall «res» One «rnd» _ pp, ts)` >>
+  qspecl_then [`ts`, `Var Local «sg»`, `Var Local «sg»`, `Var Local «qd»`, `Var Local «sk»`,
+               `Op Sub [Op Add [Var Local «ka»; Const 473w]; Var Local «kb»]`,
+               `0x80000000w && (x ?? y)`, `0x80000000w && (x ?? y)`, `q`, `if NX MOD B <> 0 then 1w else 0w`, `e`, `«res»`, `pp`]
+    mp_tac (Q.GENL [`t`, `e1`, `e2`, `e3`, `e4`, `e5`, `sg`, `zs`, `q`, `skw`, `e`, `rt`, `p1`] call_rnd) >>
+  impl_tac >- (fs[Abbr `ts`, FLOOKUP_UPDATE, eval_def] >> simp ss >> exp_tac) >>
+  strip_tac >> asm_rewrite_tac[] >> qunabbrev_tac `pp` >> simp ([empty_locals_def] @ ss) >>
+  simp[state_component_equality] >> qunabbrev_tac `ts` >> fs[] >> rw[] >> fs[] >>
+  ASSUM_LIST (fn ths => fs (filter (is_forall o concl) ths @ [FLOOKUP_UPDATE])) >> TRY wfix_tac;
+
+val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\ ops_in t.code /\ 300 <= t.clock ==>
+   ?L ck. t.clock - 300 <= ck /\ ck <= t.clock /\
+     evaluate (fdiv_body, (t : (64, 'ffi) panSem$state)) =
+       (SOME (Return (ValWord (w2w (fdiv_w x y)))), t with <|locals := L; clock := ck|>)`;
+val _ = e (strip_tac >> simp_tac std_ss [fdiv_w_def, LET_THM] >> rewrite_tac[fdiv_body_def] >>
+   rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >> TRY triv_tac >> fdiv_leaf_tac);
+val fdiv_correct = save_thm ("fdiv_correct", top_thm ());
+val _ = drop ();
