@@ -358,3 +358,92 @@ Proof
   mp_tac mulD >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >>
   disch_then (fn th => rewrite_tac[th]) >> simp_tac std_ss [LET_THM]
 QED
+
+(* ---- Division ---- *)
+
+Theorem div_val:
+  ma = mx * 2 ** ta /\ ka + ta = ex + 64 /\ mb = my * 2 ** tb /\ kb + tb = ey + 64 /\
+  ma * 2 ** 39 = qd * mb + rm /\ 0 < mb /\ E + kb = ka + 473 ==>
+  (&mx * (2 pow (ex + 362) / 2 pow 512)) / (&my * (2 pow (ey + 362) / 2 pow 512)) =
+  (&qd + &rm / &mb) * (2 pow E / 2r pow 512)
+Proof
+  strip_tac >>
+  `&ma * 2 pow (ka + 362) = &mx * 2 pow (ex + 362) * 2r pow 64 /\ &mb * 2 pow (kb + 362) = &my * 2 pow (ey + 362) * 2r pow 64` by
+     (qpat_x_assum `ma = _` SUBST1_TAC >> qpat_x_assum `mb = _` SUBST1_TAC >>
+      rewrite_tac[GSYM REAL_OF_NUM_MUL, REAL_OF_NUM_POW, GSYM REAL_MUL_ASSOC, GSYM REAL_POW_ADD] >>
+      rewrite_tac[REAL_OF_NUM_MUL, REAL_OF_NUM_EQ, GSYM EXP_ADD] >> conj_tac >> AP_TERM_TAC >> AP_TERM_TAC >> decide_tac) >>
+  `&ma * 2 pow 39 = &qd * &mb + &rm : real` by (rewrite_tac[REAL_OF_NUM_POW, REAL_OF_NUM_MUL, REAL_OF_NUM_ADD] >> asm_rewrite_tac[]) >>
+  `2 pow ka * 2 pow 512 = 2 pow E * 2 pow kb * 2r pow 39` by (rewrite_tac[GSYM REAL_POW_ADD] >> AP_TERM_TAC >> decide_tac) >>
+  `&mb <> 0 : real /\ 2 pow 512 <> 0 : real /\ 2 pow 64 <> 0 : real /\ 2 pow 39 <> 0 : real /\ 2 pow kb <> 0 : real /\
+   2 pow 362 <> 0 : real` by (simp_tac std_ss [POW_NZ, REAL_ARITH ``2r <> 0``, REAL_OF_NUM_EQ] >> decide_tac) >>
+  `&my <> 0 : real` by (strip_tac >> qpat_x_assum `0 < mb` mp_tac >> qpat_x_assum `mb = _` SUBST1_TAC >> fs[]) >>
+  rpt (qpat_x_assum `_ = _ : num` kall_tac) >> qpat_x_assum `0 < mb` kall_tac >> rewrite_tac[REAL_POW_ADD] >>
+  RULE_ASSUM_TAC (REWRITE_RULE [REAL_POW_ADD]) >>
+  qabbrev_tac `pP = 2r pow ex` >> qabbrev_tac `pQ = 2r pow ey` >> qabbrev_tac `kA = 2r pow ka` >> qabbrev_tac `kB = 2r pow kb` >>
+  qabbrev_tac `cC = 2r pow 362` >> qabbrev_tac `dD = 2r pow 512` >> qabbrev_tac `sS = 2r pow 64` >> qabbrev_tac `tT = 2r pow 39` >>
+  qabbrev_tac `gG = 2r pow E` >> rpt (qpat_x_assum `Abbrev _` kall_tac) >>
+  rpt (pop_assum mp_tac) >> RealField.REAL_FIELD_TAC
+QED
+
+Definition nsh_def:
+  nsh m = 23 - LOG2 m
+End
+
+Theorem nsh_ok:
+  0 < m /\ m < 2 ** 24 ==> 2 ** 23 <= m * 2 ** nsh m /\ m * 2 ** nsh m < 2 ** 24 /\ nsh m <= 23
+Proof
+  strip_tac >> rewrite_tac[nsh_def] >>
+  `2 ** LOG2 m <= m /\ m < 2 ** SUC (LOG2 m)` by (rewrite_tac[bitTheory.LOG2_def] >> metis_tac[logrootTheory.LOG2_PROPERTY]) >>
+  qabbrev_tac `L = LOG2 m` >>
+  `L < 24` by (`2n ** L < 2 ** 24` by metis_tac[LESS_EQ_LESS_TRANS] >> fs[EXP_BASE_LT_MONO]) >>
+  `2n ** 23 = 2 ** L * 2 ** (23 - L) /\ 2n ** 24 = 2 ** SUC L * 2 ** (23 - L)` by
+     (rewrite_tac[GSYM EXP_ADD] >> conj_tac >> AP_TERM_TAC >> decide_tac) >>
+  asm_rewrite_tac[] >> `0 < 2n ** (23 - L)` by simp[] >>
+  rpt conj_tac >> TRY decide_tac >> simp_tac arith_ss [LE_MULT_RCANCEL, LT_MULT_RCANCEL] >> asm_rewrite_tac[]
+QED
+
+Theorem sgn_div:
+  b <> 0 ==> ((if s then -1 else 1r) * a) / ((if t then -1 else 1) * b) = (if s <> t then -1 else 1) * (a / b)
+Proof
+  strip_tac >> Cases_on `s` >> Cases_on `t` >> simp[real_div, REAL_INV_NEG, REAL_NEG_LMUL, REAL_NEG_RMUL] >> REAL_ARITH_TAC
+QED
+
+Definition div_parts_def:
+  div_parts mx ex my ey =
+    let ma0 = mx * 2 ** nsh mx in let ka0 = ex + 64 - nsh mx in
+    let mb = my * 2 ** nsh my in let kb = ey + 64 - nsh my in
+    let ma = (if ma0 < mb then 2 * ma0 else ma0) in let ka = (if ma0 < mb then ka0 - 1 else ka0) in
+    let n = ma * 2 ** 39 in (n DIV mb, n MOD mb <> 0, ka + 473 - kb)
+End
+
+(* Developed in the proof manager and replayed. *)
+val _ = g `0 < mx /\ mx < 2 ** 24 /\ 0 < my /\ my < 2 ** 24 /\ 1 <= ex /\ ex <= 254 /\ 1 <= ey /\ ey <= 254 ==>
+  ?q sk e rm mb. div_parts mx ex my ey = (q, sk, e) /\
+    (&mx * (2 pow (ex + 362) / 2 pow 512)) / (&my * (2 pow (ey + 362) / 2 pow 512)) = (&q + &rm / &mb) * (2 pow e / 2r pow 512) /\
+    0 < q /\ q < 2 ** 63 /\ (sk ==> 2 ** 25 <= q) /\ 62 <= e /\ rm < mb /\ 0 < mb /\ (sk <=> rm <> 0)`;
+val _ = e (strip_tac >> rewrite_tac[div_parts_def] >> simp_tac std_ss [LET_THM]);
+val _ = e (qspec_then `mx` mp_tac (Q.GEN `m` nsh_ok) >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+  qspec_then `my` mp_tac (Q.GEN `m` nsh_ok) >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> strip_tac);
+val _ = e (RULE_ASSUM_TAC (REWRITE_RULE [EVAL ``2n ** 23``, EVAL ``2n ** 24``]) >> qabbrev_tac `ma0 = mx * 2 ** nsh mx` >> qabbrev_tac `mb = my * 2 ** nsh my` >> `0 < mb` by decide_tac);
+val _ = e (sg `?ma ta ka. ma = mx * 2 ** ta /\ ka + ta = ex + 64 /\ mb <= ma /\ ma < 2 * mb /\ 41 <= ka /\
+      (if ma0 < mb then 2 * ma0 else ma0) = ma /\ (if ma0 < mb then ex + 64 - nsh mx - 1 else ex + 64 - nsh mx) = ka`);
+val _ = e (Cases_on `ma0 < mb` >| [MAP_EVERY qexists_tac [`2 * ma0`, `nsh mx + 1`, `ex + 64 - nsh mx - 1`],
+                              MAP_EVERY qexists_tac [`ma0`, `nsh mx`, `ex + 64 - nsh mx`]] >>
+      asm_rewrite_tac[] >> RULE_ASSUM_TAC (REWRITE_RULE [EVAL ``2n ** 23``, EVAL ``2n ** 24``]) >>
+      rpt conj_tac >> TRY decide_tac >> fs[markerTheory.Abbrev_def, EXP_ADD]);
+val _ = e (pop_assum strip_assume_tac >> qpat_x_assum `(if _ then 2 * _ else _) = _` (fn th => rewrite_tac[th]) >>
+   qpat_x_assum `(if _ then _ - 1 else _) = _` (fn th => rewrite_tac[th]) >>
+   qexists_tac `ma * 549755813888 MOD mb` >> qexists_tac `mb` >> rewrite_tac[]);
+val _ = e (`549755813888 <= ma * 549755813888 DIV mb /\ ma * 549755813888 DIV mb < 1099511627776` by
+     (qpat_assum `0 < mb` (fn th => rewrite_tac[MATCH_MP X_LE_DIV th, MATCH_MP DIV_LT_X th]) >> decide_tac) >>
+   `ma * 549755813888 = (ma * 549755813888 DIV mb) * mb + ma * 549755813888 MOD mb /\ ma * 549755813888 MOD mb < mb` by
+     metis_tac[DIVISION] >>
+   rpt conj_tac >> TRY decide_tac);
+val _ = e (mp_tac (REWRITE_RULE [EVAL ``2n ** 39``] (Q.INST [`qd` |-> `ma * 549755813888 DIV mb`, `rm` |-> `ma * 549755813888 MOD mb`,
+     `tb` |-> `nsh my`, `kb` |-> `ey + 64 - nsh my`, `E` |-> `ka + 473 - (ey + 64 - nsh my)`] div_val)) >>
+   impl_tac >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> TRY decide_tac >> TRY (qunabbrev_tac `mb` >> rewrite_tac[]) >>
+                qpat_x_assum `ma * _ = _ * mb + _` (fn th => rewrite_tac[Once MULT_COMM] >> ACCEPT_TAC th)) >>
+   rewrite_tac[]);
+
+val div_parts_ok = save_thm ("div_parts_ok", top_thm ());
+val _ = drop ();
