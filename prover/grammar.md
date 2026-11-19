@@ -1,0 +1,126 @@
+# The grammar
+
+What [`fpSyntax.sml`](fpSyntax.sml) parses and prints. `{ x }` is zero or more `x`, `[ x ]` is an optional `x`, `a | b` is a choice,
+and quoted text is literal. "Parsed" and "elaborated" are different: everything below parses and prints, and the last section
+says what the elaborator takes.
+
+## Words
+
+```
+name      = letter_or_ _ { letter | digit | _ } { ' }       not a keyword; w' is a name
+tyvar     = ' letter { letter | digit | _ }                  'a
+number    = digit { digit }
+comment   = // to the end of the line  |  /* ... */
+```
+
+Keywords: `spec theorem example assert requires ensures decreases invariant have by if else match return let in forall exists
+where and or not implies true false with fn import for while contradiction read write subset`.
+
+The `//` lines just above an item are its comment, and are kept by the printer. Other comments are dropped.
+
+## Files and items
+
+```
+file      = { item }
+item      = "import" name { "," name } ";"
+          | "spec" type name params block
+          | "theorem" name params { clause } block
+          | "example" block
+          | type name params { "requires" expr | "ensures" expr } block      a program function
+clause    = "requires" expr | "decreases" expr | "ensures" expr              one ensures and at most one decreases
+params    = "(" [ param { "," param } ] ")"
+param     = { "read" | "write" } type name
+```
+
+## Types
+
+```
+type      = tyvar
+          | name [ "<" type { "," type } ">" ] { "[" expr "]" }           num, word64, list<word8>, hosts<'a>, u8[H][W]
+          | "fn" "(" [ type { "," type } ] ")" "->" type                  fn(num) -> word8; fn(a, b) -> c is fn(a) -> fn(b) -> c
+          | "(" type "," type { "," type } ")"                            (word64, 'a)
+```
+
+## Expressions
+
+Loosest first. Every binary operator but the comparisons groups as shown; comparisons do not chain.
+
+| Level | Forms | Groups |
+|---|---|---|
+| 1 | `a implies b` | right |
+| 2 | `a or b` | right |
+| 3 | `a and b` | right |
+| 4 | `not a` | prefix |
+| 5 | `==  !=  <  <=  >  >=  in  subset` | none |
+| 6 | `+  -` | left |
+| 7 | `*  /  %` | left |
+| 8 | `-a` | prefix |
+| 9 | `f(a, b)`, `e.field`, `e[i]`, `e with { field = v, ... }` | postfix |
+
+```
+atom      = name | number | "true" | "false"
+          | "(" expr ")" | "(" expr "," expr { "," expr } ")"            a tuple
+          | "[" [ expr { "," expr } ] "]"                                  a list
+          | "{" expr "|" expr "}"                                          a set
+          | "match" "(" expr ")" "{" [ pat "=>" expr { "," pat "=>" expr } ] "}"
+          | "if" "(" expr ")" expr "else" expr
+          | "let" pat "=" expr "in" expr
+          | ( "forall" | "exists" ) type name { "," type name } "where" expr
+          | "fn" "(" type name { "," type name } ")" "=>" expr             a function
+pat       = "_" | name | name "(" [ pat { "," pat } ] ")" | "(" pat "," pat { "," pat } ")"
+          | number | name "+" "1"
+```
+
+The last five forms reach as far right as they can, so `forall num x where a implies b` is `forall num x where (a implies b)`. The
+printer brackets them anywhere but at the top of an expression. Inside the bound expression of a `let`, `in` ends it; write
+`(a in s)` there.
+
+## Statements
+
+Proofs and programs share one statement syntax; which statements are allowed depends on where they are.
+
+```
+block     = "{" { stmt } "}"
+stmt      = "have" expr [ "by" reasons ] ";"          a fact, proved here, known afterwards
+          | name "(" [ expr { "," expr } ] ")" [ "by" reasons ] ";"
+                                                      a lemma used: its requires proved here, its ensures known afterwards
+          | "by" reasons ";"                          the goal follows: last in its block
+          | "contradiction" ";"                       the facts contradict each other: last in its block
+          | "let" name "=" expr ";"                   a name for an expression
+          | "if" "(" expr ")" block [ "else" ( block | if ) ]
+          | "match" "(" expr ")" "{" { pat "=>" block } "}"
+          | "assert" expr ";"                         in an example
+          | "return" expr ";"
+          | "while" "(" expr ")" loop block
+          | "for" "(" simple ";" expr ";" simple ")" loop block
+          | simple ";"
+simple    = type name "=" expr | expr ( "=" | "+=" | "-=" ) expr | expr ( "++" | "--" ) | name "(" [ expr { "," expr } ] ")"
+loop      = { "invariant" expr } [ "decreases" expr ]
+reasons   = reason { "," reason }
+reason    = name                                      a fact (a theorem, or a definition by its name), or a method with no arguments
+          | name "(" [ expr { "," expr } ] ")"        a method, given facts or a term
+          | "with" expr                               the value for an exists
+```
+
+## What the elaborator takes
+
+- **Items:** `import`, `spec`, `theorem`, `example`. A program function parses and prints, and the elaborator refuses it: proofs
+  about programs are step 7 of [the design](../docs/design/prover.md).
+- **Types:** `num`, `bool`, `int`, `word8` to `word64` (any `wordN`), `list<t>`, `option<t>`, `set<t>`, `fn`, tuples, and any
+  datatype or record of an imported theory. Arrays are not elaborated yet.
+- **Expressions:** all but `in`, `subset`, `e[i]` and `{ e | c }`. Each operator is one HOL constant, chosen by the type of its
+  operands, which must be known: `+` on `num` is `+`, on a word `word_add`. `<`, `/` and `%` on words are refused, as they could
+  be signed or unsigned: write `unsigned_less`, `signed_less`, `unsigned_div`, `unsigned_mod`. A number takes its type from where
+  it is used, and is a `num` if nothing says otherwise; a word whose size nothing fixes is refused. A `match` has one arm per
+  constructor, or `_` for the rest, with names for the arguments.
+- **Names:** a parameter or bound name first, then the file's own definitions, then the imported theories, then the library.
+  Library names are words: `Some`, `None`, `first`, `second`, `length`, `element`, `cons`, `to_num`, `to_word`, `bit`,
+  `sign_extend`, `resize`, and the word comparisons above.
+- **A `spec`** is lets, then one `return`. If the return is a `match` on a parameter, each arm is one clause of the definition.
+- **A `theorem`** claims: for all its parameters, its requires (joined with `and`) imply its ensures. Every parameter must be
+  used. With `decreases n`, the proof is one `match (n)` with arms `0` and `k + 1`, and a call of the theorem to itself, passing
+  `k` for `n`, is the induction hypothesis.
+- **Methods:** `simplify` (HOL's `gvs`, with the facts here), `rewrite` (`rw`, which also splits cases), `use` (`metis_tac`),
+  `apply(L)` (`irule`), `forward(L)` (`drule_all`), `cases(e)`, `split_case`, `split_pairs`, `strip`, `arith`,
+  `by_contradiction`. A `by` list runs its methods in order, each given the list's facts; a list of facts only is `simplify`.
+  A block with nothing to close it ends with `simplify()`, then `use()`.

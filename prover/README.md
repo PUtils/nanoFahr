@@ -1,0 +1,101 @@
+# The prover, first slice
+
+The readable proof language of [the design](../docs/design/prover.md), built as its option A: a front end that elaborates to
+HOL4 terms and tactics, so every theorem is made by HOL4's kernel. This slice is steps 1 and 2 of the design's order: the
+surface language, its parser and printer, and the elaborator, tested by porting one real theory.
+
+```
+theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a> h2, prog p, state s, 'a w)
+    requires not granted_host_call(p, s)
+    ensures  step(fo, h1, p, s, w) == step(fo, h2, p, s, w)
+{
+    match (fetch(p, s.pc)) {
+        None => { by rewrite(step); }
+        Some(i) => {
+            // Whatever i is, it is not a call through a granted capability.
+            exec_host_free(fo, h1, h2, p, s with { fuel = s.fuel - step_cost(p, s.pc) }, w, i)    by use(granted_host_call);
+            by rewrite(step);
+        }
+    }
+}
+```
+
+## What is here
+
+| File | What it is |
+|---|---|
+| [`grammar.md`](grammar.md) | **The grammar,** and what of it the elaborator takes |
+| [`fpSyntax.sml`](fpSyntax.sml) | The syntax tree, lexer, parser and printer. Knows nothing of HOL |
+| [`fpElab.sml`](fpElab.sml) | **The elaborator:** types, names, terms, definitions, and proofs as tactics; and the printer from HOL terms back to the surface |
+| [`isolation.fp`](isolation.fp) | **[`hol/isolationScript.sml`](../hol/isolationScript.sml), written in the surface language:** all 27 theorems and 5 definitions |
+| [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp` |
+| [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
+| [`test/roundtripScript.sml`](test/roundtripScript.sml) | The printer and parser: files, random trees, and every checked statement printed and read back |
+| [`test/errorsScript.sml`](test/errorsScript.sml) | Twelve wrong files, each refused at the right line for the right reason |
+| [`test/syntax.fp`](test/syntax.fp) | The design's examples, sets, arrays and loop invariants included, in this grammar |
+| [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about 20 seconds |
+
+```
+HOLDIR=/path/to/HOL ./test.sh
+```
+
+It needs `hol/`'s theories built (`cd ../hol && Holmake isolationTheory`, under a minute).
+
+## What is proved, what is checked, what is tested
+
+- **Proved, by HOL4's kernel:** the 27 theorems of `isolation.fp`. The elaborator builds each goal and a tactic, and HOL4 runs
+  the tactic; nothing the elaborator does can make a false theorem. No `cheat`, and the check fails the build if any theorem
+  rests on an oracle or an axiom.
+- **Checked, on every build:** each statement of the port is the same HOL term as the original's, up to bound variable names
+  and which outer variables are quantified (the port quantifies every parameter; the original leaves some free, which HOL reads
+  the same way). Definitions are compared clause by clause, up to renaming the variables HOL names itself. A port that
+  proves a different statement, even an equivalent one, fails: swapping two `requires` was tried, and was caught.
+- **Tested, not proved:** that the printer and parser round-trip. The design wants this proved; this slice tests it, three ways:
+  `isolation.fp` and `syntax.fp` parse, print and parse to the same tree; 3000 random trees print and parse back to
+  themselves; and every statement of `isolation`, `theorems` and `encoding`, and 110 of `machine`'s 115, prints in the surface
+  syntax and elaborates back to the same HOL term. That last test found a real bug: HOL's `strip_pair` flattens `((a, b), c)`,
+  and the printer, using it, printed a different statement.
+- **Not yet elaborated:** programs, loops and their invariants (parsed and printed only: that is step 7), `in`, `subset`,
+  sets, arrays, nested patterns. The five `machine` definitions that do not read back need `let` of a function, typed
+  conversions such as `resize` to a named size, and integer literals; they are listed by the test.
+
+## How it is built
+
+**The surface follows the design.** `spec` functions, `theorem name(params) requires ... ensures ... { }`, `have X by Y;`,
+lemmas used as calls, `if` and `match` as case splits, induction as a call to itself with `decreases`, `example { assert ...; }`
+checked by evaluation. `and`, `or`, `not`, `implies` are words, and library names are words (`Some`, `first`, `to_num`, `element`).
+
+**Statements are elaborated literally.** Types are inferred by unification, and each operator becomes one HOL constant chosen by
+the types of its operands. What would be ambiguous is refused: `<` on words (signed or unsigned?), a word whose size nothing
+fixes. While writing this, HOL's own parser read `0` and `+` in one of the elaborator's internal lemmas as integers, because
+`intLib` was loaded: the kind of silent reading the design is about. The surface language cannot do that.
+
+**Proofs are tactics, but stated.** Each `have` states its fact, each call states which lemma and arguments, and each `by`
+names its facts and methods. A step that fails reports its line and the goal left, printed in the surface syntax:
+
+```
+isolation.fp:377: by rewrite(step), cases(x), rewrite(exec, is_float) did not finish. What is left:
+      have   not is_float(FBin(f, n, n0, n1))
+      ...
+      to show goto(p, set_reg(s.regs, n, fbin_eval(f1, f, ...)), ...) == goto(p, set_reg(s.regs, n, fbin_eval(f2, f, ...)), ...)
+```
+
+**Ready for option B.** The syntax, parser and printer know nothing of HOL. The elaborator uses only HOL's kernel terms and types
+and a handful of tactics (`gvs`, `rw`, `metis_tac`, `irule`, case splits); a Candle-style kernel in CakeML has the same logic, so
+moving to it replaces those calls and leaves every `.fp` file as it is.
+
+## What the port shows, and what it does not
+
+The short proofs stay one line, as in the original, but say which facts they use. The longer ones read as steps: `read_confinement`
+is now four case splits a reader can follow, where the original was `TRY (gvs[agree_def] >> NO_TAC)`, twice, around a `CASE_TAC`. `exec_agree`
+is still a method pipeline over twenty instructions, and reads no better than the script it replaces; leaf automation that
+states what it closes is step 4. The design's first test, showing the port to a programmer who has never used a prover, has not
+been done.
+
+## Limits of this slice
+
+- An error in a statement is reported at the theorem's first line, not at the clause.
+- Calls with arguments work for theorems of the same file, whose parameter order is declared. A theorem from `hol/` is named in a
+  `by` list instead (`by forward(decode_op)`), as its variables have no declared order.
+- `decreases` takes a `num` parameter, and the proof is one `match` on it with arms `0` and `k + 1`.
+- The type variable is `'a`, not `'w`, because the original's statements use `'a` and the comparison is exact.

@@ -1,7 +1,11 @@
 # A prover a programmer can read
 
-**Status: design, 2026-11-18. Nothing here is decided, and nothing is built.** It comes after the HOL4 rewrite and the first public
-Fahr, and its surface syntax waits on Fahr's.
+**Status: design, 2026-11-18; first slice built, 2026-11-19.** Option A's steps 1 and 2 are in [`prover/`](../../prover/README.md):
+the surface language with [its grammar](../../prover/grammar.md), a parser and printer whose round trip is tested but not yet
+proved, and an elaborator to HOL4 terms and tactics. [`isolationScript.sml`](../../hol/isolationScript.sml) is ported, every
+theorem proved by HOL4's kernel, and a check compares each statement with the original's as HOL terms. Programs and loop
+invariants parse and print, and are not elaborated. The rest of the page is still design, and the surface syntax still waits
+on Fahr's.
 
 ## What is wanted
 

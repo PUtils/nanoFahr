@@ -1,0 +1,3 @@
+INCLUDES = .. ../../hol $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point
+
+roundtripTheory.sml: ../isolation.fp syntax.fp

@@ -139,6 +139,9 @@ cannot be proved. Only benchmarks can show real speed.
   would reuse the proved native translator at runtime, and buys Fahr little, as its types are already known when it compiles.
 - File extensions: `.nfahr` for nanoFahr source, `.fahr` for Fahr source, like `.c`, and
   `.ifahr` for what a Fahr file imports, like a header.
+- [A prover a programmer can read](design/prover.md), as a front end over HOL4. First slice built 2026-11-19 in
+  [`prover/`](../prover/README.md): the surface language and its grammar, a parser and printer whose round trip is tested, and an
+  elaborator to HOL4, with `isolationScript.sml` ported and checked to state exactly the same theorems.
 - A proof checker written in Fahr. CompCert would only show it was compiled faithfully,
   so its soundness needs a proof of its own.
 - A WebAssembly runtime written in Fahr and formally proven, as its own repository, later.

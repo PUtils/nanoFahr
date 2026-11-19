@@ -1,0 +1,60 @@
+(* The elaborator's errors. An error in a statement is reported at the theorem's first line; one in a proof, at its step.
+
+   The elaborator's errors: each of these files is wrong, and must be refused at the right line, with a message that says why.
+   Fails the build if any is accepted, or refused for another reason. *)
+Theory errors
+Ancestors
+  machine
+Libs
+  fpElab
+
+val cases = [
+  ("< on words is refused, not guessed",
+   "import machine;\ntheorem t(word64 a, word64 b)\n    ensures a < b or not (a < b)\n{ }\n",
+   2, "could be signed or unsigned"),
+  ("an unknown name",
+   "import machine;\ntheorem t(num a)\n    ensures frobnicate(a) == a\n{ }\n",
+   2, "unknown name frobnicate"),
+  ("an argument of the wrong type",
+   "import machine;\ntheorem t(prog p, num a)\n    ensures fetch(a, 0) == None\n{ }\n",
+   2, "argument 1 of fetch is a num, but fetch needs a prog"),
+  ("a number whose word size nothing fixes",
+   "import machine;\ntheorem t(num a)\n    ensures to_num(to_word(a)) == a\n{ }\n",
+   2, "cannot tell the type"),
+  ("a parameter the statement does not use",
+   "import machine;\ntheorem t(num a, num b)\n    ensures a == a\n{ }\n",
+   2, "the parameter b is not used"),
+  ("a step that does not prove what it says shows what is left",
+   "import machine;\ntheorem t(num a, num b)\n    requires a < b\n    ensures a + 1 < b\n{\n    by simplify();\n}\n",
+   6, "to show"),
+  ("a have whose fact is wrong names its line",
+   "import machine;\ntheorem t(num a)\n    ensures a <= a + 1\n{\n    have a == a + 1    by simplify();\n}\n",
+   5, "have a == a + 1"),
+  ("a fact that does not exist",
+   "import machine;\ntheorem t(num a)\n    ensures a == a\n{\n    by simplify(no_such_fact);\n}\n",
+   5, "no theorem or definition named no_such_fact"),
+  ("a false example",
+   "import machine;\nexample {\n    assert 1 + 1 == 3;\n}\n",
+   3, "does not hold"),
+  ("recursion that does not decrease",
+   "import machine;\ntheorem t(num n)\n    decreases n\n    ensures n + 0 == n\n{\n    match (n) {\n        0 => { }\n        k + 1 => { t(k + 1); }\n    }\n}\n",
+   8, "must pass k for n, one less"),
+  ("a syntax error",
+   "import machine;\ntheorem t(num a)\n    ensures a ==\n{ }\n",
+   4, "expected an expression"),
+  ("a program is parsed but not elaborated yet",
+   "import machine;\nnum f(num a)\n    ensures result == a\n{\n    return a;\n}\n",
+   2, "proofs about programs are not elaborated yet")
+]
+
+fun contains s sub = String.isSubstring sub s
+
+fun run (what, src, line, sub) =
+  (fpElab.load_source "case" src; raise Fail ("accepted, but should not be: " ^ what))
+  handle fpElab.Failed (_, l, msg) =>
+    if l = line andalso contains msg sub then print ("  refused  " ^ what ^ ", at line " ^ Int.toString l ^ "\n")
+    else raise Fail (what ^ ": refused at line " ^ Int.toString l ^ " with\n" ^ msg ^ "\nbut expected line " ^
+                     Int.toString line ^ " and a message containing: " ^ sub)
+
+val _ = List.app run cases
+val _ = print ("all " ^ Int.toString (length cases) ^ " wrong files refused, at the right line, for the right reason\n")
