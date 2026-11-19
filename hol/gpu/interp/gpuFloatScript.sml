@@ -2,7 +2,7 @@
    gpuops.pnk computes, proved against machine_ieee. *)
 Theory gpuFloat
 Ancestors
-  machine_ieee binary_ieee real arithmetic words bit gpuRound
+  machine_ieee binary_ieee real arithmetic words bit gpuRound gpuMachine
 Libs
   wordsLib realLib blastLib RealField proofManagerLib
 
@@ -130,4 +130,171 @@ Proof
   qpat_x_assum `n = _` (fn th => CONV_TAC (LAND_CONV (ONCE_REWRITE_CONV [th]))) >>
   `2147483648 = 256 * 8388608n` by simp[] >> pop_assum SUBST1_TAC >>
   irule mod_split >> simp[]
+QED
+
+(* ---- Special values, from the magnitude bits ---- *)
+
+Theorem mag_cases:
+  (0x7F800000w <+ (x && 0x7FFFFFFFw : word32) <=> fexp x = 255 /\ ffrac x <> 0) /\
+  ((x && 0x7FFFFFFFw : word32) = 0x7F800000w <=> fexp x = 255 /\ ffrac x = 0) /\
+  ((x && 0x7FFFFFFFw : word32) = 0w <=> fexp x = 0 /\ ffrac x = 0) /\
+  ((x && 0x7FFFFFFFw : word32) <+ 0x7F800000w <=> fexp x < 255)
+Proof
+  `fexp x < 256 /\ ffrac x < 8388608` by (mp_tac (Q.SPEC `x` (GEN_ALL fexp_lt)) >> simp_tac arith_ss []) >>
+  rewrite_tac[WORD_LO, GSYM w2n_11, mag_bits, EVAL ``w2n (0x7F800000w : word32)``, EVAL ``w2n (0w : word32)``] >>
+  simp_tac arith_ss [] >> rpt (pop_assum mp_tac) >> intLib.ARITH_TAC
+QED
+
+Theorem fv_special:
+  fexp w = 255 ==> float_value (fp32_to_float w) = if ffrac w = 0 then Infinity else NaN
+Proof
+  strip_tac >> rewrite_tac[fp32_fields_w, float_value_def, binary_ieeeTheory.float_accfupds, combinTheory.K_THM] >>
+  `ffrac w < 8388608` by (mp_tac (Q.SPEC `w` (GEN_ALL fexp_lt)) >> simp_tac arith_ss []) >>
+  `(n2w (ffrac w) : 23 word) = 0w <=> ffrac w = 0` by (pop_assum mp_tac >> simp_tac (srw_ss()) []) >>
+  asm_rewrite_tac[] >> EVAL_TAC
+QED
+
+Theorem nan_bits2:
+  fp32_isNan w <=> fexp w = 255 /\ ffrac w <> 0
+Proof
+  rewrite_tac[fp32_isNan_def, combinTheory.o_THM, float_is_nan_def] >>
+  `fexp w < 255 \/ fexp w = 255` by (mp_tac (Q.SPEC `w` (GEN_ALL fexp_lt)) >> simp_tac arith_ss []) >-
+    (drule fp32_unpack >> disch_then (fn th => rewrite_tac[th]) >> simp_tac (srw_ss()) [] >> decide_tac) >>
+  drule fv_special >> disch_then (fn th => rewrite_tac[th]) >> Cases_on `ffrac w = 0` >> asm_rewrite_tac[] >> simp_tac (srw_ss()) []
+QED
+
+Theorem canon_nan:
+  float_is_nan f ==> canon32 (float_to_fp32 f) = 0x7FC00000w
+Proof
+  rewrite_tac[canon32_def, fp32_isNan] >> simp_tac std_ss []
+QED
+
+Theorem canon_id:
+  ~fp32_isNan r ==> canon32 r = r
+Proof
+  rw[canon32_def]
+QED
+
+Theorem rnd_spec_le:
+  rnd_spec q sk e <= 2139095040
+Proof
+  rewrite_tac[rnd_spec_def, LET_DEF] >> BETA_TAC >> COND_CASES_TAC >> rewrite_tac[MIN_LE, LESS_EQ_REFL, ZERO_LESS_EQ]
+QED
+
+Theorem or_sign:
+  b < 2 ** 31 ==> (0x80000000w || n2w b : word32) = n2w (2 ** 31 + b) /\ (0w || n2w b : word32) = n2w b
+Proof
+  strip_tac >> rewrite_tac[WORD_OR_CLAUSES] >>
+  `~word_msb (n2w b : word32)` by (simp_tac (srw_ss()) [word_msb_n2w, bitTheory.BIT_def, bitTheory.BITS_THM] >>
+      `b DIV 2147483648 = 0` by (irule LESS_DIV_EQ_ZERO >> fs[]) >> asm_rewrite_tac[] >> EVAL_TAC) >>
+  `0x80000000w || n2w b = 0x80000000w + (n2w b : word32)` by (pop_assum mp_tac >> BBLAST_TAC) >>
+  pop_assum SUBST1_TAC >> rewrite_tac[word_add_n2w] >> EVAL_TAC
+QED
+
+Theorem rnd_not_nan:
+  b <= 2139095040 ==> ~fp32_isNan (n2w b) /\ ~fp32_isNan (n2w (2 ** 31 + b))
+Proof
+  rewrite_tac[nan_bits2, fexp_def, ffrac_def] >> strip_tac >> simp_tac (srw_ss()) [] >>
+  `b < 4294967296 /\ 2147483648 + b < 4294967296` by decide_tac >> asm_simp_tac std_ss [LESS_MOD] >>
+  `b = b DIV 8388608 * 8388608 + b MOD 8388608 /\ b MOD 8388608 < 8388608` by metis_tac[DIVISION, DECIDE ``0 < 8388608n``] >>
+  qabbrev_tac `D = b DIV 8388608` >> qabbrev_tac `R = b MOD 8388608` >>
+  `D <= 255` by decide_tac >>
+  `(2147483648 + b) DIV 8388608 = 256 + D /\ (2147483648 + b) MOD 8388608 = R` by
+     (conj_tac >| [irule DIV_UNIQUE >> qexists_tac `R`, irule MOD_UNIQUE >> qexists_tac `256 + D`] >> decide_tac) >>
+  `D MOD 256 = D /\ (256 + D) MOD 256 = D` by (conj_tac >| [irule LESS_MOD, irule MOD_UNIQUE >> qexists_tac `1`] >> decide_tac) >>
+  asm_rewrite_tac[] >> decide_tac
+QED
+
+Theorem zero_not_nan:
+  ~fp32_isNan (0x80000000w : word32) /\ ~fp32_isNan (0w : word32)
+Proof
+  rewrite_tac[nan_bits2, fexp_def, ffrac_def] >> EVAL_TAC
+QED
+
+Theorem inf_w:
+  float_to_fp32 (float_plus_infinity (:23 # 8)) = 0x7F800000w /\ float_to_fp32 (float_minus_infinity (:23 # 8)) = 0xFF800000w
+Proof
+  simp[float_plus_infinity_def, float_minus_infinity_def, float_negate_def, float_to_fp32_def] >> EVAL_TAC
+QED
+
+Theorem sign_bits:
+  ((x ?? y) && 0x80000000w : word32) = (if word_msb x <> word_msb y then 0x80000000w else 0w) /\
+  (0x80000000w || 0x7F800000w : word32) = 0xFF800000w /\ (0w || 0x7F800000w : word32) = 0x7F800000w
+Proof
+  conj_tac >- (Cases_on `word_msb x <=> word_msb y` >> asm_rewrite_tac[] >> pop_assum mp_tac >> BBLAST_TAC) >> EVAL_TAC
+QED
+
+Theorem mant_zero:
+  mant w = 0 <=> fexp w = 0 /\ ffrac w = 0
+Proof
+  rw[mant_def]
+QED
+
+Theorem val_zero:
+  ((if b then -1 else 1) * (&m * (2 pow k / 2 pow 512)) = 0r) <=> m = 0
+Proof
+  `2 pow k / 2r pow 512 <> 0` by (simp_tac std_ss [real_div, REAL_ENTIRE, POW_NZ, REAL_INV_EQ_0, REAL_ARITH ``2r <> 0``]) >>
+  Cases_on `b` >> asm_simp_tac std_ss [REAL_ENTIRE, REAL_ARITH ``-1r <> 0 /\ 1r <> 0``, REAL_OF_NUM_EQ]
+QED
+
+Theorem sgnw_eq:
+  ((if a then 1w else 0w : word1) = if b then 1w else 0w) <=> (a = b)
+Proof
+  Cases_on `a` >> Cases_on `b` >> EVAL_TAC
+QED
+
+Theorem fin_or_255:
+  fexp w < 255 \/ fexp w = 255
+Proof
+  mp_tac (Q.SPEC `w` (GEN_ALL fexp_lt)) >> simp_tac arith_ss []
+QED
+
+(* ---- Multiplication ---- *)
+
+Definition rnd_w_def:
+  rnd_w (sg:word32) (zs:word32) q sk e = let b = rnd_spec q sk e in if b = 0 then zs else sg || n2w b
+End
+
+Definition fmul_w_def:
+  fmul_w (x:word32) y =
+    let ax = x && 0x7FFFFFFFw in let ay = y && 0x7FFFFFFFw in
+    if 0x7F800000w <+ ax \/ 0x7F800000w <+ ay then 0x7FC00000w else
+    let sg = (x ?? y) && 0x80000000w in
+    if ax = 0x7F800000w \/ ay = 0x7F800000w then (if ax = 0w \/ ay = 0w then 0x7FC00000w else sg || 0x7F800000w)
+    else if ax = 0w \/ ay = 0w then sg
+    else rnd_w sg sg (mant x * mant y) F (eexp x + eexp y + 212)
+End
+
+val fv_tac = fn v =>
+  (qspec_then v mp_tac (Q.GEN `w` fp32_unpack) >> impl_tac >- first_assum ACCEPT_TAC >> disch_then (fn th => rewrite_tac[th])) ORELSE
+  (qspec_then v mp_tac (Q.GEN `w` fv_special) >> impl_tac >- first_assum ACCEPT_TAC >> disch_then (fn th => rewrite_tac[th]));
+
+val absv_tac =
+  qabbrev_tac `rx = (if word_msb x then -1 else 1) * (&mant x * (2 pow (eexp x + 362) / 2r pow 512))` >>
+  qabbrev_tac `ry = (if word_msb y then -1 else 1) * (&mant y * (2 pow (eexp y + 362) / 2r pow 512))` >>
+  `(rx = 0 <=> mant x = 0) /\ (ry = 0 <=> mant y = 0)` by (qunabbrev_tac `rx` >> qunabbrev_tac `ry` >> rewrite_tac[val_zero]);
+
+Theorem mulA:
+  (fexp x = 255 /\ ffrac x <> 0) \/ (fexp y = 255 /\ ffrac y <> 0) ==> canon32 (fp32_mul roundTiesToEven x y) = 0x7FC00000w
+Proof
+  rewrite_tac[fp32_mul_def, float_mul_def] >> strip_tac >>
+  `fexp x < 255 \/ fexp x = 255` by rewrite_tac[fin_or_255] >> `fexp y < 255 \/ fexp y = 255` by rewrite_tac[fin_or_255] >>
+  TRY (`F` suffices_by rewrite_tac[] >> decide_tac) >>
+  fv_tac `x` >> fv_tac `y` >> asm_rewrite_tac[] >> simp_tac (srw_ss()) [] >>
+  rpt (BasicProvers.TOP_CASE_TAC >> simp_tac (srw_ss()) []) >>
+  irule canon_nan >> rewrite_tac[some_nan_properties]
+QED
+
+Theorem mulB:
+  ~(fexp x = 255 /\ ffrac x <> 0) /\ ~(fexp y = 255 /\ ffrac y <> 0) /\ ((fexp x = 255 /\ ffrac x = 0) \/ (fexp y = 255 /\ ffrac y = 0)) ==>
+  canon32 (fp32_mul roundTiesToEven x y) =
+    if mant x = 0 \/ mant y = 0 then 0x7FC00000w else if word_msb x <> word_msb y then 0xFF800000w else 0x7F800000w
+Proof
+  rewrite_tac[fp32_mul_def, float_mul_def] >> strip_tac >>
+  `fexp x < 255 \/ fexp x = 255` by rewrite_tac[fin_or_255] >> `fexp y < 255 \/ fexp y = 255` by rewrite_tac[fin_or_255] >>
+  TRY (`F` suffices_by rewrite_tac[] >> decide_tac) >>
+  fv_tac `x` >> fv_tac `y` >> absv_tac >> rewrite_tac[fp32_fields_w, binary_ieeeTheory.float_accfupds, combinTheory.K_THM, sgnw_ne] >>
+  `fexp x <> 0 ==> mant x <> 0` by rw[mant_def] >> `fexp y <> 0 ==> mant y <> 0` by rw[mant_def] >>
+  asm_simp_tac (srw_ss()) [sgnw_eq] >> rw[] >> fs[sgnw_eq] >> TRY (irule canon_nan >> rewrite_tac[some_nan_properties] >> NO_TAC) >>
+  rewrite_tac[inf_w] >> EVAL_TAC >> rewrite_tac[float_tests]
 QED
