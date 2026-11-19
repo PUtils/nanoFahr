@@ -1331,3 +1331,88 @@ val _ = (e sq_tac; e sq_tac; e sq_tac; e sq_tac; e sq_tac; e sq_tac);
 
 val sqrt_parts_ok = save_thm ("sqrt_parts_ok", top_thm ());
 val _ = drop ();
+
+Definition fsqrt_w_def:
+  fsqrt_w (x:word32) =
+    let ax = x && 0x7FFFFFFFw in
+    if 0x7F800000w <+ ax then 0x7FC00000w
+    else if ax = 0w then x
+    else if word_msb x then 0x7FC00000w
+    else if ax = 0x7F800000w then x
+    else let (r, sk, e) = sqrt_parts (mant x) (eexp x) in rnd_w 0w 0w r sk e
+End
+
+Theorem zero_words:
+  (fexp x = 0 /\ ffrac x = 0 ==> x = if word_msb x then 0x80000000w else 0w) /\
+  fp32_to_float 0x80000000w = float_minus_zero (:23 # 8)
+Proof
+  conj_tac >- (strip_tac >> once_rewrite_tac[GSYM fp32_to_float_11] >> rewrite_tac[fp32_fields_w] >>
+               Cases_on `word_msb x` >> asm_rewrite_tac[] >> EVAL_TAC) >>
+  EVAL_TAC >> simp[float_minus_zero_def, float_plus_zero_def, float_negate_def]
+QED
+
+Theorem neg0_w:
+  fp32_to_float x = float_minus_zero (:23 # 8) ==> fexp x = 0 /\ ffrac x = 0
+Proof
+ 
+  strip_tac >> `x = float_to_fp32 (fp32_to_float x)` by rewrite_tac[float_to_fp32_fp32_to_float] >>
+  pop_assum mp_tac >> asm_rewrite_tac[zero_bits] >> disch_then SUBST1_TAC >> rewrite_tac[fexp_def, ffrac_def] >> EVAL_TAC
+QED
+
+val _ = g `fsqrt_w x = canon32 (fp32_sqrt roundTiesToEven x)`;
+val _ = e (rewrite_tac[fsqrt_w_def] >> CONV_TAC (LAND_CONV (SIMP_CONV std_ss [LET_THM])) >> rewrite_tac[mag_cases] >>
+  rewrite_tac[fp32_sqrt_def, combinTheory.o_THM, float_sqrt_def, sign_field, sgnw_eq] >>
+  `((if word_msb x then 1w else 0w : word1) = 0w) <=> ~word_msb x` by (Cases_on `word_msb x` >> asm_rewrite_tac[] >> EVAL_TAC) >>
+  pop_assum (fn th => rewrite_tac[th]) >>
+  Cases_on `fexp x = 255`);
+(* infinite / nan *)
+val _ = e (drule fv_special >> disch_then (fn th => rewrite_tac[th]) >> asm_rewrite_tac[] >> Cases_on `ffrac x = 0` >> asm_rewrite_tac[] >>
+   Cases_on `word_msb x` >> asm_rewrite_tac[] >>
+   TRY (Cases_on `fp32_to_float x = float_minus_zero (:23 # 8)` >-
+          (drule neg0_w >> strip_tac >> qpat_x_assum `fexp x = 255` mp_tac >> asm_rewrite_tac[] >> simp_tac arith_ss []) >> asm_rewrite_tac[]) >>
+   simp_tac (srw_ss()) [] >>
+   FIRST [irule canon_nan >> rewrite_tac[some_nan_properties] >> NO_TAC,
+          rewrite_tac[inf_w] >> `~fp32_isNan (0x7F800000w:word32)` by (rewrite_tac[nan_bits2, fexp_def, ffrac_def] >> EVAL_TAC) >>
+          drule canon_id >> disch_then SUBST1_TAC >>
+          qspecl_then [`x`, `0x7F800000w`] mp_tac (Q.GENL [`x`, `y`] inf_eq) >>
+          impl_tac >- (asm_rewrite_tac[] >> rewrite_tac[fexp_def, ffrac_def] >> EVAL_TAC) >>
+          disch_then (fn th => rewrite_tac[th]) >> asm_rewrite_tac[] >> EVAL_TAC]);
+(* finite *)
+val _ = e (`fexp x < 255` by (mp_tac (Q.SPEC `x` (GEN_ALL fin_or_255)) >> asm_rewrite_tac[]) >> asm_rewrite_tac[] >>
+   Cases_on `fexp x = 0 /\ ffrac x = 0` >> asm_rewrite_tac[]);
+val _ = e (qpat_x_assum `_ /\ _` strip_assume_tac >> drule_all (cj 1 zero_words) >> strip_tac >> Cases_on `word_msb x` >> asm_rewrite_tac[] >>
+   FIRST [rewrite_tac[cj 2 zero_words, zero_bits] >> irule (GSYM canon_id) >> rewrite_tac[zero_not_nan] >> NO_TAC,
+          ALL_TAC]);
+
+Theorem fv0:
+  float_value (fp32_to_float (0w:word32)) = Float 0
+Proof
+ 
+  `fexp (0w:word32) < 255 /\ mant (0w:word32) = 0` by (rewrite_tac[mant_zero, fexp_def, ffrac_def] >> EVAL_TAC) >>
+  drule fp32_unpack >> disch_then (fn th => rewrite_tac[th]) >> asm_rewrite_tac[REAL_MUL_LZERO, REAL_MUL_RZERO]
+QED
+
+val th0 = prove(``2 * abs 0r <= ulp (:23 # 8)``, rewrite_tac[ABS_0, REAL_MUL_RZERO] >> irule REAL_LT_IMP_LE >> rewrite_tac[binary_ieeeTheory.ulp_positive]);
+val _ = e (rewrite_tac[fv0] >> simp_tac (srw_ss()) [] >> rewrite_tac[realTheory.SQRT_0, round_snd, MATCH_MP round_roundTiesToEven_is_plus_zero th0, zero_bits]);
+val _ = e (rewrite_tac[MATCH_MP canon_id (cj 2 zero_not_nan)]);
+(* nonzero finite *)
+val _ = e (Cases_on `word_msb x` >> asm_rewrite_tac[]);
+val _ = e (Cases_on `fp32_to_float x = float_minus_zero (:23 # 8)` >- (drule neg0_w >> strip_tac >> qpat_x_assum `~(_ /\ _)` mp_tac >> asm_rewrite_tac[]) >>
+   asm_rewrite_tac[] >> CONV_TAC SYM_CONV >> irule canon_nan >> rewrite_tac[some_nan_properties]);
+val fv_case = TypeBase.case_def_of ``:float_value``;
+val _ = e (drule fp32_unpack >> disch_then (fn th => rewrite_tac[th]) >> qpat_x_assum `~word_msb x` (fn th => rewrite_tac[th, REAL_MUL_LID, fv_case, round_snd]) >>
+   qspecl_then [`mant x`, `eexp x`] mp_tac (Q.GENL [`m`, `ex`] sqrt_parts_ok));
+val _ = e (impl_tac >- (rewrite_tac[mant_lt] >> drule eexp_range >> strip_tac >> asm_rewrite_tac[] >>
+                `mant x <> 0` by asm_rewrite_tac[mant_zero] >> decide_tac) >>
+   strip_tac >> qpat_x_assum `sqrt_parts _ _ = _` (fn th => rewrite_tac[th]) >> simp_tac std_ss [] >>
+   qpat_x_assum `sqrt _ = _` (fn th => rewrite_tac[th]));
+val _ = e (rewrite_tac[round_snd] >> qspecl_then [`r`, `sk`, `e`, `d`, `F`, `F`] mp_tac (Q.GENL [`q`, `sk`, `e`, `d`, `s`, `toneg`] rnd_spec_round) >>
+   impl_tac >- (`0 < r` by (irule LESS_LESS_EQ_TRANS >> qexists_tac `2 ** 25` >> asm_rewrite_tac[] >> EVAL_TAC) >>
+     rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> disch_then kall_tac >> first_assum ACCEPT_TAC));
+val _ = e (   rewrite_tac[REAL_MUL_LID] >> disch_then (fn th => rewrite_tac[th]) >>
+   qspecl_then [`F`, `r`, `sk`, `e`] mp_tac (Q.GENL [`s`, `q`, `sk`, `e`] rnd_w_pos) >> rewrite_tac[] >>
+   disch_then (fn th => rewrite_tac[th]) >> simp_tac std_ss [LET_THM] >>
+   Cases_on `rnd_spec r sk e = 0` >> asm_rewrite_tac[zero_bits, float_to_fp32_fp32_to_float, MATCH_MP canon_id (cj 2 zero_not_nan)] >>
+   CONV_TAC SYM_CONV >> irule canon_id >> rewrite_tac[MATCH_MP rnd_not_nan rnd_spec_le]);
+val fsqrt_correct = save_thm ("fsqrt_correct", top_thm ());
+val _ = drop ();
