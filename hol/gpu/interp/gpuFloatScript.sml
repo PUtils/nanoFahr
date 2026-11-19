@@ -298,3 +298,63 @@ Proof
   asm_simp_tac (srw_ss()) [sgnw_eq] >> rw[] >> fs[sgnw_eq] >> TRY (irule canon_nan >> rewrite_tac[some_nan_properties] >> NO_TAC) >>
   rewrite_tac[inf_w] >> EVAL_TAC >> rewrite_tac[float_tests]
 QED
+
+Theorem mulC:
+  fexp x < 255 /\ fexp y < 255 /\ (mant x = 0 \/ mant y = 0) ==>
+  canon32 (fp32_mul roundTiesToEven x y) = if word_msb x <> word_msb y then 0x80000000w else 0w
+Proof
+  rewrite_tac[fp32_mul_def, float_mul_def] >> strip_tac >> fv_tac `x` >> fv_tac `y` >> absv_tac >>
+  rewrite_tac[fp32_fields_w, binary_ieeeTheory.float_accfupds, combinTheory.K_THM, sgnw_ne] >>
+  `rx * ry = 0` by (rewrite_tac[REAL_ENTIRE] >> metis_tac[]) >>
+  simp_tac (srw_ss()) [round_snd] >> pop_assum (fn th => rewrite_tac[th]) >>
+  `2 * abs 0r <= ulp (:23 # 8)` by simp_tac (srw_ss()) [ulp_positive] >>
+  Cases_on `word_msb x <=> word_msb y` >> asm_rewrite_tac[] >>
+  FIRST (map (fn t => drule t >> disch_then (fn th => rewrite_tac[th, zero_bits]) >> irule canon_id >> rewrite_tac[zero_not_nan])
+           [round_roundTiesToEven_is_plus_zero, round_roundTiesToEven_is_minus_zero])
+QED
+
+Theorem rnd_w_ok:
+  rnd_w (if s then 0x80000000w else 0w) (if s then 0x80000000w else 0w) q sk e =
+  let b = rnd_spec q sk e in if b = 0 then (if s then 0x80000000w else 0w) else n2w (if s then 2 ** 31 + b else b)
+Proof
+  rewrite_tac[rnd_w_def] >> simp_tac std_ss [LET_THM] >>
+  `rnd_spec q sk e < 2 ** 31` by (mp_tac rnd_spec_le >> simp_tac arith_ss []) >>
+  drule or_sign >> rewrite_tac[EVAL ``2n ** 31``] >> strip_tac >>
+  Cases_on `rnd_spec q sk e = 0` >> asm_rewrite_tac[] >> Cases_on `s` >> asm_rewrite_tac[]
+QED
+
+Theorem rnd_w_not_nan:
+  ~fp32_isNan (rnd_w (if s then 0x80000000w else 0w) (if s then 0x80000000w else 0w) q sk e)
+Proof
+  rewrite_tac[rnd_w_ok] >> simp_tac std_ss [LET_THM] >> rw[zero_not_nan] >>
+  mp_tac (MATCH_MP rnd_not_nan rnd_spec_le) >> rewrite_tac[EVAL ``2n ** 31``] >> metis_tac[ADD_COMM]
+QED
+
+Theorem mulD:
+  fexp x < 255 /\ fexp y < 255 /\ mant x <> 0 /\ mant y <> 0 ==>
+  canon32 (fp32_mul roundTiesToEven x y) =
+    let sg = (if word_msb x <> word_msb y then 0x80000000w else 0w) in rnd_w sg sg (mant x * mant y) F (eexp x + eexp y + 212)
+Proof
+  strip_tac >> simp_tac std_ss [LET_THM] >> irule EQ_TRANS >>
+  qexists_tac `canon32 (rnd_w (if word_msb x <> word_msb y then 0x80000000w else 0w) (if word_msb x <> word_msb y then 0x80000000w else 0w)
+     (mant x * mant y) F (eexp x + eexp y + 212))` >>
+  reverse conj_tac >- (irule canon_id >> rewrite_tac[rnd_w_not_nan]) >>
+  AP_TERM_TAC >> rewrite_tac[rnd_w_ok] >> mp_tac fmul_math >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >>
+  disch_then (fn th => rewrite_tac[th]) >> simp_tac std_ss [LET_THM]
+QED
+
+Theorem fmul_w_correct:
+  fmul_w x y = canon32 (fp32_mul roundTiesToEven x y)
+Proof
+  rewrite_tac[fmul_w_def] >> simp_tac std_ss [LET_THM] >> rewrite_tac[mag_cases, cj 1 sign_bits] >>
+  Cases_on `fexp x = 255 /\ ffrac x <> 0 \/ fexp y = 255 /\ ffrac y <> 0` >- (asm_rewrite_tac[] >> metis_tac[mulA]) >>
+  asm_rewrite_tac[] >> pop_assum (strip_assume_tac o REWRITE_RULE [cj 2 (SPEC_ALL DE_MORGAN_THM)]) >>
+  Cases_on `fexp x = 255 /\ ffrac x = 0 \/ fexp y = 255 /\ ffrac y = 0` >-
+    (asm_rewrite_tac[] >> mp_tac mulB >> impl_tac >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> fs[]) >>
+     disch_then (fn th => rewrite_tac[th, mant_zero]) >> Cases_on `word_msb x <=> word_msb y` >> asm_rewrite_tac[sign_bits]) >>
+  asm_rewrite_tac[] >> `fexp x < 255 /\ fexp y < 255` by metis_tac[fin_or_255] >>
+  Cases_on `fexp x = 0 /\ ffrac x = 0 \/ fexp y = 0 /\ ffrac y = 0` >- (asm_rewrite_tac[] >> metis_tac[mulC, mant_zero]) >>
+  asm_rewrite_tac[] >> `mant x <> 0 /\ mant y <> 0` by fs[mant_zero] >>
+  mp_tac mulD >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >>
+  disch_then (fn th => rewrite_tac[th]) >> simp_tac std_ss [LET_THM]
+QED
