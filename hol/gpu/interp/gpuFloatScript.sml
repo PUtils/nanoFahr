@@ -1151,3 +1151,35 @@ Proof
     first_x_assum (qspecl_then [`F`, `w2n x`] mp_tac) >> impl_tac >- asm_rewrite_tac[] >>
     rewrite_tac[EVAL ``2n ** 31``, REAL_MUL_LID] >> disch_then (fn th => rewrite_tac[th])]
 QED
+
+(* ---- Float to integer ---- *)
+
+Definition tval_def:
+  tval m e = if 150 <= e then m * 2 ** (e - 150) else m DIV 2 ** (150 - e)
+End
+
+Theorem floor_val:
+  INT_FLOOR (&m * (2 pow (e + 362) / 2 pow 512)) = &(tval m e)
+Proof
+  rewrite_tac[INT_FLOOR, tval_def, real_of_int_num, real_of_int_add] >> Cases_on `150 <= e` >> asm_rewrite_tac[] >| [
+    `e + 362 = (e - 150) + 512` by decide_tac >> pop_assum SUBST1_TAC >>
+    `2r pow 512 <> 0` by simp_tac std_ss [POW_NZ, REAL_ARITH ``2r <> 0``] >>
+    rewrite_tac[REAL_POW_ADD] >>
+    `!y. y * 2r pow 512 / 2 pow 512 = y` by (pop_assum mp_tac >> rpt (pop_assum kall_tac) >> RealField.REAL_FIELD_TAC) >>
+    pop_assum (fn th => rewrite_tac[th]) >> rewrite_tac[GSYM REAL_OF_NUM_MUL, REAL_OF_NUM_POW, REAL_LE_REFL, REAL_LT_ADDR, REAL_LT_01],
+    qabbrev_tac `k = 150 - e` >> `0 < 2n ** k /\ 0 < 2r pow k` by simp[] >>
+    `2 pow (e + 362) / 2 pow 512 = inv (2r pow k)` by
+       (`2r pow 512 = 2 pow (e + 362) * 2 pow k` by (rewrite_tac[GSYM REAL_POW_ADD] >> qunabbrev_tac `k` >> AP_TERM_TAC >> decide_tac) >>
+        pop_assum SUBST1_TAC >> `2r pow (e + 362) <> 0 /\ 2r pow k <> 0` by simp[] >>
+        rpt (pop_assum mp_tac) >> rpt (pop_assum kall_tac) >> RealField.REAL_FIELD_TAC) >>
+    pop_assum SUBST1_TAC >>
+    `m = m DIV 2 ** k * 2 ** k + m MOD 2 ** k /\ m MOD 2 ** k < 2 ** k` by metis_tac[DIVISION] >>
+    qabbrev_tac `qq = m DIV 2 ** k` >> qabbrev_tac `rr = m MOD 2 ** k` >>
+    qpat_x_assum `m = _` SUBST1_TAC >>
+    rewrite_tac[GSYM REAL_OF_NUM_ADD, GSYM REAL_OF_NUM_MUL, GSYM REAL_OF_NUM_POW, GSYM real_div] >>
+    `(&rr:real) < 2 pow k` by (rewrite_tac[REAL_OF_NUM_POW, REAL_OF_NUM_LT] >> first_assum ACCEPT_TAC) >>
+    `2r pow k <> 0` by simp[] >>
+    `(&qq * 2 pow k + &rr) / 2 pow k = &qq + &rr / 2 pow k` by (pop_assum mp_tac >> RealField.REAL_FIELD_TAC) >>
+    pop_assum SUBST1_TAC >> `0 <= &rr / 2r pow k /\ &rr / 2 pow k < 1` by simp[REAL_LE_DIV, REAL_LT_LDIV_EQ] >>
+    pop_assum mp_tac >> pop_assum mp_tac >> REAL_ARITH_TAC]
+QED
