@@ -711,3 +711,76 @@ val _ = e (qexists_tac `dl` >> rpt conj_tac >| [
 
 val add_val = save_thm ("add_val", top_thm ());
 val _ = drop ();
+
+Theorem rnd_w_pos:
+  rnd_w (if s then 0x80000000w else 0w) 0w q sk e =
+  let b = rnd_spec q sk e in if b = 0 then 0w else n2w (if s then 2 ** 31 + b else b)
+Proof
+  rewrite_tac[rnd_w_def] >> simp_tac std_ss [LET_THM] >>
+  `rnd_spec q sk e < 2 ** 31` by (mp_tac rnd_spec_le >> simp_tac arith_ss []) >>
+  drule or_sign >> rewrite_tac[EVAL ``2n ** 31``] >> strip_tac >>
+  Cases_on `rnd_spec q sk e = 0` >> asm_rewrite_tac[] >> Cases_on `s` >> asm_rewrite_tac[]
+QED
+
+Theorem rnd_w_pos_not_nan:
+  ~fp32_isNan (rnd_w (if s then 0x80000000w else 0w) 0w q sk e)
+Proof
+  rewrite_tac[rnd_w_pos] >> simp_tac std_ss [LET_THM] >> rw[zero_not_nan] >>
+  mp_tac (MATCH_MP rnd_not_nan rnd_spec_le) >> rewrite_tac[EVAL ``2n ** 31``] >> metis_tac[ADD_COMM]
+QED
+
+Theorem sgn_add:
+  (if a then -1 else 1r) * x + (if b then -1 else 1) * y = (if a then -1 else 1) * (x + (if a <> b then -1 else 1) * y)
+Proof
+  Cases_on `a` >> Cases_on `b` >> simp[] >> REAL_ARITH_TAC
+QED
+
+Theorem add_parts_zero:
+  (add_parts 0 ea 0 eb diff = (q, sk) ==> q = 0 /\ ~sk) /\
+  (add_parts ma ea mb eb F = (0, sk) ==> ma = 0)
+Proof
+  rewrite_tac[add_parts_def, LET_DEF] >> BETA_TAC >> rewrite_tac[MULT_CLAUSES, ZERO_DIV, ZERO_MOD, pairTheory.PAIR_EQ] >>
+  `!n. 0 < 2n ** n` by simp[] >> rw[ZERO_DIV, ZERO_MOD] >> fs[]
+QED
+
+(* Developed in the proof manager and replayed. *)
+val _ = g `fexp a < 255 /\ fexp b < 255 /\ fexp b * 2 ** 23 + ffrac b <= fexp a * 2 ** 23 + ffrac a /\
+  add_parts (mant a) (eexp a) (mant b) (eexp b) (word_msb a <> word_msb b) = (q, sk) ==>
+  float_to_fp32 (float_round roundTiesToEven ((mant a = 0 /\ mant b = 0 /\ word_msb a = word_msb b) /\ word_msb a)
+     ((if word_msb a then -1 else 1) * (&mant a * (2 pow (eexp a + 362) / 2 pow 512)) +
+      (if word_msb b then -1 else 1) * (&mant b * (2 pow (eexp b + 362) / 2 pow 512)))) =
+  if q = 0 then (if word_msb a /\ word_msb b then 0x80000000w else 0w)
+  else rnd_w (if word_msb a then 0x80000000w else 0w) 0w q sk (eexp a + 324)`;
+val _ = e (strip_tac >> qspecl_then [`a`, `b`] mp_tac (Q.GENL [`x`, `y`] mag_order) >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+   `39 <= eexp a - eexp b ==> 2 ** 23 <= mant a` by (rewrite_tac[mant_def, eexp_def] >> rw[]) >>
+   qspecl_then [`mant a`, `mant b`, `eexp a`, `eexp b`, `word_msb a <> word_msb b`, `q`, `sk`] mp_tac
+     (Q.GENL [`ma`, `mb`, `ea`, `eb`, `diff`, `q`, `sk`] add_val) >>
+   impl_tac >- (rewrite_tac[mant_lt] >> rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+   rewrite_tac[sgn_add] >> pop_assum (fn th => rewrite_tac[th]));
+val _ = e (Cases_on `q = 0` >> pop_assum (fn th => assume_tac th >> rewrite_tac[th]));
+(* zero sum *)
+val _ = e (`~sk` by (strip_tac >> res_tac >> qpat_x_assum `2 ** 25 <= q` mp_tac >> qpat_x_assum `q = 0` SUBST1_TAC >> EVAL_TAC) >>
+   `d = 0` by metis_tac[] >>
+   qpat_x_assum `d = 0` (fn th => rewrite_tac[th]) >> rewrite_tac[REAL_ADD_RID, REAL_MUL_LZERO, REAL_MUL_RZERO]);
+val _ = e (sg `((mant a = 0 /\ mant b = 0 /\ (word_msb a <=> word_msb b)) /\ word_msb a) <=> word_msb a /\ word_msb b`);
+val _ = e (eq_tac >- metis_tac[] >> strip_tac >> `word_msb a <=> word_msb b` by metis_tac[] >> asm_rewrite_tac[]);
+val _ = e (`add_parts (mant a) (eexp a) (mant b) (eexp b) F = (0, sk)` by
+     (qpat_x_assum `add_parts _ _ _ _ _ = _` mp_tac >> qpat_x_assum `q = 0` SUBST1_TAC >>
+      qpat_x_assum `word_msb a <=> word_msb b` (fn th => rewrite_tac[th])) >>
+   `mant a = 0` by metis_tac[add_parts_zero] >> asm_rewrite_tac[] >>
+   qpat_x_assum `mant b <= _` mp_tac >> asm_rewrite_tac[MULT_CLAUSES] >> decide_tac);
+val _ = e (pop_assum (fn th => rewrite_tac[th]) >> `2 * abs 0r <= ulp (:23 # 8)` by simp_tac (srw_ss()) [ulp_positive] >>
+   Cases_on `word_msb a /\ word_msb b` >> asm_rewrite_tac[] >>
+   FIRST (map (fn t => drule t >> disch_then (fn th => rewrite_tac[th, zero_bits]) >> NO_TAC)
+           [round_roundTiesToEven_is_plus_zero, round_roundTiesToEven_is_minus_zero]));
+val _ = e (`~(mant a = 0 /\ mant b = 0)` by (strip_tac >> qpat_x_assum `add_parts _ _ _ _ _ = _` mp_tac >> asm_rewrite_tac[] >>
+      strip_tac >> drule (cj 1 add_parts_zero) >> asm_rewrite_tac[]) >>
+   `((mant a = 0 /\ mant b = 0 /\ (word_msb a <=> word_msb b)) /\ word_msb a) <=> F` by metis_tac[] >>
+   pop_assum (fn th => rewrite_tac[th]) >>
+   qspecl_then [`q`, `sk`, `eexp a + 324`, `d`, `word_msb a`, `F`] mp_tac (Q.GENL [`q`, `sk`, `e`, `d`, `s`, `toneg`] rnd_spec_round) >>
+   impl_tac >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> decide_tac) >>
+   disch_then (fn th => rewrite_tac[th]) >> rewrite_tac[rnd_w_pos] >> simp_tac std_ss [LET_THM] >>
+   rw[zero_bits, float_to_fp32_fp32_to_float]);
+
+val addD = save_thm ("addD", top_thm ());
+val _ = drop ();
