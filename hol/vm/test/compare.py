@@ -32,6 +32,9 @@ def main():
     lines = [conformance.to_line(v) for v in kept]
     text = "\n".join(lines) + "\n"
     want = subprocess.run([args.ref], input=text, capture_output=True, text=True)
+    if want.returncode != 0 or len(want.stdout.splitlines()) != len(lines):
+        print(f"FAIL the reference exited {want.returncode} with {len(want.stdout.splitlines())} lines for {len(lines)}\n{want.stderr[:1000]}")
+        return 1
     got = subprocess.run([args.vm], input=text, capture_output=True, text=True,
                          env=dict(os.environ, CML_HEAP_SIZE=args.heap, CML_STACK_SIZE="64"))
     w, g = want.stdout.splitlines(), got.stdout.splitlines()

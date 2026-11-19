@@ -1,0 +1,3 @@
+#!/bin/sh
+# The HOL4 reference in its --file mode, for tests/file.py as --vm, against the recorded answers as --ref.
+exec "${NFHOL_REF:-$(dirname "$0")/nfhol_ref_x64}" --file "$@"

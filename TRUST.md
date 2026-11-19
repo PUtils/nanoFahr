@@ -56,7 +56,7 @@ These are hypotheses of `nfrun_compiled_correct`. [hol4-compiled-code.md](docs/d
 
 | Claim | Evidence | Gap |
 |---|---|---|
-| The compiled VM, runner and API agree with the retired Rocq specification and C loader | `hol/vm/test/run.sh`: 20,571 conformance vectors, 12,037 whole files, 400 systems, through the test harnesses and through the C API | Only the inputs tried. The Rocq and C answers were recorded once (`tests/golden.py`), so a new vector has no answer until the HOL4 reference in `hol/ref` covers it |
+| The compiled VM, runner and API agree with the retired Rocq specification and C loader | `hol/vm/test/run.sh`: 20,571 conformance vectors, 12,037 whole files, 400 systems, through the test harnesses and through the C API | Only the inputs tried. The oracle is the HOL4 reference in `hol/ref`, the specification translated to CakeML by a proof-producing translator; the harness around it is not proved. Its answers are checked against the Rocq and C ones, recorded once (`tests/golden.py`) |
 | The tests notice bugs | Bugs planted in the VM, the loader and the multi-instance layer were caught, as `hol/vm/README.md` lists | Only those bugs |
 | The proofs use the rules they claim | Bugs planted in `machineScript.sml` and `fileScript.sml` each broke a theorem, as `hol/README.md` lists | Only those rules |
 | The assembler encodes what it should | `tests/asm.py`, against an encoder written apart from it, with what it writes run by the compiled runner | It is not proved and does not need to be: a bug makes a wrong program, not an escape |

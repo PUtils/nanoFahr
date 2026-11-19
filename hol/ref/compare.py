@@ -2,11 +2,10 @@
 """Runs the HOL4 machine on the conformance vectors and compares every final state with the retired Rocq machine's, as tests/golden.py
 recorded them.
 
-The vectors are tests/conformance.py's, with its seed. The runner's float arithmetic is the specification's own, but it has no conversion
-between integers and floats or between f64 and f32, so vectors with opcode 105, 107 or 108 anywhere in their code are left out, and
-counted.
+The vectors are tests/conformance.py's, with its seed, all of them: the runner's float functions are the specification's own, all eight,
+proved equal to ieee_ops in refProgScript.sml.
 
-usage: compare.py --ref tests/oracle/nf_ref --hol hol/ref/nfhol_ref [--count N] [--loops N] [--seed S]
+usage: compare.py --ref tests/oracle/nf_ref --hol hol/ref/nfhol_ref_x64 [--count N] [--loops N] [--seed S]
 """
 import argparse
 import os
@@ -15,10 +14,6 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tests"))
 import conformance  # noqa: E402
-
-
-def has_float(code):
-    return any(code[i] in (105, 107, 108) for i in range(0, len(code), 8))
 
 
 def main():
@@ -32,8 +27,7 @@ def main():
 
     dirs, rand, loops = conformance.generate(args.count, args.loops, args.seed)
     vectors = dirs + rand + loops
-    kept = [v for v in vectors if not has_float(v[3])]
-    lines = [conformance.to_line(v) for v in kept]
+    lines = [conformance.to_line(v) for v in vectors]
     text = "\n".join(lines) + "\n"
     want = subprocess.run([args.ref], input=text, capture_output=True, text=True)
     got = subprocess.run([args.hol], input=text, capture_output=True, text=True)
@@ -45,7 +39,7 @@ def main():
     endings = {}
     for l in w:
         endings[l.split()[0]] = endings.get(l.split()[0], 0) + 1
-    print(f"{len(kept)} vectors compared, {len(vectors) - len(kept)} using a float conversion left out; endings {dict(sorted(endings.items()))}")
+    print(f"{len(lines)} vectors compared; endings {dict(sorted(endings.items()))}")
     if bad or len(g) != len(w):
         print(f"FAIL {len(bad)} differ, {len(g)} lines for {len(w)}")
         for i in bad[:5]:
