@@ -910,3 +910,31 @@ Proof
   mp_tac addF >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> disch_then (fn th => rewrite_tac[th]) >>
   simp_tac std_ss [LET_THM]
 QED
+
+(* ---- Subtraction: addition of the negation ---- *)
+
+Theorem fp32_to_float_neg:
+  fp32_to_float (y ?? 0x80000000w) = float_negate (fp32_to_float y)
+Proof
+  rewrite_tac[fp32_to_float_def, float_negate_def] >> simp_tac (srw_ss()) [binary_ieeeTheory.float_component_equality] >>
+  BBLAST_TAC
+QED
+
+Theorem float_value_negate:
+  float_value (float_negate f) =
+    case float_value f of Float r => Float (-r) | Infinity => Infinity | NaN => NaN
+Proof
+  rewrite_tac[float_value_def, float_negate_def] >> simp_tac (srw_ss()) [] >> rw[] >>
+  simp[float_to_real_negate |> REWRITE_RULE [float_negate_def]]
+QED
+
+Theorem fsub_add:
+  canon32 (fp32_sub roundTiesToEven x y) = canon32 (fp32_add roundTiesToEven x (y ?? 0x80000000w))
+Proof
+  rewrite_tac[fp32_sub_def, fp32_add_def, fp32_to_float_neg, float_sub_def, float_add_def, float_value_negate] >>
+  `!a b : word1. (a = ~b) <=> a <> b` by BBLAST_TAC >>
+  Cases_on `float_value (fp32_to_float x)` >> Cases_on `float_value (fp32_to_float y)` >>
+  asm_simp_tac (srw_ss()) [float_negate_def, REAL_NEG_EQ0, real_sub] >> rw[] >>
+  TRY (irule EQ_TRANS >> qexists_tac `0x7FC00000w` >> conj_tac >> TRY (irule canon_nan) >> TRY (irule (GSYM canon_nan)) >>
+       rewrite_tac[some_nan_properties] >> NO_TAC) >> fs[]
+QED
