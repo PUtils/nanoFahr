@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Runs the Pancake runner, nfrun.pnk's main with the VM, on whole files, and compares what it hands @done with what the retired C loader
-and nf_step gave on the same file, as tests/golden.py recorded it.
+"""Runs the Pancake runner, nfrun.pnk's main with the VM, on whole files, and compares what it hands @done with what the reference
+gives on the same file: fileScript.sml and the machine in hol/ref, which hol/ref/oracle.py checks against the retired C loader's
+answers in tests/golden.py.
 
 The files: tests/file.py's, hostile and valid, whose code is mostly random bytes; and files built from the conformance programs of
 tests/conformance.py, so the loaded program does real work, host calls and floats included, from memory the file's data fills.
 Each line is "fuel max_code max_mem max_io max_caps allow_modules allow_hex file_hex".
 
-usage: files.py --ref tests/oracle/file_ref --vm hol/vm/test/nfruntest [--count N]
+usage: files.py --ref hol/ref/file_ref --vm hol/vm/test/nfruntest [--count N]
 """
 import argparse
 import os
@@ -83,9 +84,9 @@ def main():
     if bad:
         print(f"FAIL {len(bad)} differ")
         for i in bad[:5]:
-            print(f"  file {i}: {lines[i][:200]}\n    runner {got[i]}\n    C      {want[i]}")
+            print(f"  file {i}: {lines[i][:200]}\n    runner {got[i]}\n    ref    {want[i]}")
         return 1
-    print("PASS the Pancake runner agrees with the C loader and VM on every file")
+    print("PASS the Pancake runner agrees with the reference on every file")
     return 0
 
 

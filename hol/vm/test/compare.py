@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Runs the Pancake VM on the conformance vectors and compares every final state with the retired Rocq machine's, as tests/golden.py
-recorded them.
+"""Runs the Pancake VM on the conformance vectors and compares every final state with the reference's: the HOL4 machine in hol/ref,
+which hol/ref/oracle.py checks against the retired Rocq machine's answers in tests/golden.py.
 
 Left out, and counted: memory above the --max-mem limit, which the test buffer does not hold.
 
-usage: compare.py --ref tests/oracle/nf_ref --vm hol/vm/test/vmtest
+usage: compare.py --ref hol/ref/nf_ref --vm hol/vm/test/vmtest
 """
 import argparse
 import os
@@ -46,9 +46,9 @@ def main():
     if bad or got.returncode != 0:
         print(f"FAIL {len(bad)} differ, exit {got.returncode}, {len(g)} lines for {len(w)} {got.stderr[:200]}")
         for i in bad[:5]:
-            print(f"  vector {i}: {lines[i][:160]}\n    VM   {g[i] if i < len(g) else '(none)'}\n    Rocq {w[i]}")
+            print(f"  vector {i}: {lines[i][:160]}\n    VM   {g[i] if i < len(g) else '(none)'}\n    ref  {w[i]}")
         return 1
-    print("PASS the Pancake VM agrees with the Rocq machine on every vector")
+    print("PASS the Pancake VM agrees with the reference on every vector")
     return 0
 
 

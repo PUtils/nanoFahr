@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks a VM against the specification on generated programs. hol/vm/test/compare.py uses its vectors.
 
-Every implementation must print the same final state as the reference, now the retired
-Rocq machine's recorded answers (tests/oracle/nf_ref). The run fails if the vectors did not do real work: every opcode
+Every implementation must print the same final state as the reference, now the HOL4 machine
+(hol/ref/nf_ref), checked against the retired Rocq machine's recorded answers. The run fails if the vectors did not do real work: every opcode
 must finish without trapping, every ending must occur, and programs must run for a
 meaningful number of instructions. Agreement on code never reached proves nothing.
 
