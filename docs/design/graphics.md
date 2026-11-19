@@ -404,6 +404,8 @@ exact and it can be relied on. Hiding the vendor's part behind "it was tested" i
 
 ## Testing across APIs and cards
 
+[gpu-testing.md](gpu-testing.md) is the plan: the suite, where it runs with only this Mac, and what each place needs.
+
 Our side is proved once and not tested per platform: the translator computes the definition, given SPIR-V's specification. What is
 tested is everything below that line, where bugs are the vendors' but ours to notice. Testing can only sample it, which is why the
 [levels above](#how-much-a-program-trusts-the-gpu) keep a program's state off the GPU unless it asks.
