@@ -1,0 +1,29 @@
+// Runs un or bin on test values: @next has C write cell 0 the kind (0 un, 1 bin), 1 the op, 2 and 3 the operands, and 24 1 if there
+// was a line; the result goes in cell 4 and @report prints the cells.
+fun main() {
+  var k = @base;
+  var running = 1;
+  while (running == 1) {
+    @next(0, 0, k, 4194304);
+    var more = lds 1 (k + 192);
+    if (more == 0) {
+      running = 0;
+    } else {
+      var kind = lds 1 k;
+      var op = lds 1 (k + 8);
+      var x = lds 1 (k + 16);
+      var y = lds 1 (k + 24);
+      var r = 0;
+      if (kind == 0) {
+        var 1 a = un(op, x);
+        r = a;
+      } else {
+        var 1 b = bin(op, x, y);
+        r = b;
+      }
+      st (k + 32), r;
+      @report(0, 0, k, 4194304);
+    }
+  }
+  return 0;
+}
