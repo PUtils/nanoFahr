@@ -243,6 +243,12 @@ Proof
   Cases_on `a` >> Cases_on `b` >> EVAL_TAC
 QED
 
+Theorem mant_nz:
+  fexp w <> 0 ==> mant w <> 0
+Proof
+  rw[mant_def]
+QED
+
 Theorem fin_or_255:
   fexp w < 255 \/ fexp w = 255
 Proof
@@ -447,3 +453,122 @@ val _ = e (mp_tac (REWRITE_RULE [EVAL ``2n ** 39``] (Q.INST [`qd` |-> `ma * 5497
 
 val div_parts_ok = save_thm ("div_parts_ok", top_thm ());
 val _ = drop ();
+
+Definition fdiv_w_def:
+  fdiv_w (x:word32) y =
+    let ax = x && 0x7FFFFFFFw in let ay = y && 0x7FFFFFFFw in
+    if 0x7F800000w <+ ax \/ 0x7F800000w <+ ay then 0x7FC00000w else
+    let sg = (x ?? y) && 0x80000000w in
+    if ax = 0x7F800000w then (if ay = 0x7F800000w then 0x7FC00000w else sg || 0x7F800000w)
+    else if ay = 0x7F800000w then sg
+    else if ay = 0w then (if ax = 0w then 0x7FC00000w else sg || 0x7F800000w)
+    else if ax = 0w then sg
+    else let (q, sk, e) = div_parts (mant x) (eexp x) (mant y) (eexp y) in rnd_w sg sg q sk e
+End
+
+val div_tac =
+  rewrite_tac[fp32_div_def, float_div_def] >> strip_tac >>
+  `fexp x < 255 \/ fexp x = 255` by rewrite_tac[fin_or_255] >> `fexp y < 255 \/ fexp y = 255` by rewrite_tac[fin_or_255] >>
+  TRY (`F` suffices_by rewrite_tac[] >> decide_tac) >>
+  fv_tac `x` >> fv_tac `y` >> absv_tac >> rewrite_tac[fp32_fields_w, binary_ieeeTheory.float_accfupds, combinTheory.K_THM, sgnw_ne] >>
+  assume_tac (Q.SPEC `x` (GEN_ALL mant_nz)) >> assume_tac (Q.SPEC `y` (GEN_ALL mant_nz)) >>
+  asm_simp_tac (srw_ss()) [sgnw_eq] >> rw[] >> fs[sgnw_eq] >> TRY (irule canon_nan >> rewrite_tac[some_nan_properties] >> NO_TAC) >>
+  rewrite_tac[inf_w, zero_bits] >> EVAL_TAC >> rewrite_tac[float_tests];
+
+Theorem divA:
+  (fexp x = 255 /\ ffrac x <> 0) \/ (fexp y = 255 /\ ffrac y <> 0) ==> canon32 (fp32_div roundTiesToEven x y) = 0x7FC00000w
+Proof
+  div_tac
+QED
+
+Theorem divB:
+  ~(fexp x = 255 /\ ffrac x <> 0) /\ ~(fexp y = 255 /\ ffrac y <> 0) /\ fexp x = 255 ==>
+  canon32 (fp32_div roundTiesToEven x y) =
+    if fexp y = 255 then 0x7FC00000w else if word_msb x <> word_msb y then 0xFF800000w else 0x7F800000w
+Proof
+  div_tac
+QED
+
+Theorem divC:
+  ~(fexp y = 255 /\ ffrac y <> 0) /\ fexp x < 255 /\ fexp y = 255 ==>
+  canon32 (fp32_div roundTiesToEven x y) = if word_msb x <> word_msb y then 0x80000000w else 0w
+Proof
+  div_tac
+QED
+
+Theorem divE:
+  fexp x < 255 /\ fexp y < 255 /\ mant y = 0 ==>
+  canon32 (fp32_div roundTiesToEven x y) =
+    if mant x = 0 then 0x7FC00000w else if word_msb x <> word_msb y then 0xFF800000w else 0x7F800000w
+Proof
+  div_tac
+QED
+
+Theorem divF:
+  fexp x < 255 /\ fexp y < 255 /\ mant y <> 0 /\ mant x = 0 ==>
+  canon32 (fp32_div roundTiesToEven x y) = if word_msb x <> word_msb y then 0x80000000w else 0w
+Proof
+  rewrite_tac[fp32_div_def, float_div_def] >> strip_tac >> fv_tac `x` >> fv_tac `y` >> absv_tac >>
+  rewrite_tac[fp32_fields_w, binary_ieeeTheory.float_accfupds, combinTheory.K_THM, sgnw_ne] >>
+  `rx / ry = 0` by (`rx = 0` by metis_tac[] >> asm_rewrite_tac[real_div, REAL_MUL_LZERO]) >>
+  asm_simp_tac (srw_ss()) [round_snd] >> pop_assum (fn th => rewrite_tac[th]) >>
+  `2 * abs 0r <= ulp (:23 # 8)` by simp_tac (srw_ss()) [ulp_positive] >>
+  Cases_on `word_msb x <=> word_msb y` >> asm_rewrite_tac[] >>
+  FIRST (map (fn t => drule t >> disch_then (fn th => rewrite_tac[th, zero_bits]) >> irule canon_id >> rewrite_tac[zero_not_nan])
+           [round_roundTiesToEven_is_plus_zero, round_roundTiesToEven_is_minus_zero])
+QED
+
+Theorem eexp_range:
+  fexp w < 255 ==> 1 <= eexp w /\ eexp w <= 254
+Proof
+  rw[eexp_def]
+QED
+
+Theorem divD:
+  fexp x < 255 /\ fexp y < 255 /\ mant x <> 0 /\ mant y <> 0 ==>
+  canon32 (fp32_div roundTiesToEven x y) =
+    let sg = (if word_msb x <> word_msb y then 0x80000000w else 0w) in
+    let (q, sk, e) = div_parts (mant x) (eexp x) (mant y) (eexp y) in rnd_w sg sg q sk e
+Proof
+  strip_tac >>
+  mp_tac (Q.INST [`mx` |-> `mant x`, `ex` |-> `eexp x`, `my` |-> `mant y`, `ey` |-> `eexp y`] div_parts_ok) >>
+  impl_tac >- (rewrite_tac[mant_lt] >> metis_tac[eexp_range, NOT_ZERO_LT_ZERO]) >> strip_tac >>
+  qpat_x_assum `div_parts _ _ _ _ = _` (fn th => rewrite_tac[th]) >> simp_tac std_ss [LET_THM] >> irule EQ_TRANS >>
+  qexists_tac `canon32 (rnd_w (if word_msb x <> word_msb y then 0x80000000w else 0w) (if word_msb x <> word_msb y then 0x80000000w else 0w) q sk e)` >>
+  reverse conj_tac >- (irule canon_id >> rewrite_tac[rnd_w_not_nan]) >> AP_TERM_TAC >> rewrite_tac[rnd_w_ok] >>
+  rewrite_tac[fp32_div_def, float_div_def] >> fv_tac `x` >> fv_tac `y` >> absv_tac >>
+  rewrite_tac[fp32_fields_w, binary_ieeeTheory.float_accfupds, combinTheory.K_THM, sgnw_ne] >>
+  `ry <> 0` by metis_tac[] >> asm_simp_tac (srw_ss()) [round_snd] >>
+  `rx / ry = (if word_msb x <> word_msb y then -1 else 1) * ((&q + &rm / &mb) * (2 pow e / 2r pow 512))` by
+     (qunabbrev_tac `rx` >> qunabbrev_tac `ry` >> `&mant y * (2 pow (eexp y + 362) / 2r pow 512) <> 0` by metis_tac[val_zero, REAL_MUL_LID] >>
+      drule sgn_div >> disch_then (fn th => rewrite_tac[th]) >> asm_rewrite_tac[]) >>
+  pop_assum (fn th => rewrite_tac[th]) >>
+  qspecl_then [`q`, `sk`, `e`, `&rm / &mb`, `word_msb x <> word_msb y`, `word_msb x <> word_msb y`]
+     mp_tac (Q.GENL [`q`, `sk`, `e`, `d`, `s`, `toneg`] rnd_spec_round) >>
+  impl_tac >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
+     `0 < &mb : real` by simp[] >> simp[REAL_LE_DIV, REAL_LT_LDIV_EQ, real_div, REAL_ENTIRE, REAL_INV_EQ_0] >> fs[]) >>
+  disch_then (fn th => rewrite_tac[th]) >> rw[zero_bits, float_to_fp32_fp32_to_float] >> EVAL_TAC
+QED
+
+Theorem fdiv_w_correct:
+  fdiv_w x y = canon32 (fp32_div roundTiesToEven x y)
+Proof
+  rewrite_tac[fdiv_w_def] >> simp_tac std_ss [LET_THM] >> rewrite_tac[mag_cases, cj 1 sign_bits] >>
+  Cases_on `fexp x = 255 /\ ffrac x <> 0 \/ fexp y = 255 /\ ffrac y <> 0` >- (asm_rewrite_tac[] >> metis_tac[divA]) >>
+  asm_rewrite_tac[] >> pop_assum (strip_assume_tac o REWRITE_RULE [cj 2 (SPEC_ALL DE_MORGAN_THM)]) >>
+  Cases_on `fexp x = 255 /\ ffrac x = 0` >-
+    (asm_rewrite_tac[] >> mp_tac divB >> impl_tac >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> fs[]) >>
+     disch_then (fn th => rewrite_tac[th]) >> `fexp y = 255 /\ ffrac y = 0 <=> fexp y = 255` by metis_tac[] >>
+     pop_assum (fn th => rewrite_tac[th]) >> Cases_on `word_msb x <=> word_msb y` >> asm_rewrite_tac[sign_bits]) >>
+  asm_rewrite_tac[] >> `fexp x < 255` by metis_tac[fin_or_255] >>
+  Cases_on `fexp y = 255 /\ ffrac y = 0` >- (asm_rewrite_tac[] >> irule (GSYM divC) >> fs[]) >>
+  asm_rewrite_tac[] >> `fexp y < 255` by metis_tac[fin_or_255] >>
+  Cases_on `fexp y = 0 /\ ffrac y = 0` >-
+    (asm_rewrite_tac[] >> mp_tac divE >> impl_tac >- fs[mant_zero] >> disch_then (fn th => rewrite_tac[th, mant_zero]) >>
+     Cases_on `word_msb x <=> word_msb y` >> asm_rewrite_tac[sign_bits]) >>
+  asm_rewrite_tac[] >>
+  Cases_on `fexp x = 0 /\ ffrac x = 0` >- (asm_rewrite_tac[] >> irule (GSYM divF) >> fs[mant_zero]) >>
+  asm_rewrite_tac[] >> `mant x <> 0 /\ mant y <> 0` by fs[mant_zero] >>
+  mp_tac divD >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >>
+  disch_then (fn th => rewrite_tac[th]) >> simp_tac std_ss [LET_THM]
+QED
