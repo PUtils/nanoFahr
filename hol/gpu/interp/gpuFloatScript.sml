@@ -2,7 +2,7 @@
    gpuops.pnk computes, proved against machine_ieee. *)
 Theory gpuFloat
 Ancestors
-  machine_ieee binary_ieee real arithmetic words bit gpuRound gpuMachine
+  machine_ieee binary_ieee real arithmetic words bit integer gpuRound gpuMachine
 Libs
   wordsLib realLib blastLib RealField proofManagerLib
 
@@ -937,4 +937,169 @@ Proof
   asm_simp_tac (srw_ss()) [float_negate_def, REAL_NEG_EQ0, real_sub] >> rw[] >>
   TRY (irule EQ_TRANS >> qexists_tac `0x7FC00000w` >> conj_tac >> TRY (irule canon_nan) >> TRY (irule (GSYM canon_nan)) >>
        rewrite_tac[some_nan_properties] >> NO_TAC) >> fs[]
+QED
+
+(* ---- Comparisons ---- *)
+
+Definition mag_def: mag w = fexp w * 2 ** 23 + ffrac w
+End
+
+Theorem mag_strict:
+  fexp x < 255 /\ fexp y < 255 /\ mag y < mag x ==> mant y * 2 ** eexp y < mant x * 2 ** eexp x
+Proof
+  rewrite_tac[mag_def] >> strip_tac >>
+  `ffrac x < 8388608 /\ ffrac y < 8388608` by (mp_tac (Q.SPEC `x` (GEN_ALL fexp_lt)) >>
+     mp_tac (Q.SPEC `y` (GEN_ALL fexp_lt)) >> simp_tac arith_ss []) >>
+  RULE_ASSUM_TAC (REWRITE_RULE [EVAL ``2n ** 23``]) >> `fexp y <= fexp x` by decide_tac >>
+  rewrite_tac[eexp_def, mant_def, EVAL ``2n ** 23``] >> Cases_on `fexp y = fexp x` >-
+    (`ffrac y < ffrac x` by decide_tac >> Cases_on `fexp x = 0` >> asm_rewrite_tac[LT_MULT_RCANCEL] >> simp_tac arith_ss [] >> decide_tac) >>
+  `fexp y < fexp x /\ fexp x <> 0` by decide_tac >> asm_rewrite_tac[] >>
+  `8388608 * 2 ** fexp x <= (8388608 + ffrac x) * 2 ** fexp x` by simp_tac arith_ss [LE_MULT_RCANCEL] >>
+  `!a b c. a < c /\ c <= b ==> (a:num) < b` by decide_tac >> pop_assum irule >>
+  qexists_tac `8388608 * 2 ** fexp x` >> asm_rewrite_tac[] >>
+  Cases_on `fexp y = 0` >> asm_rewrite_tac[] >| [
+    `2 ** 1 <= 2n ** fexp x` by (rewrite_tac[MATCH_MP EXP_BASE_LE_MONO (DECIDE ``1n < 2``)] >> decide_tac) >>
+    `8388608 * 2 ** 1 <= 8388608 * 2n ** fexp x` by (rewrite_tac[LE_MULT_LCANCEL] >> asm_rewrite_tac[]) >>
+    `ffrac y * 2 ** 1 < 8388608 * 2 ** 1` by (rewrite_tac[LT_MULT_RCANCEL] >> simp_tac arith_ss [] >> decide_tac) >>
+    decide_tac,
+    `2 ** SUC (fexp y) <= 2n ** fexp x` by (rewrite_tac[MATCH_MP EXP_BASE_LE_MONO (DECIDE ``1n < 2``)] >> decide_tac) >>
+    `8388608 * 2 ** SUC (fexp y) <= 8388608 * 2n ** fexp x` by (rewrite_tac[LE_MULT_LCANCEL] >> asm_rewrite_tac[]) >>
+    `(8388608 + ffrac y) * 2 ** fexp y < 16777216 * 2 ** fexp y` by (rewrite_tac[LT_MULT_RCANCEL] >> simp_tac arith_ss [] >> decide_tac) >>
+    `16777216 * 2 ** fexp y = 8388608 * 2 ** SUC (fexp y)` by (rewrite_tac[EXP] >> decide_tac) >>
+    decide_tac]
+QED
+
+Definition nval_def: nval w = mant w * 2 ** eexp w
+End
+
+Definition fkey_def: fkey w : int = if word_msb w then -&(mag w) else &(mag w)
+End
+
+Theorem mag_eq:
+  mag x = mag y <=> fexp x = fexp y /\ ffrac x = ffrac y
+Proof
+  rewrite_tac[mag_def, EVAL ``2n ** 23``] >> eq_tac >- (strip_tac >>
+    `ffrac x < 8388608 /\ ffrac y < 8388608` by (mp_tac (Q.SPEC `x` (GEN_ALL fexp_lt)) >>
+       mp_tac (Q.SPEC `y` (GEN_ALL fexp_lt)) >> simp_tac arith_ss []) >> metis_tac[n_unique]) >> rw[]
+QED
+
+Theorem nval_order:
+  fexp x < 255 /\ fexp y < 255 ==> (nval y < nval x <=> mag y < mag x) /\ (nval y = nval x <=> mag y = mag x)
+Proof
+  strip_tac >> rewrite_tac[nval_def] >>
+  `mag y < mag x \/ mag y = mag x \/ mag x < mag y` by decide_tac >| [
+    `mant y * 2 ** eexp y < mant x * 2 ** eexp x` by metis_tac[mag_strict] >> decide_tac,
+    `fexp x = fexp y /\ ffrac x = ffrac y` by metis_tac[mag_eq] >> rw[mant_def, eexp_def],
+    `mant x * 2 ** eexp x < mant y * 2 ** eexp y` by metis_tac[mag_strict] >> decide_tac]
+QED
+
+Theorem fval_nval:
+  &mant w * (2 pow (eexp w + 362) / 2 pow 512) = &(nval w) * (2 pow 362 / 2r pow 512)
+Proof
+  rewrite_tac[nval_def, REAL_POW_ADD, GSYM REAL_OF_NUM_MUL, GSYM REAL_OF_NUM_POW, real_div, REAL_MUL_ASSOC]
+QED
+
+Theorem nval_zero:
+  nval w = 0 <=> mag w = 0
+Proof
+  rewrite_tac[nval_def, mag_def, MULT_EQ_0, EXP_EQ_0, mant_zero] >> simp_tac arith_ss []
+QED
+
+Theorem mag_fin:
+  fexp w < 255 ==> mag w < 2139095040
+Proof
+  rewrite_tac[mag_def] >> strip_tac >> `ffrac w < 8388608` by (mp_tac (Q.SPEC `w` (GEN_ALL fexp_lt)) >> simp_tac arith_ss []) >>
+  rewrite_tac[EVAL ``2n ** 23``] >> decide_tac
+QED
+
+Theorem sgn_cmp:
+  0 <= (A:real) /\ 0 <= B /\ (A < B <=> m < n) /\ (A = B <=> m = n) /\ (A = 0 <=> m = 0) /\ (B = 0 <=> n = 0) ==>
+  (((if s then -1 else 1) * A < (if t then -1 else 1) * B) <=> (if s then -&m else &m : int) < (if t then -&n else &n)) /\
+  (((if s then -1 else 1) * A = (if t then -1 else 1) * B) <=> (if s then -&m else &m : int) = (if t then -&n else &n))
+Proof
+  strip_tac >>
+  `(B < A <=> ~(A < B) /\ A <> B) /\ (n < m <=> ~(m < n) /\ m <> n)` by (conj_tac >- REAL_ARITH_TAC >> decide_tac) >>
+  `(-A < B <=> ~(A = 0 /\ B = 0)) /\ (A = -B <=> A = 0 /\ B = 0) /\ ~(A < -B)` by
+     (qpat_x_assum `0 <= A` mp_tac >> qpat_x_assum `0 <= B` mp_tac >> REAL_ARITH_TAC) >>
+  Cases_on `s` >> Cases_on `t` >> simp[] >> metis_tac[]
+QED
+
+Theorem compare_floats:
+  float_value f = Float a /\ float_value g = Float b ==>
+  float_compare f g = if a < b then LT else if a = b then EQ else GT
+Proof
+  rw[float_compare_def]
+QED
+
+Theorem cmpFF:
+  fexp x < 255 /\ fexp y < 255 ==>
+  float_compare (fp32_to_float x) (fp32_to_float y) = if fkey x < fkey y then LT else if fkey x = fkey y then EQ else GT
+Proof
+  strip_tac >> rewrite_tac[fkey_def] >>
+  mp_tac (Q.INST [`A` |-> `&nval (x:word32)`, `B` |-> `&nval (y:word32)`, `m` |-> `mag (x:word32)`, `n` |-> `mag (y:word32)`,
+                  `s` |-> `word_msb (x:word32)`, `t` |-> `word_msb (y:word32)`] sgn_cmp) >>
+  impl_tac >- (rewrite_tac[REAL_POS, REAL_OF_NUM_LT, REAL_OF_NUM_EQ, nval_zero] >> metis_tac[nval_order]) >> strip_tac >>
+  mp_tac (Q.INST [`w` |-> `x:word32`] fp32_unpack) >> impl_tac >- first_assum ACCEPT_TAC >> strip_tac >>
+  mp_tac (Q.INST [`w` |-> `y:word32`] fp32_unpack) >> impl_tac >- first_assum ACCEPT_TAC >> strip_tac >>
+  RULE_ASSUM_TAC (REWRITE_RULE [fval_nval]) >>
+  qabbrev_tac `cc = 2 pow 362 / 2r pow 512` >>
+  qspecl_then [`fp32_to_float x`, `fp32_to_float y`, `(if word_msb x then -1 else 1) * (&nval x * cc)`,
+               `(if word_msb y then -1 else 1) * (&nval y * cc)`] mp_tac (Q.GENL [`f`, `g`, `a`, `b`] compare_floats) >>
+  impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> disch_then (fn th => rewrite_tac[th]) >> `0 < cc` by (qunabbrev_tac `cc` >> simp_tac std_ss [REAL_LT_DIV, REAL_POW_LT, REAL_ARITH ``0r < 2``]) >>
+  `cc <> 0` by (pop_assum mp_tac >> REAL_ARITH_TAC) >>
+  rewrite_tac[REAL_MUL_ASSOC] >> qpat_assum `0 < cc` (fn th => rewrite_tac[MATCH_MP REAL_LT_RMUL th]) >>
+  rewrite_tac[REAL_EQ_RMUL] >> asm_rewrite_tac[GSYM REAL_MUL_ASSOC]
+QED
+
+Theorem compare_infs:
+  (float_value f = Infinity /\ float_value g = Infinity ==>
+   float_compare f g = if f.Sign = g.Sign then EQ else if f.Sign = 1w then LT else GT) /\
+  (float_value f = Infinity /\ (?b. float_value g = Float b) ==> float_compare f g = if f.Sign = 1w then LT else GT) /\
+  ((?a. float_value f = Float a) /\ float_value g = Infinity ==> float_compare f g = if g.Sign = 1w then GT else LT)
+Proof
+  rw[float_compare_def] >> rw[]
+QED
+
+Theorem key_inf:
+  fexp x = 255 /\ ffrac x = 0 ==> fkey x = if word_msb x then -2139095040 else 2139095040
+Proof
+  rw[fkey_def, mag_def] >> EVAL_TAC
+QED
+
+Theorem key_fin:
+  fexp x < 255 ==> -2139095040 < fkey x /\ fkey x < 2139095040
+Proof
+  strip_tac >> drule mag_fin >> rw[fkey_def] >> intLib.ARITH_TAC
+QED
+
+Theorem fcompare_key:
+  ~fp32_isNan x /\ ~fp32_isNan y ==>
+  float_compare (fp32_to_float x) (fp32_to_float y) = if fkey x < fkey y then LT else if fkey x = fkey y then EQ else GT
+Proof
+  rewrite_tac[nan_bits2] >> strip_tac >>
+  `!w. fexp w = 255 /\ ffrac w = 0 ==> float_value (fp32_to_float w) = Infinity` by (rpt strip_tac >> drule fv_special >> asm_rewrite_tac[]) >>
+  `!w. fexp w < 255 ==> ?r. float_value (fp32_to_float w) = Float r` by metis_tac[fp32_unpack] >>
+  `fexp x < 255 \/ (fexp x = 255 /\ ffrac x = 0)` by metis_tac[fin_or_255] >>
+  `fexp y < 255 \/ (fexp y = 255 /\ ffrac y = 0)` by metis_tac[fin_or_255] >|
+  [irule cmpFF >> conj_tac >> first_assum ACCEPT_TAC,
+   `float_compare (fp32_to_float x) (fp32_to_float y) = if (fp32_to_float y).Sign = 1w then GT else LT` by metis_tac[compare_infs] >>
+   pop_assum (fn th => rewrite_tac[th, sign_field]) >> imp_res_tac key_fin >> imp_res_tac key_inf >>
+   Cases_on `word_msb y` >> fs[] >> rw[] >> intLib.ARITH_TAC,
+   `float_compare (fp32_to_float x) (fp32_to_float y) = if (fp32_to_float x).Sign = 1w then LT else GT` by metis_tac[compare_infs] >>
+   pop_assum (fn th => rewrite_tac[th, sign_field]) >> imp_res_tac key_fin >> imp_res_tac key_inf >>
+   Cases_on `word_msb x` >> fs[] >> rw[] >> intLib.ARITH_TAC,
+   `float_compare (fp32_to_float x) (fp32_to_float y) = if (fp32_to_float x).Sign = (fp32_to_float y).Sign then EQ else if (fp32_to_float x).Sign = 1w then LT else GT` by metis_tac[compare_infs] >>
+   pop_assum (fn th => rewrite_tac[th, sign_field, sgnw_eq]) >> imp_res_tac key_inf >>
+   Cases_on `word_msb x` >> Cases_on `word_msb y` >> fs[] >> intLib.ARITH_TAC]
+QED
+
+Theorem fcmp_correct:
+  (fp32_isNan x \/ fp32_isNan y ==> ~fp32_equal x y /\ ~fp32_lessThan x y /\ ~fp32_lessEqual x y) /\
+  (~fp32_isNan x /\ ~fp32_isNan y ==>
+   (fp32_equal x y <=> fkey x = fkey y) /\ (fp32_lessThan x y <=> fkey x < fkey y) /\ (fp32_lessEqual x y <=> fkey x <= fkey y))
+Proof
+  rewrite_tac[fp32_equal_def, fp32_lessThan_def, fp32_lessEqual_def, float_equal_def, float_less_than_def, float_less_equal_def] >>
+  conj_tac >- (rewrite_tac[fp32_isNan_def, combinTheory.o_THM, float_is_nan_def] >> strip_tac >>
+               rw[float_compare_def] >> BasicProvers.EVERY_CASE_TAC >> fs[]) >>
+  strip_tac >> mp_tac fcompare_key >> impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> disch_then (fn th => rewrite_tac[th]) >> rw[] >> intLib.ARITH_TAC
 QED
