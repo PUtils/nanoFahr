@@ -2,7 +2,7 @@
    gpuops.pnk computes, proved against machine_ieee. *)
 Theory gpuFloat
 Ancestors
-  machine_ieee binary_ieee real arithmetic words bit integer integer_word intreal gpuRound gpuMachine
+  machine_ieee binary_ieee real arithmetic words bit integer integer_word intreal logroot gpuRound gpuMachine
 Libs
   wordsLib realLib blastLib RealField proofManagerLib
 
@@ -1225,3 +1225,27 @@ val _ = e (rewrite_tac[int_min_def]);
 
 val ftoi_correct = save_thm ("ftoi_correct", top_thm ());
 val _ = drop ();
+
+(* ---- Square root ---- *)
+
+Theorem sqrt_root:
+  ?d. sqrt (&n) = &ROOT 2 n + d /\ 0 <= d /\ d < 1 /\ (d = 0 <=> ROOT 2 n * ROOT 2 n = n)
+Proof
+  qexists_tac `sqrt (&n) - &ROOT 2 n` >> rewrite_tac[REAL_SUB_ADD2] >>
+  qabbrev_tac `r = ROOT 2 n` >>
+  `r ** 2 <= n /\ n < SUC r ** 2` by (qunabbrev_tac `r` >> irule logrootTheory.ROOT >> decide_tac) >>
+  `(&r:real) pow 2 <= &n /\ &n < (&r + 1:real) pow 2` by
+     (rewrite_tac[REAL_OF_NUM_POW, REAL_OF_NUM_ADD, REAL_OF_NUM_LE, REAL_OF_NUM_LT, GSYM ADD1] >> conj_tac >> first_assum ACCEPT_TAC) >>
+  `&r = sqrt ((&r:real) pow 2) /\ &r + 1 = sqrt ((&r + 1:real) pow 2)` by
+     (conj_tac >> irule (GSYM POW_2_SQRT) >> simp_tac std_ss [REAL_POS] >> irule REAL_LE_ADD >> simp_tac std_ss [REAL_POS]) >>
+  `&r <= sqrt (&n) /\ sqrt (&n) < &r + 1` by
+     (conj_tac >| [pop_assum kall_tac >> pop_assum SUBST1_TAC >> irule SQRT_MONO_LE,
+                   pop_assum SUBST1_TAC >> pop_assum kall_tac >> irule SQRT_MONO_LT] >>
+      asm_rewrite_tac[] >> simp_tac std_ss [REAL_POW_LE, REAL_POS]) >>
+  rpt conj_tac >| [pop_assum mp_tac >> pop_assum mp_tac >> REAL_ARITH_TAC, pop_assum mp_tac >> REAL_ARITH_TAC,
+    rewrite_tac[REAL_SUB_0] >> eq_tac >| [
+      strip_tac >> `(&n:real) = &r pow 2` by (pop_assum (SUBST1_TAC o SYM) >> irule (GSYM SQRT_POW_2) >> rewrite_tac[REAL_POS]) >>
+      pop_assum mp_tac >> rewrite_tac[REAL_OF_NUM_POW, REAL_OF_NUM_EQ, EXP_2] >> disch_then (fn th => rewrite_tac[th]),
+      strip_tac >> `(&n:real) = &r pow 2` by (qpat_x_assum `r * r = n` (SUBST1_TAC o SYM) >> rewrite_tac[REAL_OF_NUM_POW, EXP_2]) >>
+      pop_assum SUBST1_TAC >> irule POW_2_SQRT >> rewrite_tac[REAL_POS]]]
+QED
