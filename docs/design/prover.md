@@ -56,9 +56,10 @@ far from the line that caused it.
 that gains one rule can break a proof that never mentioned it.
 
 Others have worked on parts of this, and this design borrows from them. Isabelle's Isar and Mizar have proofs as readable steps.
-Lean 4 has a programming language for definitions and readable error messages. HOL Light and HOL4 have small kernels and the LCF
+Lean 4 has a programming language for definitions and readable error messages. Dafny, Verus and SPARK put contracts and loop
+invariants in the program, with `requires`, `ensures` and `invariant`, and are the closest to how programmers already write. HOL Light and HOL4 have small kernels and the LCF
 architecture. Candle is HOL Light's kernel, implemented in CakeML and proved sound. None of them puts all of this in one place,
-and none is readable by a programmer as its first design rule.
+with a small proved kernel under a programmer's syntax, and none is readable by a programmer as its first design rule.
 
 ## Strict
 
@@ -100,53 +101,148 @@ depends on how fast the machine is.
 
 A file can be read with its proofs folded away, and the trust report lists only the first two layers.
 
-**Definitions are programs.** They are written as functions in a syntax close to Fahr's, so a programmer reads them as code.
-They run: a definition can be evaluated, and examples written next to it are checked, the way `theories/Examples.v` pinned down
-what `add` computes in the Rocq version (kept under the tag `rocq-c-final`). Examples are part of the specification. A reader who does not follow the definition can still check
-that it gives the answers they expect.
+**It is written like a programming language.** The syntax follows Fahr's, which is C-like: braces for every block, `;` after
+every statement, types before names, and `if`, `else`, `match`, `return` and calls doing what a programmer expects. The proof
+side reuses those forms instead of adding its own. The table is the whole idea:
 
-**Theorems read as sentences.** Keywords instead of symbols: `for all`, `exists`, `if … then`, `and`, `or`, `not`. No implicit
-coercions. A conversion from number to word is a named function call, `to_word64(n)`, visible where it happens. Types are written
+| A prover's notion | Written as | Read as |
+|---|---|---|
+| A definition | `spec bool writable(...) { ... }` | A pure function, which runs |
+| A theorem | `theorem name(params) requires ... ensures ... { ... }` | A function's contract: the signature is the claim, the body the proof |
+| "For all x" | A parameter, `word64 a` | Works for any argument you pass |
+| "If A then B" | `requires A` and `ensures B` | A precondition and a postcondition |
+| Using a lemma | A call, `size_of_subset(s, t);` | Calling a function whose contract you know |
+| A proof step | `have fact by reason;` | A statement, one line, checkable on its own |
+| Cases | `if`, `else` and `match` | Branches |
+| Induction | A recursive call, with `decreases n` | Recursion that ends |
+| Checked examples | `example { assert ...; }` | Unit tests |
+
+There is no `end`, `qed` or `proof` keyword. A block closes with `}`, as in any program.
+
+**Definitions are programs.** A `spec` function is pure and total, so the logic can talk about it, and it runs: it can be evaluated,
+and the `example` blocks next to it are checked, the way `theories/Examples.v` pinned down what `add` computes in the Rocq version
+(kept under the tag `rocq-c-final`). Examples are part of the specification. A reader who does not follow the definition can still
+check that it gives the answers they expect.
+
+```
+// The live cells of a board: the positions holding something other than 0.
+spec set<(num, num)> live_set(u8[H][W] board) {
+    return { (y, x) | y < H and x < W and board[y][x] != 0 };
+}
+
+spec num live_cells(u8[H][W] board) {
+    return size(live_set(board));
+}
+
+example { assert live_cells(zero_board) == 0; }
+example { assert live_cells(full_board) == H * W; }
+example { assert live_cells(glider_board) == 5; }
+```
+
+**Statements are expressions.** `and`, `or` and `not` are words, as in Fahr. `forall` and `exists` are written the same way inside
+an expression, `exists num i where i < 16 and ...`, and are rarely needed at the top of a theorem, where parameters do their job. No
+implicit coercions: a conversion from number to word is a named call, `to_word64(n)`, visible where it happens. Types are written
 where a reader could guess them wrongly, and the elaborator requires them where an operator would otherwise be ambiguous, such as
 `<` on words. Mathematical notation (`∀`, `→`) is a display option over the same terms, for readers who prefer it. It is not a
 second language.
 
-**Proofs are steps that state their facts.** The main style is declarative: each step says what it establishes, and `by` names
-what it uses. The goal between steps is in the text, so the proof reads without the prover. Automation closes the gaps between
-steps, and only those. The same `wr_facts` idea, for the register case:
+**Proofs are steps that state their facts.** Each `have` says what it establishes, and `by` names what it uses. The goal between
+steps is in the text, so the proof reads without the prover. Automation closes the gaps between steps, and only those. The same
+`wr_facts` idea, for the register case:
 
 ```
-definition writable(k, r, m, h, p, a: word64) -> bool =
-     a in control_block(k)
-  or (exists i: num, i < 16 and a == r + to_word64(i) * 8)
-  or ...
+spec bool writable(word64 k, word64 r, word64 m, word64 h, word64 p, word64 a) {
+    return a in control_block(k)
+        or exists num i where i < 16 and a == r + to_word64(i) * 8
+        or ...;
+}
 
-theorem not_writable_means_not_a_register:
-  for all a: word64,
-    if not writable(k, r, m, h, p, a)
-    then for all i: num, if i < 16 then a != r + to_word64(i) * 8
-proof
-  assume not writable(k, r, m, h, p, a)
-  take any i: num with i < 16
-  suppose a == r + to_word64(i) * 8
-  then writable(k, r, m, h, p, a)       by definition of writable, choosing i
-  which contradicts the assumption
-end
+theorem not_writable_means_not_a_register(word64 a, num i)
+    requires not writable(k, r, m, h, p, a)
+    requires i < 16
+    ensures  a != r + to_word64(i) * 8
+{
+    if (a == r + to_word64(i) * 8) {
+        have writable(k, r, m, h, p, a)    by writable, with i;
+        contradiction;                     // with the first requires
+    }
+}
 ```
 
 Every line says something true and checkable on its own. A programmer who has never seen a prover can follow it. A specialist sees
-a natural-deduction proof.
+a natural-deduction proof: the `if` is a case split, and `contradiction` closes the case that cannot happen.
+
+**Using a lemma is a call.** Its `requires` must hold where it is called, and its `ensures` is known after, exactly as for a
+function with a contract:
+
+```
+theorem live_cells_at_most_all_cells(u8[H][W] board)
+    ensures live_cells(board) <= H * W
+{
+    let all = { (y, x) | y < H and x < W };
+    have live_set(board) subset all    by live_set;
+    have size(all) == H * W;
+    size_of_subset(live_set(board), all);
+}
+```
+
+**Proofs about programs live in the program.** A function states what it guarantees with `ensures`, and each loop states what stays
+true with `invariant`. The checker shows each invariant holds on entry and after every pass, and then the `ensures`. Nothing about
+the function is restated somewhere else. This is `count` from microFahr's `examples/life.fahr`, with its contract:
+
+```
+i64 count(read u8[H][W] board)
+    ensures result == to_i64(live_cells(board))
+{
+    i64 live = 0;
+    for (i64 y = 0; y < H; y++)
+        invariant live == to_i64(live_before(board, y, 0))
+    {
+        for (i64 x = 0; x < W; x++)
+            invariant live == to_i64(live_before(board, y, x))
+        {
+            if (board[y][x] != 0) {
+                live++;    // cannot wrap: live_before(board, y, x) < H * W, by live_cells_at_most_all_cells
+            }
+        }
+    }
+    ret live;
+}
+```
+
+Once `count` is checked, `live` is never `Undefined`, so the compiler drops the check the source comment used to warn about.
+Separate `theorem` blocks remain for facts that are not about one function, such as `non_interference`.
+
+**Induction is recursion.** A theorem may call itself on something smaller, and `decreases` says what gets smaller, so the call is
+an induction hypothesis and the checker sees that it ends:
+
+```
+theorem fuel_bounds_run(state s, num fuel)
+    decreases fuel
+    ensures steps(run(s, fuel)) <= fuel
+{
+    match (fuel) {
+        0     => { have run(s, 0) == s    by run; }
+        n + 1 => {
+            fuel_bounds_run(step(s), n);   // the hypothesis, for one fuel less
+            have steps(run(s, n + 1)) == steps(run(step(s), n)) + 1    by run;
+        }
+    }
+}
+```
 
 **Tactics still exist, but at the leaves.** Large proofs about the VM need automation that grinds through cases, as `leaf_tac` does
-today. That is allowed under one rule: a step closed by automation must state what it proves, and a step it cannot close shows the
-remaining goal in the source syntax, at the line that failed. Any proof, scripted or not, can be rendered as its sequence of goals,
-in HTML for instance, so a reader can step through it without installing anything.
+today. It is called like any function, `have fact by simplify(writable, add_zero);`, under one rule: a step closed by automation
+must state what it proves, and a step it cannot close shows the remaining goal in the source syntax, at the line that failed. Any
+proof, scripted or not, can be rendered as its sequence of goals, in HTML for instance, so a reader can step through it without
+installing anything.
 
-**Names are words.** The library uses `add_zero`, not `WORD_ADD_0`. Its commands are `simplify`, `cases`, `induction` and `use`,
+**Names are words.** The library uses `add_zero`, not `WORD_ADD_0`. Its automation is `simplify`, `cases`, `induction` and `use`,
 not `fs`, `gvs` and `irule`. Short aliases may exist for experts typing, but the printer always writes the full name.
 
-**Errors are about the proof.** A failure says which step, what was expected, what was there, and, where it can, what is missing:
-"this needs `i < 16`, which is not among the facts here".
+**Errors are about the proof, and read like compiler errors.** A failure gives the file and line, which step, what was expected, what
+was there, and, where it can, what is missing: "this needs `i < 16`, which is not among the facts here", as a compiler says which
+argument has the wrong type.
 
 **Proofs depend on stated facts.** A step's `by` list is the set of facts it may use. Default rule sets are small and versioned, so
 a library change breaks a proof only where it changes a fact the proof named.
@@ -197,7 +293,7 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
 
 ## Order
 
-1. **The surface language:** definitions, statements and declarative proofs, with the grammar written down and the parser and
+1. **The surface language:** `spec` functions, theorems with `requires` and `ensures`, loop invariants and `have` steps, with the grammar written down and the parser and
    printer round-trip proved. Its syntax follows Fahr's, where Fahr's is decided.
 2. **The elaborator to HOL4,** checked by HOL4's kernel. Port `isolationScript.sml` and test it on programmers.
 3. **Rendering:** folded views, goal-by-goal HTML, and the generated trust report, replacing TRUST.md's hand-kept parts.
@@ -213,6 +309,9 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
 - **Declarative proofs are longer.** Isar proofs run longer than scripts. Writing the obvious steps costs the writer time and
   saves the reader time. How much automation can fill gaps without making steps unclear is the core design question, and only a
   port of real proofs will answer it.
+- **A theorem is not really a function.** In HOL it is a fact, not a value that runs, unlike in Lean. The function shape is how it
+  is written, chosen because programmers already read contracts. A programmer may still expect to run a proof, so the prover says
+  plainly what runs: the `spec` functions, the programs and their `example`s.
 - **Readable is not the same as understood.** A programmer can follow every step of a proof about a definition that does not say
   what they think it says. Executable definitions and checked examples narrow this gap. Nothing closes it.
 - **Notation is a trade-off, not a fix.** Keywords read well in statements and badly in long formulas. The mathematical display

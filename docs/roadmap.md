@@ -92,7 +92,7 @@ cannot be proved. Only benchmarks can show real speed.
   - where the program waits for its result, since a dispatch is queued.
 
   ```
-  lang fahrgpu kernel blur(src: buf f32, dst: buf f32) workgroup 64 {
+  lang fahrgpu kernel blur(read buf f32 src, edit buf f32 dst) workgroup 64 {
       // FahrGPU text
   }
 
