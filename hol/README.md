@@ -1,7 +1,7 @@
 # nanoFahr in HOL4
 
-The [rewrite](../docs/design/hol4-rewrite.md) of nanoFahr: the machine, and later the VM and its proofs, in HOL4 and Pancake. Until it is
-finished, the Rocq and C version in `theories/` and `src/` is still the one that runs.
+The [rewrite](../docs/design/hol4-rewrite.md) of nanoFahr: the machine, the VM and their proofs, in HOL4 and Pancake. It replaced the Rocq
+and C version, which the tag `rocq-c-final` keeps; the Rocq files named below are there.
 
 ## What is here
 
@@ -18,7 +18,8 @@ finished, the Rocq and C version in `theories/` and `src/` is still the one that
 | [`endToEndScript.sml`](endToEndScript.sml) | **From a file to a finished run:** what holds of every file the loader accepts |
 | [`checksScript.sml`](checksScript.sml) | Fails the build if any theorem rests on an oracle or axiom, or has a free variable named like a constant |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
-| [`ref/compare.py`](ref/compare.py) | Runs it and the Rocq machine on the conformance vectors and compares every final state |
+| [`ref/oracle.py`](ref/oracle.py) | The reference as the tests' oracle, `ref/nf_ref` and `ref/file_ref`, each answer checked against `tests/golden` |
+| [`ref/compare.py`](ref/compare.py) | Runs it on the conformance vectors and compares every final state with the Rocq machine's, as recorded in `tests/golden` |
 | [`trial/`](trial/README.md) | The two Pancake trials: one instruction, then the main loop |
 | [`vm/`](vm/README.md) | **The VM in Pancake,** proved to implement `run`: see its README for what that covers |
 | [`gpu/`](gpu/README.md) | **FahrGPU,** the second machine: its definition, schedule independence and the channel |
@@ -93,7 +94,8 @@ NaN in 64 and 32 bits (`nan64_bits`, `nan32_bits`); the machine's own NaN test i
 `endToEndScript.sml` proves `file_safety`: for every file the loader accepts and the host grants, under any host and float functions, its
 program holds only capabilities the host allowed, never changes memory outside its block over a whole run, always stops within its fuel,
 and, holding no capability, cannot be influenced by any host. The Pancake VM is proved to implement `run` for every program, its floats
-software proved against `ieee_ops` ([`vm/`](vm/README.md)); joining that to this, for it to cover the code that runs, is still to do.
+software proved against `ieee_ops` ([`vm/`](vm/README.md)), and `main_safe` in `vm/nfrunSafeScript.sml` joins the runner to this,
+so it covers the code that runs.
 
 **`checksScript.sml` audits all 590 theorems** of these seven theories on every build. Besides oracles and axioms, it looks for a free
 variable named like a constant: HOL4 reads a name it does not know as a variable, so a statement mentioning a constant whose theory is not
@@ -118,13 +120,21 @@ operations such as dividing by `2 ** n` or taking `Num` of an integer. Each is p
 `update_precondition`; the harness's number parsers were made total so that theirs hold too. The build stops if `run_line`, which runs a
 whole vector, still has one. `iquot` and `irem` keep theirs, a non-zero divisor, and are only reached past the machine's test for one.
 
-The runner's float arithmetic is `floatSpecScript.sml`'s own: CakeML's semantics defines its float operations as the same `machine_ieee`
-functions, so add, subtract, multiply, divide and square root run the specification. It has no conversion between integers and floats or
-between f64 and f32, so vectors using opcodes 105, 107 or 108 are left out.
+The runner's floats are `floatSpecScript.sml`'s `ieee_ops`, all eight, and `test_fo_ieee` proves it. Add, subtract, multiply, divide
+and square root are CakeML's own floats, whose semantics is the same `machine_ieee` functions. The three conversions CakeML lacks,
+opcodes 105, 107 and 108, are `floatOpsScript.sml`'s word-level versions of `float.pnk`, each proved there to compute `ieee_ops`.
 
 On the conformance vectors of `tests/conformance.py`, with its seed, the HOL4 machine and the OCaml extracted from `Step.v` agree on the
-final state of **all 17,772 vectors** not using a float conversion, float arithmetic, comparison and `ftoi` included. Every ending occurs
-among them: halting, all seven traps and running out of fuel. 1,501 vectors using a conversion are left out.
+final state of **all 20,731 vectors**, float arithmetic, comparison and all conversions included. Every ending occurs among them:
+halting, all seven traps and running out of fuel.
+
+**The reference is the tests' oracle.** Besides vectors it has the retired oracles' other modes: `--sys` runs `tests/system.py`'s
+systems with `sys_run`; `--file` gives `tests/file.py` what `parse` makes of a file; `--load` runs a file as `hol/vm/test/files.py`
+expects, loaded with `parse`, `grant_ok` and `loaded_state` and run with `step`. Its program is `run_prog`, proved equal to
+`loaded_prog`. [`vm/test/run.sh`](vm/test/run.sh) uses it through `ref/nf_ref` and `ref/file_ref`, which call
+[`ref/oracle.py`](ref/oracle.py): it runs the reference and fails if the answer differs from the one `tests/golden` recorded for the
+same input. An input with no recording, from a new or changed test, is answered by the reference alone. Every mode agrees with the
+recordings byte for byte.
 
 Float bugs planted in `floatSpecScript.sml`: a different canonical NaN breaks a proof, `canon64_nan`, before anything runs; subtraction
 with its operands swapped, and square root replaced by division, are each caught by the comparison.
@@ -141,11 +151,9 @@ is invisible to the machine.
 What is not covered yet:
 
 - **What the agreement is.** The translated machine is proved equal to `machineScript.sml`; the comparison with Rocq is tested. No
-  theorem can join the two provers, and the Rocq machine is being retired.
-- **The three float conversions** are not tested, for the reason above. Their definitions are `machine_ieee`'s, unchanged.
-- **The test harness** around the machine, reading vectors and printing states, is checked only by agreeing with the other runners.
-- **Several instances** have their own vectors, `tests/system.py`, not run yet. The file loader's are run against the Pancake runner,
-  in [`vm/test`](vm/test/run.sh).
+  theorem can join the two provers, and the Rocq machine is retired: its answers are recorded in `tests/golden`.
+- **The test harness** around the machine, reading lines, flattening states into vectors and printing them, is checked only by agreeing
+  with the recorded answers.
 
 ## Building
 
@@ -153,7 +161,7 @@ The versions are microFahr's pins: HOL4 `1fd05b5`, CakeML `v3479`, and the `v347
 
 ```bash
 export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
-(cd ref && $HOLDIR/bin/Holmake refProgTheory)    # about 6 minutes, writes ref/nfhol_ref.sexp
+(cd ref && $HOLDIR/bin/Holmake refProgTheory)    # about 8 minutes, writes ref/nfhol_ref.sexp
 (cd ref && cake --sexp=true --target=x64 < nfhol_ref.sexp > nfhol_ref_x64.S && cc -arch x86_64 -O2 -o nfhol_ref_x64 nfhol_ref_x64.S path/to/basis_ffi.c)
-python3 ref/compare.py --ref ../build/nf_ref --hol ref/nfhol_ref_x64
+python3 ref/compare.py --ref ../tests/oracle/nf_ref --hol ref/nfhol_ref_x64
 ```

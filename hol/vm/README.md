@@ -1,7 +1,7 @@
 # The VM in Pancake
 
 The implementation of [the machine](../machineScript.sml), written in Pancake and proved, step by step, to do what `step` says. Compiled
-by CakeML's verified compiler, it replaces `src/nf_vm.c`. The approach was tried first in [`../trial`](../trial/README.md).
+by CakeML's verified compiler, it replaced the C VM, `src/nf_vm.c` at the tag `rocq-c-final`. The approach was tried first in [`../trial`](../trial/README.md).
 
 ## Layout
 
@@ -26,6 +26,16 @@ enough clock, `vm_run` returns the status of the machine `run` stops in, and lea
 `run` leaves it, for every program, with the machine's float functions those of [`floatSpec`](../floatSpecScript.sml) (`ieee_ops`:
 IEEE 754 binary64 and binary32, round to nearest even, one canonical NaN). No cheat, oracle or axiom.
 
+It also gives a frame: `vm_run` writes only the words `wr` names, which are the control block, the registers, the instance's memory and
+the two scratch buffers. Everything else in memory comes out as it went in.
+
+**`vm_sys_run_correct`** in [`vmSysScript.sml`](vmSysScript.sml): several instances in one Pancake memory, run by `vm_sys_run` in
+[`sys.pnk`](sys.pnk) over a schedule of instance numbers, end exactly as the machine's `sys_run` says, with the host's world threaded
+through every instance's calls. `sys_layout` is the assumption to read: each instance laid out as one alone, no instance writing a word
+another reads (instances may share code or a capability table), and the arrays naming the instances and the schedule written by none.
+`vm_sys_non_interference` carries `non_interference` to the Pancake: if no other instance holds a capability, instance `i` ends in the
+same machine state, and the world the same, whatever the others hold.
+
 It is built from one theorem per case, each the loop body against `step`:
 
 | Theory | What it proves |
@@ -35,6 +45,7 @@ It is built from one theorem per case, each the loop body against `step`:
 | `vmOpIll8` to `vmOpIll109` | The six ranges of bytes no instruction has, which trap as illegal |
 | [`vmStepAll`](vmStepAllScript.sml) | `vm_step_correct`: every byte is one of those cases (`byte_split`, checked for all 256), so one step is always right |
 | [`vmLoop`](vmLoopScript.sml) | `vm_run_correct`: from correct steps, the loop is right, by induction on `run` |
+| [`vmSys`](vmSysScript.sml) | `rep_frame`, then `vm_sys_run_correct` by induction on the schedule: one instance's step leaves every other's `rep` |
 
 Below them, [`helpersScript.sml`](helpersScript.sml), [`funsScript.sml`](funsScript.sml) and [`callsScript.sml`](callsScript.sml) prove
 each function of `vm.pnk` from exactly the locals a call gives it, and [`arithScript.sml`](arithScript.sml) the arithmetic about words
@@ -50,20 +61,47 @@ induction; [`vmFloatCallsScript.sml`](vmFloatCallsScript.sml) proves `fop`, the 
 Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
 
 - **The VM** ([`compare.py`](test/compare.py)) runs `vm.pnk` and `float.pnk` on the conformance vectors through a small harness. It
-  agrees with the Rocq machine on all 20,571 vectors with memory a buffer can hold, floats and host calls included; the 160 asking for
+  agrees with the Rocq machine's recorded answers on all 20,571 vectors with memory a buffer can hold, floats and host calls included; the 160 asking for
   4 GiB or more are left out. Eight bugs planted in it: seven were caught, and the eighth, a carry in the divider, was never needed and
   is gone.
 - **The runner** ([`files.py`](test/files.py)) runs all of `nfrun.pnk`, the loader included, on 12,037 whole files: `tests/file.py`'s
   hostile and valid files, and files made from the conformance programs, whose data fills part of memory. On each, what main hands
   `@done`, the final registers and the memory agree with the C loader and `nf_step`. Every refusal and every ending occurs. Three bugs
   planted in the loader (a grant bound, the magic number, the data copied short) were all caught.
+- **Several instances** ([`sysharness.pnk`](test/sysharness.pnk), [`sys_ffi.c`](test/sys_ffi.c)) runs `vm_sys_run` under
+  [`tests/system.py`](../../tests/system.py), laying each system out as `sys_layout` asks. It agrees with `sys_step` on 400 systems of up
+  to four instances sharing one world, and passes the non-interference check and its control, as the C VM does. Five bugs planted were
+  all caught: entries skipped, the wrong instance stepped, the schedule cut short, instances sharing registers, and a store writing one
+  byte past an instance's memory. The last passes `compare.py`, where nothing lies after memory, and only this test sees it.
 
-## What is not proved yet
+## The compiled code
 
-- **The compiled code.** The theorems are about Pancake's semantics. They are not yet joined to CakeML's compiler correctness theorem,
-  which would carry them to the machine code ([plan](../../docs/design/hol4-compiled-code.md)).
-- **Several instances.** Main runs one instance; nothing covers instances side by side. Until both are done, `src/nf_vm.c` is still the
-  VM that runs.
+**`nfrun_compiled_correct`** in [`compiled/nfrunCompiledScript.sml`](compiled/nfrunCompiledScript.sml) carries `main_correct` to
+machine code. The runner (`vm.pnk`, `float.pnk` and `nfrun.pnk`) is compiled to Arm64 by evaluating CakeML's backend in the logic
+([`nfrunCompileScript.sml`](compiled/nfrunCompileScript.sml)). Started in a machine state that the loader and CakeML's start-up code
+have set up, those bytes do one of two things:
+
+- they behave as `main` does;
+- or they stop early for lack of stack or heap.
+
+[`arm8BackendScript.sml`](compiled/arm8BackendScript.sml) proves CakeML's Arm64-specialised backend equal to its backend, which
+CakeML does not do for a Pancake program. What stays a hypothesis is listed in
+[hol4-compiled-code.md](../../docs/design/hol4-compiled-code.md).
+
+The compile writes `compiled/nfrun_compiled.S`. `test/run.sh` builds a binary from it and runs `files.py` on the same 12,037 files,
+and it agrees with the C loader and VM on all of them.
+
+## The C side
+
+[`rt/`](rt) holds the C each program needs. Neither file is proved; both move bytes and decide nothing the machine decides.
+
+- **[`nfrt.c`](rt/nfrt.c)** is the runner's: the command line, reading the file, the two hosts, and exiting. Linked with
+  `compiled/nfrun_compiled.S`, it is `build/nfrun`, and `test/run.sh` runs `tests/asm.py` on it.
+- **[`nf_vm.c`](rt/nf_vm.c) and [`nf_vm.h`](rt/nf_vm.h)** are the C API, over [`api.pnk`](api.pnk)'s exported entry points to
+  `vm_step`, `vm_run` and `vm_sys_run`. The VM reaches only its own memory, so `nf_new` lays each instance out there, apart from every
+  other, and gives the caller pointers to fill in. `test/run.sh` runs every conformance vector and `tests/system.py` through it, and
+  [`api_test.c`](test/api_test.c) shows each rule of the header. CakeML proves nothing about calling an exported function from C, so
+  the API has the Pancake theorems and not the machine-code one: [TRUST.md](../../TRUST.md) says what that leaves.
 
 ## Building
 
@@ -72,5 +110,6 @@ export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
 $HOLDIR/bin/Holmake -j2
 ```
 
-About 70 theories, a few hours in all. On a 16 GB machine use `-j2`: memory, not CPU, is the limit. **Holmake does not see
+About 70 theories, a few hours in all. The compiled code is built apart, in `compiled/`, after the rest: `cd compiled &&
+$HOLDIR/bin/Holmake`. That takes about 5 minutes. On a 16 GB machine use `-j2`: memory, not CPU, is the limit. **Holmake does not see
 `vm.pnk`:** after editing it, `touch vmProgScript.sml`, or the proofs are checked against the old code.

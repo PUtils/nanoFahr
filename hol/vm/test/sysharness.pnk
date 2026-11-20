@@ -1,0 +1,27 @@
+// Runs vm_sys_run on systems from tests/system.py: @next has C lay out a whole system in memory from @base (every instance's
+// control block, registers, capability table, scratch buffers, code and memory, the instance array and the schedule), @load copies it
+// in, and @report has C print each instance's final state and the world, in the format of tests/nf_sys_run.c.
+// Header at @base, one word each: +0 @base (for C), +8 more, +16 total bytes, +24 ks, +32 n, +40 sp, +48 len, +56 the result.
+fun main() {
+  var base = @base;
+  var running = 1;
+  while (running == 1) {
+    st base, base;
+    @next(0, 0, base, 64);
+    var more = lds 1 (base + 8);
+    if (more == 0) {
+      running = 0;
+    } else {
+      var total = lds 1 (base + 16);
+      var ks = lds 1 (base + 24);
+      var n = lds 1 (base + 32);
+      var sp = lds 1 (base + 40);
+      var len = lds 1 (base + 48);
+      @load(0, 0, base, total);
+      var 1 r = vm_sys_run(ks, n, sp, len);
+      st (base + 56), r;
+      @report(0, 0, base, total);
+    }
+  }
+  return 0;
+}

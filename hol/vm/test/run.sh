@@ -1,15 +1,49 @@
 #!/bin/sh
-# Builds the Pancake VM and runner with cake, and compares them with the Rocq machine (conformance vectors) and with the C loader and VM
-# (whole files). From the repository root: CAKE=path/to/cake-arm8-64 hol/vm/test/run.sh, after make has built build/nf_ref.
+# Builds the Pancake VM, the runner and the C API with cake, and tests each against the HOL4 reference, machineScript.sml and
+# fileScript.sml translated to CakeML (hol/ref), which hol/ref/oracle.py checks against the retired Rocq and C oracles' recorded answers
+# (tests/golden.py): the conformance vectors, whole files, and tests/system.py for several instances. Then the runner as compiled in
+# the logic, the bytes nfrun_compiled_correct is about, when hol/vm/compiled has been built: on whole files, and as nfrun, with nfas,
+# on tests/asm.py. From the repository root: CAKE=path/to/cake-arm8-64 hol/vm/test/run.sh
 set -e
 : "${CAKE:?set CAKE to the directory holding cake and basis_ffi.c}"
 T=hol/vm/test
+B=build/hol
+mkdir -p $B
+# The reference: Holmake in hol/ref writes the sexp (make proofs). CakeML's Arm64 backend cannot run float arithmetic, so it is built
+# for x86-64, which runs under Rosetta on Apple Silicon.
+[ -f hol/ref/nfhol_ref.sexp ] || { echo "build hol/ref first: (cd hol/ref && Holmake -j2)"; exit 1; }
+"$CAKE/cake" --sexp=true --target=x64 < hol/ref/nfhol_ref.sexp > $B/nfhol_ref_x64.S
+cc -arch x86_64 -O2 -o $B/nfhol_ref_x64 $B/nfhol_ref_x64.S "$CAKE/basis_ffi.c"
+export NFHOL_REF=$PWD/$B/nfhol_ref_x64
+R=hol/ref
 cat $T/harness.pnk hol/vm/vm.pnk hol/vm/float.pnk > $T/all.pnk
 "$CAKE/cake" --pancake --target=arm8 < $T/all.pnk > $T/vm.S
 cc -O2 -o $T/vmtest $T/vm.S $T/harness_ffi.c "$CAKE/basis_ffi.c"
+cat $T/sysharness.pnk hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk > $T/sys_all.pnk
+"$CAKE/cake" --pancake --target=arm8 < $T/sys_all.pnk > $T/sys.S
+cc -O2 -o $T/systest $T/sys.S $T/sys_ffi.c "$CAKE/basis_ffi.c"
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/nfrun.pnk | sed 's/TOPADDR/(@base + 536870912)/' > $T/nfrun_all.pnk
 "$CAKE/cake" --pancake --target=arm8 < $T/nfrun_all.pnk > $T/nfrun.S
 cc -O2 -o $T/nfruntest $T/nfrun.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c"
-cc -O2 -std=c11 -ffp-contract=off -Isrc -Itests -o $T/file_ref $T/file_ref.c src/nf_vm.c src/nf_file.c src/nf_check.c src/nf_sqrt.c -lm
-python3 $T/compare.py --ref build/nf_ref --vm $T/vmtest
-python3 $T/files.py --ref $T/file_ref --vm $T/nfruntest --count 6000
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/api.pnk > $B/api_all.pnk
+"$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api_all.pnk > $B/nf_vm_pk.S
+cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -o $B/api_test $B/nf_vm_pk.S hol/vm/rt/nf_vm.c $T/api_test.c
+cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -o $B/api_vectors $B/nf_vm_pk.S hol/vm/rt/nf_vm.c $T/api_harness.c
+rm -f $B/api_sys_vectors && cp $B/api_vectors $B/api_sys_vectors
+cc -O2 -std=c11 -Wall -Wextra -Itools -o $B/nfas tools/nfas.c tools/nf_file.c
+python3 $R/compare.py --ref tests/oracle/nf_ref --hol $NFHOL_REF
+python3 tests/file.py --ref tests/oracle/nf_ref --vm $R/file_mode
+python3 $T/compare.py --ref $R/nf_ref --vm $T/vmtest
+python3 $T/files.py --ref $R/file_ref --vm $T/nfruntest --count 6000
+python3 tests/system.py --ref $R/nf_ref --vm $T/systest
+$B/api_test
+python3 $T/compare.py --ref $R/nf_ref --vm $B/api_vectors
+python3 tests/system.py --ref $R/nf_ref --vm $B/api_sys_vectors
+if [ -f hol/vm/compiled/nfrun_compiled.S ]; then
+  cc -O2 -o $T/nfrunlogic hol/vm/compiled/nfrun_compiled.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c"
+  python3 $T/files.py --ref $R/file_ref --vm $T/nfrunlogic --count 6000
+  cc -O2 -std=c11 -o $B/nfrun hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
+  python3 tests/asm.py --nfas $B/nfas --nfrun $B/nfrun
+else
+  echo "SKIP the runner compiled in the logic: build hol/vm/compiled first"
+fi

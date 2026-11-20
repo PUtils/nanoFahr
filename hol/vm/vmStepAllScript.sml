@@ -22,11 +22,11 @@ val norm_byte = pop_assum (fn th => assume_tac (if is_eq (concl th) andalso word
    and its 200 ticks are within step_clock. *)
 Theorem lift_old[local]:
   (?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
-     t.clock <= ck + 200 /\ ck <= t.clock /\ rep k r m c h M' t.memaddrs t.be p (FST (step fo ffi_hosts p s t.ffi)) /\
+     frame k r m h p M' t.memory /\ t.clock <= ck + 200 /\ ck <= t.clock /\ rep k r m c h M' t.memaddrs t.be p (FST (step fo ffi_hosts p s t.ffi)) /\
      SND (step fo ffi_hosts p s t.ffi) = t.ffi) ==>
   ?ck M'. evaluate (vm_step_body, t) =
       (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M'; ffi := SND (step fo ffi_hosts p s t.ffi) |>) /\
-    t.clock <= ck + (300 + LENGTH h.caps + 3 * p.io_cap) /\ ck <= t.clock /\
+    frame k r m h p M' t.memory /\ t.clock <= ck + (300 + LENGTH h.caps + 3 * p.io_cap) /\ ck <= t.clock /\
     rep k r m c h M' t.memaddrs t.be p (FST (step fo ffi_hosts p s t.ffi))
 Proof
   rw[] >> qexistsl_tac [`ck`, `M'`] >> simp[panSemTheory.state_component_equality]
@@ -67,7 +67,7 @@ Theorem vm_run_implements_run:
   ?ck M'. evaluate (vm_run_body, t) =
       (SOME (Return (ValWord (stat_code (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat))),
        t with <|locals := FEMPTY; clock := ck; memory := M'; ffi := SND (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)|>) /\
-    rep k r m c h M' t.memaddrs t.be p (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
+    frame k r m h p M' t.memory /\ rep k r m c h M' t.memaddrs t.be p (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
     (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
 Proof
   rpt strip_tac >> irule vm_run_correct >> simp[vm_step_correct] >> metis_tac[]

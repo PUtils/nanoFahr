@@ -12,7 +12,8 @@ val ext_leaf_tac =
        in_bounds_def, width_bytes_def, mem_write_def] >>
   TRY (`s.pc + 1 < 2 ** 64` by fs[]) >> TRY (simp[word_add_n2w, nums]) >> rw[] >>
   TRY (simp[combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD]) >>
-  rw[] >> fs[imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD, in_bounds_def, width_bytes_def, mem_write_def];
+  rw[] >> fs[imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD, in_bounds_def, width_bytes_def, mem_write_def] >>
+  TRY frame_tac;
 
 (* Zext32: the VM masks with 0xFFFFFFFF, the machine goes through word32 and back. *)
 val zext32 = BBLAST_PROVE ``(w2w (w2w (x : word64) : word32) : word64) = 0xFFFFFFFFw && x``;

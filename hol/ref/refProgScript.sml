@@ -6,7 +6,7 @@
    tests/harness.h, is not part of the specification and is only checked by agreeing with the other implementations. *)
 Theory refProg
 Ancestors
-  machine floatSpec integer_word mlvector regexp_compiler mlstring mlint fromSexp simpleSexpParse machine_ieee
+  machine floatSpec floatWord floatOps file integer_word mlvector regexp_compiler mlstring mlint fromSexp simpleSexpParse machine_ieee
 Libs
   preamble basis wordsLib blastLib intLib
 
@@ -275,18 +275,49 @@ val _ = prove_side "sys_step" `!fo host progs ss w i. sys_step_side fo host prog
 
 (* ---- The test harness: not specification, checked only by agreeing with the other implementations ---- *)
 
-(* The machine's real float functions, from floatSpec, for the five the translator can run: CakeML's own semantics defines its float
-   arithmetic as these same machine_ieee functions. It has no conversion between integers and floats or between f64 and f32, so those
-   three are placeholders here, and compare.py leaves out vectors that use opcodes 105, 107 or 108. *)
+(* The machine's float functions, all eight of them, proved equal to floatSpec's ieee_ops below. The five CakeML has are its own floats,
+   whose semantics is these same machine_ieee functions. The three conversions it lacks are floatOps' word-level versions of float.pnk,
+   each proved there to compute ieee_ops. *)
 Definition test_fo_def:
   test_fo = <| f_add := ieee_ops.f_add ; f_sub := ieee_ops.f_sub ; f_mul := ieee_ops.f_mul ; f_div := ieee_ops.f_div ;
-               f_sqrt := ieee_ops.f_sqrt ; f_of_long := (\x. 0w) ; f_to_single := (\x. 0w) ; f_of_single := (\x. 0w) |>
+               f_sqrt := ieee_ops.f_sqrt ; f_of_long := fitof_w ; f_to_single := ftos_w ; f_of_single := stof_w |>
 End
+
+Theorem test_fo_ieee:
+  test_fo = ieee_ops
+Proof
+  simp[test_fo_def, machineTheory.floatops_component_equality, FUN_EQ_THM, fitof_w_correct, ftos_w_correct, stof_w_correct]
+QED
 
 val fp_rw = [ieee_ops_def, fp64_add_def, fp64_sub_def, fp64_mul_def, fp64_div_def, fp64_sqrt_def, combinTheory.o_THM,
              GSYM ml_translatorTheory.float64_add_thm, GSYM ml_translatorTheory.float64_sub_thm,
              GSYM ml_translatorTheory.float64_mul_thm, GSYM ml_translatorTheory.float64_div_thm,
              GSYM ml_translatorTheory.float64_sqrt_thm];
+
+(* The conversions shift by amounts computed at run time, which may be 64 or more, where the shift gives zero: shl and shr would count
+   that far. *)
+Definition lsl_b_def:
+  lsl_b (x:word64) n = if 64 <= n then 0w else shl x n
+End
+
+Definition lsr_b_def:
+  lsr_b (x:word64) n = if 64 <= n then 0w else shr x n
+End
+
+Theorem lsl_b_thm:
+  lsl_b x n = x << n
+Proof
+  rw[lsl_b_def, shl_thm] >> `x << n = 0w` by (irule wordsTheory.LSL_LIMIT >> simp[]) >> simp[]
+QED
+
+Theorem lsr_b_thm:
+  lsr_b x n = x >>> n
+Proof
+  rw[lsr_b_def, shr_thm] >> `x >>> n = 0w` by (irule wordsTheory.LSR_LIMIT >> simp[]) >> simp[]
+QED
+
+val float_rw = [GSYM lsl_b_thm, GSYM lsr_b_thm, wordsTheory.WORD_LO, wordsTheory.WORD_LS];
+fun ftrans th = translate (th |> REWRITE_RULE float_rw |> REWRITE_RULE word_rw);
 
 (* List functions for the harness, so that it depends on nothing the translator has not seen. *)
 Definition zeros_def:
@@ -416,6 +447,15 @@ val r = translate bump_def;
 val r = translate gen_acc_def;
 val r = translate gen_def;
 val r = translate canon64_def;
+val r = translate lsl_b_def;
+val r = translate lsr_b_def;
+val r = ftrans top_w_def;
+val r = ftrans rnd_w_def;
+val r = ftrans mant_w_def;
+val r = ftrans expo_w_def;
+val r = ftrans fitof_w_def;
+val r = ftrans ftos_w_def;
+val r = ftrans stof_w_def;
 val r = translate (test_fo_def |> SIMP_RULE (srw_ss()) fp_rw);
 val r = translate test_hosts_def;
 val r = translate make_prog_def;
@@ -455,18 +495,290 @@ val r = translate regs_text_def;
 val r = translate run_line_def;
 val _ = prove_side "run_line" `!l. run_line_side l <=> T` (rw[side "run_line"] >> simp (known ()));
 
-(* Stops the build if run_line's certificate still holds only under a precondition: nothing the program runs may be conditional. *)
-val _ = let val v = concl (fetch "-" "run_line_v_thm")
-            val sides = find_terms (fn t => is_const t andalso String.isSuffix "_side" (fst (dest_const t))) v
-        in if null sides then print "run_line is translated with no precondition\n"
-           else raise Fail ("run_line still has preconditions: " ^ String.concatWith ", " (map (fst o dest_const) sides)) end;
+(* ---- Several instances: tests/system.py's lines, "schedule;instance;instance...", each instance as above, run by sys_run ---- *)
 
+Definition parse_inst_def:
+  parse_inst (t:mlstring) =
+    case tokens (\c. c = #" " \/ c = #"\n") t of
+    | [ms; fu; ma; mo; hx] => SOME (parse_num (explode ms), parse_num (explode fu), (n2w (parse_num (explode ma)) : word64),
+                                    (n2w (parse_num (explode mo)) : word64), parse_hex (explode hx))
+    | _ => NONE
+End
+
+Definition parse_insts_def:
+  parse_insts [] = SOME [] /\
+  parse_insts (t :: ts) =
+    case parse_inst t of NONE => NONE | SOME x => (case parse_insts ts of NONE => NONE | SOME xs => SOME (x :: xs))
+End
+
+Definition inst_prog_def:
+  inst_prog ((m:num), (fu:num), (ma:word64), (mo:word64), (code:word8 list)) = make_prog code m ma mo
+End
+
+Definition inst_state_def:
+  inst_state ((m:num), (fu:num), (ma:word64), (mo:word64), (code:word8 list)) = init_state fu
+End
+
+Definition inst_size_def:
+  inst_size ((m:num), (fu:num), (ma:word64), (mo:word64), (code:word8 list)) = m
+End
+
+(* Every instance's registers and memory as vectors, as flatten_regs and flatten_mem do for one. *)
+Definition flatten_sys_def:
+  flatten_sys (mv:num vector) (ss:num -> state) =
+    let v = Vector (gen (\j. flatten_mem (if j < length mv then sub mv j else 0) (flatten_regs (ss j))) (length mv)) in
+    (\j. if j < length v then sub v j else ss j)
+End
+
+Definition takes_def:
+  takes 0 (l:num list) = [] /\ takes (SUC n) [] = [] /\ takes (SUC n) (x :: xs) = x :: takes n xs
+End
+
+Definition drops_def:
+  drops 0 (l:num list) = l /\ drops (SUC n) [] = [] /\ drops (SUC n) (x :: xs) = drops n xs
+End
+
+(* sys_run on the schedule 64 entries at a time, flattening every instance in between. *)
+Definition sys_go_def:
+  sys_go progs mv 0 sched ss (w:word64) = (ss, w) /\
+  sys_go progs mv (SUC k) sched ss w =
+    if NULL sched then (ss, w) else
+    let (ss1, w1) = sys_run test_fo test_hosts progs (takes 64 sched) ss w in
+    sys_go progs mv k (drops 64 sched) (flatten_sys mv ss1) w1
+End
+
+Definition state_text_def:
+  state_text size (s:state) =
+    let (st, halt) = status_code s.stat in
+    [num_to_str st; strlit " "; num_to_str (w2n halt); strlit " "; num_to_str s.pc; strlit " "; num_to_str s.fuel] ++
+    regs_text s.regs 16 ++ [strlit " "; num_to_str (w2n (fnv 0xcbf29ce484222325w (gen s.mem size))); strlit "\n"]
+End
+
+Definition sys_text_def:
+  sys_text mv ss 0 acc = acc /\
+  sys_text mv ss (SUC j) acc = sys_text mv ss j (state_text (if j < length mv then sub mv j else 0) (ss j) ++ acc)
+End
+
+Definition sys_line_def:
+  sys_line (l:mlstring) =
+    case tokens (\c. c = #";" \/ c = #"\n") l of
+    | [] => strlit "bad line\n"
+    | sc :: ts =>
+       (case parse_insts ts of
+        | NONE => strlit "bad line\n"
+        | SOME insts =>
+            let sched = MAP (\t. parse_num (explode t)) (tokens (\c. c = #",") sc) ;
+                pv = Vector (MAP inst_prog insts) ; mv = Vector (MAP inst_size insts) ; sv = Vector (MAP inst_state insts) ;
+                progs = (\j. if j < length pv then sub pv j else make_prog [] 0 0w 0w) ;
+                ss0 = flatten_sys mv (\j. if j < length sv then sub sv j else init_state 0) ;
+                (ss, w) = sys_go progs mv (LENGTH sched) sched ss0 0w in
+            concat (sys_text mv ss (LENGTH insts) [num_to_str (w2n w); strlit "\n"]))
+End
+
+(* ---- Files: fileScript's parse, grant_ok and load ---- *)
+
+Theorem byte_at_thm:
+  byte_at f i = if i < LENGTH f then el0 i f else 0w
+Proof
+  rw[fileTheory.byte_at_def, el0_thm]
+QED
+
+(* caps_sorted's c - 1, where the translator wants to see it cannot go below zero. *)
+Theorem caps_sorted_thm:
+  caps_sorted f c = sorted_from f 0 (if c = 0 then 0 else c - 1)
+Proof
+  rw[fileTheory.caps_sorted_def]
+QED
+
+Definition memn_def:
+  memn (c:num) [] = F /\ memn c (x :: xs) = (c = x \/ memn c xs)
+End
+
+Theorem memn_thm:
+  !l. memn c l <=> MEM c l
+Proof
+  Induct >> rw[memn_def]
+QED
+
+Definition error_code_def:
+  error_code Truncated = 1n /\ error_code BadMagic = 2 /\ error_code BadVersion = 3 /\ error_code TooLarge = 4 /\
+  error_code BadData = 5 /\ error_code BadLength = 6 /\ error_code BadCaps = 7 /\ error_code BadModules = 9
+End
+
+Definition hex_digit_def:
+  hex_digit (n:num) = if n < 10 then CHR (48 + n) else if n < 16 then CHR (87 + n) else #"?"
+End
+
+Definition byte_hex_def:
+  byte_hex (b:word8) = implode [hex_digit (w2n b DIV 16); hex_digit (w2n b MOD 16)]
+End
+
+(* The loaded memory in hex, and for each capability the host was asked about whether the file requests it. *)
+Definition mem_hex_def:
+  mem_hex f i 0 acc = acc /\ mem_hex f i (SUC n) acc = mem_hex f i n (byte_hex (load_mem f i n) :: acc)
+End
+
+Definition req_text_def:
+  req_text f i 0 acc = acc /\
+  req_text f i (SUC n) acc = req_text f i n ((if requested f i n then strlit "01" else strlit "00") :: acc)
+End
+
+Definition nums_text_def:
+  nums_text [] = [] /\ nums_text (n :: ns) = strlit " " :: num_to_str n :: nums_text ns
+End
+
+Definition parse_limits_def:
+  parse_limits mc mm mi mk ao =
+    <| max_code := parse_num (explode mc) ; max_mem := parse_num (explode mm) ; max_io := parse_num (explode mi) ;
+       max_caps := parse_num (explode mk) ; allow_modules := n2w (parse_num (explode ao)) |>
+End
+
+(* tests/file.py's lines, "max_code max_mem max_io max_caps allow_modules allow_hex file_hex": what parse makes of the file, then
+   the grant and the memory it loads. *)
+Definition file_line_def:
+  file_line (l:mlstring) =
+    case tokens (\c. c = #" " \/ c = #"\n") l of
+    | [mc; mm; mi; mk; ao; ah; fh] =>
+        let allow = parse_hex (explode ah) ; f = parse_hex (explode fh) in
+        (case parse (parse_limits mc mm mi mk ao) f of
+         | Rejected e => concat [num_to_str (error_code e); strlit "\n"]
+         | Accepted i =>
+             concat ([strlit "0"] ++
+                     nums_text [i.i_code_len; i.i_mem_size; i.i_io_cap; i.i_cap_count; i.i_data_len; code_off i; data_off i;
+                                w2n i.i_modules] ++
+                     (if grant_ok allow f i then
+                        strlit " 0 " :: (if NULL allow then [strlit "-"] else req_text f i (LENGTH allow) [])
+                      else [strlit " 8 -"]) ++
+                     [strlit " "] ++ (if i.i_mem_size = 0 then [strlit "-"] else mem_hex f i i.i_mem_size []) ++ [strlit "\n"]))
+    | _ => strlit "bad line\n"
+End
+
+(* loaded_prog with the file as a vector and the capabilities read once: equal to it, as run_prog_thm says. *)
+Definition run_prog_def:
+  run_prog (fv:word8 vector) (f:word8 list) i =
+    let cs = caps_from f 0 i.i_cap_count ; off = code_off i in
+    <| code_byte := (\x. if off + x < length fv then sub fv (off + x) else 0w) ; code_len := i.i_code_len ;
+       mem_size := i.i_mem_size ; granted := (\c. memn c cs) ; io_cap := i.i_io_cap ; modules := i.i_modules |>
+End
+
+Theorem run_prog_thm:
+  run_prog (Vector f) f i = loaded_prog f i
+Proof
+  rw[run_prog_def, fileTheory.loaded_prog_def, fileTheory.requested_def, fileTheory.byte_at_def, FUN_EQ_THM, memn_thm,
+     mlvectorTheory.sub_def, mlvectorTheory.length_def, machineTheory.prog_component_equality]
+QED
+
+(* hol/vm/test/files.py's lines, "fuel" and then file.py's: the file loaded and run to the end, printed as the retired C file_ref
+   printed it: "1 error 0 0 0" for a refused file, else "0 status halt pc world", the registers and a hash of memory. *)
+Definition load_line_def:
+  load_line (l:mlstring) =
+    case tokens (\c. c = #" " \/ c = #"\n") l of
+    | [fu; mc; mm; mi; mk; ao; ah; fh] =>
+        let allow = parse_hex (explode ah) ; f = parse_hex (explode fh) ; fuel = parse_num (explode fu) in
+        (case parse (parse_limits mc mm mi mk ao) f of
+         | Rejected e => concat [strlit "1 "; num_to_str (error_code e); strlit " 0 0 0\n"]
+         | Accepted i =>
+             if ~grant_ok allow f i then strlit "1 8 0 0 0\n" else
+             let size = i.i_mem_size ;
+                 (s, w) = go (run_prog (Vector f) f i) size (fuel + 2) 0 (flatten_mem size (loaded_state f i fuel)) 0w ;
+                 (st, halt) = status_code s.stat in
+             concat ([strlit "0 "; num_to_str st; strlit " "; num_to_str (w2n halt); strlit " "; num_to_str s.pc; strlit " ";
+                      num_to_str (w2n w)] ++ regs_text s.regs 16 ++
+                     [strlit " "; num_to_str (w2n (fnv 0xcbf29ce484222325w (gen s.mem size))); strlit "\n"]))
+    | _ => strlit "bad line\n"
+End
+
+val r = translate parse_inst_def;
+val _ = prove_side "parse_inst" `!t. parse_inst_side t <=> T` (rw[side "parse_inst"] >> simp (known ()));
+val r = translate parse_insts_def;
+val _ = prove_side "parse_insts" `!ts. parse_insts_side ts <=> T` (Induct >> rw[Once (side "parse_insts")] >> simp (known ()));
+val r = translate inst_prog_def;
+val r = translate inst_state_def;
+val r = translate inst_size_def;
+val r = translate flatten_sys_def;
+val _ = prove_side "flatten_sys" `!mv ss. flatten_sys_side mv ss <=> T`
+          (rw[side "flatten_sys", regexp_compilerTheory.length_def, gen_length] >> simp (known ()));
+val r = translate (machineTheory.sys_run_def |> REWRITE_RULE word_rw);
+val _ = prove_side "sys_run" `!fo host progs sched ss w. sys_run_side fo host progs sched ss w <=> T`
+          (Induct_on `sched` >> rw[Once (side "sys_run")] >> simp (known ()) >> rpt (pairarg_tac >> gvs[]) >> simp (known ()));
+val r = translate takes_def;
+val r = translate drops_def;
+val r = translate sys_go_def;
+val _ = prove_side "sys_go" `!progs mv k sched ss w. sys_go_side progs mv k sched ss w <=> T`
+          (Induct_on `k` >> rw[Once (side "sys_go")] >> simp (known ()) >> rpt (pairarg_tac >> gvs[]) >> simp (known ()));
+val r = translate state_text_def;
+val r = translate sys_text_def;
+val _ = prove_side "sys_text" `!mv ss j acc. sys_text_side mv ss j acc <=> T`
+          (Induct_on `j` >> rw[Once (side "sys_text")] >> simp (known ()));
+val r = translate sys_line_def;
+val _ = prove_side "sys_line" `!l. sys_line_side l <=> T` (rw[side "sys_line"] >> simp (known ()));
+
+val file_rw = [byte_at_thm, GSYM memn_thm];
+val r = translate fileTheory.header_bytes_def;
+val r = translate fileTheory.magic_def;
+val r = translate fileTheory.version_def;
+val r = translate byte_at_thm;
+val _ = prove_side "byte_at" `!f i. byte_at_side f i <=> T` (rw[side "byte_at"] >> simp (known ()));
+val r = translate memn_def;
+fun ftr th = translate (th |> REWRITE_RULE file_rw |> REWRITE_RULE word_rw);
+val r = ftr fileTheory.le32_def;
+val r = ftr fileTheory.le64_def;
+val r = ftr fileTheory.cap_at_def;
+val r = ftr fileTheory.caps_from_def;
+val r = ftr fileTheory.sorted_from_def;
+val r = ftr caps_sorted_thm;
+val _ = prove_side "caps_sorted" `!f c. caps_sorted_side f c <=> T` (rw[side "caps_sorted"] >> simp (known ()));
+val r = register_type ``:limits``;
+val r = register_type ``:image``;
+val r = register_type ``:file_error``;
+val r = register_type ``:parsed``;
+val r = ftr fileTheory.parse_def;
+val _ = prove_side "parse" `!l f. parse_side l f <=> T`
+          (rw[side "parse"] >> gvs[arithmeticTheory.NOT_LESS, arithmeticTheory.X_LE_DIV] >> simp (known ()));
+val r = ftr fileTheory.code_off_def;
+val r = ftr fileTheory.data_off_def;
+val r = ftr fileTheory.requested_def;
+val r = ftr fileTheory.allowed_def;
+val r = ftr fileTheory.grant_ok_def;
+val r = ftr fileTheory.load_mem_def;
+val r = ftr fileTheory.loaded_state_def;
+val r = translate error_code_def;
+val r = translate hex_digit_def;
+val _ = prove_side "hex_digit" `!n. hex_digit_side n <=> T` (rw[side "hex_digit"] >> simp (known ()));
+val r = translate byte_hex_def;
+val _ = prove_side "byte_hex" `!b. byte_hex_side b <=> T` (rw[side "byte_hex"] >> simp (known ()));
+val r = translate mem_hex_def;
+val _ = prove_side "mem_hex" `!f i n acc. mem_hex_side f i n acc <=> T` (Induct_on `n` >> rw[Once (side "mem_hex")] >> simp (known ()));
+val r = translate req_text_def;
+val _ = prove_side "req_text" `!f i n acc. req_text_side f i n acc <=> T` (Induct_on `n` >> rw[Once (side "req_text")] >> simp (known ()));
+val r = translate nums_text_def;
+val r = translate parse_limits_def;
+val _ = prove_side "parse_limits" `!mc mm mi mk ao. parse_limits_side mc mm mi mk ao <=> T` (rw[side "parse_limits"] >> simp (known ()));
+val r = translate file_line_def;
+val _ = prove_side "file_line" `!l. file_line_side l <=> T` (rw[side "file_line"] >> simp (known ()));
+val r = translate run_prog_def;
+val r = translate load_line_def;
+val _ = prove_side "load_line" `!l. load_line_side l <=> T` (rw[side "load_line"] >> simp (known ()));
+
+(* Stops the build if a mode's certificate still holds only under a precondition: nothing the program runs may be conditional. *)
+val _ = List.app (fn name =>
+          let val v = concl (fetch "-" (name ^ "_v_thm"))
+              val sides = find_terms (fn t => is_const t andalso String.isSuffix "_side" (fst (dest_const t))) v
+          in if null sides then print (name ^ " is translated with no precondition\n")
+             else raise Fail (name ^ " still has preconditions: " ^ String.concatWith ", " (map (fst o dest_const) sides)) end)
+        ["run_line", "sys_line", "file_line", "load_line"];
+
+(* No flag: run_line. --sys: sys_line. --file: file_line. --load: load_line. *)
 val main = process_topdecs `
-  fun loop is =
+  fun loop f is =
     case TextIO.inputLine is of
       None => ()
-    | Some l => (TextIO.print (run_line l); loop is);
-  fun main u = loop (TextIO.openStdIn ());`;
+    | Some l => (TextIO.print (f l); loop f is);
+  fun main u =
+    let val args = CommandLine.arguments ()
+        val f = if args = ["--sys"] then sys_line else if args = ["--file"] then file_line
+                else if args = ["--load"] then load_line else run_line
+    in loop f (TextIO.openStdIn ()) end;`;
 val _ = append_prog main;
 
 val call = process_topdecs `val _ = main ();`;

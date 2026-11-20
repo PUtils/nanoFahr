@@ -1,7 +1,8 @@
 # Several instances in the Pancake VM
 
-**Status: decided 2026-11-16: several instances stay in the VM.** Step 3 of "After the VM's floats" in [hol4-rewrite.md](hol4-rewrite.md). A design, no
-code yet.
+**Status: decided 2026-11-16: several instances stay in the VM. Proved 2026-11-18** in [`vmSysScript.sml`](../../hol/vm/vmSysScript.sml), with the
+frame in [`vmStepScript.sml`](../../hol/vm/vmStepScript.sml), and tested by `tests/system.py` through `hol/vm/test/sysharness.pnk`. Step 3 of "After the VM's
+floats" in [hol4-rewrite.md](hol4-rewrite.md).
 
 ## What uses several instances today
 

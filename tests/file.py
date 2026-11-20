@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks the loader in C against parse in theories/File.v, on files a hostile author might
+"""Checks a loader against parse in hol/fileScript.sml, on files a hostile author might
 write as well as valid ones. Fails if any expected outcome stops being reached, so it cannot
 pass by generating only files that are rejected early.
 

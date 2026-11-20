@@ -76,12 +76,12 @@ val reg01b_tac = rw[] >> res_tac >> rpt (qpat_x_assum `_ /\ _` strip_assume_tac)
 val r01_fr = `(!j. j < 8 * p.code_len ==> byte_align (c + n2w j) <> r /\ byte_align (c + n2w j) <> r + 8w) /\
               (!j. j < p.mem_size ==> byte_align (m + n2w j) <> r /\ byte_align (m + n2w j) <> r + 8w) /\
               (!i. i < LENGTH h.caps ==> h.tb + (n2w i << 3) <> r /\ h.tb + (n2w i << 3) <> r + 8w)` by (rpt conj_tac >> reg01b_tac);
-val rep65_tac = rw[] >> simp[combinTheory.APPLY_UPDATE_THM, addr_ne, mlb_upd, stat_code_def, ctrl_def] >> fs[];
+val rep65_tac = rw[] >> simp[combinTheory.APPLY_UPDATE_THM, addr_ne, mlb_upd, stat_code_def, ctrl_def] >> fs[] >> TRY frame_tac;
 val ok65_tac = code_fr >> r01_fr >>
   simp[goto_def, set_reg_def, goto_mem_def, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD] >>
   TRY (`s.pc + 1 < 2 ** 64` by fs[]) >> TRY (simp[word_add_n2w, nums]) >> rw[] >>
   simp[combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq, reg0_eq, reg0_ne, reg1_eq, ctrl_def] >>
-  rw[] >> fs[reg0_eq, reg1_eq];
+  rw[] >> fs[reg0_eq, reg1_eq] >> TRY frame_tac;
 
 (* A call that passed its checks: hostio_seg_correct, then the machine's step, its answer the oracle's, then rep either way. *)
 val seg_close =

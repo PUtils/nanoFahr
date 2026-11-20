@@ -20,15 +20,15 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] Prove the C VM implements the specification, with VST
 - [x] Multi-instance layer in C, proved per step and tested for non-interference
 - [x] A theorem stating `non_interference` for the C layer directly
-- [ ] A verified `main`, to reach VST's whole-program soundness theorem and join it to
-      CompCert's, for one theorem from source to machine code
-- [ ] Report the Apple Silicon stack alignment defect to CompCert upstream
 - [x] Host calls that exchange data: see [the design](design/host-data.md)
 - [x] Assembler, file format and example programs: see [the guide](assembly.md)
 - [x] The file loader proved in C, and joined to the VM's starting assumption
-- [ ] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
+- [x] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
       version: see [the plan](design/hol4-rewrite.md). Decided 2026-11-06, for licensing and so MicroFahr's proof targets the real machine.
-      The two open items above belong to the version being retired.
+      Done 2026-11-18: the runner's machine code is proved, and the Rocq and C version is the tag `rocq-c-final`.
+- [ ] Prove the two heap facts `nfrun_compiled_correct` still assumes, and a theorem for calling the VM from C
+- [x] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
+      have an oracle again. Done 2026-11-18: `run.sh` tests against it, with the recorded answers as a cross-check
 
 ## 2. Speed
 
@@ -83,6 +83,32 @@ cannot be proved. Only benchmarks can show real speed.
 - Inline code in Fahr, not microFahr: `lang nano { ... }`, the analog of C's `asm volatile`. An optimiser may not move or remove a block. It declares the
   registers it uses and the variables it reads and writes, and what comes out of it counts as unproved. The sandbox holds whatever a block does. No C
   blocks for now, as compiling them would need a C compiler inside Fahr's.
+
+  `lang fahrgpu` is the second language, for [FahrGPU](design/graphics.md). Proposed; its kernel text and the channel calls are
+  sketched in [graphics.md](design/graphics.md#writing-a-kernel), with examples of both halves. A kernel does not run in place: it
+  runs on FahrGPU, on many threads, and only on buffers given to it through the channel, so the block declares named kernels that the
+  program loads and dispatches, not inline code. The dispatch, not the kernel, says how many workgroups run and how many threads each
+  has, which buffers the kernel gets, and its loop bounds. The program never waits explicitly: the channel's meaning is sequential, so
+  a `download` sees every dispatch before it.
+
+  ```
+  lang fahrgpu {
+      kernel scale(edit buf f32 v, bound n) {
+          if (global_id < n) {
+              v[global_id] = v[global_id] * 2.0;
+          }
+      }
+  }
+
+  kernel k = gpu.load(scale);
+  gpu.dispatch(k, (n + 63) / 64, 64, [b], [n]);
+  gpu.download(b, 0, data);
+  ```
+
+  The loader refuses a kernel with a barrier inside an `if` (`kernel_ok`), whatever the block says. It cannot always see a race: a
+  kernel that races still touches only its buffers, and its result is defined as the fixed order's, but the GPU backend is not used
+  for it until race freedom is shown. What comes out of a block counts as unproved unless Fahr proves the kernel race-free. It is the
+  escape hatch, as `asm` is. Ordinary Fahr compiled to FahrGPU is step 6 of graphics.md.
 - Loops in Fahr, not microFahr: a loop not proved to end is a compile error, unless it is marked `unbound`.
   ```
   while (true) {
@@ -130,11 +156,11 @@ implemented. What is claimed differs by target:
 
 | Tier | Targets | What is claimed today |
 |---|---|---|
-| Proved and tested | `aarch64-macos` | C proofs were checked against this configuration, and CompCert's theorem applies |
-| Tested with CompCert, 64-bit | `aarch64-linux`, `x86_64-linux`, `rv64-linux`, `x86_64-macos` | Passes the conformance tests, mostly under emulation. The C proofs were not rerun for these |
-| Tested with CompCert, 32-bit | `x86_32-linux`, `arm-linux`, `ppc-linux` (big endian) | Passes, without the vectors above 16 MB. The C proofs assume 64-bit pointers, so they may need real changes |
-| CompCert supports, not run yet | `x86_64-cygwin`, BSD, `rv32-linux`, `armeb-linux`, bare-metal EABI, `ppc-eabi-diab` | Nothing yet: see [ci/README.md](../ci/README.md) |
-| CompCert does not support | WebAssembly, native Windows, TempleOS/HolyC, Plan 9, DOS | At most, passing the conformance tests. None of these ports exist yet |
+| Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
+| CakeML has a backend, not built yet | x86-64, RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
+| No CakeML backend | WebAssembly, 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
+
+The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 
 [Optional modules](design/instructions.md#modules) exist: a module that is off traps `Illegal`,
 and `f64` is the first. Compiling a module out of the binary is not built yet. Memory size is a parameter, and

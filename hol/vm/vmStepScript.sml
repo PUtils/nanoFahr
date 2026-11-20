@@ -75,6 +75,45 @@ Definition layout_def:
     (!j. j < 16 + p.io_cap ==> scratch_apart k r m c h dm p (byte_align (h.ob + n2w j)))
 End
 
+(* The words a step may write: the control block, the registers, the instance's memory and the scratch buffers. frame says a memory
+   differs from another at most there, so an instance beside this one, whose words are elsewhere, is untouched. *)
+Definition wr_def:
+  wr k r m (h : hblk) p a <=> MEM a (ctrl k) \/ (?i. i < 16 /\ a = r + (n2w i << 3)) \/
+    (?j. j < p.mem_size /\ a = byte_align (m + n2w j)) \/ (?j. j < 24 + p.io_cap /\ a = byte_align (h.sb + n2w j)) \/
+    (?j. j < 16 + p.io_cap /\ a = byte_align (h.ob + n2w j))
+End
+
+Definition frame_def:
+  frame k r m h p (M : word64 -> 'a word_lab) M0 <=> !a. ~wr k r m h p a ==> M a = M0 a
+End
+
+Theorem frame_refl[simp]:
+  frame k r m h p M M
+Proof
+  simp[frame_def]
+QED
+
+Theorem frame_trans:
+  frame k r m h p M2 M1 /\ frame k r m h p M1 M0 ==> frame k r m h p M2 M0
+Proof
+  simp[frame_def]
+QED
+
+(* What a word the step does not write is not, in the forms the evaluation leaves. *)
+Theorem wr_facts:
+  ~wr k r m h p a ==> ~MEM a (ctrl k) /\ a <> r /\ r <> a /\ (!i. i < 16 ==> a <> r + (n2w i << 3) /\ r + (n2w i << 3) <> a) /\
+    (!j. j < p.mem_size ==> byte_align (m + n2w j) <> a) /\
+    (!j. j < 24 + p.io_cap ==> byte_align (h.sb + n2w j) <> a) /\ (!j. j < 24 ==> byte_align (h.sb + n2w j) <> a) /\
+    (!j. j < 16 + p.io_cap ==> byte_align (h.ob + n2w j) <> a) /\ (!j. j < 8 ==> byte_align (h.ob + n2w j) <> a)
+Proof
+  rw[wr_def] >> CCONTR_TAC >> gvs[] >>
+  FIRST [qpat_x_assum `!i. _ = _ + _ ==> _` (qspec_then `0` mp_tac) >> simp[] >> NO_TAC,
+         qpat_x_assum `!i. _ = _ + _ ==> _` (qspec_then `i` mp_tac) >> fs[] >> NO_TAC,
+         qpat_x_assum `!j. _ = byte_align (n2w j + h.sb) ==> _` (qspec_then `j` mp_tac) >> fs[] >> NO_TAC,
+         qpat_x_assum `!j. _ = byte_align (n2w j + h.ob) ==> _` (qspec_then `j` mp_tac) >> fs[] >> NO_TAC,
+         qpat_x_assum `!j. _ = byte_align (m + n2w j) ==> _` (qspec_then `j` mp_tac) >> fs[] >> NO_TAC]
+QED
+
 (* ---- The host, as the FFI oracle answers ---- *)
 
 (* A word's eight bytes, low first, as store_le writes them. *)
@@ -342,8 +381,12 @@ Proof
 QED
 
 val vm_concl = ``?ck M'. evaluate (vm_step_body, t) = (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; clock := ck; memory := M' |>) /\
-    t.clock <= ck + 200 /\ ck <= t.clock /\
+    frame k r m h p M' t.memory /\ t.clock <= ck + 200 /\ ck <= t.clock /\
     rep k r m c h M' t.memaddrs t.be p (FST (step fo host p s w)) /\ SND (step fo host p s w) = w``;
+
+(* The frame of a step that writes only words of its own, through the updates. *)
+val frame0_tac = simp_tac std_ss [frame_def] >> rpt strip_tac >> imp_res_tac wr_facts >> fs[ctrl_def] >>
+  simp[combinTheory.APPLY_UPDATE_THM];
 
 (* rep, unfolded the way the leaves need it: every part read through the updates. *)
 fun rep_tac extra =
@@ -357,7 +400,7 @@ Theorem vm_step_no_fuel:
 Proof
   rw[step_def, step_cost_1] >> fs[rep_def, layout_def, ctrl_def, stat_code_def] >> simp[vm_step_body_def] >>
   run_tac call_lems mem_ss >> simp[panSemTheory.state_component_equality, PULL_EXISTS] >> rw[rep_def] >>
-  simp[combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, stat_code_def] >> rw[] >> fs[]
+  simp[combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, stat_code_def] >> rw[] >> fs[] >> frame0_tac
 QED
 
 Theorem dec1[local]:
@@ -383,7 +426,7 @@ Proof
   `n2w s.fuel <> (0w : word64) /\ ~((n2w s.pc : word64) <+ n2w p.code_len)` by simp[nums] >>
   simp[vm_step_body_def] >> run_tac call_lems (dec1 :: mem_ss) >>
   simp[panSemTheory.state_component_equality, PULL_EXISTS] >> rw[rep_def] >>
-  simp[combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, stat_code_def, dec1] >> rw[] >> fs[]
+  simp[combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, stat_code_def, dec1] >> rw[] >> fs[] >> frame0_tac
 QED
 
 (* ---- A running machine with an instruction to fetch ---- *)

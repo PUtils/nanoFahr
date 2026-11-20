@@ -43,23 +43,28 @@ Everything the README and TRUST.md promise, in this order:
 Planned 2026-11-16, when the Pancake VM was proved to implement `run` for every program, floats included, at `ieee_ops`. Each step says
 what exists, what is missing, and what it waits on.
 
-1. **The compiled code.** Every VM theorem is about Pancake's semantics. CakeML's `pan_to_target_compile_semantics`
-   (`pancake/proofs/pan_to_targetProofScript.sml`) carries a program's `semantics_decls s «main»` to the machine code, given that
-   compilation succeeds, `pancake_good_code`, distinct names and parameters, the target's configuration lemmas, and the starting memory
-   and registers. Missing: `main_correct` restated as `semantics_decls` (it is about `evaluate (main_body, t)`), the code side conditions
-   discharged by evaluation on the whole program (`vm.pnk`, `float.pnk`, the runner), and the start state that theorem assumes shown to
-   meet `main_correct`'s hypotheses. Independent of the rest; the largest step.
+1. **The compiled code.** Done 2026-11-18, as [hol4-compiled-code.md](hol4-compiled-code.md) describes:
+   `nfrun_compiled_correct` in `hol/vm/compiled/nfrunCompiledScript.sml`. The runner is compiled to Arm64 in the logic. Machine code
+   started from that compiled runner behaves as `main` does, or stops early for lack of stack or heap. CakeML's
+   `pan_to_target_compile_semantics` is used for this step, with its code side conditions discharged. Its start state meets
+   `main_correct`'s hypotheses. What stays a hypothesis:
+   - the machine layout, which every CakeML end-to-end theorem keeps;
+   - two facts about the heap;
+   - the C side's contract;
+   - that the file fits.
 2. **Joining `file_safety`.** Done 2026-11-17: `main_safe` in `hol/vm/nfrunSafeScript.sml` says what main reports is a rejection, a
    refused grant, or the end of a run of `loaded_prog` from `loaded_state` that `file_safety` holds of, with no oracle or axiom.
-3. **Several instances.** The machine has `sys_step` and `sys_run`, and the C VM `nf_sys_step` and `nf_sys_run`, proved in `System.v` and
-   `SysRun.v` with `c_non_interference`. The Pancake VM runs one instance. Missing: deciding whether the rewrite keeps several instances
-   in one VM or leaves scheduling to the embedder, then the Pancake loop and its proof against `sys_run`. A design question first.
-4. **Tests against the new VM.** Done 2026-11-17 but for several instances: `hol/vm/test/run.sh` runs the compiled VM on all 20,571
+3. **Several instances.** Done 2026-11-18, as [hol4-several-instances.md](hol4-several-instances.md) designs it: `vm_step` and
+   `vm_run` carry a frame, `vm_sys_run` in `hol/vm/sys.pnk` is proved against `sys_run` (`vm_sys_run_correct`), and
+   `vm_sys_non_interference` carries `non_interference` to the Pancake. `hol/vm/test/run.sh` runs `tests/system.py` against it.
+4. **Tests against the new VM.** Done 2026-11-17, and for several instances 2026-11-18: `hol/vm/test/run.sh` runs the compiled VM on all 20,571
    conformance vectors a buffer can hold, floats and host calls included, against the Rocq machine, and the compiled runner on 12,037
-   whole files against the C loader and VM. Left: `tests/system.py`, which waits for step 3.
-5. **Retiring.** Tag the Rocq and C version; remove `theories/`, `src/`, the C tests, VST and CompCert from the build; rewrite the README
-   and TRUST.md around the HOL4 proofs and their assumptions. Also missing: the C API that `nf_vm.h` gives embedders (OpenDoctrines among
-   them), which a Pancake program called through `main` does not offer. Being called from C is one of the gaps the trial found. Last.
+   whole files against the C loader and VM, and `tests/system.py` against `vm_sys_run`.
+5. **Retiring.** Done 2026-11-18. The Rocq and C version is the tag `rocq-c-final`; `theories/`, `src/`, `ref/`, `bench/`, `ci/`
+   and the C tests are gone, and the README and TRUST.md describe the HOL4 proofs and their assumptions. The tests compare with the
+   Rocq and C oracles' answers, recorded once in `tests/golden` before they were removed. `nfas` keeps its own unverified copy of
+   `parse` in `tools/nf_file.c`. The C API is `hol/vm/rt/nf_vm.h`, over Pancake's exported functions: proved at Pancake's level, but
+   CakeML has no theorem for calling an exported function from C.
 
 ## Open, and to find out early
 

@@ -62,12 +62,79 @@ Everything about it is chosen to fit a GPU, where nanoFahr is chosen to fit a CP
   be, and otherwise make the kernel's result undefined only in the sense below.
 - **No host.** A kernel calls nothing. Its only way out is a buffer the CPU side downloads, or one the display presents.
 
+### Writing a kernel
+
+A kernel is written in the same style as Fahr and as [the prover](prover.md): braces, `;`, types before names, and `if`, `for`
+and calls doing what a programmer expects. This is the text form of the kernel tree in
+[`gpuMachineScript.sml`](../../hol/gpu/gpuMachineScript.sml), one construct for one, so what a reader sees is what the machine runs.
+In a Fahr program it sits in a `lang fahrgpu` block ([roadmap](../roadmap.md)).
+
+| Written as | In the definition | What it does |
+|---|---|---|
+| `kernel name(buf f32 src, buf u32 dst, bound n) { ... }` | `kernel` | Buffers are the dispatch's, in order; bounds are its loop bounds |
+| `u32 x = e;` and `x = e;` | `Set r e` | A thread's own register, named |
+| `f32 v = src[i];` | `Load r (Buf 0) i` | Out of range reads 0 |
+| `dst[i] = v;` | `Store (Buf 1) i v` | Out of range does nothing |
+| `atomic_add(dst[i], v);`, also `_umin`, `_umax`, `_smin`, `_smax`, `_and`, `_or`, `_xor` | `Atomic op sp i v` | Returns nothing |
+| `shared u32 tile[64];` | `kernel.shared` | Workgroup memory, zero at the start of the dispatch |
+| `barrier();` | `Barrier` | Waits for the threads of its workgroup that have not finished |
+| `if (c) { ... } else { ... }` | `If c s1 s2` | `c` is true when not 0 |
+| `for (u32 i = 0; i < n; i++) { ... }` | `Loop r k body` | `n` must be a `bound`: loops end because the dispatch says how often they run |
+| `global_id`, `local_id`, `group_id`, `group_size`, `num_groups` | `GlobalId` ... | Which thread this is |
+| `+ - * / % & \| ^ << >> == != < <=`, `as f32`, `as i32`, `as u32`, `sqrt` | `Bin`, `Un` | The operations above, exact; a word is `i32`, `u32` or `f32` as each operation reads it |
+
+There is no `while`, no `return`, no call and no pointer. The loader refuses a `barrier()` inside an `if`. `read` and `edit` on a
+buffer, as in Fahr, are the compiler's: they let it refuse a kernel that writes a buffer it promised only to read, and the machine
+itself sees buffers in order.
+
+**The write rules, shown.** One kernel per rule:
+
+```
+// Fine: each thread writes its own word.
+kernel scale(buf f32 v, bound n) {
+    if (global_id < n) {
+        v[global_id] = v[global_id] * 2.0;
+    }
+}
+
+// Fine: many threads update one word, but with atomic adds, which commute, so the order does not matter.
+kernel histogram(buf u32 pixels, buf u32 counts) {
+    atomic_add(counts[pixels[global_id] >> 24], 1);
+}
+
+// Breaks the rules: every thread stores to word 0, so the result is whichever thread wrote last. Not race-free, and
+// the GPU backend is never used for it.
+kernel last_one_wins(buf u32 out) {
+    out[0] = global_id;
+}
+
+// Refused at load: a barrier inside an if, which shader languages leave undefined.
+kernel refused(buf u32 out) {
+    if (local_id == 0) {
+        barrier();
+    }
+}
+```
+
 **The theorem that makes it a GPU machine: schedule independence.** The definition runs threads in one fixed order. Proved once, in HOL:
 for a kernel that keeps the rules above, every interleaving of its threads that respects the barriers gives the same buffers as that
 order. A real GPU's schedule is one of those interleavings, so any conformant GPU computes the definition's answer, whatever order it
 runs threads in. A kernel that breaks the write rules is refused at load where it can be seen, and where it cannot, the specification
 says its result is what the fixed order gives, and the GPU backend is not used for it until its translator can prove the kernel keeps
 the rules.
+
+Written in the prover's style, the theorem is `dispatch_schedule_independence` in
+[`gpuSchedScript.sml`](../../hol/gpu/gpuSchedScript.sml):
+
+```
+theorem dispatch_schedule_independence(kernel k, buffers bufs, shape d, schedule sched)
+    requires dispatch_ok(k, bufs, d)                    // the write rules hold, and the shape fits
+    requires all_finished(run_with(sched, k, bufs, d))  // a GPU's order that ran every thread to the end
+    ensures  buffers_after(run_with(sched, k, bufs, d)) == dispatch(k, bufs, d)
+```
+
+`dispatch` is the fixed order, so whatever order a GPU picks, it leaves the buffers `dispatch` gives. The same file proves that no
+order runs longer than the threads' ranks, and that the fixed order itself always finishes every thread.
 
 **What the proof made precise** (step 1, [`hol/gpu`](../../hol/gpu/README.md)):
 
@@ -93,16 +160,32 @@ the rules.
 
 ### The channel
 
-The nanoFahr program reaches its FahrGPU instance through one capability and a few operations, as host calls on that capability:
+The nanoFahr program reaches its FahrGPU instance through one capability, and a few operations as host calls on it. In Fahr they
+read as calls on the capability. [`gpuChannelScript.sml`](../../hol/gpu/gpuChannelScript.sml) defines six of them; `create_image`,
+for [the display level](#how-much-a-program-trusts-the-gpu), is designed but not yet in the definition:
 
-| Operation | Meaning |
-|---|---|
-| `create n` | A new buffer of `n` words, all zero; returns its handle |
-| `upload b, off, a, len` | Copy `len` words from the program's memory at `a` into buffer `b` at `off` |
-| `load kernel` | Check a kernel's bytes as above; returns its handle, or why it was refused |
-| `dispatch k, grid, buffers, bounds` | Run kernel `k` over the grid, on the buffers named, with the loop bounds given |
-| `download b, off, a, len` | Copy words from buffer `b` into the program's memory |
-| `present b, w, h` | Show buffer `b` as a `w` by `h` image on the display the capability grants |
+```
+host gpu = 6;                                             // the capability, granted before the program starts
+
+buffer b = gpu.create(n);                                 // n words, all zero
+buffer i = gpu.create_image(width, height);               // a display buffer, for present only
+gpu.upload(b, offset, data);                              // words from the program's memory into b
+kernel k = gpu.load(scale);                               // checks the kernel; refused if it breaks a rule it can see
+gpu.dispatch(k, groups, 64, [b], [n]);                    // groups workgroups of 64 threads, on [b], with bounds [n]
+gpu.download(b, offset, data);                            // words from b into the program's memory
+gpu.present(i, width, height);                            // shows a display buffer, one word per pixel
+```
+
+Each call answers with a handle, `ok`, or why it was refused: no such buffer or kernel, no room in the grant, a range outside the
+buffer or the program's memory, a kernel the loader rejects, too much work for the grant, or a shape that does not fit. A refused
+call changes nothing. In Fahr that is a `match`:
+
+```
+match (gpu.load(scale)) {
+    kernel k  => { gpu.dispatch(k, groups, 64, [b], [n]); }
+    refused r => { print("kernel refused\n"); }
+}
+```
 
 **Its meaning is sequential.** Operations take effect in the order the program makes them, and a download gives exactly what the
 definition says is in the buffer at that point. The program cannot tell that the implementation queues uploads and dispatches and runs
@@ -116,6 +199,123 @@ nanoFahr instance, the FahrGPU instance and the queue between them, and its run 
 nanoFahr VM's frame theorem says the CPU side touches only its own memory; FahrGPU's matching theorem says a dispatch touches only the
 buffers it was given. Non-interference follows as it does for several nanoFahr instances: two programs each with their own FahrGPU
 instance cannot affect each other through it.
+
+## Examples, both machines
+
+Each example is the two halves of one program: the kernel, which runs on FahrGPU, and the Fahr code around it, which runs on
+nanoFahr and drives FahrGPU through the channel. The syntax is illustrative until Fahr's is settled; the constructs are the
+definition's.
+
+### Adding up a large array
+
+The kernel adds the numbers of each workgroup in its workgroup memory and writes one partial sum per workgroup. The CPU adds the
+partial sums.
+
+```
+lang fahrgpu {
+    // One partial sum per workgroup of 256 threads. steps is log2(256) = 8, passed as a bound.
+    kernel partial_sums(read buf u32 values, edit buf u32 sums, bound steps) {
+        shared u32 tile[256];
+        // u32 adds wrap, so the sums are exact while every value is below 2^24.
+        tile[local_id] = values[global_id];        // out of range reads 0, so a short last group is fine
+        barrier();
+        for (u32 i = 0; i < steps; i++) {
+            u32 stride = group_size >> (i + 1);
+            if (local_id < stride) {
+                tile[local_id] = tile[local_id] + tile[local_id + stride];
+            }
+            barrier();                              // outside the if: every thread of the group reaches it
+        }
+        if (local_id == 0) {
+            sums[group_id] = tile[0];               // one word per workgroup: no two threads write the same word
+        }
+    }
+}
+```
+
+Why it keeps the rules: between two barriers, thread `t` writes only `tile[t]`, and reads `tile[t + stride]` only from a thread that
+is idle in that pass. Only thread 0 of each group writes `sums`, each to its own word.
+
+```
+host gpu = 6;
+@G ((N + 255) / 256)                                // workgroups
+
+u64 total(read u32[N] data) {
+    buffer values = gpu.create(N);
+    buffer sums = gpu.create(G);
+    gpu.upload(values, 0, data);
+    kernel k = gpu.load(partial_sums);
+    gpu.dispatch(k, G, 256, [values, sums], [8]);
+
+    u32[G] partial = 0;
+    gpu.download(sums, 0, partial);                 // waits for the dispatch, then copies
+    u64 t = 0;
+    for (i64 g = 0; g < G; g++) {
+        t = t + partial[g] as u64;
+    }
+    ret t;
+}
+```
+
+Note what is not here: no fence, no event and no "wait for the GPU". The channel's meaning is sequential, so `download` sees the
+dispatch before it, and the queue that makes it fast is invisible to the program.
+
+### Drawing a gradient
+
+The kernel fills an image, one thread per pixel. The CPU presents it. The frame never comes back to the CPU.
+
+```
+lang fahrgpu {
+    // One word per pixel: 8 bits each of red, green, blue and alpha. The pixel format is not fixed yet.
+    kernel gradient(edit buf u32 image, bound width, bound height) {
+        u32 x = global_id % width;
+        u32 y = global_id / width;
+        if (y < height) {
+            u32 red = x * 255 / width;
+            u32 green = y * 255 / height;
+            image[global_id] = red | (green << 8) | (128 << 16) | (255 << 24);
+        }
+    }
+}
+```
+
+```
+host gpu = 6;
+
+void draw() {
+    buffer image = gpu.create_image(W, H);         // a display buffer: shown, never downloaded
+    kernel k = gpu.load(gradient);
+    gpu.dispatch(k, (W * H + 63) / 64, 64, [image], [W, H]);
+    gpu.present(image, W, H);
+}
+```
+
+`width` and `height` are bounds although no loop uses them: bounds are how a dispatch passes numbers to a kernel. The result is the
+same image on Metal, Vulkan, WebGPU and the interpreter on MS-DOS, since every operation in it is exact.
+
+### What a reader can prove about them
+
+In the prover's style, the claims these examples rest on read as contracts:
+
+```
+theorem total_is_the_sum(u32[N] data)
+    requires forall num i where i < N: data[i] < 2^24     // so no partial sum wraps
+    ensures  total(data) == sum(data)
+{
+    have partial[g] == sum(data[256 * g .. 256 * g + 256])    by partial_sums, dispatch_schedule_independence;
+    ...
+}
+
+theorem gradient_is_the_same_everywhere(backend a, backend b)
+    requires conformant(a) and conformant(b)
+    ensures  frame(a, draw) == frame(b, draw)
+{
+    dispatch_schedule_independence(gradient, ...);   // both give dispatch's buffers
+}
+```
+
+The second needs no reasoning about colours at all: it follows from schedule independence and exact arithmetic, which is the point of
+the design.
 
 ## Running it
 
@@ -144,6 +344,105 @@ through existing cross-compilers (SPIRV-Cross, Naga), which, like the drivers, a
 FahrGPU, with every rule exact. The library's command format is language-neutral, so that ENOUGH!'s mix of languages in one game, through
 the web runtime, all speak it. Frames are presented from GPU buffers and never come back to the CPU.
 
+## What exactness costs on a GPU
+
+FahrGPU gives the same bits everywhere, and GPU APIs do not promise that. The SPIR-V and WGSL specifications allow division to be
+2.5 ULP off and square root to be approximate, let subnormals be flushed to zero, let `a * b + c` be fused into one rounding, and leave
+some integer cases undefined. So the translator writes out what the hardware does not guarantee. Each row is a cost a kernel pays on
+a GPU and not in the definition:
+
+| What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
+|---|---|---|---|
+| `a * b + c` rounds twice | Fuse it into one rounding | Every float operation marked `NoContraction` in SPIR-V; the cross-compilers must keep it | Small: the fused instruction is lost |
+| Division and square root correctly rounded | Up to 2.5 ULP off, or approximate | The hardware result corrected by one step of exact arithmetic, or the operation in software on integers, as `float.pnk` does | The largest: several to tens of instructions per `/` and `sqrt` |
+| Subnormals kept | Flush them to zero | The feature bit that keeps them (Vulkan's `shaderDenormPreserveFloat32`, D3D12's shader model 6.2 mode) where the device has it; otherwise those operations emulated | None with the bit; large without it |
+| One canonical NaN | Any NaN, with any payload | A check after float operations whose bits can be seen: a store, a conversion, a bit operation. Not after every operation, since a comparison cannot tell NaNs apart | A compare and a select per visible result |
+| A load outside a buffer reads 0, a store outside does nothing | Undefined, or whatever robust buffer access gives, which is not always 0 | A bounds check on every buffer and workgroup access the translator cannot prove in range | A compare and a select per access, often removed by proof |
+| Division by zero and `int_min / -1` give the dividend | Undefined in SPIR-V | A guard on each integer division | A compare and a select |
+| Shifts take the amount modulo 32 | Undefined for 32 or more | The amount masked with `& 31` | One instruction |
+| Float to integer truncates and saturates, NaN gives 0 | Undefined when out of range | A clamp before the conversion | A few instructions |
+
+Most rows are a compare or a mask, cheap on a GPU, whose cost is memory and not arithmetic. Division and square root are the real
+cost, and subnormals on a device without the feature bit. A kernel heavy in those runs slower than the same shader written by hand;
+how much slower is the first thing to measure on real cards (step 5). The exactness is not optional: a backend that skipped any row
+would give a different frame on a different card, which is what the design exists to rule out.
+
+## How much a program trusts the GPU
+
+Our side is proved, but a GPU is the vendor's. Whether a given card, with a given driver, computes FahrGPU's definition for every
+kernel cannot be proved here, and testing only samples it. So the design does not rely on it where it matters. **The host grants
+the FahrGPU capability at one of three levels, and the program and its trust report can see which:**
+
+| Level | What runs on a GPU | What a wrong card can cause | What it rests on |
+|---|---|---|---|
+| **Proved** | Nothing: every dispatch runs on FahrGPU's interpreter, on the CPU | Nothing | Our proofs, and the CPU, as the rest of nanoFahr does |
+| **Display** | Dispatches that write only display buffers | A wrong pixel on screen. Nothing reaches the program's state | The vendor, for pixels only |
+| **Compute** | Every dispatch the backend can run | Wrong values in the program's memory | The vendor, for every result downloaded |
+
+**Isolation does not depend on the level.** At every level a kernel writes only its own buffers, and the program reaches them only
+through the channel, so a wrong card cannot make a program reach outside its memory, its buffers or its grant. That is our side's
+theorem, whatever the GPU does. A driver's own memory-safety bugs are below the line, as the OS's are for the CPU.
+
+**What makes display safe is a flow rule, checked by the channel.** A buffer is created as a data buffer, `gpu.create(n)`, or as a
+display buffer, `gpu.create_image(w, h)`. At the display level:
+
+- `present` shows a display buffer, and `download` refuses one. Nothing a GPU wrote into it ever returns to the program.
+- A kernel that reads a display buffer may write only display buffers, so a value from the GPU cannot be laundered into a data
+  buffer by a second kernel.
+- A dispatch that writes only display buffers runs on the GPU. Any other dispatch runs on the interpreter, so every data buffer, and
+  so every `download`, holds exactly what the definition says.
+
+The theorem this needs is the same shape as `run_host_independent`: **a program's own state does not depend on what is in its display
+buffers.** It is stated over the channel's definition, so it holds whatever the GPU wrote there, and it belongs to step 3.
+
+**A game, for example,** runs at the display level: its frames are drawn by kernels on the GPU at full speed, while its logic, physics
+and saved files come only from the proved path. A program that downloads GPU results asks for the compute level, and its trust
+report names the vendor's driver and GPU as something it rests on, as [prover.md](prover.md) has every result say what it rests on.
+
+**The cost:** computing at the proved or display level runs at the interpreter's speed. For large jobs that is slow, but it is
+exact and it can be relied on. Hiding the vendor's part behind "it was tested" is the alternative this design refuses.
+
+## Testing across APIs and cards
+
+[gpu-testing.md](gpu-testing.md) is the plan: the suite, where it runs with only this Mac, and what each place needs.
+
+Our side is proved once and not tested per platform: the translator computes the definition, given SPIR-V's specification. What is
+tested is everything below that line, where bugs are the vendors' but ours to notice. Testing can only sample it, which is why the
+[levels above](#how-much-a-program-trusts-the-gpu) keep a program's state off the GPU unless it asks.
+
+**Each backend, yes. Each version, no.** A backend is FahrGPU's host code for one API: Vulkan, Metal, D3D12, D3D11, OpenGL ES 3.1
+compute and WebGPU, as in the table above. Each has its own buffer, dispatch and present code, and each but Vulkan goes through a
+cross-compiler to a different shader language, so each is tested. Versions are not: every backend names one minimum version and the
+features it needs, and the host probes for them at start. A device or driver that lacks one is not used for that backend, so there is
+no matrix of versions to test, only "has what we need" or "falls back".
+
+**Every device tests itself.** Nobody can emulate a vendor's card: the bugs are in its closed driver, its shader compiler and its
+hardware, and no public emulator reproduces them. So the device that runs the program is the one that is tested:
+
+- **A self-test on first use.** The first time a device uses a GPU backend, and again after a driver update, the host runs a short
+  conformance suite on it and compares every result, bit for bit, with the interpreter. It takes seconds and needs no network. A
+  backend that disagrees is not used on that device, which falls back to the next backend or the interpreter.
+- **Audit mode.** Later dispatches are rerun on the CPU at a sampled rate, and their buffers' hashes compared, so a bug the self-test
+  missed is a reported mismatch, not silent drift. A mismatch takes that backend off the device, as the self-test does.
+
+Both are sampling, not proof. At the compute level they lower the chance of a wrong result, and the trust report still names the
+vendor. At the display level they keep wrong pixels rare. They are never what a program's state rests on.
+
+**What can be tested without owning other cards:**
+
+| Where | What it covers | Cost |
+|---|---|---|
+| This Mac's GPU, through Metal, Vulkan through MoltenVK, and WebGPU in Safari and Chrome | Apple's GPU, through three backends | Free |
+| SwiftShader and lavapipe, Vulkan in software, on macOS or Linux | The Vulkan backend and the translator's output, end to end, on a second Vulkan independent of Apple's | Free |
+| WARP, Microsoft's software D3D12, on a Windows machine or a free GitHub Actions Windows runner | The D3D12 backend's code path | Free for public repositories |
+| A public WebGPU test page, opened in any browser | Whatever GPU the visitor has, phones included: Qualcomm and Arm through Chrome on Android, NVIDIA, AMD and Intel on desktops | Free; results are reported only if the visitor agrees |
+| Firebase Test Lab's free tier | A few real Android phones a day, so Qualcomm's and Arm's GPUs | Free within its daily quota |
+| Free notebook GPUs, Google Colab and Kaggle | An NVIDIA card, if a Vulkan driver is available there, which is not certain | Free within their quotas |
+
+The software GPUs test our code, not any vendor's. The WebGPU page and Firebase reach real other vendors without a host to run. Until
+one of them runs on an NVIDIA or AMD card, how often those fall back, and so how fast FahrGPU really is on them, stays unmeasured.
+Correctness does not wait on it.
+
 ## What is proved, and what is someone else's
 
 | Claim | Who answers for it |
@@ -154,11 +453,11 @@ the web runtime, all speak it. Frames are presented from GPU buffers and never c
 | The nanoFahr side of the channel, and FahrGPU's interpreter, compute the definitions | Proved, in Pancake, as the VM is |
 | The SPIR-V translator computes the definition | Proved, given SPIR-V's specification |
 | SPIR-V cross-compilers, shader compilers, drivers and GPUs do what their specifications say | Their authors and the vendors |
+| A program's own state does not depend on its display buffers | To prove, with the channel (step 3) |
 | The platform's pixel copy and display timing | A few trusted lines per port |
 
-We still test the vendors' side, because a bug is ours to notice even when it is theirs to fix: a conformance suite of kernels and
-frames run against FahrGPU's interpreter on every backend and GPU we can reach, and an optional audit mode that reruns a sample of
-dispatches on the CPU and compares hashes, so a driver bug is a reported mismatch and not silent drift.
+We still test the vendors' side, because a bug is ours to notice even when it is theirs to fix, as
+[Testing across APIs and cards](#testing-across-apis-and-cards) describes.
 
 ## Order
 
@@ -174,7 +473,7 @@ dispatches on the CPU and compares hashes, so a driver bug is a reported mismatc
    Python, on 15,000 random kernels, and its floats with numpy's binary32. Still to do:
    - **The loader:** the tree and the layout from a kernel's words, each thread's registers and frame stack sized from the kernel
      (the highest register named, and the nesting depth), so the format needs no new fields.
-3. **The channel** in the nanoFahr VM and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
+3. **The channel** in the nanoFahr VM, with the three trust levels and display buffers, and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
 5. **The SPIR-V translator** and the first backend, Vulkan, then WebGPU, Metal and D3D12 through the cross-compilers, and the chooser.

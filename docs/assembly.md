@@ -76,7 +76,7 @@ uses one. Without the module the same bytes trap `Illegal`.
 
 ## The file
 
-Every number is little endian. `theories/File.v` is the definition.
+Every number is little endian. [fileScript.sml](../hol/fileScript.sml) is the definition.
 
 | Offset | Bytes | Field |
 |---|---|---|
@@ -97,7 +97,6 @@ is not validated, because bad bytecode traps.
 
 ## Loading a file in your own host
 
-`nf_file.h` lists the steps, and `tools/nfrun.c` is a worked example. A file only requests:
-`nf_grant` holds the request against the table you pass, and refuses the whole file if any
-capability is not allowed. Choose the limits you pass to `nf_parse` as what you are willing
-to allocate, because a file picks its own memory size up to that limit.
+The loader is `hol/vm/nfrun.pnk`, proved against `fileScript.sml`, and `build/nfrun` is that loader compiled. A file only requests:
+the loader holds the request against what the host allows, and refuses the whole file if any capability is not allowed. Choose the
+limits as what you are willing to allocate, because a file picks its own memory size up to them.
