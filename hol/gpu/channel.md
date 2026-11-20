@@ -1,0 +1,62 @@
+# The channel: plan for step 3
+
+Step 3 of [graphics.md](../../docs/design/graphics.md): how a nanoFahr program reaches its FahrGPU instance, and the proof of the two
+as one system. [`gpuChannelScript.sml`](gpuChannelScript.sml) already defines the six operations (`chan_step`) over a byte memory and
+the GPU's state. What is added is the nanoFahr side and the system.
+
+## The VM side: `hostio` on a GPU capability
+
+The design says the channel is host calls on a capability, so **the nanoFahr machine does not change**: no opcode, no new trap, no new
+field in the format. A GPU capability is an ordinary capability number; a program uses it with `hostio cap`, whose arguments the
+machine already checks (`exec`'s `HostIo` case: granted, both ranges inside memory, both lengths under `io_cap`) before the host runs.
+
+| Register | Meaning |
+|---|---|
+| `r5` | The operation in its low byte (1 create, 2 upload, 3 load, 4 dispatch, 5 download, 6 present), a buffer in the next three bytes, a word offset in the top four; for `create`, all but the low byte are the size |
+| `r1`, `r2` | The input bytes: the data of `upload` and `load`, or the argument words of `dispatch` (kernel, workgroups, threads per workgroup, how many buffers, the buffers, the bounds) and `present` (width, height) |
+| `r3`, `r4` | The output bytes: the data of `download` |
+| `r0` on return | The reply: a handle, 0 for done, or a refusal code with the top bit set; `r1` how many bytes came back |
+
+So `upload b, off, a, len` is `hostio` with `r1 = a`, `r2 = 4 len`; `download b, off, a, len` has `r3 = a`, `r4 = 4 len`, and the
+host's answer is exactly those bytes. One call moves at most `io_cap` bytes; more is a loop in the program.
+
+## The system
+
+The world of a system of nanoFahr instances is extended by a FahrGPU instance for each GPU capability: `gw : num -> (grant # gpu)`
+beside the rest of the world. `gpu_host` is the host that answers `hostio` on a GPU capability `c` by `chan_step` on `gw c`, and passes
+every other call to the original host. The two-machine system is then `sys_run` with `gpu_host`, unchanged: its state is the nanoFahr
+instances, the GPU instances, and the rest of the world, and its step is one instance's step. The queue the implementation keeps between
+them is not in the definition, whose meaning is sequential.
+
+## The theorems
+
+1. **The channel computes the definition** (`gpu_hostio`): a `hostio` on a GPU capability, its registers set as above, leaves the
+   instance's memory and the GPU as `chan_step` does on the instance's memory and `gw c`, and `r0` its reply.
+2. **Frame:** the existing `memory_confinement` and `capability_safety` hold for any host, so for `gpu_host`; with `chan_step_frame` a
+   program reaches only its memory, and through a GPU capability only that capability's buffers, inside its grant. Added: a step
+   changes `gw c` only by a `hostio c` with `c` granted (`gpu_world_frame`), and changes no other capability's GPU.
+3. **Non-interference across instances** (`gpu_non_interference`): the existing theorem asks that no other instance hold any
+   capability. With per-capability worlds it generalizes: if instance `i`'s capabilities are GPU capabilities no other instance
+   holds, then instance `i` and its GPUs end the same under any schedule, whatever the other instances are, hold or do with their own
+   GPUs.
+4. **In Pancake:** the VM's `hostio` branches on the GPU capability into a channel written in Pancake, which calls FahrGPU's
+   interpreter (`gpu.pnk`) for a dispatch; everything else still goes to `@hostio`. `vm_step` is then proved against `step` with
+   `gpu_hosts` over the FFI and the GPU's state in Pancake memory, and `vm_sys_run` against `gsys_run`. This reopens `vmOpT64`,
+   `vmOpT65`, `vmSys` and the compiled code, and needs the loader for the layout of kernels and buffers.
+
+## Proved
+
+In [`gpuSysScript.sml`](gpuSysScript.sml), no cheat:
+
+| Theorem | What it says |
+|---|---|
+| `gpu_hostio` | A `hostio` on the GPU capability that the machine does not refuse is `chan_step` on the instance's memory and GPU (`vm_op` reads the operation from the registers); r0 is its reply and r1 the bytes answered. An operation the registers do not name is refused with BadShape and changes nothing |
+| `step_lift` | Without its GPU capability granted for the instruction, an instance steps as with the host alone, its GPU untouched |
+| `gpu_world_frame` | A step changes the GPU only by a granted `hostio` on its capability, and the rest of the world only by a granted call on another |
+| `gpu_step_grant` | The GPU stays inside its grant, keeps every buffer at its size, and loses no kernel |
+| `gsys_instance_frame` | One instance's step leaves every other instance and its GPU as they were |
+| `gsys_run_no_gpu` | With no GPU capability granted, the system is `sys_run`, every GPU unchanged |
+| `gpu_non_interference` | If every other instance holds no capability but its own GPU's, instance `i`, its GPU and the world end the same under any schedule, whatever the others hold or do |
+
+In [`gpuChannelScript.sml`](gpuChannelScript.sml), FahrGPU's own frame: `dispatch_frame` (a dispatch leaves every buffer it does not
+name as it was) and `chan_step_bufs` (an operation changes a buffer only if it names it).

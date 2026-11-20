@@ -310,6 +310,63 @@ Proof
   fs[buf_words_def] >> pop_assum mp_tac >> rw[]
 QED
 
+(* ---- A dispatch touches only the buffers it names ---- *)
+
+(* Every update a kernel's thread makes is to a buffer the dispatch names, or to workgroup memory. *)
+Theorem resolve_some[local]:
+  resolve env th sp i = SOME a ==> (?h i. a = G h i /\ MEM h env.handles) \/ (?g i. a = S g i)
+Proof
+  Cases_on `sp` >> rw[resolve_def] >> metis_tac[MEM_EL]
+QED
+
+Theorem kstep_update:
+  kstep env th = AUpdate a f x ==> (?h i. a = G h i /\ MEM h env.handles) \/ (?g i. a = S g i)
+Proof
+  rw[kstep_def] >> gvs[AllCaseEqs()] >> metis_tac[resolve_some]
+QED
+
+Theorem tstep_m[local]:
+  (!th a f x. next th = AUpdate a f x ==> Q a) /\ ~Q b ==> (tstep next t s).m b = s.m b
+Proof
+  rw[tstep_def] >> CASE_TAC >> simp[combinTheory.APPLY_UPDATE_THM] >> rw[] >> metis_tac[]
+QED
+
+Theorem fixed_step_m[local]:
+  (!th a f x. next th = AUpdate a f x ==> Q a) /\ ~Q b ==> (fixed_step next n gs s).m b = s.m b
+Proof
+  rw[fixed_step_def] >> CASE_TAC >> simp[] >> irule tstep_m >> metis_tac[]
+QED
+
+(* A word no update can name is the same after any run. *)
+Theorem fixed_run_m:
+  (!th a f x. next th = AUpdate a f x ==> Q a) /\ ~Q b ==> !k s. (fixed_run next n gs k s).m b = s.m b
+Proof
+  strip_tac >> Induct >> rw[fixed_run_def, FUNPOW_SUC] >> fs[fixed_run_def] >>
+  irule EQ_TRANS >> first_x_assum (irule_at Any) >> irule fixed_step_m >> metis_tac[]
+QED
+
+(* A buffer the dispatch does not name comes out as it went in. *)
+Theorem dispatch_frame:
+  b < LENGTH bufs /\ ~MEM b hs ==> EL b (dispatch k bufs hs bs ng gs) = EL b bufs
+Proof
+  rw[dispatch_def, write_back_def, EL_MAPi, LIST_EQ_REWRITE] >>
+  qmatch_goalsub_abbrev_tac `fixed_run nx nn gs fu s0` >>
+  `(fixed_run nx nn gs fu s0).m (G b x) = s0.m (G b x)`
+    by (irule fixed_run_m >> qexists_tac `\a. (?h i. a = G h i /\ MEM h hs) \/ ?g i. a = S g i` >>
+        simp[Abbr `nx`] >> rw[] >> drule kstep_update >> simp[denv_def]) >>
+  simp[Abbr `s0`, init_sys_def, buf_mem_def]
+QED
+
+(* So an operation changes buffer b only if it names it: Upload b, or a Dispatch on b. *)
+Theorem chan_step_bufs:
+  chan_step gr op (h, g) = (r, h', g') /\ b < LENGTH g.bufs /\
+  (!off a len. op <> Upload b off a len) /\ (!kh ng gs hs bs. op = Dispatch kh ng gs hs bs ==> ~MEM b hs) ==>
+  EL b g'.bufs = EL b g.bufs
+Proof
+  strip_tac >> Cases_on `op` >> fs[chan_step_def] >> gvs[AllCaseEqs()] >>
+  rw[EL_APPEND1, EL_LUPDATE, dispatch_frame]
+QED
+
 (* ---- The format reads back ---- *)
 
 Definition space_fits_def:
