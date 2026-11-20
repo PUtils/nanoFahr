@@ -1,0 +1,259 @@
+// FahrGPU's loader, in Pancake: a kernel's words to the tree gpu.pnk runs (load), and a dispatch's cells laid out (prep).
+//
+// A kernel is words, each a 32-bit value in a cell, zero-extended: the size of its workgroup memory in words, then its body in
+// prefix order, each node its tag and fields as gpu.pnk holds them, with its children's words in place of their addresses:
+//   statements: 0 Skip | 1 r e | 2 r sp e | 3 sp e1 e2 | 4 op sp e1 e2 | 5 Barrier | 6 s1 s2 | 7 e s1 s2 | 8 r b s
+//   expressions: 0 w | 1 r | 2 | 3 | 4 | 5 | 6 | 7 op e | 8 op e1 e2
+// The loader refuses words that are not one kernel exactly, an operation gpuops.pnk does not have, and a barrier inside an if.
+//
+// The loader's block at L, one cell each: L+0 the next word's address, L+8 how many words are left, L+16 where the next node goes,
+// L+24 how many cells are left for nodes, L+32 one more than the highest register named; and, once loaded, L+40 the body's node,
+// L+48 the frames a thread needs, L+56 the workgroup memory's size. The nodes go from L+64.
+
+// Take the next node's ni words and no cells: the node's address, or 0 if the words or the cells run out.
+fun grab(1 L, 1 ni, 1 no) {
+  var left = lds 1 (L + 8);
+  var room = lds 1 (L + 24);
+  if (left <+ ni) { return 0; }
+  if (room <+ no) { return 0; }
+  var c = lds 1 L;
+  var a = lds 1 (L + 16);
+  st L, (c + (ni << 3));
+  st (L + 8), (left - ni);
+  st (L + 16), (a + (no << 3));
+  st (L + 24), (room - no);
+  return a;
+}
+
+// Register r is named.
+fun reg(1 L, 1 r) {
+  if ((lds 1 (L + 32)) <=+ r) { st (L + 32), (r + 1); }
+  return 0;
+}
+
+// The expression at the next word, its node built where the next node goes and its children after it: 1, or 0 if refused. A node's
+// cells are written once its children are built, so that nothing is stored between taking the node and decoding a child.
+fun dexp(1 L) {
+  if ((lds 1 (L + 8)) == 0) { return 0; }
+  var c = lds 1 L;
+  var tag = lds 1 c;
+  if (tag <+ 2) {
+    var 1 a = grab(L, 2, 2);
+    if (a == 0) { return 0; }
+    var x = lds 1 (c + 8);
+    if (tag == 1) { var 1 z = reg(L, x); }
+    st a, tag;
+    st (a + 8), x;
+    return 1;
+  }
+  if (tag <+ 7) {
+    var 1 a = grab(L, 1, 1);
+    if (a == 0) { return 0; }
+    st a, tag;
+    return 1;
+  }
+  if (tag == 7) {
+    var 1 a = grab(L, 2, 3);
+    if (a == 0) { return 0; }
+    var op = lds 1 (c + 8);
+    if (9 <=+ op) { return 0; }
+    var 1 r = dexp(L);
+    if (r == 0) { return 0; }
+    st a, 7;
+    st (a + 8), op;
+    st (a + 16), (a + 24);
+    return 1;
+  }
+  if (tag == 8) {
+    var 1 a = grab(L, 2, 4);
+    if (a == 0) { return 0; }
+    var op = lds 1 (c + 8);
+    if (26 <=+ op) { return 0; }
+    var 1 r = dexp(L);
+    if (r == 0) { return 0; }
+    var b = lds 1 (L + 16);
+    var 1 q = dexp(L);
+    if (q == 0) { return 0; }
+    st a, 8;
+    st (a + 8), op;
+    st (a + 16), (a + 32);
+    st (a + 24), b;
+    return 1;
+  }
+  return 0;
+}
+
+// The statement at the next word, built as dexp builds an expression, inside an if when f is not 0: the frames running it can
+// need, or 0 if refused.
+fun dstmt(1 L, 1 f) {
+  if ((lds 1 (L + 8)) == 0) { return 0; }
+  var c = lds 1 L;
+  var tag = lds 1 c;
+  if (tag == 0) {
+    var 1 a = grab(L, 1, 1);
+    if (a == 0) { return 0; }
+    st a, 0;
+    return 1;
+  }
+  if (tag == 5) {
+    if (f != 0) { return 0; }
+    var 1 a = grab(L, 1, 1);
+    if (a == 0) { return 0; }
+    st a, 5;
+    return 1;
+  }
+  if (tag == 1) {
+    var 1 a = grab(L, 2, 3);
+    if (a == 0) { return 0; }
+    var r = lds 1 (c + 8);
+    var 1 z = reg(L, r);
+    var 1 x = dexp(L);
+    if (x == 0) { return 0; }
+    st a, 1;
+    st (a + 8), r;
+    st (a + 16), (a + 24);
+    return 1;
+  }
+  if (tag == 2) {
+    var 1 a = grab(L, 3, 4);
+    if (a == 0) { return 0; }
+    var r = lds 1 (c + 8);
+    var sp = lds 1 (c + 16);
+    var 1 z = reg(L, r);
+    var 1 x = dexp(L);
+    if (x == 0) { return 0; }
+    st a, 2;
+    st (a + 8), r;
+    st (a + 16), sp;
+    st (a + 24), (a + 32);
+    return 1;
+  }
+  if (tag == 3) {
+    var 1 a = grab(L, 2, 4);
+    if (a == 0) { return 0; }
+    var sp = lds 1 (c + 8);
+    var 1 x = dexp(L);
+    if (x == 0) { return 0; }
+    var b = lds 1 (L + 16);
+    var 1 y = dexp(L);
+    if (y == 0) { return 0; }
+    st a, 3;
+    st (a + 8), sp;
+    st (a + 16), (a + 32);
+    st (a + 24), b;
+    return 1;
+  }
+  if (tag == 4) {
+    var 1 a = grab(L, 3, 5);
+    if (a == 0) { return 0; }
+    var op = lds 1 (c + 8);
+    var sp = lds 1 (c + 16);
+    if (8 <=+ op) { return 0; }
+    var 1 x = dexp(L);
+    if (x == 0) { return 0; }
+    var b = lds 1 (L + 16);
+    var 1 y = dexp(L);
+    if (y == 0) { return 0; }
+    st a, 4;
+    st (a + 8), op;
+    st (a + 16), sp;
+    st (a + 24), (a + 40);
+    st (a + 32), b;
+    return 1;
+  }
+  if (tag == 6) {
+    var 1 a = grab(L, 1, 3);
+    if (a == 0) { return 0; }
+    var 1 d1 = dstmt(L, f);
+    if (d1 == 0) { return 0; }
+    var b = lds 1 (L + 16);
+    var 1 d2 = dstmt(L, f);
+    if (d2 == 0) { return 0; }
+    st a, 6;
+    st (a + 8), (a + 24);
+    st (a + 16), b;
+    if (d2 <+ (d1 + 1)) { return d1 + 1; }
+    return d2;
+  }
+  if (tag == 7) {
+    var 1 a = grab(L, 1, 4);
+    if (a == 0) { return 0; }
+    var 1 x = dexp(L);
+    if (x == 0) { return 0; }
+    var b1 = lds 1 (L + 16);
+    var 1 d1 = dstmt(L, 1);
+    if (d1 == 0) { return 0; }
+    var b2 = lds 1 (L + 16);
+    var 1 d2 = dstmt(L, 1);
+    if (d2 == 0) { return 0; }
+    st a, 7;
+    st (a + 8), (a + 32);
+    st (a + 16), b1;
+    st (a + 24), b2;
+    if (d2 <+ d1) { return d1; }
+    return d2;
+  }
+  if (tag == 8) {
+    var 1 a = grab(L, 3, 4);
+    if (a == 0) { return 0; }
+    var r = lds 1 (c + 8);
+    var b = lds 1 (c + 16);
+    var 1 z = reg(L, r);
+    var 1 d = dstmt(L, f);
+    if (d == 0) { return 0; }
+    st a, 8;
+    st (a + 8), r;
+    st (a + 16), b;
+    st (a + 24), (a + 32);
+    return d + 1;
+  }
+  return 0;
+}
+
+// Load the kernel in the n words from kw into the block at L and the cap cells after it: 1, or 0 if refused.
+fun load(1 L, 1 kw, 1 n, 1 cap) {
+  if (n == 0) { return 0; }
+  if (cap <+ 8) { return 0; }
+  st L, (kw + 8);
+  st (L + 8), (n - 1);
+  st (L + 16), (L + 64);
+  st (L + 24), (cap - 8);
+  st (L + 32), 0;
+  var 1 d = dstmt(L, 0);
+  if (d == 0) { return 0; }
+  if ((lds 1 (L + 8)) != 0) { return 0; }
+  st (L + 40), (L + 64);
+  st (L + 48), d;
+  st (L + 56), (lds 1 kw);
+  return 1;
+}
+
+// Lay out a dispatch of the kernel loaded at L over ng workgroups of gs threads in the control block at k, with every thread's
+// registers, frames and count, and the workgroup memory, in the asz cells from ar: 1, or 0 if they do not fit. The buffer table and
+// the loop bounds (k+48 to k+88) are the caller's.
+fun prep(1 k, 1 L, 1 ar, 1 asz, 1 gs, 1 ng) {
+  var nr = lds 1 (L + 32);
+  var d = lds 1 (L + 48);
+  var sh = lds 1 (L + 56);
+  if (gs == 0) { return 0; }
+  if (ng == 0) { return 0; }
+  if (16777216 <=+ gs) { return 0; }
+  if (16777216 <=+ nr) { return 0; }
+  if (16777216 <=+ d) { return 0; }
+  var nreg = gs * nr;
+  var nfr = (gs * d) * 5;
+  if (asz <+ (((nreg + nfr) + gs) + sh)) { return 0; }
+  var fb = ar + (nreg << 3);
+  var sb = fb + (nfr << 3);
+  st k, ar;
+  st (k + 8), nr;
+  st (k + 16), fb;
+  st (k + 24), sb;
+  st (k + 32), d;
+  st (k + 40), (lds 1 (L + 40));
+  st (k + 64), (sb + (gs << 3));
+  st (k + 72), sh;
+  st (k + 96), gs;
+  st (k + 104), ng;
+  return 1;
+}
