@@ -22,23 +22,22 @@ host's answer is exactly those bytes. One call moves at most `io_cap` bytes; mor
 
 ## The system
 
-The world of a system of nanoFahr instances is extended by a FahrGPU instance for each GPU capability: `gw : num -> (grant # gpu)`
-beside the rest of the world. `gpu_host` is the host that answers `hostio` on a GPU capability `c` by `chan_step` on `gw c`, and passes
-every other call to the original host. The two-machine system is then `sys_run` with `gpu_host`, unchanged: its state is the nanoFahr
-instances, the GPU instances, and the rest of the world, and its step is one instance's step. The queue the implementation keeps between
-them is not in the definition, whose meaning is sequential.
+Each nanoFahr instance `i` holds its own FahrGPU instance `gs i`, on capability `gc i`, with grant `gr i`. `gpu_hosts gc gr host`
+answers `hostio` on `gc` by `chan_io`, which is `chan_step` on a memory made of the call's input bytes, and `host` on `gc` by 0; every
+other capability goes to `host`. A step of the system (`gsys_step`) is one instance's `step` with that host, over its GPU and the
+shared world; `gsys_run` runs a schedule, as `sys_run` does. The state is the nanoFahr instances, their GPUs, and the rest of the
+world. The queue the implementation keeps between the two machines is not in the definition, whose meaning is sequential.
 
 ## The theorems
 
-1. **The channel computes the definition** (`gpu_hostio`): a `hostio` on a GPU capability, its registers set as above, leaves the
-   instance's memory and the GPU as `chan_step` does on the instance's memory and `gw c`, and `r0` its reply.
-2. **Frame:** the existing `memory_confinement` and `capability_safety` hold for any host, so for `gpu_host`; with `chan_step_frame` a
-   program reaches only its memory, and through a GPU capability only that capability's buffers, inside its grant. Added: a step
-   changes `gw c` only by a `hostio c` with `c` granted (`gpu_world_frame`), and changes no other capability's GPU.
+1. **The channel computes the definition** (`gpu_hostio`): a `hostio` on the GPU capability, its registers set as above, leaves the
+   instance's memory and the GPU as `chan_step` does on the instance's memory and its GPU, and `r0` its reply.
+2. **Frame:** the existing `memory_confinement` and `capability_safety` hold for any host, so for `gpu_hosts`; with `chan_step_frame`
+   a program reaches only its memory, and through its GPU capability only that GPU's buffers, inside its grant. Added: a step changes
+   the GPU only by a granted `hostio` on its capability, and the rest of the world only by a call on another (`gpu_world_frame`).
 3. **Non-interference across instances** (`gpu_non_interference`): the existing theorem asks that no other instance hold any
-   capability. With per-capability worlds it generalizes: if instance `i`'s capabilities are GPU capabilities no other instance
-   holds, then instance `i` and its GPUs end the same under any schedule, whatever the other instances are, hold or do with their own
-   GPUs.
+   capability. With a GPU each it generalizes: if every other instance holds no capability but its own GPU's, instance `i`, its GPU
+   and the world end the same under any schedule, whatever the others are, hold or do with their own GPUs.
 4. **In Pancake:** the VM's `hostio` branches on the GPU capability into a channel written in Pancake, which calls FahrGPU's
    interpreter (`gpu.pnk`) for a dispatch; everything else still goes to `@hostio`. `vm_step` is then proved against `step` with
    `gpu_hosts` over the FFI and the GPU's state in Pancake memory, and `vm_sys_run` against `gsys_run`. This reopens `vmOpT64`,
