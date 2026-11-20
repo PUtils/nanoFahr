@@ -691,3 +691,388 @@ val _ = e (`9 <= w2n h` by decide_tac >> fs ss5 >> simp[state_component_equality
 val dexp_correct = save_thm ("dexp_correct", top_thm ());
 val _ = drop ();
 
+
+(* ---- dstmt ---- *)
+
+Definition dstmt_pre_def:
+  dstmt_pre n fw L wa WS cap q p nr (t : (64, 'ffi) panSem$state) <=>
+    lgeom t.memaddrs L wa WS cap /\ lst t.memory L wa WS cap q p nr /\ load_in t.code /\
+    t.locals = FEMPTY |+ («L», ValWord L) |+ («f», ValWord fw) /\ LENGTH WS - q <= n /\ 4 * (LENGTH WS - q) <= t.clock
+End
+
+(* What dstmt leaves: the frames the statement needs, and its node, if the words from q decode to one (inside an if when fw is not 0)
+   and its nodes fit from p; 0 otherwise. *)
+Definition dstmt_post_def:
+  dstmt_post n fw L wa WS cap q p nr M M' (rv : word64) (c0 : num) (ck : num) <=>
+    ck <= c0 /\ lframe L cap p M M' /\
+    case dstmt n (fw <> 0w) (DROP q WS) of
+      NONE => rv = 0w
+    | SOME (s, r) =>
+        if p + scells s + 8 <= cap then
+          rv = n2w (sdepth s) /\ ?q'. r = DROP q' WS /\ q < q' /\ q' <= LENGTH WS /\ c0 <= ck + 4 * (q' - q) /\
+          lst M' L wa WS cap q' (p + scells s) (MAX nr (snr s)) /\ stmt_at M' (nodes L p (p + scells s)) (ix L (8 + p)) s
+        else rv = 0w
+End
+
+Theorem call_dstmt_of:
+  (!q p nr fw (t : (64, 'ffi) panSem$state). dstmt_pre n fw L wa WS cap q p nr t ==>
+     ?ck M' rv. evaluate (dstmt_body, t) = (SOME (Return (ValWord rv)), t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
+                dstmt_post n fw L wa WS cap q p nr t.memory M' rv t.clock ck) ==>
+  !q p nr fw (t : (64, 'ffi) panSem$state) e1 e2 rt p1.
+    load_in t.code /\ lgeom t.memaddrs L wa WS cap /\ lst t.memory L wa WS cap q p nr /\ eval t e1 = SOME (ValWord L) /\
+    eval t e2 = SOME (ValWord fw) /\ LENGTH WS - q <= n /\ 4 * (LENGTH WS - q) + 1 <= t.clock ==>
+    ?ck M' rv. dstmt_post n fw L wa WS cap q p nr t.memory M' rv (t.clock - 1) ck /\
+      evaluate (DecCall rt One «dstmt» [e1; e2] p1, t) =
+        (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+          (evaluate (p1, set_var rt (ValWord rv) (t with <|clock := ck; memory := M'|>)))
+Proof
+  rpt strip_tac >> drule load_lookup >> strip_tac >>
+  first_x_assum (qspecl_then [`q`, `p`, `nr`, `fw`, `dec_clock t with locals := FEMPTY |+ («L», ValWord L) |+ («f», ValWord fw)`] mp_tac) >>
+  impl_tac >- fs[dstmt_pre_def, dec_clock_def] >> strip_tac >>
+  qexistsl_tac [`ck`, `M'`, `rv`] >> conj_tac >- fs[dec_clock_def] >>
+  irule fcall_mem >> simp[OPT_MMAP_def, FUPDATE_LIST_THM, shape_of_def, dec_clock_def] >>
+  fs[dec_clock_def, dstmt_post_def] >> qexists_tac `FEMPTY` >> simp[state_component_equality]
+QED
+
+(* dexp's call, for every fuel. *)
+Theorem call_dexp = GEN_ALL (MATCH_MP call_dexp_of (Q.SPEC `n` dexp_correct));
+
+
+val dstmt_lits = prove(``(dstmt (SUC n) f (h :: r) =
+     if h = 0w then SOME (Skip, r)
+     else if h = 5w then (if f then NONE else SOME (Barrier, r))
+     else if h = 1w then (case r of x :: r' => (case dexp n r' of SOME (e, r1) => SOME (Set (w2n x) e, r1) | NONE => NONE) | [] => NONE)
+     else if h = 2w then (case r of x :: y :: r' => (case dexp n r' of SOME (e, r1) => SOME (Load (w2n x) (dsp y) e, r1) | NONE => NONE) | _ => NONE)
+     else if h = 3w then
+       (case r of y :: r' => (case dexp n r' of SOME (e1, r1) => (case dexp n r1 of SOME (e2, r2) => SOME (Store (dsp y) e1 e2, r2) | NONE => NONE) | NONE => NONE) | [] => NONE)
+     else if h = 4w then
+       (case r of
+          x :: y :: r' =>
+            if w2n x < 8 then
+              (case dexp n r' of
+                 SOME (e1, r1) => (case dexp n r1 of SOME (e2, r2) => SOME (Atomic (num2aop (w2n x)) (dsp y) e1 e2, r2) | NONE => NONE)
+               | NONE => NONE)
+            else NONE
+        | _ => NONE)
+     else if h = 6w then
+       (case dstmt n f r of SOME (s1, r1) => (case dstmt n f r1 of SOME (s2, r2) => SOME (Seq s1 s2, r2) | NONE => NONE) | NONE => NONE)
+     else if h = 7w then
+       (case dexp n r of
+          SOME (e, r1) => (case dstmt n T r1 of SOME (s1, r2) => (case dstmt n T r2 of SOME (s2, r3) => SOME (If e s1 s2, r3) | NONE => NONE) | NONE => NONE)
+        | NONE => NONE)
+     else if h = 8w then (case r of x :: y :: r' => (case dstmt n f r' of SOME (s, r1) => SOME (Loop (w2n x) (w2n y) s, r1) | NONE => NONE) | _ => NONE)
+     else NONE)``,
+  rewrite_tac[dstmt_def, listTheory.list_case_def] >> BETA_TAC >> rewrite_tac[]);
+
+
+(* ---- dstmt proved, as dexp: the induction hypothesis is the call lemma for its own calls, call_dexp for the expressions. ---- *)
+
+val ss6 = pss @ [w2w_def];
+val side6 = fs ss6 >> rpt conj_tac >> fs ss6 >> TRY decide_tac;
+fun hval k = `h = n2w ^(numSyntax.term_of_int k)` by (qpat_x_assum `w2n h = _` mp_tac >> metis_tac[n2w_w2n]);
+val drop1 = `DROP (q + 1) WS = EL (q + 1) WS :: DROP (q + 2) WS` by (qspecl_then [`WS`, `q + 1`] mp_tac DROP_EL_CONS >> simp[]);
+val drop2 = `DROP (q + 2) WS = EL (q + 2) WS :: DROP (q + 3) WS` by (qspecl_then [`WS`, `q + 2`] mp_tac DROP_EL_CONS >> simp[]);
+fun inst_call3 keep asl extra tm lem =
+  let val lemr = SPEC_ALL lem
+      val lem0 = INST (map (fn v => v |-> mk_var (fst (dest_var v) ^ "_l", type_of v))
+                         (op_set_diff aconv (thm_frees lemr) (keep @ free_varsl (hyp lemr)))) lemr
+      val (_, eqn) = dest_imp (concl lem0)
+      val (s1, ty) = match_term (lhs (last (strip_conj (snd (strip_exists eqn))))) tm
+      val lem1 = CONV_RULE (LAND_CONV (SIMP_CONV (srw_ss()) [])) (INST s1 (INST_TYPE ty lem0))
+      val gvs = free_varsl (tm :: asl)
+      fun pass th =
+        let val hs = strip_conj (fst (dest_imp (concl th)))
+            fun unknown t = List.exists (fn v => not (op_mem aconv v gvs)) (free_vars t)
+            fun try_eq h = let val v = rhs (concl (SIMP_CONV (srw_ss()) (extra @ run_ss @ map ASSUME asl) (lhs h)))
+                           in fst (match_term (rhs h) v) end
+            fun try_asm h = tryfind (fn a => fst (match_term h a)) asl
+            fun resolve h = if is_eq h then (SOME (try_eq h) handle _ => (SOME (try_asm h) handle _ => NONE))
+                            else (SOME (try_asm h) handle _ => NONE)
+        in case List.mapPartial resolve (filter unknown hs) of [] => th | (sub :: _) => pass (INST sub th) end
+  in pass lem1 end;
+val nvar = ``n:num``;
+val call_dexp_n = SPEC_ALL call_dexp;
+fun ctacS (_ : (term, term) subst) (lems : thm list) extra side (g as (asl, w)) =
+  let val th = tryfind (fn tm => tryfind (inst_call3 [nvar] asl extra tm) [call_dexp_n]) (find_terms is_dc w)
+  in (mp_tac th >> impl_tac >- side >> disch_then (fn th0 =>
+        REPEAT_TCL CHOOSE_THEN (fn th =>
+          let val cs = CONJUNCTS th
+              val eqn = last cs
+              val sd = map (SIMP_RULE (srw_ss()) []) (List.take (cs, length cs - 1))
+          in map_every assume_tac sd >> once_rewrite_tac [eqn] end) th0)) g end;
+fun ihs (g as (asl, w)) =
+  let val ih = ASSUME (first (fn a => is_forall a andalso String.isSubstring "dstmt_pre" (term_to_string a)) asl)
+  in ctac [MATCH_MP call_dstmt_of ih] [] side6 g end;
+
+val stmt_at_frame = prove(``!s a. stmt_at M ro a s /\ (!x. x IN ro ==> M' x = M x) ==> stmt_at M' ro a s``,
+  Induct >> rw[stmt_at_def, cell_def] >> metis_tac[exp_at_frame]);
+val stmt_at_mono = prove(``!s a. stmt_at M ro a s /\ ro SUBSET ro' ==> stmt_at M ro' a s``,
+  Induct >> rw[stmt_at_def, cell_def] >> fs[SUBSET_DEF] >> metis_tac[exp_at_mono, SUBSET_DEF]);
+val stmt_at_upd = prove(``~(a IN ro) ==> (stmt_at ((a =+ v) M) ro b s <=> stmt_at M ro b s)``,
+  rw[] >> eq_tac >> strip_tac >> irule stmt_at_frame >> first_assum (irule_at Any) >> rw[APPLY_UPDATE_THM] >> metis_tac[]);
+val sdepth_bounds = prove(``!s. 1 <= sdepth s /\ sdepth s <= scells s``,
+  Induct >> simp[sdepth_def, scells_def] >> rw[MAX_DEF]);
+val dstmt_nil = prove(``dstmt n f [] = NONE``, Cases_on `n` >> simp[dstmt_def]);
+fun tagthm k = SIMP_RULE (srw_ss()) [] (Q.INST [`h` |-> `n2w ^(numSyntax.term_of_int k) : word32`] dstmt_lits);
+val dstmt_tags = LIST_CONJ (map tagthm [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+val dstmt_bad = prove(``(9 <= w2n h \/ w2n h = 9) ==> dstmt (SUC n) f (h :: r) = NONE``,
+  strip_tac >> `h <> 0w /\ h <> 1w /\ h <> 2w /\ h <> 3w /\ h <> 4w /\ h <> 5w /\ h <> 6w /\ h <> 7w /\ h <> 8w`
+    by (rpt strip_tac >> fs[]) >> asm_rewrite_tac[dstmt_lits]);
+val sp2 = [dstmt_post_def, scells_def, snr_def, sdepth_def, stmt_at_def, cell_def, lst_upd_rw, lframe_upd_rw, nodes_mem,
+           exp_at_upd, stmt_at_upd] @ lss;
+val run = rpt (CHANGED_TAC (simp ss6) ORELSE IF_CASES_TAC);
+val nil2 = simp[dstmt_body_def] >> fs ss5 >> qexistsl_tac [`t.clock`, `t.memory`] >>
+  simp[state_component_equality, dstmt_post_def, lframe_def, DROP_LENGTH_TOO_LONG, dstmt_nil];
+val nodes_frame2 = prove(``lframe L cap pb M M' /\ cap < 2 ** 61 /\ pb + 8 <= cap ==> !x. x IN nodes L pa pb ==> M' x = M x``,
+  metis_tac[nodes_frame]);
+fun nf2s pa = Q.INST [`pa` |-> pa] o MATCH_MP (REWRITE_RULE [GSYM AND_IMP_INTRO] nodes_frame2);
+val _ = g `!n q p nr fw (t : (64, 'ffi) panSem$state). dstmt_pre n fw L wa WS cap q p nr t ==>
+     ?ck M' rv. evaluate (dstmt_body, t) = (SOME (Return (ValWord rv)), t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
+                dstmt_post n fw L wa WS cap q p nr t.memory M' rv t.clock ck`;
+val _ = e (Induct >> rpt gen_tac >> strip_tac >>
+  qpat_x_assum `dstmt_pre _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [dstmt_pre_def]) >>
+  drule_all lfacts >> strip_tac >> `!i. i < cap ==> ix L i <> 0w` by metis_tac[ix_nz] >>
+  `t.memory (ix L 1) = Word (n2w (LENGTH WS - q)) /\ LENGTH WS - q < 2 ** 64` by fs[lst_def] >>
+  `!i j. i < LENGTH WS /\ j < cap ==> ix wa i <> ix L j /\ ix L j <> ix wa i` by fs[lgeom_def] >>
+  Cases_on `LENGTH WS <= q` >> TRY (nil2 >> NO_TAC) >> TRY (fs[] >> NO_TAC));
+val _ = e (`DROP q WS = EL q WS :: DROP (q + 1) WS` by (irule DROP_EL_CONS >> fs[]) >>
+  `t.memory L = Word (ix wa q) /\ t.memory (ix wa q) = Word (w2w (EL q WS))` by
+     (qpat_x_assum `lst _ _ _ _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [lst_def] th)) >> fs[]) >>
+  qabbrev_tac `h = EL q WS` >> `w2n h < 4294967296` by simp[w2n_32] >>
+  simp[dstmt_body_def] >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 0w)) B0 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 5w)) B5 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 1w)) B1 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 2w)) B2 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 3w)) B3 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 4w)) B4 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 6w)) B6 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 7w)) B7 _` >>
+  qmatch_goalsub_abbrev_tac `If (Cmp Equal (Var Local «tag») (Const 8w)) B8 _` >>
+  Cases_on `w2n h = 0`);
+(* Skip *)
+val _ = e (fs ss6 >> qunabbrev_tac `B0` >> fs ss6 >> Cases_on `1 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> run >> simp[state_component_equality] >> simp ([dstmt_tags] @ sp2) >> TRY (qexists_tac `q + 1` >> simp[]));
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> simp[state_component_equality, dstmt_post_def, lframe_refl, dstmt_tags, scells_def]);
+(* Barrier *)
+val _ = e (Cases_on `w2n h = 5`);
+val _ = e (fs ss6 >> qunabbrev_tac `B5` >> fs ss6 >> Cases_on `fw = 0w`);
+val _ = e (fs ss6 >> Cases_on `1 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> run >> simp[state_component_equality] >> hval 5 >> simp ([dstmt_tags] @ sp2) >> TRY (qexists_tac `q + 1` >> simp[]));
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 5 >> simp[state_component_equality, dstmt_post_def, lframe_refl, dstmt_tags, scells_def]);
+val _ = e (fs ss6 >> hval 5 >> simp[state_component_equality, dstmt_post_def, lframe_refl, dstmt_tags]);
+fun rfacts k = `q + 1 < LENGTH WS` by fs[] >> `M' (ix wa (q + 1)) = Word (w2w (EL (q + 1) WS))` by fs[lst_def] >> drop1 >>
+  qabbrev_tac `x = EL (q + 1) WS` >> `w2n x < 4294967296` by simp[w2n_32];
+val dpost = qpat_x_assum `dexp_post _ _ _ _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [dexp_post_def]);
+(* Set *)
+val _ = e (Cases_on `w2n h = 1`);
+val _ = e (fs ss6 >> qunabbrev_tac `B1` >> fs ss6 >> Cases_on `2 <= LENGTH WS - q /\ 3 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6);
+val _ = e (rfacts 1);
+val _ = e (run >> ctac [call_reg_ok] [] side6);
+val _ = e (fs ss6 >> run);
+val _ = e (ctacS [``n_l:num`` |-> ``n:num``] [call_dexp] [] side6 >> fs ss6 >> dpost >> Cases_on `dexp n (DROP (q + 2) WS)`);
+val chainS = irule lframe_trans >> qexistsl_tac [`M'`, `p + 3`] >> simp[] >> irule lframe_trans >> qexistsl_tac [`M''`, `p + 3`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 1 >> simp[dstmt_tags] >> chainS);
+val _ = e (Cases_on `x'` >> fs[] >> rename1 `dexp n (DROP (q + 2) WS) = SOME (e1, r1)` >> Cases_on `p + 3 + ecells e1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r1 = DROP q1 WS` >> run >> simp[state_component_equality] >> hval 1 >>
+  `dstmt (SUC n) (fw <> 0w) (DROP q WS) = SOME (Set (w2n x) e1, r1)` by simp[dstmt_tags] >>
+  simp sp2 >> conj_tac >- chainS >> qexists_tac `q1` >> simp[] >> conj_tac
+  >- (qpat_x_assum `lst M''' _ _ _ _ _ _ _` mp_tac >> simp[AC MAX_ASSOC MAX_COMM])
+  >- (irule exp_at_mono >> qexists_tac `nodes L (p + 3) (p + (ecells e1 + 3))` >> simp[nodes_sub, exp_at_upd, nodes_mem]));
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 1 >> simp[dstmt_tags, scells_def] >> chainS);
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 1 >> simp[state_component_equality, dstmt_post_def, lframe_refl] >>
+  Cases_on `q + 1 < LENGTH WS` >>
+  TRY (drop1 >> simp[dstmt_tags] >> rw[] >> every_case_tac >> fs[scells_def] >> NO_TAC) >>
+  `DROP (q + 1) WS = []` by (irule DROP_LENGTH_TOO_LONG >> fs[]) >> simp[dstmt_tags]);
+val rfacts2 = `q + 2 < LENGTH WS` by fs[] >> `M' (ix wa (q + 1)) = Word (w2w (EL (q + 1) WS)) /\ M' (ix wa (q + 2)) = Word (w2w (EL (q + 2) WS))` by fs[lst_def] >>
+  drop1 >> drop2 >> qabbrev_tac `x = EL (q + 1) WS` >> qabbrev_tac `y = EL (q + 2) WS` >> `w2n x < 4294967296 /\ w2n y < 4294967296` by simp[w2n_32];
+fun nogrow3 k = Cases_on `q + 2 < LENGTH WS` >>
+  TRY (drop1 >> drop2 >> simp[dstmt_tags] >> rw[] >> every_case_tac >> fs[scells_def] >> NO_TAC) >>
+  Cases_on `q + 1 < LENGTH WS` >>
+  TRY (drop1 >> `DROP (q + 2) WS = []` by (irule DROP_LENGTH_TOO_LONG >> fs[]) >> simp[dstmt_tags] >> NO_TAC) >>
+  `DROP (q + 1) WS = []` by (irule DROP_LENGTH_TOO_LONG >> fs[]) >> simp[dstmt_tags];
+(* Load *)
+val _ = e (Cases_on `w2n h = 2`);
+val _ = e (fs ss6 >> qunabbrev_tac `B2` >> fs ss6 >> Cases_on `3 <= LENGTH WS - q /\ 4 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> rfacts2 >> run >> ctac [call_reg_ok] [] side6 >> fs ss6 >> run >>
+  ctacS [``n_l:num`` |-> ``n:num``] [call_dexp] [] side6 >> fs ss6 >> dpost >> Cases_on `dexp n (DROP (q + 3) WS)`);
+val chainL = irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[] >> irule lframe_trans >> qexistsl_tac [`M''`, `p + 4`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 2 >> simp[dstmt_tags] >> chainL);
+val _ = e (Cases_on `x'` >> fs[] >> rename1 `dexp n (DROP (q + 3) WS) = SOME (e1, r1)` >> Cases_on `p + 4 + ecells e1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r1 = DROP q1 WS` >> run >> simp[state_component_equality] >> hval 2 >>
+  `dstmt (SUC n) (fw <> 0w) (DROP q WS) = SOME (Load (w2n x) (dsp y) e1, r1)` by simp[dstmt_tags] >>
+  simp (dsp_ok :: sp2) >> conj_tac >- chainL >> qexists_tac `q1` >> simp[w2w_def] >> conj_tac
+  >- (qpat_x_assum `lst M''' _ _ _ _ _ _ _` mp_tac >> simp[AC MAX_ASSOC MAX_COMM])
+  >- (irule exp_at_mono >> qexists_tac `nodes L (p + 4) (p + (ecells e1 + 4))` >> simp[nodes_sub, exp_at_upd, nodes_mem]));
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 2 >> simp[dstmt_tags, scells_def] >> chainL);
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 2 >> simp[state_component_equality, dstmt_post_def, lframe_refl] >> nogrow3 2);
+(* Store *)
+val _ = e (Cases_on `w2n h = 3`);
+val _ = e (fs ss6 >> qunabbrev_tac `B3` >> fs ss6 >> Cases_on `2 <= LENGTH WS - q /\ 4 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> rfacts 3 >> run >>
+  ctacS [``n_l:num`` |-> ``n:num``] [call_dexp] [] side6 >> fs ss6 >> dpost >> Cases_on `dexp n (DROP (q + 2) WS)`);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 3 >> simp[dstmt_tags] >>
+  irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[]);
+val _ = e (Cases_on `x'` >> fs[] >> rename1 `dexp n (DROP (q + 2) WS) = SOME (e1, r1)` >> Cases_on `p + 4 + ecells e1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r1 = DROP q1 WS` >>
+  `M'' (ix L 2) = Word (ix L (8 + (p + (ecells e1 + 4))))` by fs[lst_def] >>
+  run >> ctacS [``n_l:num`` |-> ``n:num``] [call_dexp] [] side6 >> fs ss6 >> dpost >> Cases_on `dexp n (DROP q1 WS)`);
+val chain3 = irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[] >>
+  irule lframe_trans >> qexistsl_tac [`M''`, `p + (ecells e1 + 4)`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 3 >> simp[dstmt_tags] >> chain3);
+val _ = e (Cases_on `x'` >> fs[] >> rename1 `dexp n (DROP q1 WS) = SOME (e2, r2)` >> Cases_on `p + (ecells e1 + 4) + ecells e2 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r2 = DROP q2 WS` >> run >> simp[state_component_equality] >> hval 3 >>
+  `dstmt (SUC n) (fw <> 0w) (DROP q WS) = SOME (Store (dsp x) e1 e2, r2)` by simp[dstmt_tags] >>
+  simp (dsp_ok :: sp2) >> conj_tac >- chain3 >> qexists_tac `q2` >> simp[w2w_def] >> rpt conj_tac
+  >- (qpat_x_assum `lst M''' _ _ _ _ _ _ _` mp_tac >> simp[AC MAX_ASSOC MAX_COMM])
+  >- (irule exp_at_mono >> qexists_tac `nodes L (p + 4) (p + (ecells e1 + 4))` >> simp[nodes_sub, exp_at_upd, nodes_mem] >>
+      irule exp_at_frame >> qexists_tac `M''` >> simp[] >>
+      qpat_x_assum `lframe L cap _ M'' M'''` (fn th => mp_tac (nf2s `p + 4` th)) >> simp[])
+  >- (irule exp_at_mono >> qexists_tac `nodes L (p + (ecells e1 + 4)) (p + (ecells e1 + 4) + ecells e2)` >>
+      simp[nodes_sub, exp_at_upd, nodes_mem]));
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 3 >> simp[dstmt_tags, scells_def] >> chain3);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 3 >> simp[dstmt_tags] >>
+  conj_tac >- (irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[]) >> every_case_tac >> fs[scells_def]);
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 3 >> simp[state_component_equality, dstmt_post_def, lframe_refl] >>
+  Cases_on `q + 1 < LENGTH WS` >>
+  TRY (drop1 >> simp[dstmt_tags] >> rw[] >> every_case_tac >> fs[scells_def] >> NO_TAC) >>
+  `DROP (q + 1) WS = []` by (irule DROP_LENGTH_TOO_LONG >> fs[]) >> simp[dstmt_tags]);
+(* Atomic *)
+val _ = e (Cases_on `w2n h = 4`);
+val _ = e (fs ss6 >> qunabbrev_tac `B4` >> fs ss6 >> Cases_on `3 <= LENGTH WS - q /\ 5 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> rfacts2 >> Cases_on `8 <= w2n x`
+  >- (run >> simp[state_component_equality, dstmt_post_def] >> hval 4 >> simp[dstmt_tags])
+  >> run >>
+  ctacS [``n_l:num`` |-> ``n:num``] [call_dexp] [] side6 >> fs ss6 >> dpost >> Cases_on `dexp n (DROP (q + 3) WS)`);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 4 >> simp[dstmt_tags] >>
+  irule lframe_trans >> qexistsl_tac [`M'`, `p + 5`] >> simp[]);
+val _ = e (Cases_on `x'` >> fs[] >> rename1 `dexp n (DROP (q + 3) WS) = SOME (e1, r1)` >> Cases_on `p + 5 + ecells e1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r1 = DROP q1 WS` >>
+  `M'' (ix L 2) = Word (ix L (8 + (p + (ecells e1 + 5))))` by fs[lst_def] >>
+  run >> ctacS [``n_l:num`` |-> ``n:num``] [call_dexp] [] side6 >> fs ss6 >> dpost >> Cases_on `dexp n (DROP q1 WS)`);
+val chain3 = irule lframe_trans >> qexistsl_tac [`M'`, `p + 5`] >> simp[] >>
+  irule lframe_trans >> qexistsl_tac [`M''`, `p + (ecells e1 + 5)`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 4 >> simp[dstmt_tags] >> chain3);
+val _ = e (Cases_on `x'` >> fs[] >> rename1 `dexp n (DROP q1 WS) = SOME (e2, r2)` >> Cases_on `p + (ecells e1 + 5) + ecells e2 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r2 = DROP q2 WS` >> run >> simp[state_component_equality] >> hval 4 >>
+  `dstmt (SUC n) (fw <> 0w) (DROP q WS) = SOME (Atomic (num2aop (w2n x)) (dsp y) e1 e2, r2)` by simp[dstmt_tags] >>
+  `aop2num (num2aop (w2n x)) = w2n x` by (`w2n x < 8` by decide_tac >> metis_tac[aop2num_num2aop]) >>
+  simp (dsp_ok :: sp2) >> conj_tac >- chain3 >> qexists_tac `q2` >> simp[w2w_def] >> rpt conj_tac
+  >- (qpat_x_assum `lst M''' _ _ _ _ _ _ _` mp_tac >> simp[AC MAX_ASSOC MAX_COMM])
+  >- (irule exp_at_mono >> qexists_tac `nodes L (p + 5) (p + (ecells e1 + 5))` >> simp[nodes_sub, exp_at_upd, nodes_mem] >>
+      irule exp_at_frame >> qexists_tac `M''` >> simp[] >>
+      qpat_x_assum `lframe L cap (p + (ecells e1 + 5)) M'' M'''` (fn th => mp_tac (nf2s `p + 5` th)) >> simp[])
+  >- (irule exp_at_mono >> qexists_tac `nodes L (p + (ecells e1 + 5)) (p + (ecells e1 + 5) + ecells e2)` >>
+      simp[nodes_sub, exp_at_upd, nodes_mem]));
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 4 >> simp[dstmt_tags, scells_def] >> chain3);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 4 >> simp[dstmt_tags] >>
+  conj_tac >- (irule lframe_trans >> qexistsl_tac [`M'`, `p + 5`] >> simp[]) >> every_case_tac >> fs[scells_def]);
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 4 >> simp[state_component_equality, dstmt_post_def, lframe_refl] >>
+  nogrow3 4);
+val spost = qpat_x_assum `dstmt_post _ _ _ _ _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [dstmt_post_def]);
+fun dnz s = `n2w (sdepth ^s) <> (0w : word64) /\ sdepth ^s < 2 ** 61 /\ 1 <= sdepth ^s /\ sdepth ^s MOD 18446744073709551616 = sdepth ^s` by
+  (`1 <= sdepth ^s /\ sdepth ^s <= scells ^s` by simp[sdepth_bounds] >> `sdepth ^s < 2 ** 61` by fs[] >> simp[n2w_11] >> fs[]);
+(* Seq *)
+val _ = e (Cases_on `w2n h = 6`);
+val _ = e (fs ss6 >> qunabbrev_tac `B6` >> fs ss6 >> Cases_on `3 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> run >> ihs >> fs ss6 >> spost >> Cases_on `dstmt n (fw <> 0w) (DROP (q + 1) WS)`);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 6 >> simp[dstmt_tags] >>
+  irule lframe_trans >> qexistsl_tac [`M'`, `p + 3`] >> simp[]);
+val _ = e (Cases_on `x` >> fs[] >> rename1 `dstmt n (fw <> 0w) (DROP (q + 1) WS) = SOME (s1, r1)` >> Cases_on `p + 3 + scells s1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r1 = DROP q1 WS` >> dnz ``s1:stmt`` >>
+  `M'' (ix L 2) = Word (ix L (8 + (p + (scells s1 + 3))))` by fs[lst_def] >>
+  run >> ihs >> fs ss6 >> spost >> Cases_on `dstmt n (fw <> 0w) (DROP q1 WS)`);
+val chainQ = irule lframe_trans >> qexistsl_tac [`M'`, `p + 3`] >> simp[] >>
+  irule lframe_trans >> qexistsl_tac [`M''`, `p + (scells s1 + 3)`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 6 >> simp[dstmt_tags] >> chainQ);
+val _ = e (Cases_on `x` >> fs[] >> rename1 `dstmt n (fw <> 0w) (DROP q1 WS) = SOME (s2, r2)` >> Cases_on `p + (scells s1 + 3) + scells s2 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r2 = DROP q2 WS` >> dnz ``s2:stmt`` >> run >> simp[state_component_equality, word_add_n2w] >> hval 6 >>
+  `dstmt (SUC n) (fw <> 0w) (DROP q WS) = SOME (Seq s1 s2, r2)` by simp[dstmt_tags] >>
+  `sdepth s1 + 1 < 2 ** 64 /\ sdepth s2 < 2 ** 64` by fs[] >> simp[lo_n2w]);
+val qclose = simp sp2 >> conj_tac >- chainQ >> conj_tac >- (`sdepth s1 + 1 < 18446744073709551616 /\ sdepth s2 < 18446744073709551616` by fs[] >> fs[word_add_n2w, lo_n2w] >> rw[MAX_DEF] >> fs[]) >> qexists_tac `q2` >> simp[] >> rpt conj_tac
+  >- (qpat_x_assum `lst M''' _ _ _ _ _ _ _` mp_tac >> simp[AC MAX_ASSOC MAX_COMM])
+  >- (irule stmt_at_mono >> qexists_tac `nodes L (p + 3) (p + (scells s1 + 3))` >> simp[nodes_sub, stmt_at_upd, nodes_mem] >>
+      irule stmt_at_frame >> qexists_tac `M''` >> simp[] >>
+      qpat_x_assum `lframe L cap (p + (scells s1 + 3)) M'' M'''` (fn th => mp_tac (nf2s `p + 3` th)) >> simp[])
+  >- (irule stmt_at_mono >> qexists_tac `nodes L (p + (scells s1 + 3)) (p + (scells s1 + 3) + scells s2)` >>
+      simp[nodes_sub, stmt_at_upd, nodes_mem]);
+val _ = e (qclose);
+val _ = e (qclose);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 6 >> simp[dstmt_tags, scells_def] >> chainQ);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 6 >> simp[dstmt_tags] >>
+  conj_tac >- (irule lframe_trans >> qexistsl_tac [`M'`, `p + 3`] >> simp[]) >> every_case_tac >> fs[scells_def]);
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 6 >> simp[state_component_equality, dstmt_post_def, lframe_refl, dstmt_tags] >>
+  every_case_tac >> fs[scells_def]);
+(* If *)
+val _ = e (Cases_on `w2n h = 7`);
+val _ = e (fs ss6 >> qunabbrev_tac `B7` >> fs ss6 >> Cases_on `4 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> run >>
+  ctacS [] [] [] side6 >> fs ss6 >> dpost >> Cases_on `dexp n (DROP (q + 1) WS)`);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 7 >> simp[dstmt_tags] >>
+  irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[]);
+val _ = e (Cases_on `x` >> fs[] >> rename1 `dexp n (DROP (q + 1) WS) = SOME (e1, r1)` >> Cases_on `p + 4 + ecells e1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r1 = DROP q1 WS` >>
+  `M'' (ix L 2) = Word (ix L (8 + (p + (ecells e1 + 4))))` by fs[lst_def] >>
+  run >> ihs >> fs ss6 >> spost >> Cases_on `dstmt n T (DROP q1 WS)`);
+val chainI2 = irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[] >>
+  irule lframe_trans >> qexistsl_tac [`M''`, `p + (ecells e1 + 4)`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 7 >> simp[dstmt_tags] >> chainI2);
+val _ = e (Cases_on `x` >> fs[] >> rename1 `dstmt n T (DROP q1 WS) = SOME (s1, r2)` >> Cases_on `p + (ecells e1 + 4) + scells s1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r2 = DROP q2 WS` >> dnz ``s1:stmt`` >>
+  `M''' (ix L 2) = Word (ix L (8 + (p + (ecells e1 + 4) + scells s1)))` by fs[lst_def] >>
+  run >> ihs >> fs ss6 >> spost >> Cases_on `dstmt n T (DROP q2 WS)`);
+val chainI3 = irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[] >>
+  irule lframe_trans >> qexistsl_tac [`M''`, `p + (ecells e1 + 4)`] >> simp[] >>
+  irule lframe_trans >> qexistsl_tac [`M'''`, `p + (ecells e1 + 4) + scells s1`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 7 >> simp[dstmt_tags] >> chainI3);
+val _ = e (Cases_on `x` >> fs[] >> rename1 `dstmt n T (DROP q2 WS) = SOME (s2, r3)` >>
+  Cases_on `p + (ecells e1 + 4) + scells s1 + scells s2 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r3 = DROP q3 WS` >> dnz ``s2:stmt`` >> run >> simp[state_component_equality] >> hval 7 >>
+  `dstmt (SUC n) (fw <> 0w) (DROP q WS) = SOME (If e1 s1 s2, r3)` by simp[dstmt_tags]);
+val iclose = simp sp2 >> conj_tac >- chainI3 >>
+  conj_tac >- (`sdepth s1 < 18446744073709551616 /\ sdepth s2 < 18446744073709551616` by fs[] >> TRY (qpat_x_assum `~(_ <+ _)` mp_tac) >> TRY (qpat_x_assum `_ <+ _` mp_tac) >> simp[lo_n2w] >> rw[MAX_DEF] >> fs[]) >>
+  qexists_tac `q3` >> simp[] >> rpt conj_tac
+  >- (qpat_x_assum `lst M'''' _ _ _ _ _ _ _` mp_tac >> simp[AC MAX_ASSOC MAX_COMM])
+  >- (irule exp_at_mono >> qexists_tac `nodes L (p + 4) (p + (ecells e1 + 4) + scells s1)` >> simp[nodes_sub, exp_at_upd, nodes_mem] >>
+      irule exp_at_frame >> qexists_tac `M'''` >> conj_tac
+      >- (qpat_x_assum `lframe L cap _ M''' M''''` (fn th => mp_tac (nf2s `p + 4` th)) >> simp[]) >>
+      irule exp_at_mono >> qexists_tac `nodes L (p + 4) (p + (ecells e1 + 4))` >> simp[nodes_sub] >>
+      irule exp_at_frame >> qexists_tac `M''` >> simp[] >>
+      qpat_x_assum `lframe L cap _ M'' M'''` (fn th => mp_tac (nf2s `p + 4` th)) >> simp[])
+  >- (irule stmt_at_mono >> qexists_tac `nodes L (p + (ecells e1 + 4)) (p + (ecells e1 + 4) + scells s1)` >>
+      simp[nodes_sub, stmt_at_upd, nodes_mem] >>
+      irule stmt_at_frame >> qexists_tac `M'''` >> simp[] >>
+      qpat_x_assum `lframe L cap _ M''' M''''` (fn th => mp_tac (nf2s `p + (ecells e1 + 4)` th)) >> simp[])
+  >- (irule stmt_at_mono >> qexists_tac `nodes L (p + (ecells e1 + 4) + scells s1) (p + (ecells e1 + 4) + scells s1 + scells s2)` >>
+      simp[nodes_sub, stmt_at_upd, nodes_mem]);
+val _ = e iclose;
+val _ = e iclose;
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 7 >> simp[dstmt_tags, scells_def] >> chainI3);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 7 >> simp[dstmt_tags] >>
+  conj_tac >- chainI2 >> every_case_tac >> fs[scells_def]);
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 7 >> simp[dstmt_tags] >>
+  conj_tac >- (irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[]) >> every_case_tac >> fs[scells_def]);
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 7 >> simp[state_component_equality, dstmt_post_def, lframe_refl, dstmt_tags] >>
+  every_case_tac >> fs[scells_def]);
+(* Loop *)
+val _ = e (Cases_on `w2n h = 8`);
+val _ = e (fs ss6 >> qunabbrev_tac `B8` >> fs ss6 >> Cases_on `3 <= LENGTH WS - q /\ 4 + 8 + p <= cap`);
+val _ = e (ctac [call_grab_ok] [] side6 >> fs ss6 >> rfacts2 >> run >> ctac [call_reg_ok] [] side6 >> fs ss6 >> run >>
+  ihs >> fs ss6 >> spost >> Cases_on `dstmt n (fw <> 0w) (DROP (q + 3) WS)`);
+val chainP = irule lframe_trans >> qexistsl_tac [`M'`, `p + 4`] >> simp[] >> irule lframe_trans >> qexistsl_tac [`M''`, `p + 4`] >> simp[];
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 8 >> simp[dstmt_tags] >> chainP);
+val _ = e (Cases_on `x'` >> fs[] >> rename1 `dstmt n (fw <> 0w) (DROP (q + 3) WS) = SOME (s1, r1)` >> Cases_on `p + 4 + scells s1 + 8 <= cap`);
+val _ = e (fs[] >> rename1 `r1 = DROP q1 WS` >> dnz ``s1:stmt`` >> run >> simp[state_component_equality, word_add_n2w] >> hval 8 >>
+  `dstmt (SUC n) (fw <> 0w) (DROP q WS) = SOME (Loop (w2n x) (w2n y) s1, r1)` by simp[dstmt_tags] >>
+  simp sp2 >> conj_tac >- chainP >> qexists_tac `q1` >> simp[w2w_def] >> conj_tac
+  >- (qpat_x_assum `lst M''' _ _ _ _ _ _ _` mp_tac >> simp[AC MAX_ASSOC MAX_COMM])
+  >- (irule stmt_at_mono >> qexists_tac `nodes L (p + 4) (p + (scells s1 + 4))` >> simp[nodes_sub, stmt_at_upd, nodes_mem]));
+val _ = e (fs[] >> run >> simp[state_component_equality, dstmt_post_def] >> hval 8 >> simp[dstmt_tags, scells_def] >> chainP);
+val _ = e (ctac [call_grab_no] [] side6 >> fs ss6 >> hval 8 >> simp[state_component_equality, dstmt_post_def, lframe_refl] >> nogrow3 8);
+(* bad *)
+val _ = e (`9 <= w2n h` by decide_tac >> fs ss6 >> simp[state_component_equality, dstmt_post_def, lframe_refl, dstmt_bad]);
+val dstmt_correct = save_thm ("dstmt_correct", top_thm ());
+val _ = drop ();
+
+
