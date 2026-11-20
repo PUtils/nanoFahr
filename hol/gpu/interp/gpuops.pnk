@@ -220,9 +220,10 @@ fun fsqrt(1 x) {
   var mm = m << 30;
   var r = 0;
   var i = 28;
+  var tr = 0;
   while (i != 0) {
     i = i - 1;
-    var tr = r | (1 << i);
+    tr = r | (1 << i);
     if (tr * tr <=+ mm) { r = tr; }
   }
   var sk = 0;
