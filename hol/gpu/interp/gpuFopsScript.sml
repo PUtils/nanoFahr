@@ -870,7 +870,7 @@ val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) /\ ops_in t.
 val _ = e (strip_tac >> simp_tac std_ss [fsqrt_w_def, LET_THM] >> rewrite_tac[fsqrt_body_def] >> Q.ABBREV_TAC `D = ^deck` >>
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, zx5, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >>
    TRY triv_tac >> sqrt_leaf_tac);
-val fsqrt_correct = save_thm ("fsqrt_correct", top_thm ());
+val fsqrt_pan = save_thm ("fsqrt_pan", top_thm ());
 val _ = drop ();
 
 (* ---- itof, fkey, fcmp and ftoi ---- *)
@@ -905,7 +905,7 @@ val _ = e (strip_tac >> simp_tac std_ss [itof_w_def, LET_THM] >> rewrite_tac[ito
    TRY triv_tac >>
    drule w2n_facts >> strip_tac >>
    call_itof >> simp ss >> simp[state_component_equality] >> fs[]);
-val itof_correct = save_thm ("itof_correct", top_thm ());
+val itof_pan = save_thm ("itof_pan", top_thm ());
 val _ = drop ();
 val fkey_bound = prove(``-2147483648 < fkey x /\ fkey x < 2147483648``,
   rewrite_tac[fkey_def, mag_def, GSYM mag_bits] >>
@@ -1027,5 +1027,89 @@ val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («uns»,
 val _ = e (strip_tac >> simp_tac std_ss [ftoi_w_def, LET_THM] >> rewrite_tac[ftoi_body_def] >> Q.ABBREV_TAC `D = ^decmag` >>
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, nanw, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >>
    TRY (qexists_tac `FEMPTY` >> simp[state_component_equality] >> NO_TAC) >> ftoi_leaf_tac);
-val ftoi_correct = save_thm ("ftoi_correct", top_thm ());
+val ftoi_pan = save_thm ("ftoi_pan", top_thm ());
 val _ = drop ();
+
+(* ---- Calls of the float functions ---- *)
+
+fun call_body_tac body locs =
+  strip_tac >> drule fops_lookup >> strip_tac >>
+  qspecl_then [`dec_clock t with locals := ^locs`] mp_tac (Q.GEN `t` body) >>
+  impl_tac >- fs[dec_clock_def] >> strip_tac >> TRY (qexists_tac `ck`) >> fs[dec_clock_def] >> irule fcall_fn >>
+  simp[OPT_MMAP_def, FUPDATE_LIST_THM, shape_of_def, dec_clock_def] >> qexists_tac `L` >> simp[state_component_equality];
+fun bin_locs () = ``FEMPTY |+ («x», ValWord (w2w (x:word32) : word64)) |+ («y», ValWord (w2w (y:word32) : word64))``;
+
+Theorem call_fmul:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord (w2w (y : word32))) /\ 141 <= t.clock ==>
+  ?ck. t.clock - 141 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «fmul» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (fmul_w x y))) (t with clock := ck)))
+Proof
+  call_body_tac fmul_correct (bin_locs ())
+QED
+
+Theorem call_fdiv:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord (w2w (y : word32))) /\ 301 <= t.clock ==>
+  ?ck. t.clock - 301 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «fdiv» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (fdiv_w x y))) (t with clock := ck)))
+Proof
+  call_body_tac fdiv_correct (bin_locs ())
+QED
+
+Theorem call_fadd:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord (w2w (y : word32))) /\ 141 <= t.clock ==>
+  ?ck. t.clock - 141 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «fadd» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (fadd_w x y))) (t with clock := ck)))
+Proof
+  call_body_tac fadd_correct (bin_locs ())
+QED
+
+Theorem call_fsqrt:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ 211 <= t.clock ==>
+  ?ck. t.clock - 211 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «fsqrt» [e1] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (fsqrt_w x))) (t with clock := ck)))
+Proof
+  call_body_tac fsqrt_pan ``FEMPTY |+ («x», ValWord (w2w (x:word32) : word64))``
+QED
+
+Theorem call_itof:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord uw) /\ 141 <= t.clock ==>
+  ?ck. t.clock - 141 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «itof» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (itof_w x (uw <> 0w)))) (t with clock := ck)))
+Proof
+  call_body_tac itof_pan ``FEMPTY |+ («x», ValWord (w2w (x:word32) : word64)) |+ («uns», ValWord (uw : word64))``
+QED
+
+Theorem call_ftoi:
+  ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord uw) /\ 1 <= t.clock ==>
+  ?ck. t.clock - 1 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «ftoi» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (ftoi_w x (uw <> 0w) : word32))) (t with clock := ck)))
+Proof
+  strip_tac >> drule fops_lookup >> strip_tac >>
+  qspecl_then [`dec_clock t with locals := FEMPTY |+ («x», ValWord (w2w x)) |+ («uns», ValWord uw)`] mp_tac (Q.GEN `t` ftoi_pan) >>
+  impl_tac >- simp[dec_clock_def] >> strip_tac >> qexists_tac `t.clock - 1` >> fs[dec_clock_def] >> irule fcall_fn >>
+  simp[OPT_MMAP_def, FUPDATE_LIST_THM, shape_of_def, dec_clock_def] >> qexists_tac `L` >> simp[state_component_equality]
+QED
+
+Theorem call_fcmp:
+  ops_in t.code /\ eval t e1 = SOME (ValWord opw) /\ eval t e2 = SOME (ValWord (w2w (x : word32))) /\
+  eval t e3 = SOME (ValWord (w2w (y : word32))) /\ 4 <= t.clock ==>
+  ?ck. t.clock - 4 <= ck /\ ck < t.clock /\
+    evaluate (DecCall rt One «fcmp» [e1; e2; e3] p1, (t : (64, 'ffi) panSem$state)) =
+      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+        (evaluate (p1, set_var rt (ValWord (w2w (b2w (if opw = 0w then fp32_equal x y else if opw = 1w then fp32_lessThan x y
+                                                      else fp32_lessEqual x y)))) (t with clock := ck)))
+Proof
+  call_body_tac fcmp_pan ``FEMPTY |+ («op», ValWord (opw : word64)) |+ («x», ValWord (w2w (x:word32) : word64)) |+ («y», ValWord (w2w (y:word32) : word64))``
+QED

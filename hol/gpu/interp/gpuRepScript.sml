@@ -27,14 +27,13 @@ Definition exp_at_def:
      ?b c. cell M ro (a + 16w) b /\ exp_at M ro b e1 /\ cell M ro (a + 24w) c /\ exp_at M ro c e2)
 End
 
-(* The operations gpuops.pnk has: every integer one, and float negation and absolute value. The other float operations wait for
-   binary32 in software. *)
+(* The operations gpuops.pnk has: all of them, the float ones in software binary32. *)
 Definition un_impl_def:
-  un_impl op <=> unop2num op < 4
+  un_impl op <=> unop2num op < 9
 End
 
 Definition bin_impl_def:
-  bin_impl op <=> binop2num op < 19
+  bin_impl op <=> binop2num op < 26
 End
 
 (* Every register an expression names is below nr, and every operation it uses is one gpuops.pnk has. *)

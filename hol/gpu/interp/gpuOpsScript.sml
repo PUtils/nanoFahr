@@ -2,7 +2,7 @@
    is ops_ok. The integer division is a loop over the dividend's bits, proved by restoring division one bit at a time. *)
 Theory gpuOps
 Ancestors
-  panSem panLang gpuMachine gpuRep gpuOpsProg
+  panSem panLang gpuMachine gpuRep gpuOpsProg gpuFloat gpuFops
 Libs
   preamble wordsLib gpuTacsLib blastLib proofManagerLib
 
@@ -339,14 +339,15 @@ QED
 
 Theorem un_correct:
   t.locals = FEMPTY |+ («op», ValWord (n2w (unop2num op))) |+ («x», ValWord (w2w (x : word32))) /\
-  un_impl op /\ ops_in t.code /\ 1 <= t.clock ==>
-  ?L ck. t.clock - 1 <= ck /\ ck <= t.clock /\
+  un_impl op /\ ops_in t.code /\ 300 <= t.clock ==>
+  ?L ck. t.clock - 300 <= ck /\ ck <= t.clock /\
          evaluate (un_body, (t : (64, 'ffi) panSem$state)) =
            (SOME (Return (ValWord (w2w (unop op x)))), t with <|locals := L; clock := ck|>)
 Proof
   strip_tac >> Cases_on `op` >> fs[un_impl_def] >> simp ([un_body_def, gpuTacsLib.flag, empty_locals_def, w2w_bits] @ ss) >>
-  TRY (call_tac [call_canon] [w2w_bits] >> simp ([empty_locals_def] @ ss)) >>
-  qexists_tac `FEMPTY` >> simp[unop_def, neg64, fneg_bits, fabs_bits, state_component_equality]
+  TRY (call_tac [call_canon, call_fsqrt, call_ftoi, call_itof] [w2w_bits] >> simp ([empty_locals_def] @ ss)) >>
+  qexists_tac `FEMPTY` >> simp[unop_def, neg64, fneg_bits, fabs_bits, state_component_equality, gpuFloatTheory.fsqrt_correct,
+                               gpuFloatTheory.ftoi_correct, gpuFloatTheory.itof_correct] >> fs[]
 QED
 
 (* ---- Integer operations on zero-extended values ---- *)
@@ -435,21 +436,23 @@ Proof
   BBLAST_TAC
 QED
 
+val fcalls = map (INST [``x:word32`` |-> ``xa:word32``, ``y:word32`` |-> ``ya:word32``]) [call_fadd, call_fmul, call_fdiv, call_fcmp];
 val bin_ss = [bin_body_def, gpuTacsLib.flag, flag2, empty_locals_def, w2w_logic, w2w_cmp, w2w_const, w2w_mul, sh_amt, w2w_shift,
               and_31, w2n_w2w];
 
 Theorem bin_correct:
   t.locals = FEMPTY |+ («op», ValWord (n2w (binop2num op))) |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\
-  bin_impl op /\ ops_in t.code /\ 34 <= t.clock ==>
-  ?L ck. t.clock - 34 <= ck /\ ck <= t.clock /\
+  bin_impl op /\ ops_in t.code /\ 400 <= t.clock ==>
+  ?L ck. t.clock - 400 <= ck /\ ck <= t.clock /\
          evaluate (bin_body, (t : (64, 'ffi) panSem$state)) =
            (SOME (Return (ValWord (w2w (binop op x y)))), t with <|locals := L; clock := ck|>)
 Proof
-  strip_tac >> Cases_on `op` >> fs[bin_impl_def] >> run_tac [call_sx, call_udiv32, call_sdiv32] bin_ss >>
+  strip_tac >> Cases_on `op` >> fs[bin_impl_def] >> run_tac ([call_sx, call_udiv32, call_sdiv32] @ fcalls) (w2w_bits :: bin_ss) >>
   TRY (RULE_ASSUM_TAC (SIMP_RULE bool_ss [DE_MORGAN_THM]) >> rpt (qpat_x_assum `_ /\ _` strip_assume_tac) >>
-       run_tac [call_sx, call_udiv32, call_sdiv32] bin_ss) >>
+       run_tac ([call_sx, call_udiv32, call_sdiv32] @ fcalls) (w2w_bits :: bin_ss)) >>
   qexists_tac `FEMPTY` >> simp[state_component_equality] >>
-  rw[binop_def, udiv_def, sdiv_def, urem_def, srem_def, int_min_def, b2w_def] >> fs[GSYM WORD_NOT_LOWER, GSYM WORD_NOT_LESS]
+  rw[binop_def, udiv_def, sdiv_def, urem_def, srem_def, int_min_def, b2w_def, gpuFloatTheory.fadd_w_correct, gpuFloatTheory.fmul_w_correct,
+     gpuFloatTheory.fdiv_w_correct, gpuFloatTheory.fsub_add] >> fs[GSYM WORD_NOT_LOWER, GSYM WORD_NOT_LESS, b2w_def]
 QED
 
 (* ---- ops_ok ---- *)
