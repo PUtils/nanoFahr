@@ -772,3 +772,138 @@ Proof
          impl_tac >- simp[toks_pblock] >> simp[]) >>
       simp (RA @ [rblock_rt]))
 QED
+
+(* ---- Files: comments ---- *)
+
+Definition nc_def:
+  nc t <=> ~is_cmt t
+End
+
+Theorem nc_o[simp]:
+  ($~ o is_cmt) = nc
+Proof
+  simp[FUN_EQ_THM, nc_def]
+QED
+
+Theorem nc_simps[simp]:
+  nc (ID s) /\ nc (SYM s) /\ nc (NUMT s) /\ nc (TYV s) /\ ~nc (CMT s)
+Proof
+  simp[nc_def, is_cmt_def]
+QED
+
+Theorem nc_pat:
+  (!p. EVERY nc (toks (ppat p))) /\ (!ps. EVERY nc (toks (ppats ps)))
+Proof
+  ho_match_mp_tac pat_induction >> rw[ppat_def]
+QED
+
+Theorem nc_e:
+  (!t. EVERY nc (toks (pty t))) /\ (!e k. EVERY nc (toks (pe k e))) /\
+  (!bs. EVERY nc (toks (pbinds bs))) /\ (!fs. EVERY nc (toks (pfields fs))) /\
+  (!b: ty # string. EVERY nc (toks (pty (FST b)))) /\ (!f: string # expr. EVERY nc (toks (pe 0 (SND f)))) /\
+  (!arms. EVERY nc (toks (parms arms))) /\ (!a: pat # expr. EVERY nc (toks (pe 0 (SND a)))) /\
+  (!ts. EVERY nc (toks (ptys ts))) /\ (!es. EVERY nc (toks (pes es)))
+Proof
+  ho_match_mp_tac ty_induction >> rw[pe_def, nc_pat] >> rw[optok_def] >>
+  TRY (qmatch_goalsub_rename_tac `pbinds (pp :: _)` >> Cases_on `pp`) >>
+  TRY (qmatch_goalsub_rename_tac `pfields (pp :: _)` >> Cases_on `pp`) >>
+  TRY (qmatch_goalsub_rename_tac `parms (pp :: _)` >> Cases_on `pp`) >>
+  fs[pe_def, nc_pat] >> rw[]
+QED
+
+Theorem nc_es[simp]:
+  EVERY nc (toks (pty t)) /\ EVERY nc (toks (pe k e)) /\ EVERY nc (toks (pes es)) /\ EVERY nc (toks (ppat p))
+Proof
+  simp[nc_e, nc_pat]
+QED
+
+Theorem nc_comma:
+  (!x. EVERY nc (toks (f x))) ==> !xs. EVERY nc (toks (pcommas f xs))
+Proof
+  strip_tac >> Induct >> rw[pcommas_def]
+QED
+
+Theorem nc_reason[simp]:
+  EVERY nc (toks (preason r)) /\ EVERY nc (toks (pby rs)) /\ EVERY nc (toks (pcommas preason rs))
+Proof
+  `!r. EVERY nc (toks (preason r))` by (Cases >> rw[preason_def]) >>
+  simp[pby_def, nc_comma] >> rw[nc_comma]
+QED
+
+Theorem nc_simple[simp]:
+  EVERY nc (toks (psimple s)) /\ EVERY nc (toks (ploopspec n l))
+Proof
+  conj_tac >- (Cases_on `s` >> rw[psimple_def]) >>
+  Cases_on `l` >> rw[ploopspec_def] >- (Induct_on `q` >> rw[]) >> CASE_TAC >> rw[] >> Induct_on `q` >> rw[]
+QED
+
+Theorem nc_stmt:
+  (!s n. EVERY nc (toks (praw n s))) /\ (!arms m. EVERY nc (toks (psarms m arms))) /\
+  (!a: pat # stmt list. !n. EVERY nc (toks (pblock n (SND a)))) /\ (!b n. EVERY nc (toks (pelse n b))) /\
+  (!ss. (!m. EVERY nc (toks (pstmts m ss))) /\ (!n. EVERY nc (toks (pblock n ss))) /\
+        (!n. EVERY nc (toks (pelse1 n ss))))
+Proof
+  ho_match_mp_tac stmt_induction >> rpt conj_tac >> rpt gen_tac >> rpt strip_tac >>
+  TRY (qmatch_goalsub_rename_tac `psarms m (pp :: _)` >> Cases_on `pp`) >>
+  simp[Once praw_def, pblock_eq, pstmts_eq, pelse_eq, pelse1_eq, psarms_eq] >> rw[] >> fs[] >>
+  TRY (fs[pblock_eq] >> NO_TAC) >>
+  Cases_on `ss` >> fs[is_single_if_def] >> Cases_on `t` >> fs[is_single_if_def, pstmts_eq]
+QED
+
+Theorem nc_body:
+  EVERY nc (toks (pbody b))
+Proof
+  `!ps. EVERY nc (toks (pcommas pparam ps))` by
+    (irule nc_comma >> PairCases >> rw[pparam_def] >> Induct_on `x0` >> rw[]) >>
+  `!w es. EVERY nc (toks (preqs w es))` by simp[toks_preqs, reqtoks_def, EVERY_FLAT, EVERY_MAP] >>
+  `!ns. EVERY nc (toks (pcommas (\n. [kw n]) ns))` by (irule nc_comma >> rw[]) >>
+  Cases_on `b` >> rw[pbody_def, nc_stmt] >> TRY CASE_TAC >> rw[]
+QED
+
+(* ---- Files ---- *)
+
+Theorem body_nonempty:
+  wf_body b ==> toks (pbody b) <> []
+Proof
+  Cases_on `b` >> rw[pbody_def, wf_body_def] >> drule first_tok_ty >> strip_tac >> simp[]
+QED
+
+Theorem drop_nc_app:
+  !a b. EVERY nc a ==> drop_nc (LENGTH a) (a ++ b) = b
+Proof
+  Induct >> rw[drop_nc_def] >> fs[nc_def, arithmeticTheory.ADD1] >>
+  `LENGTH a + 1 = SUC (LENGTH a)` by decide_tac >> simp[drop_nc_def]
+QED
+
+Theorem filter_nc_app:
+  EVERY nc a ==> FILTER nc (a ++ b) = a ++ FILTER nc b
+Proof
+  rw[FILTER_APPEND_DISTRIB, FILTER_EQ_ID]
+QED
+
+Theorem toks_docs:
+  !docs. toks (FLAT (MAP (\d. [Tk (CMT d); nl]) docs)) = MAP CMT docs
+Proof
+  Induct >> simp[]
+QED
+
+Theorem file_rt:
+  !f. wf_file f ==> rfile (toks (pfile f)) = SOME f
+Proof
+  Induct >- simp[pfile_def, Once rfile_def, takew_def, dropw_def] >>
+  Cases >> rw[wf_file_def, wf_item_def] >> fs[GSYM wf_file_def] >>
+  qabbrev_tac `R = toks (pbody b) ++ toks (pfile f)` >>
+  `toks (pfile (Item l b :: f)) = MAP CMT l ++ R` by
+    (unabbrev_all_tac >> Cases_on `f` >> simp[pfile_def, pitem_def, toks_docs]) >>
+  `EVERY nc (toks (pbody b))` by simp[nc_body] >>
+  `takew is_cmt (MAP CMT l ++ R) = MAP CMT l /\ dropw is_cmt (MAP CMT l ++ R) = R` by
+    (irule tw >> unabbrev_all_tac >> simp[EVERY_MAP, is_cmt_def] >> drule body_nonempty >>
+     Cases_on `toks (pbody b)` >> fs[nc_def]) >>
+  `R <> []` by (simp[Abbr`R`] >> metis_tac[body_nonempty]) >>
+  `FILTER nc R = toks (pbody b) ++ FILTER nc (toks (pfile f))` by simp[Abbr`R`, filter_nc_app] >>
+  `rbody (toks (pbody b) ++ FILTER nc (toks (pfile f))) = SOME (b, FILTER nc (toks (pfile f)))` by
+    simp[rbody_rt] >>
+  `drop_nc (LENGTH (toks (pbody b))) R = toks (pfile f)` by simp[Abbr`R`, drop_nc_app] >>
+  simp[Once rfile_def] >> simp[MAP_MAP_o, combinTheory.o_DEF, cmt_text_def] >>
+  unabbrev_all_tac >> drule body_nonempty >> Cases_on `toks (pbody b)` >> simp[]
+QED
