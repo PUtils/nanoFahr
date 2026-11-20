@@ -593,3 +593,182 @@ Proof
   fs[wf_stmt_def] >> rfs[] >>
   FIRST (map (fn t => t >> NO_TAC) stmt_tacs)
 QED
+
+(* ---- Items ---- *)
+
+val block_full = stmt_rt |> CONJUNCTS |> last
+
+Theorem rblock_rt:
+  wf_stmts b ==> rblock (toks (pblock n b) ++ rest) = SOME (b, rest)
+Proof
+  rw[rblock_def] >> `blockf b` by metis_tac[block_full] >> fs[blockf_def]
+QED
+
+Theorem rmods_rt:
+  !ms Y. EVERY (\m. m = "read" \/ m = "write") ms /\ (case Y of ID k :: _ => k <> "read" /\ k <> "write" | _ => T) ==>
+         rmods (MAP ID ms ++ Y) = (ms, Y)
+Proof
+  Induct >> rw[] >> simp[Once rmods_def] >> Cases_on `Y` >> simp[] >> Cases_on `h` >> fs[]
+QED
+
+Theorem rparam_rt:
+  wf_param p /\ (?r. X = SYM "," :: r \/ X = SYM ")" :: r) ==> rparam (toks (pparam p) ++ X) = SOME (p, X)
+Proof
+  PairCases_on `p` >> rw[wf_param_def, pparam_def, rparam_def] >>
+  `toks (FLAT (MAP (\m. [kw m; sp]) p0)) = MAP ID p0` by (Induct_on `p0` >> simp[]) >>
+  `!Y. rmods (MAP ID p0 ++ (toks (pty p1) ++ Y)) = (p0, toks (pty p1) ++ Y)` by
+    (gen_tac >> irule rmods_rt >> simp[] >> drule (CONJUNCT1 ty_first_kw) >> strip_tac >> simp[] >>
+     Cases_on `x` >> fs[] >> strip_tac >> fs[is_kw_def, keywords_def]) >>
+  fs (RA @ [good_name_def]) >> simp (RA @ [rty_rt, tstop_def])
+QED
+
+Theorem rparam_cases:
+  wf_param p ==> rparam (toks (pparam p) ++ SYM "," :: r) = SOME (p, SYM "," :: r) /\
+                 rparam (toks (pparam p) ++ SYM ")" :: r) = SOME (p, SYM ")" :: r) /\
+                 0 < LENGTH (toks (pparam p))
+Proof
+  strip_tac >> rpt conj_tac >- simp[rparam_rt] >- simp[rparam_rt] >>
+  PairCases_on `p` >> fs[wf_param_def, pparam_def] >> drule (CONJUNCT1 ty_first_kw) >> strip_tac >> simp[]
+QED
+
+Theorem rparams1_rt:
+  !ps rest. ps <> [] /\ EVERY wf_param ps ==>
+            rparams1 (toks (pcommas pparam ps) ++ SYM ")" :: rest) = SOME (ps, rest)
+Proof
+  Induct >> simp[pcommas_def] >> rpt strip_tac >> simp[Once rparams1_def] >> Cases_on `ps = []` >> fs[] >>
+  imp_res_tac rparam_cases >> simp (RA @ [rparam_cases])
+QED
+
+Theorem rparams_rt:
+  EVERY wf_param ps ==> rparams (SYM "(" :: (toks (pcommas pparam ps) ++ SYM ")" :: rest)) = SOME (ps, rest)
+Proof
+  rw[rparams_def] >> Cases_on `ps` >> fs[pcommas_def] >>
+  `!Y. sym ")" (toks (pparam h) ++ Y) = NONE` by
+    (PairCases_on `h` >> fs[wf_param_def, pparam_def] >> drule first_tok_ty >> strip_tac >>
+     Cases_on `h0` >> fs[tfst_ok_def]) >>
+  qspecl_then [`h :: t`, `rest`] mp_tac rparams1_rt >> simp[pcommas_def] >> simp RA
+QED
+
+Theorem rnames_rt:
+  !ns rest. ns <> [] /\ EVERY good_name ns ==>
+            rnames (toks (pcommas (\n. [kw n]) ns) ++ SYM ";" :: rest) = SOME (ns, SYM ";" :: rest)
+Proof
+  Induct >> rw[pcommas_def] >> simp[Once rnames_def] >> fs[good_name_def] >> Cases_on `ns = []` >> fs[]
+QED
+
+Definition reqtoks_def:
+  reqtoks w es = FLAT (MAP (\e. ID w :: toks (pe 0 e)) es)
+End
+
+Theorem toks_preqs:
+  !es. toks (preqs w es) = reqtoks w es
+Proof
+  Induct >> fs[preqs_def, reqtoks_def]
+QED
+
+Definition cstop_def:
+  cstop X <=> case X of ID k :: _ => k = "requires" \/ k = "decreases" \/ k = "ensures" | SYM s :: _ => s = "{" | _ => F
+End
+
+Theorem rthm_reqs:
+  !rs acc X. EVERY wf_e rs /\ cstop X ==> rthm acc NONE NONE (reqtoks "requires" rs ++ X) = rthm (acc ++ rs) NONE NONE X
+Proof
+  Induct >> rw[reqtoks_def] >> simp[Once rthm_def] >>
+  `stops 1 F (reqtoks "requires" rs ++ X)` by
+    (Cases_on `rs` >> simp[reqtoks_def, stops_def, cont_def] >> Cases_on `X` >> fs[cstop_def] >>
+     Cases_on `h'` >> fs[stops_def, cont_def]) >>
+  `cstop (reqtoks "requires" rs ++ X)` by (Cases_on `rs` >> fs[reqtoks_def, cstop_def]) >>
+  fs[GSYM reqtoks_def] >> simp (RA @ [rexpr_rt]) >> fs[reqtoks_def] >> simp (RA @ [GSYM reqtoks_def])
+QED
+
+Theorem rfunc_reqs:
+  !rs acc es X. EVERY wf_e rs /\ cstop X ==> rfunc acc es (reqtoks "requires" rs ++ X) = rfunc (acc ++ rs) es X
+Proof
+  Induct >> rw[reqtoks_def] >> simp[Once rfunc_def] >>
+  `stops 1 F (reqtoks "requires" rs ++ X)` by
+    (Cases_on `rs` >> simp[reqtoks_def, stops_def, cont_def] >> Cases_on `X` >> fs[cstop_def] >>
+     Cases_on `h'` >> fs[stops_def, cont_def]) >>
+  `cstop (reqtoks "requires" rs ++ X)` by (Cases_on `rs` >> fs[reqtoks_def, cstop_def]) >>
+  fs[GSYM reqtoks_def] >> simp (RA @ [rexpr_rt]) >> fs[reqtoks_def] >> simp (RA @ [GSYM reqtoks_def])
+QED
+
+Theorem rfunc_ens:
+  !es acc rs X. EVERY wf_e es /\ (?X'. X = SYM "{" :: X') ==>
+                rfunc rs acc (reqtoks "ensures" es ++ X) = SOME ((rs, acc ++ es), X)
+Proof
+  Induct >> rw[reqtoks_def] >> simp[Once rfunc_def] >>
+  `stops 1 F (reqtoks "ensures" es ++ SYM "{" :: X')` by
+    (Cases_on `es` >> simp[reqtoks_def, stops_def, cont_def]) >>
+  fs[GSYM reqtoks_def] >> simp (RA @ [rexpr_rt]) >> fs[reqtoks_def] >> simp (RA @ [GSYM reqtoks_def])
+QED
+
+Definition dtoks_def:
+  dtoks d = case d of SOME x => ID "decreases" :: toks (pe 0 x) | NONE => []
+End
+
+Theorem rthm_rt:
+  EVERY wf_e rs /\ (case d of SOME x => wf_e x | NONE => T) /\ wf_e e /\ (?X'. X = SYM "{" :: X') ==>
+  rthm [] NONE NONE (reqtoks "requires" rs ++ (dtoks d ++ ID "ensures" :: (toks (pe 0 e) ++ X))) =
+  SOME ((rs, d, SOME e), X)
+Proof
+  rw[] >>
+  `cstop (dtoks d ++ ID "ensures" :: (toks (pe 0 e) ++ SYM "{" :: X'))` by
+    (Cases_on `d` >> simp[dtoks_def, cstop_def]) >>
+  simp (RA @ [rthm_reqs]) >> Cases_on `d` >> fs[dtoks_def] >> simp[Once rthm_def]
+  >- (simp (RA @ [rexpr_rt, stops_def, cont_def]) >> simp[Once rthm_def])
+  >- (simp (RA @ [rexpr_rt, stops_def, cont_def]) >> simp[Once rthm_def] >>
+      simp (RA @ [rexpr_rt, stops_def, cont_def]) >> simp[Once rthm_def])
+QED
+
+Definition rfuncbody_def:
+  rfuncbody ts =
+    case rty ts of
+      SOME (t, r) =>
+        (case name r of
+           SOME (x, r1) =>
+             (case rparams r1 of
+                SOME (ps, r2) =>
+                  (case rfunc [] [] r2 of
+                     SOME ((rs, es), r3) =>
+                       (case rblock r3 of SOME (b, r4) => SOME (Func x t ps rs es b, r4) | NONE => NONE)
+                   | NONE => NONE)
+              | NONE => NONE)
+         | NONE => NONE)
+    | NONE => NONE
+End
+
+Theorem rbody_func:
+  (case ts of ID k :: _ => k = "fn" \/ ~is_kw k | _ => T) ==> rbody ts = rfuncbody ts
+Proof
+  simp[rbody_def, rfuncbody_def] >> Cases_on `ts` >> simp[] >> Cases_on `h` >> simp[] >> rw[] >>
+  imp_res_tac not_kw >> fs[]
+QED
+
+Theorem rbody_rt:
+  wf_body b ==> rbody (toks (pbody b) ++ rest) = SOME (b, rest)
+Proof
+  Cases_on `b` >> simp[wf_body_def, pbody_def] >> strip_tac >> simp RA
+  >- ((* Import *) simp (RA @ [rbody_def, rnames_rt]))
+  >- ((* Spec *) fs[good_name_def] >> simp (RA @ [rbody_def, rty_rt, tstop_def, rparams_rt, rblock_rt]))
+  >- ((* Theorem *)
+      fs[good_name_def] >> simp (RA @ [rbody_def, rparams_rt, toks_preqs]) >>
+      `rthm [] NONE NONE (reqtoks "requires" l0 ++ (dtoks o' ++ ID "ensures" :: (toks (pe 0 e) ++
+         (toks (pblock 0 l1) ++ rest)))) = SOME ((l0, o', SOME e), toks (pblock 0 l1) ++ rest)` by
+        (irule rthm_rt >> simp[toks_pblock] >> Cases_on `o'` >> fs[]) >>
+      Cases_on `o'` >> fs (RA @ [dtoks_def, reqtoks_def, rblock_rt]))
+  >- ((* Example *) simp (RA @ [rbody_def, rblock_rt]))
+  >- ((* Func *)
+      `rbody (toks (pty t) ++ ID s :: SYM "(" :: (toks (pcommas pparam l) ++ SYM ")" ::
+         (reqtoks "requires" l0 ++ (reqtoks "ensures" l1 ++ (toks (pblock 0 l2) ++ rest))))) =
+       rfuncbody (toks (pty t) ++ ID s :: SYM "(" :: (toks (pcommas pparam l) ++ SYM ")" ::
+         (reqtoks "requires" l0 ++ (reqtoks "ensures" l1 ++ (toks (pblock 0 l2) ++ rest)))))` by
+        (irule rbody_func >> drule (CONJUNCT1 ty_first_kw) >> strip_tac >> simp[] >> Cases_on `x` >> fs[]) >>
+      fs (RA @ [good_name_def, toks_preqs]) >>
+      `cstop (reqtoks "ensures" l1 ++ (toks (pblock 0 l2) ++ rest))` by
+        (Cases_on `l1` >> simp[reqtoks_def, cstop_def, toks_pblock]) >>
+      simp (RA @ [rfuncbody_def, rty_rt, tstop_def, rparams_rt, rfunc_reqs, toks_preqs]) >>
+      `rfunc l0 [] (reqtoks "ensures" l1 ++ (toks (pblock 0 l2) ++ rest)) = SOME ((l0, l1), toks (pblock 0 l2) ++ rest)` by
+        (qspecl_then [`l1`, `[]`, `l0`, `toks (pblock 0 l2) ++ rest`] mp_tac rfunc_ens >>
+         impl_tac >- simp[toks_pblock] >> simp[]) >>
+      simp (RA @ [rblock_rt]))
+QED
