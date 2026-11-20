@@ -6,8 +6,11 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | File | What it is |
 |---|---|
 | [`gpu.pnk`](gpu.pnk) | The interpreter: the kernel as a tree of nodes, each thread's registers and frame stack, one thread step, and the sweep |
-| [`gpuops.pnk`](gpuops.pnk) | The value operations: integers, with division by a shift-and-subtract loop; floats not yet, except negation and absolute value |
+| [`gpuops.pnk`](gpuops.pnk) | The value operations: integers, with division by a shift-and-subtract loop, and binary32 floats in software on 64-bit words |
 | [`gpuRepScript.sml`](gpuRepScript.sml) | How memory holds a dispatch, and `ops_ok`, what the proofs need of the operations |
+| [`gpuRoundScript.sml`](gpuRoundScript.sml) | **`rnd_spec_round`:** rounding a value given as an integer, an exponent and whether bits were lost, to nearest even, against `machine_ieee` |
+| [`gpuFloatScript.sml`](gpuFloatScript.sml) | Each float operation as a function on words (`fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w`, `ftoi_w`, `fkey`), proved equal to `machine_ieee`'s |
+| [`gpuFopsScript.sml`](gpuFopsScript.sml) | `gpuops.pnk`'s float functions (`rnd`, `udiv64`, `fadd`, `fmul`, `fdiv`, `fsqrt`, `itof`, `ftoi`, `fkey`, `fcmp`) against those functions |
 | [`gpuOpsScript.sml`](gpuOpsScript.sml) | **`ops_in_ok`:** `gpuops.pnk`'s `un`, `bin` and `atom` meet `ops_ok`, against `unop`, `binop` and `aop` |
 | [`gpuEvScript.sml`](gpuEvScript.sml) | **`ev_correct`:** the expression evaluator computes `eval`, by induction on the expression |
 | [`gpuThrScript.sml`](gpuThrScript.sml) | What stores do to the representation: the kernel and the control block untouched, frames and registers by name, popping a frame |
@@ -23,8 +26,7 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 **`interp_dispatch`:** started on memory that holds a dispatch (the control block, the kernel as a tree, every thread's registers,
 frame stack and count, the buffers and the loop bounds, laid out apart: `dlayout`), with clock enough (`grclk`), `dispatch` returns,
 and every word of every buffer the dispatch names holds what FahrGPU's `dispatch` gives for it. The code table holds `gpu.pnk` and
-`gpuops.pnk`, and the kernel uses only the operations `gpuops.pnk` has (`stmt_ok`): every integer operation, and float negation and
-absolute value. There is no cheat, oracle or axiom.
+`gpuops.pnk`; the kernel may use every operation. There is no cheat, oracle or axiom.
 
 It is built up loop by loop, each against a function on one thread or one workgroup:
 
@@ -38,12 +40,18 @@ It is built up loop by loop, each against a function on one thread or one workgr
   every operation `gpuops.pnk` has. Division runs a 32-step restoring loop, proved one bit at a time (`udiv_loop`); signed division
   divides the magnitudes and fixes the sign, as `word_quot` and `word_rem` are defined. Float negation and absolute value flip or clear
   the sign bit, and a NaN is made canonical by its bits (`nan_bits`).
+- **The floats** (`gpuRound`, `gpuFloat`, `gpuFops`): each rounded operation computes an integer, an exponent and whether bits below the
+  integer were lost, exactly, and `rnd` rounds that to nearest even; `rnd_spec_round` proves the rounding against `machine_ieee`'s
+  `float_round`, subnormals and overflow to infinity included. On words, `fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w` and `ftoi_w`
+  are proved equal to `fp32_add`, `fp32_mul`, `fp32_div`, `fp32_sqrt`, `int_to_fp32` and `fp32_to_int` with NaNs made canonical, and the
+  comparisons to the order of `fkey`. The Pancake functions are then proved to compute those: their loops (normalising a significand,
+  counting its bits, 64-bit restoring division, and a square root found a bit at a time) by induction, the rest case by case.
 - **`dispatch_tgroups`** (`gpuSim`): those functions compute what `gpuSweep`'s `groups` does, and so FahrGPU's `dispatch`, with the
   fuel `dispatch` uses; and every workgroup has finished once its turn ends (from `groups_sim`), which is why the interpreter's loop
   until no thread is live stops where `phases` does.
 
-The longer proofs were developed in HOL's proof manager and are replayed in the theory files step by step, so `gpuStep` takes several
-minutes to build, and `gpuOps` about five.
+The longer proofs were developed in HOL's proof manager and are replayed in the theory files step by step, so `gpuStep` takes a few
+minutes to build, and `gpuFops` about five.
 
 ## Tested
 
@@ -52,14 +60,16 @@ across barriers, workgroup memory read before it is written), against [`test/che
 Python and run as written, stepping the lowest-numbered thread that can step, so independent of the sweep. The kernels use every integer
 operation, aliased buffers, accesses out of range, loops with missing bounds, barriers inside ifs, and races. All agree.
 
+[`test/checkops.py`](test/checkops.py) runs `gpuops.pnk`'s float operations, compiled with
+[`test/opsharness.pnk`](test/opsharness.pnk), against numpy's binary32 on random and edge values (zeros, subnormals, infinities, NaNs,
+halfway cases), with no differences.
+
 Eleven bugs planted in the interpreter and the operations were all caught: a barrier not passed, a sequence run in the wrong order, the
 local id given the workgroup's, workgroup memory not cleared, a missing loop bound read as 1, a loop one short, a load one past the end,
 a signed comparison made unsigned, signed division rounding down, an atomic min done as max, and shifts taken modulo 64.
 
 ## Not done
 
-- **Floats:** binary32 in software, proved against `machine_ieee`: the float operations other than negation and absolute value,
-  which `gpuops.pnk` gives as 0 until then, and which `stmt_ok` keeps out of the kernels `interp_dispatch` covers.
 - **The loader,** which builds the tree and the layout from a kernel's words, and so meets `interp_dispatch`'s assumptions; and the
   channel.
 - **The clock:** `grclk` is a function of the run, not a bound in closed form.
