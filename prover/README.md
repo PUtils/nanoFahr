@@ -52,12 +52,12 @@ It needs `hol/`'s theories built (`cd ../hol && Holmake isolationTheory`, under 
   proves a different statement, even an equivalent one, fails: swapping two `requires` was tried, and was caught.
 - **Tested, not proved:** that the printer and parser round-trip. The design wants this proved; this slice tests it, three ways:
   `isolation.fp` and `syntax.fp` parse, print and parse to the same tree; 3000 random trees print and parse back to
-  themselves; and every statement of `isolation`, `theorems` and `encoding`, and 110 of `machine`'s 115, prints in the surface
+  themselves; and every statement of `isolation`, `theorems` and `encoding`, and 111 of `machine`'s 115, prints in the surface
   syntax and elaborates back to the same HOL term. That last test found a real bug: HOL's `strip_pair` flattens `((a, b), c)`,
   and the printer, using it, printed a different statement.
 - **Not yet elaborated:** programs, loops and their invariants (parsed and printed only: that is step 7), `in`, `subset`,
-  sets, arrays, nested patterns. The five `machine` definitions that do not read back need `let` of a function, typed
-  conversions such as `resize` to a named size, and integer literals; they are listed by the test.
+  sets, arrays, nested patterns. The four `machine` definitions that do not read back need patterns, `let` of a function, and typed
+  conversions such as `resize` to a named size; they are listed by the test.
 
 ## How it is built
 
@@ -95,7 +95,14 @@ been done.
 ## Limits of this slice
 
 - An error in a statement is reported at the theorem's first line, not at the clause.
-- Calls with arguments work for theorems of the same file, whose parameter order is declared. A theorem from `hol/` is named in a
-  `by` list instead (`by forward(decode_op)`), as its variables have no declared order.
+- Calls with arguments take a theorem of the same file in its declared order, and one of an imported theory in the order of its
+  outer `forall`, which its statement shows but does not name.
 - `decreases` takes a `num` parameter, and the proof is one `match` on it with arms `0` and `k + 1`.
 - The type variable is `'a`, not `'w`, because the original's statements use `'a` and the comparison is exact.
+
+## Used by microFahr
+
+microFahr's `mfc --proofs` writes the `spec`, `theorem` and `example` items of a `.fahr` file to a `.fp` file, line for line, with
+the functions inside its semantics' slice as data, and its `make proofs` hands that file to this elaborator, importing the slice's
+theories. The first program proved that way is `examples/sum_to.fahr`, a loop summing 1 to n. Its proof is what added
+`have exists` naming its witnesses, calls of imported theorems with arguments, and the `arith(facts)` and `algebra` methods.

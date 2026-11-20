@@ -29,7 +29,8 @@ val aliases =
    ("unsigned_less", ("words", "word_lo")), ("unsigned_less_eq", ("words", "word_ls")),
    ("signed_less", ("words", "word_lt")), ("signed_less_eq", ("words", "word_le")),
    ("sign_extend", ("words", "sw2sw")), ("resize", ("words", "w2w")), ("unsigned_div", ("words", "word_div")),
-   ("unsigned_mod", ("words", "word_mod"))]
+   ("unsigned_mod", ("words", "word_mod")),
+   ("update", ("combin", "UPDATE"))]
 
 fun alias_of c =
   let val {Name, Thy, ...} = dest_thy_const c in
@@ -166,7 +167,8 @@ fun delab tm : S.expr =
   else if numSyntax.is_numeral tm then S.Num (Arbnum.toString (numSyntax.dest_numeral tm))
   else if wordsSyntax.is_word_literal tm then S.Num (Arbnum.toString (wordsSyntax.dest_word_literal tm))
   else if intSyntax.is_int_literal tm andalso not (intSyntax.is_negated tm) then
-    S.Num (Arbint.toString (intSyntax.int_of_term tm))
+    S.Num (Arbnum.toString (Arbint.toNat (intSyntax.int_of_term tm)))
+  else if intSyntax.is_negated tm then S.Neg (delab (intSyntax.dest_negated tm))
   else if aconv tm T then S.Bool true
   else if aconv tm F then S.Bool false
   else if is_neg tm then
@@ -550,7 +552,8 @@ fun find_fact line n =
       | try (thy :: rest) = (SOME (DB.fetch thy n) handle HOL_ERR _ => try rest)
     fun try_def [] = NONE
       | try_def (thy :: rest) = (SOME (DB.fetch thy (n ^ "_def")) handle HOL_ERR _ => try_def rest)
-    val lib = [("add_one", arithmeticTheory.ADD1), ("element", surface_fact listTheory.EL),
+    val lib = [("add_one", arithmeticTheory.ADD1), ("update", combinTheory.APPLY_UPDATE_THM),
+               ("element", surface_fact listTheory.EL),
                ("length", surface_fact listTheory.LENGTH)]
   in
     case try thys of
@@ -586,7 +589,7 @@ fun closing line what (tac : tactic) : tactic = fn g =>
   in if null gs then (gs, v) else err line (what ^ " did not finish. What is left:\n" ^ show_goal (hd gs)) end
 
 val methods = ["simplify", "rewrite", "use", "apply", "forward", "cases", "split_case", "split_pairs", "strip", "arith",
-               "by_contradiction"]
+               "algebra", "by_contradiction"]
 
 fun method ctx line shared (name, args) : tactic =
   let fun facts () = map (find_fact line o fact_name line) args @ shared
@@ -602,8 +605,12 @@ fun method ctx line shared (name, args) : tactic =
     | "split_case" => (fn g => (if null args then CASE_TAC else err line "split_case takes no arguments") g)
     | "split_pairs" => (fn g => rpt (pairarg_tac >> gvs (facts ())) g)
     | "strip" => rpt strip_tac
-    | "arith" => (fn g => DECIDE_TAC g)
+    | "arith" => (fn g => (gvs (SF numSimps.ARITH_ss :: SF intSimps.INT_ARITH_ss :: facts ())
+                           THEN TRY (DECIDE_TAC ORELSE intLib.ARITH_TAC)) g)
     | "by_contradiction" => CCONTR_TAC
+    | "algebra" => (fn g => (if null args then
+                               rpt (qpat_x_assum [QUOTE "(_ : int) = _"] mp_tac) THEN intLib.INT_RING_TAC
+                             else err line "algebra takes no arguments") g)
     | _ => err line ("no method named " ^ name ^ "; the methods are " ^ String.concatWith ", " methods)
   end
 
@@ -636,6 +643,20 @@ val num_cases_plus =
 
 fun requires_tac nreq : tactic = if nreq = 0 then ALL_TAC else DISCH_THEN (MAP_EVERY ASSUME_TAC o CONJUNCTS)
 
+(* A fact known from here on, one assumption for each part of an and. An exists names its witnesses as written, so that
+   after have exists num x where P, x is a name, with P known of it; the same for what a call ensures. *)
+fun obtain line : thm_tactic = fn th => fn (g as (asl, w)) =>
+  if is_conj (concl th) then (obtain line (CONJUNCT1 th) THEN obtain line (CONJUNCT2 th)) g
+  else if is_exists (concl th) then
+    let val (v, _) = dest_exists (concl th)
+        val n = fst (dest_var v)
+    in
+      if List.exists (fn u => fst (dest_var u) = n) (free_varsl (w :: asl)) then
+        err line (n ^ " is already a name here, so this have cannot name its witness " ^ n ^ ": choose another")
+      else X_CHOOSE_THEN v (obtain line) th g
+    end
+  else ASSUME_TAC th g
+
 (* A lemma used as a call: its arguments fill its parameters, its requires are proved here, and its ensures is then known. *)
 fun call_tac (ctx : pctx) line f args rs : tactic = fn g =>
   let
@@ -648,7 +669,14 @@ fun call_tac (ctx : pctx) line f args rs : tactic = fn g =>
       else
         case assoc f (!metas) of
           SOME {params, nreq} => (DB.fetch (current_theory ()) f, params, nreq, false)
-        | NONE => err line (f ^ " is not a theorem of this file, so it cannot be called with arguments; name it in a by instead")
+        | NONE =>
+            (* A theorem of an imported theory takes its arguments in the order of its outer forall, and an implication
+               under it is its requires. *)
+            let fun try [] = err line (f ^ " is not a theorem of this file or its imports, so it cannot be called; name a fact in a by instead")
+                  | try (thy :: rest) = (DB.fetch thy f handle HOL_ERR _ => try rest)
+                val th = try (!imports)
+                val (vs, body) = strip_forall (concl th)
+            in (th, map dest_var vs, if is_imp_only body then 1 else 0, false) end
     val ps_all = if is_rec then #params ctx else ps
     val _ = if length args <> length ps_all then
               err line (f ^ " has " ^ Int.toString (length ps_all) ^ " parameters, and is given " ^ Int.toString (length args))
@@ -664,16 +692,17 @@ fun call_tac (ctx : pctx) line f args rs : tactic = fn g =>
                           show_term arg)
         end
       else tms
-    val inst = ISPECL tms th handle e => err line ("the arguments of " ^ f ^ " do not fit its parameters: " ^ hol_msg e)
+    val inst = BETA_RULE (ISPECL tms th)
+                 handle e => err line ("the arguments of " ^ f ^ " do not fit its parameters: " ^ hol_msg e)
     val has_req = nreq > 0
   in
     if has_req then
       let val (r, _) = dest_imp (concl inst) in
-        (SUBGOAL_THEN r (fn rth => ASSUME_TAC (MP inst rth))
+        (SUBGOAL_THEN r (fn rth => obtain line (MP inst rth))
          THENL [closing line ("proving the requires of " ^ f ^ ", " ^ by_what rs)
                   (if null rs then default_tac else reasons_tac ctx line rs), ALL_TAC]) g
       end
-    else ASSUME_TAC inst g
+    else obtain line inst g
   end
 
 (* The cases of a match in a proof. For num, 0 and n + 1. *)
@@ -747,7 +776,7 @@ fun block (ctx : pctx) (ss : S.stmt list) : tactic =
       in
         case s of
           S.Have (e, rs) =>
-            (fn g => (SUBGOAL_THEN (elab_in ctx g line (SOME bool) e) ASSUME_TAC
+            (fn g => (SUBGOAL_THEN (elab_in ctx g line (SOME bool) e) (obtain line)
                       THENL [closing line ("have " ^ pr e ^ ", " ^ by_what rs)
                                (if null rs then default_tac else reasons_tac ctx line rs),
                              block ctx rest]) g)

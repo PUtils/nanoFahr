@@ -4,8 +4,10 @@
 the surface language with [its grammar](../../prover/grammar.md), a parser and printer whose round trip is tested but not yet
 proved, and an elaborator to HOL4 terms and tactics. [`isolationScript.sml`](../../hol/isolationScript.sml) is ported, every
 theorem proved by HOL4's kernel, and a check compares each statement with the original's as HOL terms. Programs and loop
-invariants parse and print, and are not elaborated. The rest of the page is still design, and the surface syntax still waits
-on Fahr's.
+invariants parse and print, and are not elaborated. On 2026-11-20, microFahr's `mfc --proofs` began writing a program's
+`spec`, `theorem` and `example` items, with its functions as data of its semantics' slice, for this elaborator; `sum_to.fahr`,
+a loop, is proved there with a while rule and an invariant (step 7, by way of microFahr's semantics, not yet Fahr's). The rest of
+the page is still design, and the surface syntax still waits on Fahr's.
 
 ## What is wanted
 
