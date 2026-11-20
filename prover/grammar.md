@@ -115,7 +115,8 @@ reason    = name                                      a fact (a theorem, or a de
   constructor, or `_` for the rest, with names for the arguments.
 - **Names:** a parameter or bound name first, then the file's own definitions, then the imported theories, then the library.
   Library names are words: `Some`, `None`, `first`, `second`, `length`, `element`, `cons`, `to_num`, `to_word`, `bit`,
-  `sign_extend`, `resize`, `update` (`update(x, v, f)` is `f` with `x` mapped to `v`), and the word comparisons above.
+  `sign_extend`, `resize`, `update` (`update(x, v, f)` is `f` with `x` mapped to `v`), `to_int` (a `num` as an `int`), and
+  the word comparisons above.
 - **A `spec`** is lets, then one `return`. If the return is a `match` on a parameter, each arm is one clause of the definition.
 - **A `theorem`** claims: for all its parameters, its requires (joined with `and`) imply its ensures. Every parameter must be
   used. With `decreases n`, the proof is one `match (n)` with arms `0` and `k + 1`, and a call of the theorem to itself, passing
@@ -125,8 +126,9 @@ reason    = name                                      a fact (a theorem, or a de
 - **A lemma call** passes its arguments in the order of the lemma's parameters. A theorem of an imported theory takes them in
   the order of its outer `forall`, and an implication under it is its requires.
 - **Methods:** `simplify` (HOL's `gvs`, with the facts here), `rewrite` (`rw`, which also splits cases), `use` (`metis_tac`),
-  `apply(L)` (`irule`), `forward(L)` (`drule_all`), `cases(e)`, `split_case`, `split_pairs`, `strip`, `arith` (`simplify` deciding
+  `apply(L)` (`irule`), `forward(L)` (`drule_all`), `cases(e)`, `split_case`, `split_ifs` (every `if` in the goal into its
+  cases, and nothing if there is none), `split_pairs`, `strip`, `arith` (`simplify` deciding
   linear arithmetic on `num` and `int` as it goes, then HOL's decision procedures), `algebra` (an equation of `int` polynomials
-  that follows from the `int` equations here, by `INT_RING_TAC`), `by_contradiction`. A `by` list runs its methods in order,
+  that follows from the `int` equations here, by `INT_RING_TAC`; a goal that is not one is left as it is), `by_contradiction`. A `by` list runs its methods in order,
   each given the list's facts; a list of facts only is `simplify`. A block with nothing to close it ends with `simplify()`,
   then `use()`. The library fact `update` evaluates `update(x, v, f)(y)`.

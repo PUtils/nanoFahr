@@ -30,7 +30,7 @@ val aliases =
    ("signed_less", ("words", "word_lt")), ("signed_less_eq", ("words", "word_le")),
    ("sign_extend", ("words", "sw2sw")), ("resize", ("words", "w2w")), ("unsigned_div", ("words", "word_div")),
    ("unsigned_mod", ("words", "word_mod")),
-   ("update", ("combin", "UPDATE"))]
+   ("update", ("combin", "UPDATE")), ("to_int", ("integer", "int_of_num"))]
 
 fun alias_of c =
   let val {Name, Thy, ...} = dest_thy_const c in
@@ -588,7 +588,7 @@ fun closing line what (tac : tactic) : tactic = fn g =>
                                | e => err line (what ^ " failed (" ^ hol_msg e ^ ").\n    The goal was:\n" ^ show_goal g)
   in if null gs then (gs, v) else err line (what ^ " did not finish. What is left:\n" ^ show_goal (hd gs)) end
 
-val methods = ["simplify", "rewrite", "use", "apply", "forward", "cases", "split_case", "split_pairs", "strip", "arith",
+val methods = ["simplify", "rewrite", "use", "apply", "forward", "cases", "split_case", "split_ifs", "split_pairs", "strip", "arith",
                "algebra", "by_contradiction"]
 
 fun method ctx line shared (name, args) : tactic =
@@ -603,14 +603,17 @@ fun method ctx line shared (name, args) : tactic =
     | "forward" => (fn g => (drule_all (find_fact line (fact_name line (one ()))) THEN strip_tac) g)
     | "cases" => (fn g => Cases_on [QUOTE "", ANTIQUOTE (elab_in ctx g line NONE (one ())), QUOTE ""] g)
     | "split_case" => (fn g => (if null args then CASE_TAC else err line "split_case takes no arguments") g)
+    | "split_ifs" => (fn g => (if null args then rpt (IF_CASES_TAC ORELSE CASE_TAC) else err line "split_ifs takes no arguments") g)
     | "split_pairs" => (fn g => rpt (pairarg_tac >> gvs (facts ())) g)
     | "strip" => rpt strip_tac
     | "arith" => (fn g => (gvs (SF numSimps.ARITH_ss :: SF intSimps.INT_ARITH_ss :: facts ())
                            THEN TRY (DECIDE_TAC ORELSE intLib.ARITH_TAC)) g)
     | "by_contradiction" => CCONTR_TAC
-    | "algebra" => (fn g => (if null args then
-                               rpt (qpat_x_assum [QUOTE "(_ : int) = _"] mp_tac) THEN intLib.INT_RING_TAC
-                             else err line "algebra takes no arguments") g)
+    | "algebra" => (fn (g as (_, w)) =>
+                      if not (null args) then err line "algebra takes no arguments"
+                      else if is_eq w andalso type_of (lhs w) = intSyntax.int_ty then
+                        (rpt (qpat_x_assum [QUOTE "(_ : int) = _"] mp_tac) THEN intLib.INT_RING_TAC) g
+                      else ALL_TAC g)
     | _ => err line ("no method named " ^ name ^ "; the methods are " ^ String.concatWith ", " methods)
   end
 
