@@ -30,10 +30,13 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`isolation.fp`](isolation.fp) | **[`hol/isolationScript.sml`](../hol/isolationScript.sml), written in the surface language:** all 27 theorems and 5 definitions |
 | [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp` |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
+| [`roundtrip.md`](roundtrip.md) | **The round trip of the printer and the parser, proved:** what is proved, how, and what it leaves |
+| [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
+| [`test/sameScript.sml`](test/sameScript.sml) | **Fails the build unless `fpSyntax.sml` prints and parses as the proved functions do,** on random trees and both `.fp` files |
 | [`test/roundtripScript.sml`](test/roundtripScript.sml) | The printer and parser: files, random trees, and every checked statement printed and read back |
 | [`test/errorsScript.sml`](test/errorsScript.sml) | Fourteen wrong files, each refused at the right line for the right reason |
 | [`test/syntax.fp`](test/syntax.fp) | The design's examples, sets, arrays and loop invariants included, in this grammar |
-| [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about 20 seconds |
+| [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about four minutes |
 
 ```
 HOLDIR=/path/to/HOL ./test.sh
@@ -50,11 +53,16 @@ It needs `hol/`'s theories built (`cd ../hol && Holmake isolationTheory`, under 
   and which outer variables are quantified (the port quantifies every parameter; the original leaves some free, which HOL reads
   the same way). Definitions are compared clause by clause, up to renaming the variables HOL names itself. A port that
   proves a different statement, even an equivalent one, fails: swapping two `requires` was tried, and was caught.
-- **Tested, not proved:** that the printer and parser round-trip. The design wants this proved; this slice tests it, three ways:
-  `isolation.fp` and `syntax.fp` parse, print and parse to the same tree; 3000 random trees print and parse back to
-  themselves; and every statement of `isolation`, `theorems` and `encoding`, and 111 of `machine`'s 115, prints in the surface
-  syntax and elaborates back to the same HOL term. That last test found a real bug: HOL's `strip_pair` flattens `((a, b), c)`,
-  and the printer, using it, printed a different statement.
+- **Proved, by HOL4's kernel:** that the printer and the parser round-trip. For every tree the printer prints,
+  `parse_file (print_file f) = SOME f`, of the printer, lexer and parser written as HOL definitions in [`proof/`](proof/); see
+  [`roundtrip.md`](roundtrip.md). The proof found two things the printer printed that did not read back, an assignment to a `match`
+  or an `if` and a name that is not a name, and the printer now refuses them.
+- **Tested, on every build:** that `fpSyntax.sml` is those definitions. It is the code that runs, and is not extracted from HOL: 80
+  random files, every item of `isolation.fp` and `syntax.fp`, and `syntax.fp` as written are printed and parsed by both, and must
+  agree. And the third round trip, which the proof does not cover: every statement of `isolation`, `theorems` and `encoding`, and
+  111 of `machine`'s 115, prints in the surface syntax and elaborates back to the same HOL term. That test found a real bug: HOL's
+  `strip_pair` flattens `((a, b), c)`, and the printer, using it, printed a different statement. The tests of before still run too:
+  `isolation.fp` and `syntax.fp` parse, print and parse to the same tree, and 3000 random trees print and parse back to themselves.
 - **Not yet elaborated:** programs, loops and their invariants (parsed and printed only: that is step 7), `in`, `subset`,
   sets, arrays, nested patterns. The four `machine` definitions that do not read back need patterns, `let` of a function, and typed
   conversions such as `resize` to a named size; they are listed by the test.

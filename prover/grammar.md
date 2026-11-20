@@ -18,6 +18,10 @@ where and or not implies true false with fn import for while contradiction read 
 
 The `//` lines just above an item are its comment, and are kept by the printer. Other comments are dropped.
 
+The printer prints a tree only if it reads back as that tree, which is [proved](roundtrip.md): it refuses names that are not
+names, and an assignment or increment of anything but a name, a field or an element, as well as the forms the grammar cannot
+write, such as a tuple of one.
+
 ## Files and items
 
 ```

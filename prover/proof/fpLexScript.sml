@@ -143,14 +143,14 @@ Theorem lex_tok:
 Proof
   Cases >> simp[valid_tok_def, text_def, stops_after_def]
   >- ((* ID *)
-      rpt strip_tac >> fs[valid_id_def] >> BasicProvers.VAR_EQ_TAC >>
+      rpt strip_tac >> fs[valid_id_ex] >> BasicProvers.VAR_EQ_TAC >>
       qspecl_then [`a`, `is_id_char`, `b ++ s'`] mp_tac tw >>
       impl_tac >- (Cases_on `b` >> gvs[quote_not_id] >> Cases_on `s'` >> gvs[]) >>
       qspecl_then [`b`, `$= #"'"`, `s'`] mp_tac tw >>
       impl_tac >- (Cases_on `s'` >> gvs[]) >>
       rpt strip_tac >> simp[Once lex_def] >> imp_res_tac id_char_start >> imp_res_tac not_space_id >> fs[])
   >- ((* TYV *)
-      rpt strip_tac >> fs[valid_tyv_def] >> BasicProvers.VAR_EQ_TAC >> imp_res_tac id_char_start >>
+      rpt strip_tac >> fs[valid_tyv_ex] >> BasicProvers.VAR_EQ_TAC >> imp_res_tac id_char_start >>
       qspecl_then [`c::a`, `is_id_char`, `s'`] mp_tac tw >>
       impl_tac >- (Cases_on `s'` >> gvs[]) >>
       rpt strip_tac >> simp[Once lex_def] >> fs[] >> EVAL_TAC)
@@ -171,7 +171,7 @@ QED
 Theorem ok_cons_render:
   !p ps. ok (p :: ps) ==> render [p] <> ""
 Proof
-  Cases >> rw[ok_def, render_def] >> Cases_on `t` >> fs[valid_tok_def, text_def, valid_id_def, valid_tyv_def,
+  Cases >> rw[ok_def, render_def] >> Cases_on `t` >> fs[valid_tok_def, text_def, valid_id_ex, valid_tyv_ex,
                                                          valid_num_def] >> rw[] >> imp_res_tac sym_chars >> fs[]
 QED
 

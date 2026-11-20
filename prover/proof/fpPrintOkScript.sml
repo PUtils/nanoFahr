@@ -96,7 +96,7 @@ QED
 Theorem valid_id_nopr:
   s <> "" /\ is_id_start (HD s) /\ EVERY is_id_char (TL s) ==> valid_id s
 Proof
-  rw[valid_id_def] >> Cases_on `s` >> fs[] >> qexists_tac `t` >> qexists_tac `[]` >> simp[]
+  rw[valid_id_ex] >> Cases_on `s` >> fs[] >> qexists_tac `t` >> qexists_tac `[]` >> simp[]
 QED
 
 Theorem kw_valid[simp]:
@@ -142,7 +142,7 @@ QED
 Theorem neg_jn:
   ok B /\ fst_okl 9 B ==> stops_after (SYM "-") (HD (render [HD B]))
 Proof
-  rw[fst_okl_def, fst_ok_def] >> fs[ok_def, valid_tok_def, valid_id_def, valid_num_def, stops_after_def, sym2_def, text_def] >>
+  rw[fst_okl_def, fst_ok_def] >> fs[ok_def, valid_tok_def, valid_id_ex, valid_num_def, stops_after_def, sym2_def, text_def] >>
   TRY (imp_res_tac id_start_not >> simp[] >> NO_TAC) >>
   Cases_on `n` >> fs[] >> imp_res_tac digit_not >> simp[]
 QED
@@ -150,7 +150,7 @@ QED
 Theorem lt_jn:
   ok B /\ tfst_okl B ==> stops_after (SYM "<") (HD (render [HD B]))
 Proof
-  rw[tfst_okl_def, tfst_ok_def] >> fs[ok_def, valid_tok_def, valid_id_def, valid_tyv_def, stops_after_def, sym2_def, text_def] >>
+  rw[tfst_okl_def, tfst_ok_def] >> fs[ok_def, valid_tok_def, valid_id_ex, valid_tyv_ex, stops_after_def, sym2_def, text_def] >>
   imp_res_tac id_start_not >> simp[]
 QED
 

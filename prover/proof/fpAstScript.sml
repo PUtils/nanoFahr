@@ -80,10 +80,32 @@ Definition is_id_char_def:
   is_id_char c <=> isAlphaNum c \/ c = #"_"
 End
 
-(* A name is one ID token: a letter or _, letters, digits and _, then primes. *)
-Definition valid_id_def:
-  valid_id s <=> ?c a b. s = c :: a ++ b /\ is_id_start c /\ EVERY is_id_char a /\ EVERY ($= #"'") b
+(* A name is one ID token: a letter or _, letters, digits and _, then primes. Defined so that EVAL decides it;
+   valid_id_ex says it as the definition above. *)
+Definition id_tail_def:
+  id_tail [] = T /\
+  id_tail (c :: cs) = if is_id_char c then id_tail cs else EVERY ($= #"'") (c :: cs)
 End
+
+Definition valid_id_def:
+  valid_id s <=> case s of [] => F | c :: cs => is_id_start c /\ id_tail cs
+End
+
+Theorem id_tail_ex:
+  !cs. id_tail cs <=> ?a b. cs = a ++ b /\ EVERY is_id_char a /\ EVERY ($= #"'") b
+Proof
+  `~is_id_char #"'"` by EVAL_TAC >>
+  Induct >> rw[id_tail_def] >> eq_tac >> rw[] >>
+  TRY (qexists_tac `h :: a` >> qexists_tac `b` >> simp[] >> NO_TAC) >>
+  TRY (qexists_tac `[]` >> simp[] >> NO_TAC) >>
+  Cases_on `a` >> fs[] >> rw[] >> fs[] >> metis_tac[]
+QED
+
+Theorem valid_id_ex:
+  valid_id s <=> ?c a b. s = c :: a ++ b /\ is_id_start c /\ EVERY is_id_char a /\ EVERY ($= #"'") b
+Proof
+  Cases_on `s` >> rw[valid_id_def, id_tail_ex] >> metis_tac[]
+QED
 
 Definition good_name_def:
   good_name s <=> valid_id s /\ ~is_kw s
@@ -94,8 +116,14 @@ Definition valid_num_def:
 End
 
 Definition valid_tyv_def:
-  valid_tyv s <=> ?c a. s = #"'" :: c :: a /\ is_id_start c /\ EVERY is_id_char a
+  valid_tyv s <=> case s of q :: c :: a => q = #"'" /\ is_id_start c /\ EVERY is_id_char a | _ => F
 End
+
+Theorem valid_tyv_ex:
+  valid_tyv s <=> ?c a. s = #"'" :: c :: a /\ is_id_start c /\ EVERY is_id_char a
+Proof
+  rw[valid_tyv_def] >> BasicProvers.EVERY_CASE_TAC >> fs[]
+QED
 
 (* ---- The printer, as pieces ---- *)
 

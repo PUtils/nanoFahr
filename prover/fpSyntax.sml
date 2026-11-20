@@ -1,7 +1,8 @@
 (* The surface language: its abstract syntax, a lexer, a parser and a printer. grammar.md is the grammar this implements.
 
-   Nothing here knows about HOL. The parser and the printer are meant to be inverses: parse (print f) = f for every file f the
-   printer accepts, comments inside items and the line numbers aside. test/roundtripScript.sml tests that; it is not proved. *)
+   Nothing here knows about HOL. The parser and the printer are inverses: parse (print f) = f for every file f the printer
+   accepts, comments inside items and the line numbers aside. That is proved of the same functions written in HOL, in
+   proof/ (see roundtrip.md), and test/sameScript.sml tests that these are those functions. *)
 structure fpSyntax =
 struct
 
@@ -425,11 +426,29 @@ exception Unprintable of string
 
 fun commas f xs = String.concatWith ", " (map f xs)
 
+(* What the printer prints only if it would read back: names that are names, and so on. Each is a condition of proof/'s wf. *)
+fun is_name s =
+  size s > 0 andalso is_id_start (String.sub (s, 0)) andalso not (is_keyword s) andalso
+  let val cs = String.explode (String.extract (s, 1, NONE))
+      fun ids (c :: r) = if is_id_char c then ids r else primes (c :: r)
+        | ids [] = true
+      and primes r = List.all (fn c => c = #"'") r
+  in ids cs end
+fun name s = if is_name s then s else raise Unprintable ("the name " ^ s)
+fun pname s = if s = "_" then raise Unprintable "_ as a name in a pattern" else name s
+fun number n = if size n > 0 andalso CharVector.all Char.isDigit n then n else raise Unprintable ("the number " ^ n)
+fun tyvar v =
+  if size v >= 2 andalso String.sub (v, 0) = #"'" andalso is_id_start (String.sub (v, 1)) andalso
+     CharVector.all is_id_char (String.extract (v, 1, NONE)) then v
+  else raise Unprintable ("the type variable " ^ v)
+val ops = ["implies", "or", "and", "==", "!=", "<", "<=", ">", ">=", "in", "subset", "+", "-", "*", "/", "%"]
+fun is_lvalue e = case e of Id _ => true | Field (r, _) => is_lvalue r | Index (a, _) => is_lvalue a | _ => false
+
 fun print_ty t =
   case t of
-    TCon (n, []) => n
-  | TCon (n, args) => n ^ "<" ^ commas print_ty args ^ ">"
-  | TVar v => v
+    TCon (n, []) => name n
+  | TCon (n, args) => name n ^ "<" ^ commas print_ty args ^ ">"
+  | TVar v => tyvar v
   | TFun (args, r) => "fn(" ^ commas print_ty args ^ ") -> " ^ print_ty r
   | TTuple ts => if length ts < 2 then raise Unprintable "a tuple type of fewer than two" else "(" ^ commas print_ty ts ^ ")"
   | TArray (TFun _, _) => raise Unprintable "an array of functions"
@@ -438,11 +457,11 @@ fun print_ty t =
 and print_pat p =
   case p of
     PWild => "_"
-  | PVar v => v
-  | PCon (c, ps) => c ^ "(" ^ commas print_pat ps ^ ")"
+  | PVar v => pname v
+  | PCon (c, ps) => pname c ^ "(" ^ commas print_pat ps ^ ")"
   | PTuple ps => if length ps < 2 then raise Unprintable "a tuple pattern of fewer than two" else "(" ^ commas print_pat ps ^ ")"
-  | PNum n => n
-  | PSucc v => v ^ " + 1"
+  | PNum n => number n
+  | PSucc v => pname v ^ " + 1"
 
 (* Precedence: implies 1, or 2, and 3, not 4, comparisons 5, + - 6, * / % 7, unary - 8, postfix 9, atoms 10. The forms that
    extend as far right as they can (if, let, forall, exists, fn) are 0, so they are bracketed anywhere but at the top. *)
@@ -459,18 +478,19 @@ and print_expr ctx e =
   let
     val s =
       case e of
-        Id x => x
-      | Num n => n
+        Id x => name x
+      | Num n => number n
       | Bool b => if b then "true" else "false"
       | Call (f, args) => print_expr 9 f ^ "(" ^ commas (print_expr 0) args ^ ")"
-      | Field (r, f) => print_expr 9 r ^ "." ^ f
+      | Field (r, f) => print_expr 9 r ^ "." ^ name f
       | Index (a, i) => print_expr 9 a ^ "[" ^ print_expr 0 i ^ "]"
       | With (r, fs) =>
           if null fs then raise Unprintable "a with of no fields"
-          else print_expr 9 r ^ " with { " ^ commas (fn (f, v) => f ^ " = " ^ print_expr 0 v) fs ^ " }"
+          else print_expr 9 r ^ " with { " ^ commas (fn (f, v) => name f ^ " = " ^ print_expr 0 v) fs ^ " }"
       | Not a => "not " ^ print_expr 4 a
       | Neg a => "-" ^ print_expr 9 a
       | Bin (oper, l, r) =>
+          if not (List.exists (fn x => x = oper) ops) then raise Unprintable ("the operator " ^ oper) else
           (case oper of
              "implies" => print_expr 2 l ^ " implies " ^ print_expr 1 r
            | "or" => print_expr 3 l ^ " or " ^ print_expr 2 r
@@ -488,15 +508,16 @@ and print_expr ctx e =
       | ListLit es => "[" ^ commas (print_expr 0) es ^ "]"
       | Quant (q, bs, b) =>
           if null bs then raise Unprintable "a quantifier with no variables"
-          else q ^ " " ^ commas (fn (t, v) => print_ty t ^ " " ^ v) bs ^ " where " ^ print_expr 0 b
-      | Lambda (bs, b) => "fn (" ^ commas (fn (t, v) => print_ty t ^ " " ^ v) bs ^ ") => " ^ print_expr 0 b
+          else if q <> "forall" andalso q <> "exists" then raise Unprintable ("the quantifier " ^ q)
+          else q ^ " " ^ commas (fn (t, v) => print_ty t ^ " " ^ name v) bs ^ " where " ^ print_expr 0 b
+      | Lambda (bs, b) => "fn (" ^ commas (fn (t, v) => print_ty t ^ " " ^ name v) bs ^ ") => " ^ print_expr 0 b
       | SetOf (x, c) => "{ " ^ print_expr 0 x ^ " | " ^ print_expr 0 c ^ " }"
   in if prec e < ctx then "(" ^ s ^ ")" else s end
 
 fun print_reason r =
   case r of
-    RName n => n
-  | RCall (n, args) => n ^ "(" ^ commas (print_expr 0) args ^ ")"
+    RName n => name n
+  | RCall (n, args) => name n ^ "(" ^ commas (print_expr 0) args ^ ")"
   | RWith e => "with " ^ print_expr 0 e
 fun print_by [] = ""
   | print_by rs = " by " ^ commas print_reason rs
@@ -505,10 +526,16 @@ fun indent n = CharVector.tabulate (4 * n, fn _ => #" ")
 
 fun print_simple s =
   case s of
-    Decl (t, n, e) => print_ty t ^ " " ^ n ^ " = " ^ print_expr 0 e
-  | Assign (l, oper, r) => print_expr 0 l ^ " " ^ oper ^ " " ^ print_expr 0 r
-  | Incr (l, oper) => print_expr 0 l ^ oper
-  | CallS (f, args, rs) => f ^ "(" ^ commas (print_expr 0) args ^ ")" ^ print_by rs
+    Decl (t, n, e) => print_ty t ^ " " ^ name n ^ " = " ^ print_expr 0 e
+  | Assign (l, oper, r) =>
+      if not (is_lvalue l) then raise Unprintable "an assignment to what is not a name, a field or an element"
+      else if oper <> "=" andalso oper <> "+=" andalso oper <> "-=" then raise Unprintable ("the assignment " ^ oper)
+      else print_expr 0 l ^ " " ^ oper ^ " " ^ print_expr 0 r
+  | Incr (l, oper) =>
+      if not (is_lvalue l) then raise Unprintable "an increment of what is not a name, a field or an element"
+      else if oper <> "++" andalso oper <> "--" then raise Unprintable ("the increment " ^ oper)
+      else print_expr 0 l ^ oper
+  | CallS (f, args, rs) => name f ^ "(" ^ commas (print_expr 0) args ^ ")" ^ print_by rs
   | _ => raise Unprintable "a statement that cannot go in the head of a for"
 
 fun print_loopspec n ({invariants, decreases} : loopspec) =
@@ -523,7 +550,7 @@ and print_stmt n (St (_, s)) =
      Have (e, rs) => "have " ^ print_expr 0 e ^ print_by rs ^ ";"
    | By rs => if null rs then raise Unprintable "a by with no reasons" else "by " ^ commas print_reason rs ^ ";"
    | Contradiction => "contradiction;"
-   | LetS (x, e) => "let " ^ x ^ " = " ^ print_expr 0 e ^ ";"
+   | LetS (x, e) => "let " ^ name x ^ " = " ^ print_expr 0 e ^ ";"
    | Assert e => "assert " ^ print_expr 0 e ^ ";"
    | Return e => "return " ^ print_expr 0 e ^ ";"
    | IfS _ => print_if n s
@@ -542,22 +569,25 @@ and print_if n s =
   | IfS (c, a, SOME b) => "if (" ^ print_expr 0 c ^ ") " ^ print_block n a ^ " else " ^ print_block n b
   | _ => raise Unprintable "not an if"
 
-fun print_param (ms, t, n) = String.concat (map (fn m => m ^ " ") ms) ^ print_ty t ^ " " ^ n
+fun print_param (ms, t, n) =
+  String.concat (map (fn m => if m = "read" orelse m = "write" then m ^ " " else raise Unprintable ("the modifier " ^ m)) ms) ^
+  print_ty t ^ " " ^ name n
 
 fun print_item (Item (_, docs, i)) =
-  String.concat (map (fn d => if d = "" then "//\n" else "// " ^ d ^ "\n") docs) ^
+  String.concat (map (fn d => if CharVector.exists (fn c => c = #"\n") d then raise Unprintable "a comment line of two lines"
+                            else if d = "" then "//\n" else "// " ^ d ^ "\n") docs) ^
   (case i of
-     Import ns => "import " ^ String.concatWith ", " ns ^ ";\n"
-   | Spec {name, ret, params, body} =>
-       "spec " ^ print_ty ret ^ " " ^ name ^ "(" ^ commas print_param params ^ ") " ^ print_block 0 body ^ "\n"
-   | Theorem {name, params, requires, decreases, ensures, body, ...} =>
-       "theorem " ^ name ^ "(" ^ commas print_param params ^ ")\n" ^
+     Import ns => if null ns then raise Unprintable "an import of nothing" else "import " ^ String.concatWith ", " (map name ns) ^ ";\n"
+   | Spec {name = x, ret, params, body} =>
+       "spec " ^ print_ty ret ^ " " ^ name x ^ "(" ^ commas print_param params ^ ") " ^ print_block 0 body ^ "\n"
+   | Theorem {name = x, params, requires, decreases, ensures, body, ...} =>
+       "theorem " ^ name x ^ "(" ^ commas print_param params ^ ")\n" ^
        String.concat (map (fn r => "    requires " ^ print_expr 0 r ^ "\n") requires) ^
        (case decreases of SOME d => "    decreases " ^ print_expr 0 d ^ "\n" | NONE => "") ^
        "    ensures  " ^ print_expr 0 ensures ^ "\n" ^ print_block 0 body ^ "\n"
    | Example b => "example " ^ print_block 0 b ^ "\n"
-   | Func {name, ret, params, requires, ensures, body} =>
-       print_ty ret ^ " " ^ name ^ "(" ^ commas print_param params ^ ")\n" ^
+   | Func {name = x, ret, params, requires, ensures, body} =>
+       print_ty ret ^ " " ^ name x ^ "(" ^ commas print_param params ^ ")\n" ^
        String.concat (map (fn r => "    requires " ^ print_expr 0 r ^ "\n") requires) ^
        String.concat (map (fn r => "    ensures  " ^ print_expr 0 r ^ "\n") ensures) ^ print_block 0 body ^ "\n")
 
