@@ -7,6 +7,12 @@ Ancestors
 val RA = [GSYM APPEND_ASSOC, Excl "APPEND_ASSOC"]
 val every_case_tac = BasicProvers.EVERY_CASE_TAC
 
+Theorem toks_simp[simp]:
+  toks [] = [] /\ toks (Tk t :: ps) = t :: toks ps /\ toks (Ws w :: ps) = toks ps
+Proof
+  rw[toks_def]
+QED
+
 Theorem toks_append[simp]:
   !a b. toks (a ++ b) = toks a ++ toks b
 Proof
@@ -290,6 +296,12 @@ Proof
   rw[lvl_def]
 QED
 
+Theorem lk_bound[simp]:
+  l <= k /\ k <= 10 ==> (l <= (if p < k then 10 else lvl p) <=> T)
+Proof
+  rw[lvl_def]
+QED
+
 Theorem unbracketed:
   !e k l ni rest.
     wf_e e /\ coref e /\ k <= prec e /\ 1 <= l /\ l <= lvl (prec e) /\ stops l ni rest /\ (ni ==> 6 <= k) ==>
@@ -334,4 +346,472 @@ Proof
       `parse (GE 7 ni) (toks (pe 6 e) ++ rest) = SOME (RE e, rest)` by
         (fs[full_def] >> first_x_assum irule >> rw[] >> fs[lvl_def]) >>
       simp[e_first])
+QED
+
+Definition tstop_def:
+  tstop rest <=> case rest of [] => T | x :: _ => x <> SYM "[" /\ x <> SYM "<"
+End
+
+Definition nolt_def:
+  nolt rest <=> case rest of [] => T | x :: _ => x <> SYM "<"
+End
+
+Definition tyf_def:
+  tyf t <=> !rest. tstop rest ==> parse GTy (toks (pty t) ++ rest) = SOME (RTy t, rest)
+End
+
+Definition arrf_def:
+  arrf t <=> !rest. nolt rest ==> parse GTy (toks (pty t) ++ rest) = parse (GArrays t) rest
+End
+
+Definition tysf_def:
+  tysf ts <=>
+    !c rest. (c = ")" \/ c = ">") ==>
+      parse (GTys c) (toks (ptys ts) ++ SYM c :: rest) = SOME (RTys ts, rest) /\
+      (ts <> [] ==> parse (GTys1 c) (toks (ptys ts) ++ SYM c :: rest) = SOME (RTys ts, rest))
+End
+
+Definition esf_def:
+  esf es <=>
+    !c rest. (c = ")" \/ c = "]") ==>
+      parse (GEs c) (toks (pes es) ++ SYM c :: rest) = SOME (REs es, rest) /\
+      (es <> [] ==> parse (GEs1 c) (toks (pes es) ++ SYM c :: rest) = SOME (REs es, rest))
+End
+
+Definition fieldsf_def:
+  fieldsf fs <=> fs <> [] ==> !rest. parse GFields1 (toks (pfields fs) ++ SYM "}" :: rest) = SOME (RFields fs, rest)
+End
+
+Definition armsf_def:
+  armsf arms <=> arms <> [] ==> !rest. parse GArms1 (toks (parms arms) ++ SYM "}" :: rest) = SOME (RArms arms, rest)
+End
+
+Definition bindsf_def:
+  bindsf bs <=>
+    (bs <> [] ==> !rest. parse GBinds (toks (pbinds bs) ++ ID "where" :: rest) = SOME (RBinds bs, ID "where" :: rest)) /\
+    (!rest. parse GLBinds (toks (pbinds bs) ++ SYM ")" :: rest) = SOME (RBinds bs, rest)) /\
+    (bs <> [] ==> !rest. parse GLBinds1 (toks (pbinds bs) ++ SYM ")" :: rest) = SOME (RBinds bs, rest))
+End
+
+Theorem t_first:
+  !t X. wf_ty t ==> sym ")" (toks (pty t) ++ X) = NONE /\ sym ">" (toks (pty t) ++ X) = NONE /\
+                    0 < LENGTH (toks (pty t))
+Proof
+  rpt gen_tac >> strip_tac >> drule first_tok_ty >> strip_tac >> fs[tfst_ok_def]
+QED
+
+Theorem arms_first:
+  !arms X. arms <> [] ==> sym "}" (toks (parms arms) ++ X) = NONE /\ 0 < LENGTH (toks (parms arms))
+Proof
+  Cases >> simp[] >> Cases_on `h` >> qspecl_then [`q`, `[]`] strip_assume_tac pat_first >>
+  simp (RA @ [pe_def, pat_first])
+QED
+
+Theorem fields_first:
+  !fs X. fs <> [] ==> sym "}" (toks (pfields fs) ++ X) = NONE
+Proof
+  Cases >> simp[] >> Cases_on `h` >> simp (RA @ [pe_def, toks_def])
+QED
+
+(* One turn of each loop. *)
+Theorem step_call:
+  esf args ==> parse (GPostL a) (SYM "(" :: (toks (pes args) ++ SYM ")" :: rest)) = parse (GPostL (Call a args)) rest
+Proof
+  rw[esf_def] >> CONV_TAC (LAND_CONV (REWR_CONV pGPostL)) >> simp[]
+QED
+
+Theorem step_field:
+  good_name f ==> parse (GPostL a) (SYM "." :: ID f :: rest) = parse (GPostL (Field a f)) rest
+Proof
+  rw[good_name_def] >> CONV_TAC (LAND_CONV (REWR_CONV pGPostL)) >> simp[]
+QED
+
+Theorem step_index:
+  wf_e i /\ full i ==>
+  parse (GPostL a) (SYM "[" :: (toks (pe 0 i) ++ SYM "]" :: rest)) = parse (GPostL (Index a i)) rest
+Proof
+  rw[full_def] >> CONV_TAC (LAND_CONV (REWR_CONV pGPostL)) >> simp[] >>
+  `parse (GE 1 F) (toks (pe 0 i) ++ SYM "]" :: rest) = SOME (RE i, SYM "]" :: rest)` by
+    (first_x_assum irule >> simp[stops_def, cont_def]) >>
+  simp[]
+QED
+
+Theorem step_with:
+  fieldsf fs /\ fs <> [] ==>
+  parse (GPostL a) (ID "with" :: SYM "{" :: (toks (pfields fs) ++ SYM "}" :: rest)) = parse (GPostL (With a fs)) rest
+Proof
+  rw[fieldsf_def] >> CONV_TAC (LAND_CONV (REWR_CONV pGPostL)) >> simp[pGFields, fields_first]
+QED
+
+Theorem step_sum:
+  wf_e r /\ full r /\ (op = "+" \/ op = "-") /\ stops 7 ni rest ==>
+  parse (GSumL ni a) (SYM op :: (toks (pe 7 r) ++ rest)) = parse (GSumL ni (Bin op a r)) rest
+Proof
+  rw[full_def] >> CONV_TAC (LAND_CONV (REWR_CONV pGSumL)) >> simp[] >>
+  `parse (GE 7 ni) (toks (pe 7 r) ++ rest) = SOME (RE r, rest)` by (first_x_assum irule >> rw[] >> fs[lvl_def]) >>
+  simp[e_first]
+QED
+
+Theorem step_prod:
+  wf_e r /\ full r /\ (op = "*" \/ op = "/" \/ op = "%") /\ stops 8 ni rest ==>
+  parse (GProdL ni a) (SYM op :: (toks (pe 8 r) ++ rest)) = parse (GProdL ni (Bin op a r)) rest
+Proof
+  rw[full_def] >> CONV_TAC (LAND_CONV (REWR_CONV pGProdL)) >> simp[] >>
+  `parse (GE 8 ni) (toks (pe 8 r) ++ rest) = SOME (RE r, rest)` by (first_x_assum irule >> rw[] >> fs[lvl_def]) >>
+  simp[e_first]
+QED
+
+(* ---- Each form of expression ---- *)
+
+Theorem post_core:
+  prec e = 9 /\ postf e ==> coref e
+Proof
+  rw[coref_def, postf_def] >> irule post_stop >> fs[lvl_def] >> metis_tac[]
+QED
+
+Theorem c_Id:
+  good_name x ==> coref (Id x)
+Proof
+  rw[coref_def, pe_def, prec_def, toks_def, good_name_def] >> imp_res_tac not_kw >> simp[pGE10]
+QED
+
+Theorem c_Num:
+  coref (Num n)
+Proof
+  rw[coref_def, pe_def, prec_def, toks_def] >> simp[pGE10]
+QED
+
+Theorem c_Bool:
+  coref (Bool b)
+Proof
+  Cases_on `b` >> rw[coref_def, pe_def, prec_def, toks_def] >> simp[pGE10]
+QED
+
+Theorem c_Call:
+  postf f /\ esf args ==> postf (Call f args)
+Proof
+  rw[] >> simp[postf_def] >> simp (RA @ [pe_def, paren_def]) >> fs[postf_def] >> simp[step_call]
+QED
+
+Theorem c_Field:
+  postf r /\ good_name f ==> postf (Field r f)
+Proof
+  rw[] >> simp[postf_def] >> simp (RA @ [pe_def, paren_def, toks_def]) >> fs[postf_def] >> simp[step_field]
+QED
+
+Theorem c_Index:
+  postf a /\ wf_e i /\ full i ==> postf (Index a i)
+Proof
+  rw[] >> simp[postf_def] >> simp (RA @ [pe_def, paren_def]) >> fs[postf_def] >> simp[step_index]
+QED
+
+Theorem c_With:
+  postf r /\ fs <> [] /\ fieldsf fs ==> postf (With r fs)
+Proof
+  rw[] >> simp[postf_def] >> simp (RA @ [pe_def, paren_def]) >> fs[postf_def] >> simp[step_with]
+QED
+
+Theorem c_Not:
+  wf_e a /\ full a ==> coref (Not a)
+Proof
+  rw[coref_def, prec_def, pe_def, paren_def] >> fs[lvl_def] >> simp (RA @ [Once pGE4]) >>
+  fs[full_def] >> first_x_assum irule >> rw[] >> fs[lvl_def]
+QED
+
+Theorem c_Neg:
+  wf_e a /\ full a ==> coref (Neg a)
+Proof
+  rw[coref_def, prec_def, pe_def, paren_def] >> fs[lvl_def] >> simp (RA @ [Once pGE8]) >>
+  fs[full_def] >> first_x_assum irule >> rw[] >> fs[lvl_def]
+QED
+
+fun bin_tac eq =
+  rw[] >> simp[coref_def, prec_def, bprec_def, lctx_def, rctx_def, optok_def, pe_def, paren_def, lvl_def] >>
+  rpt strip_tac >> fs[] >> simp (RA @ [Once eq]) >> fs[full_def] >> simp[stops_def, cont_def]
+
+Theorem c_implies:
+  wf_e l /\ wf_e r /\ full l /\ full r ==> coref (Bin "implies" l r)
+Proof
+  bin_tac pGE1
+QED
+
+Theorem c_or:
+  wf_e l /\ wf_e r /\ full l /\ full r ==> coref (Bin "or" l r)
+Proof
+  bin_tac pGE2
+QED
+
+Theorem c_and:
+  wf_e l /\ wf_e r /\ full l /\ full r ==> coref (Bin "and" l r)
+Proof
+  bin_tac pGE3
+QED
+
+Theorem c_bin5:
+  MEM op ["=="; "!="; "<"; "<="; ">"; ">="; "in"; "subset"] /\ wf_e l /\ wf_e r /\ full l /\ full r ==>
+  coref (Bin op l r)
+Proof
+  rw[] >> simp[coref_def, prec_def, bprec_def, lctx_def, rctx_def, optok_def, pe_def, paren_def, lvl_def] >>
+  rpt strip_tac >> fs[] >> drule_then (qspec_then `6` mp_tac) stops_mono >> simp[] >> strip_tac >>
+  simp (RA @ [pGE5]) >> fs[full_def] >> simp[stops_def, cont_def, cmp_op_def]
+QED
+
+Theorem c_bin6:
+  (op = "+" \/ op = "-") /\ wf_e l /\ wf_e r /\ sumf l /\ full r ==> sumf (Bin op l r)
+Proof
+  rw[] >> simp[sumf_def] >> rpt strip_tac >>
+  simp (RA @ [pe_def, paren_def, bprec_def, lctx_def, rctx_def, optok_def]) >>
+  fs[sumf_def, stops_def, cont_def] >> irule step_sum >> simp[]
+QED
+
+Theorem c_bin7:
+  (op = "*" \/ op = "/" \/ op = "%") /\ wf_e l /\ wf_e r /\ prodf l /\ full r ==> prodf (Bin op l r)
+Proof
+  rw[] >> simp[prodf_def] >> rpt strip_tac >>
+  simp (RA @ [pe_def, paren_def, bprec_def, lctx_def, rctx_def, optok_def]) >>
+  fs[prodf_def, stops_def, cont_def] >> irule step_prod >> simp[]
+QED
+
+Theorem sum_core:
+  prec e = 6 /\ sumf e ==> coref e
+Proof
+  rw[coref_def] >> rfs[lvl_def] >> `stops 7 ni rest` by metis_tac[stops_mono, DECIDE ``6n <= 7``] >>
+  fs[sumf_def, sum_stop]
+QED
+
+Theorem prod_core:
+  prec e = 7 /\ prodf e ==> coref e
+Proof
+  rw[coref_def] >> rfs[lvl_def] >> `stops 8 ni rest` by metis_tac[stops_mono, DECIDE ``7n <= 8``] >>
+  fs[prodf_def, prod_stop]
+QED
+
+(* The forms that reach as far right as they can: read as atoms, then at every looser level. *)
+Theorem prim0:
+  prec e = 0 /\ (!rest. stops 1 F rest ==> parse (GE 10 F) (toks (pe 0 e) ++ rest) = SOME (RE e, rest)) /\
+  (!X. kwd "not" (toks (pe 0 e) ++ X) = NONE /\ sym "-" (toks (pe 0 e) ++ X) = NONE) /\ 0 < LENGTH (toks (pe 0 e)) ==>
+  coref e
+Proof
+  rw[coref_def] >> fs[lvl_def] >>
+  qspecl_then [`10`, `1`, `F`, `toks (pe 0 e) ++ rest`, `e`, `rest`] mp_tac climb >> simp[]
+QED
+
+val pat_rt1 = CONJUNCT1 pat_rt
+
+Theorem c_If:
+  wf_e c /\ wf_e a /\ wf_e b /\ full c /\ full a /\ full b ==> coref (If c a b)
+Proof
+  rw[] >> irule prim0 >> simp (RA @ [prec_def, pe_def, paren_def]) >> rw[] >>
+  simp (RA @ [pGE10]) >> fs[full_def] >> simp[stops_def, cont_def]
+QED
+
+Theorem c_Let:
+  wf_pat p /\ wf_e v /\ wf_e b /\ full v /\ full b ==> coref (Let p v b)
+Proof
+  rw[] >> irule prim0 >> simp (RA @ [prec_def, pe_def, paren_def]) >> rw[] >>
+  simp (RA @ [pGE10, pat_rt1, pstop_def]) >> fs[full_def] >> simp[stops_def, cont_def]
+QED
+
+Theorem c_Quant:
+  (q = "forall" \/ q = "exists") /\ bs <> [] /\ wf_e b /\ bindsf bs /\ full b ==> coref (Quant q bs b)
+Proof
+  rw[] >> irule prim0 >> simp (RA @ [prec_def, pe_def, paren_def]) >> rw[] >>
+  simp (RA @ [pGE10]) >> fs[full_def, bindsf_def] >> simp[stops_def, cont_def]
+QED
+
+Theorem c_Lambda:
+  wf_e b /\ bindsf bs /\ full b ==> coref (Lambda bs b)
+Proof
+  rw[] >> irule prim0 >> simp (RA @ [prec_def, pe_def, paren_def]) >> rw[] >>
+  simp (RA @ [pGE10]) >> fs[full_def, bindsf_def] >> simp[stops_def, cont_def]
+QED
+
+Theorem c_Match:
+  wf_e x /\ full x /\ arms <> [] /\ armsf arms ==> coref (Match x arms)
+Proof
+  rw[coref_def, prec_def, pe_def, lvl_def] >> simp (RA @ [pGE10]) >> fs[full_def, armsf_def] >>
+  simp[stops_def, cont_def, pGArms, arms_first]
+QED
+
+Theorem c_Tuple:
+  2 <= LENGTH es /\ esf es ==> coref (Tuple es)
+Proof
+  rw[coref_def, prec_def, pe_def, lvl_def] >> simp (RA @ [pGE10]) >> fs[esf_def] >>
+  Cases_on `es` >> fs[] >> Cases_on `t` >> fs[]
+QED
+
+Theorem c_ListLit:
+  esf es ==> coref (ListLit es)
+Proof
+  rw[coref_def, prec_def, pe_def, lvl_def] >> simp (RA @ [pGE10]) >> fs[esf_def]
+QED
+
+Theorem c_SetOf:
+  wf_e x /\ wf_e c /\ full x /\ full c ==> coref (SetOf x c)
+Proof
+  rw[coref_def, prec_def, pe_def, lvl_def] >> simp (RA @ [pGE10]) >> fs[full_def] >> simp[stops_def, cont_def]
+QED
+
+(* ---- Each form of type ---- *)
+
+Theorem arr_tyf:
+  arrf t ==> tyf t
+Proof
+  rw[tyf_def, arrf_def] >> `nolt rest` by (Cases_on `rest` >> fs[tstop_def, nolt_def]) >> simp[Once pGArrays] >>
+  Cases_on `rest` >> fs[tstop_def] >> Cases_on `h` >> fs[]
+QED
+
+Theorem c_TCon:
+  good_name n /\ tysf ts ==> arrf (TCon n ts)
+Proof
+  rw[arrf_def, pe_def, good_name_def] >> imp_res_tac not_kw >> fs[tysf_def] >> simp (RA @ [Once pGTy]) >>
+  Cases_on `rest` >> fs[nolt_def] >> Cases_on `h` >> fs[]
+QED
+
+Theorem c_TVar:
+  arrf (TVar v)
+Proof
+  rw[arrf_def, pe_def] >> simp (RA @ [Once pGTy])
+QED
+
+Theorem c_TFun:
+  tysf ts /\ tyf r ==> tyf (TFun ts r)
+Proof
+  rw[tyf_def, pe_def] >> fs[tysf_def] >> simp (RA @ [Once pGTy, is_tfun_def])
+QED
+
+Theorem c_TTuple:
+  2 <= LENGTH ts /\ tysf ts ==> arrf (TTuple ts)
+Proof
+  rw[arrf_def, pe_def] >> fs[tysf_def] >> simp (RA @ [Once pGTy]) >> Cases_on `ts` >> fs[] >> Cases_on `t` >> fs[is_tfun_def]
+QED
+
+Theorem c_TArray:
+  arrf t /\ wf_e e /\ full e ==> arrf (TArray t e)
+Proof
+  rw[arrf_def, pe_def] >> simp RA >> fs[nolt_def] >> CONV_TAC (LAND_CONV (REWR_CONV pGArrays)) >> simp[] >>
+  fs[full_def] >> simp[stops_def, cont_def]
+QED
+
+(* ---- Lists ---- *)
+
+Theorem l_tys_nil:
+  tysf []
+Proof
+  rw[tysf_def, pe_def] >> simp[pGTys]
+QED
+
+Theorem l_tys_cons:
+  wf_ty t /\ tyf t /\ tysf ts ==> tysf (t :: ts)
+Proof
+  rw[tysf_def, pe_def] >> fs[tyf_def] >> Cases_on `ts = []` >> fs[] >>
+  simp (RA @ [pGTys, t_first]) >> simp (RA @ [Once pGTys1, t_first, tstop_def])
+QED
+
+Theorem l_es_nil:
+  esf []
+Proof
+  rw[esf_def, pe_def] >> simp[pGEs]
+QED
+
+Theorem l_es_cons:
+  wf_e e /\ full e /\ esf es ==> esf (e :: es)
+Proof
+  rw[esf_def, pe_def] >> fs[full_def] >> Cases_on `es = []` >> fs[] >>
+  simp (RA @ [pGEs, e_first]) >> simp (RA @ [Once pGEs1, e_first, stops_def, cont_def])
+QED
+
+Theorem l_fields_nil:
+  fieldsf []
+Proof
+  rw[fieldsf_def]
+QED
+
+Theorem l_fields_cons:
+  good_name f /\ wf_e v /\ full v /\ fieldsf fs ==> fieldsf ((f, v) :: fs)
+Proof
+  rw[fieldsf_def, pe_def, good_name_def] >> fs[full_def] >> Cases_on `fs = []` >> fs[] >>
+  simp (RA @ [Once pGFields1, e_first, stops_def, cont_def])
+QED
+
+Theorem l_arms_nil:
+  armsf []
+Proof
+  rw[armsf_def]
+QED
+
+Theorem l_arms_cons:
+  wf_pat p /\ wf_e v /\ full v /\ armsf arms ==> armsf ((p, v) :: arms)
+Proof
+  rw[armsf_def, pe_def] >> fs[full_def] >> Cases_on `arms = []` >> fs[] >>
+  simp (RA @ [Once pGArms1, e_first, pat_rt1, pstop_def, pat_first, stops_def, cont_def])
+QED
+
+Theorem l_binds_nil:
+  bindsf []
+Proof
+  rw[bindsf_def, pe_def] >> simp[pGLBinds]
+QED
+
+Theorem l_binds_cons:
+  wf_ty t /\ good_name x /\ tyf t /\ bindsf bs ==> bindsf ((t, x) :: bs)
+Proof
+  rw[bindsf_def, pe_def, good_name_def] >> fs[tyf_def] >> Cases_on `bs = []` >> fs[] >>
+  drule t_first >> disch_then (qspec_then `[]` strip_assume_tac) >>
+  simp (RA @ [Once pGBinds, pGLBinds, Once pGLBinds1, t_first, tstop_def])
+QED
+
+(* ---- The induction ---- *)
+
+Theorem combine_e:
+  wf_e e /\ coref e /\ (prec e = 9 ==> postf e) /\ (prec e = 7 ==> prodf e) /\ (prec e = 6 ==> sumf e) ==>
+  full e /\ postf e /\ prodf e /\ sumf e
+Proof
+  strip_tac >> drule_all from_core >> metis_tac[]
+QED
+
+val case_tacs = [
+  conj_tac >> TRY (irule arr_tyf) >> irule c_TCon >> simp[],
+  conj_tac >> TRY (irule arr_tyf) >> simp[c_TVar],
+  irule c_TFun >> simp[],
+  conj_tac >> TRY (irule arr_tyf) >> irule c_TTuple >> simp[],
+  conj_tac >> TRY (irule arr_tyf) >> irule c_TArray >> simp[],
+  irule combine_e >> simp[wf_def, prec_def, c_Id, c_Num, c_Bool],
+  irule combine_e >> simp[wf_def, prec_def] >> qmatch_goalsub_abbrev_tac `coref ee` >>
+    `postf ee` by (unabbrev_all_tac >> FIRST (map (fn th => irule th >> simp[] >> NO_TAC)
+                                             [c_Call, c_Field, c_Index, c_With])) >>
+    unabbrev_all_tac >> simp[post_core, prec_def],
+  irule combine_e >> simp[wf_def, prec_def, c_Not, c_Neg, c_If, c_Match, c_Let, c_Tuple, c_ListLit, c_Quant,
+                         c_Lambda, c_SetOf],
+  irule combine_e >> fs[ops_def] >> rw[prec_def, bprec_def] >>
+    FIRST [simp[wf_def, ops_def] >> NO_TAC,
+           simp[c_implies, c_or, c_and] >> NO_TAC,
+           irule c_bin5 >> simp[] >> NO_TAC,
+           irule c_bin6 >> simp[] >> NO_TAC,
+           irule c_bin7 >> simp[] >> NO_TAC,
+           irule sum_core >> simp[prec_def, bprec_def] >> irule c_bin6 >> simp[] >> NO_TAC,
+           irule prod_core >> simp[prec_def, bprec_def] >> irule c_bin7 >> simp[] >> NO_TAC],
+  simp[l_binds_nil, l_fields_nil, l_arms_nil, l_tys_nil, l_es_nil],
+  Cases_on `b` >> fs[wf_def] >> irule l_binds_cons >> fs[],
+  Cases_on `f` >> fs[wf_def] >> irule l_fields_cons >> fs[],
+  Cases_on `a` >> fs[wf_def] >> irule l_arms_cons >> fs[],
+  irule l_tys_cons >> fs[],
+  irule l_es_cons >> fs[],
+  fs[]]
+
+Theorem expr_rt:
+  (!t. wf_ty t ==> tyf t /\ (~is_tfun t ==> arrf t)) /\
+  (!e. wf_e e ==> full e /\ postf e /\ prodf e /\ sumf e) /\
+  (!bs. wf_binds bs ==> bindsf bs) /\
+  (!fs. wf_fields fs ==> fieldsf fs) /\
+  (!b: ty # string. wf_ty (FST b) ==> tyf (FST b)) /\
+  (!f: string # expr. wf_e (SND f) ==> full (SND f)) /\
+  (!arms. wf_arms arms ==> armsf arms) /\
+  (!a: pat # expr. wf_e (SND a) ==> full (SND a)) /\
+  (!ts. wf_tys ts ==> tysf ts) /\
+  (!es. wf_es es ==> esf es)
+Proof
+  ho_match_mp_tac ty_induction >> rpt conj_tac >> rpt (gen_tac ORELSE disch_then strip_assume_tac) >>
+  fs[wf_def, is_tfun_def] >> rfs[] >>
+  FIRST (map (fn t => t >> NO_TAC) case_tacs)
 QED
