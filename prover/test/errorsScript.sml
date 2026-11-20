@@ -1,4 +1,4 @@
-(* The elaborator's errors. An error in a statement is reported at the theorem's first line; one in a proof, at its step.
+(* The elaborator's errors. An error in a statement is reported at its clause's line; one in a proof, at its step.
 
    The elaborator's errors: each of these files is wrong, and must be refused at the right line, with a message that says why.
    Fails the build if any is accepted, or refused for another reason. *)
@@ -11,16 +11,22 @@ Libs
 val cases = [
   ("< on words is refused, not guessed",
    "import machine;\ntheorem t(word64 a, word64 b)\n    ensures a < b or not (a < b)\n{ }\n",
-   2, "could be signed or unsigned"),
+   3, "could be signed or unsigned"),
   ("an unknown name",
    "import machine;\ntheorem t(num a)\n    ensures frobnicate(a) == a\n{ }\n",
-   2, "unknown name frobnicate"),
+   3, "unknown name frobnicate"),
   ("an argument of the wrong type",
    "import machine;\ntheorem t(prog p, num a)\n    ensures fetch(a, 0) == None\n{ }\n",
-   2, "argument 1 of fetch is a num, but fetch needs a prog"),
+   3, "argument 1 of fetch is a num, but fetch needs a prog"),
   ("a number whose word size nothing fixes",
    "import machine;\ntheorem t(num a)\n    ensures to_num(to_word(a)) == a\n{ }\n",
-   2, "cannot tell the type"),
+   3, "cannot tell the type"),
+  ("an error in a requires names that requires's line",
+   "import machine;\ntheorem t(num a)\n    requires a == a\n    requires frobnicate(a)\n    ensures a == a\n{ }\n",
+   4, "unknown name frobnicate"),
+  ("a have exists cannot take a name already used",
+   "import machine;\ntheorem t(num a)\n    ensures a == a\n{\n    have exists num a where a == 0    by simplify();\n}\n",
+   5, "a is already a name here"),
   ("a parameter the statement does not use",
    "import machine;\ntheorem t(num a, num b)\n    ensures a == a\n{ }\n",
    2, "the parameter b is not used"),

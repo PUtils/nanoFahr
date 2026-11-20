@@ -73,7 +73,7 @@ and item' =
     Import of string list
   | Spec of {name : string, ret : ty, params : param list, body : stmt list}
   | Theorem of {name : string, params : param list, requires : expr list, decreases : expr option, ensures : expr,
-                body : stmt list}
+                body : stmt list, lines : int list}   (* lines: where each requires starts, then the ensures; [] if not known *)
   | Example of stmt list
   | Func of {name : string, ret : ty, params : param list, requires : expr list, ensures : expr list, body : stmt list}
 
@@ -90,7 +90,7 @@ fun strip_item (Item (_, d, i)) =
   Item (0, d, case i of
                 Spec r => Spec {name = #name r, ret = #ret r, params = #params r, body = map strip_stmt (#body r)}
               | Theorem r => Theorem {name = #name r, params = #params r, requires = #requires r, decreases = #decreases r,
-                                      ensures = #ensures r, body = map strip_stmt (#body r)}
+                                      ensures = #ensures r, body = map strip_stmt (#body r), lines = []}
               | Example b => Example (map strip_stmt b)
               | Func r => Func {name = #name r, ret = #ret r, params = #params r, requires = #requires r,
                                 ensures = #ensures r, body = map strip_stmt (#body r)}
@@ -393,17 +393,19 @@ fun parse (src : string) : item list =
           | ID "theorem" =>
               (advance ();
                let val n = ident () val ps = params ()
+                   fun at () = (advance (); line ())
                    fun clauses rs dec ens =
-                     if is_kw "requires" then (advance (); clauses (expr false :: rs) dec ens)
+                     if is_kw "requires" then let val l = at () in clauses ((l, expr false) :: rs) dec ens end
                      else if is_kw "decreases" then
                        (if Option.isSome dec then fail "one decreases per theorem" else (advance (); clauses rs (SOME (expr false)) ens))
                      else if is_kw "ensures" then
                        (if Option.isSome ens then fail "one ensures per theorem: join them with and"
-                        else (advance (); clauses rs dec (SOME (expr false))))
+                        else let val l = at () in clauses rs dec (SOME (l, expr false)) end)
                      else (rev rs, dec, ens)
                    val (rs, dec, ens) = clauses [] NONE NONE
-                   val ens = case ens of SOME e => e | NONE => fail "a theorem needs an ensures"
-               in Theorem {name = n, params = ps, requires = rs, decreases = dec, ensures = ens, body = block ()} end)
+                   val (el, ens) = case ens of SOME e => e | NONE => fail "a theorem needs an ensures"
+               in Theorem {name = n, params = ps, requires = map #2 rs, decreases = dec, ensures = ens, body = block (),
+                           lines = map #1 rs @ [el]} end)
           | ID "example" => (advance (); Example (block ()))
           | _ =>
               let val r = ty () val n = ident () val ps = params ()
@@ -548,7 +550,7 @@ fun print_item (Item (_, docs, i)) =
      Import ns => "import " ^ String.concatWith ", " ns ^ ";\n"
    | Spec {name, ret, params, body} =>
        "spec " ^ print_ty ret ^ " " ^ name ^ "(" ^ commas print_param params ^ ") " ^ print_block 0 body ^ "\n"
-   | Theorem {name, params, requires, decreases, ensures, body} =>
+   | Theorem {name, params, requires, decreases, ensures, body, ...} =>
        "theorem " ^ name ^ "(" ^ commas print_param params ^ ")\n" ^
        String.concat (map (fn r => "    requires " ^ print_expr 0 r ^ "\n") requires) ^
        (case decreases of SOME d => "    decreases " ^ print_expr 0 d ^ "\n" | NONE => "") ^

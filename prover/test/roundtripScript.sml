@@ -125,7 +125,8 @@ fun item () : S.item =
       0 => S.Import (many 1 3 (fn () => pick names))
     | 1 => S.Spec {name = pick names, ret = ty 2, params = many 0 3 param, body = block 2}
     | 2 => S.Theorem {name = pick names, params = many 0 3 param, requires = many 0 3 (fn () => expr 3),
-                      decreases = if rand 2 = 0 then NONE else SOME (expr 1), ensures = expr 4, body = block 3}
+                      decreases = if rand 2 = 0 then NONE else SOME (expr 1), ensures = expr 4, body = block 3,
+                      lines = []}
     | 3 => S.Example (block 1)
     | _ => S.Func {name = pick names, ret = ty 2, params = many 0 3 param, requires = many 0 2 (fn () => expr 2),
                    ensures = many 0 2 (fn () => expr 2), body = block 3})

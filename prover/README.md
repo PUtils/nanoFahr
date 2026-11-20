@@ -31,7 +31,7 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp` |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
 | [`test/roundtripScript.sml`](test/roundtripScript.sml) | The printer and parser: files, random trees, and every checked statement printed and read back |
-| [`test/errorsScript.sml`](test/errorsScript.sml) | Twelve wrong files, each refused at the right line for the right reason |
+| [`test/errorsScript.sml`](test/errorsScript.sml) | Fourteen wrong files, each refused at the right line for the right reason |
 | [`test/syntax.fp`](test/syntax.fp) | The design's examples, sets, arrays and loop invariants included, in this grammar |
 | [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about 20 seconds |
 
@@ -94,7 +94,6 @@ been done.
 
 ## Limits of this slice
 
-- An error in a statement is reported at the theorem's first line, not at the clause.
 - Calls with arguments take a theorem of the same file in its declared order, and one of an imported theory in the order of its
   outer `forall`, which its statement shows but does not name.
 - `decreases` takes a `num` parameter, and the proof is one `match` on it with arms `0` and `k + 1`.

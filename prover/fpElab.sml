@@ -801,17 +801,21 @@ fun block (ctx : pctx) (ss : S.stmt list) : tactic =
 fun params_of line ps = map (fn (_, t, n) => (n, hol_ty line t)) ps
 
 (* What a theorem claims: for all its parameters, its requires imply its ensures. *)
-fun statement line params requires ensures =
+fun statement_at lines line params requires ensures =
   let
     val ps = params_of line params
     val env = map (fn (n, t) => (n, V t)) ps
-    val rs = map (elab_expr env line (SOME bool)) requires
-    val e = elab_expr env line (SOME bool) ensures
+    (* Each clause is elaborated at its own line, when the parser gave it. *)
+    val lines = if length lines = length requires + 1 then lines else List.tabulate (length requires + 1, fn _ => line)
+    val rs = ListPair.map (fn (r, l) => elab_expr env l (SOME bool) r) (requires, lines)
+    val e = elab_expr env (List.last lines) (SOME bool) ensures
     val vars = map mk_var ps
     val stmt_vars = free_varsl (e :: rs)
     val _ = List.app (fn v => if tmem v stmt_vars then ()
                               else err line ("the parameter " ^ fst (dest_var v) ^ " is not used in the statement")) vars
   in (ps, length rs, list_mk_forall (vars, if null rs then e else mk_imp (list_mk_conj rs, e))) end
+
+fun statement line params requires ensures = statement_at [] line params requires ensures
 
 (* And back: a HOL statement as a theorem with no proof, its free and outer-quantified variables as its parameters. *)
 fun delab_statement name tm : S.item =
@@ -824,12 +828,12 @@ fun delab_statement name tm : S.item =
     val (rs, e) = if is_imp_only body then (spine (fst (dest_imp body)), snd (dest_imp body)) else ([], body)
   in
     S.Item (0, [], S.Theorem {name = name, params = map (fn v => ([], surface_ty (type_of v), fst (dest_var v))) vars,
-                              requires = map delab rs, decreases = NONE, ensures = delab e, body = []})
+                              requires = map delab rs, decreases = NONE, ensures = delab e, body = [], lines = []})
   end
 
-fun theorem_item line {name, params, requires, decreases, ensures, body} =
+fun theorem_item line {name, params, requires, decreases, ensures, body, lines} =
   let
-    val (ps, nreq, goal) = statement line params requires ensures
+    val (ps, nreq, goal) = statement_at lines line params requires ensures
     val _ = metas := ("__current__", {params = ps, nreq = nreq}) :: List.filter (fn (k, _) => k <> "__current__") (!metas)
     val ctx0 = {thm = name, line = line, lets = [], ih = NONE, params = ps}
     val intro = MAP_EVERY (fn _ => GEN_TAC) ps
