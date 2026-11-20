@@ -278,6 +278,30 @@ Proof
   Cases_on `q` >> simp[] >> rw[]
 QED
 
+(* The step the GPU runner leaves to vm_step: anything but a call on the GPU capability that the machine does not refuse. *)
+Theorem step_lift_gen:
+  ~(s.stat = Running /\ step_cost p s.pc <= s.fuel /\ s.pc < p.code_len /\ p.granted gc /\
+    (fetch p s.pc = SOME (Host gc) \/
+     fetch p s.pc = SOME (HostIo gc) /\ in_bounds p (w2n (s.regs 1)) (w2n (s.regs 2)) /\
+     in_bounds p (w2n (s.regs 3)) (w2n (s.regs 4)) /\ w2n (s.regs 2) <= p.io_cap /\ w2n (s.regs 4) <= p.io_cap)) ==>
+  step fo (gpu_hosts gc gr hst) p s (w, g) = let (s', w') = step fo hst p s w in (s', (w', g))
+Proof
+  rw[step_def] >> gvs[] >> Cases_on `fetch p s.pc` >> fs[] >> Cases_on `x` >> fs[exec_def] >> rw[] >> gvs[gpu_hosts_def] >>
+  TRY (Cases_on `n = gc` >> gvs[]) >>
+  TRY (Cases_on `hst.h_word n (s.regs 1) (s.regs 2) w` >> simp[] >> NO_TAC) >>
+  Cases_on `hst.h_bytes n (s.regs 5) (read_bytes s.mem (w2n (s.regs 1)) (w2n (s.regs 2))) (w2n (s.regs 4)) w` >>
+  Cases_on `q` >> simp[] >> rw[]
+QED
+
+(* A host call on the GPU capability answers 0 and changes nothing else. *)
+Theorem gpu_host_word:
+  s.stat = Running /\ step_cost p s.pc <= s.fuel /\ s.pc < p.code_len /\ fetch p s.pc = SOME (Host gc) /\ p.granted gc ==>
+  step fo (gpu_hosts gc gr hst) p s (w, g) =
+    (goto p (set_reg s.regs 0 0w) s.mem (s with fuel := s.fuel - step_cost p s.pc) (s.pc + 1), (w, g))
+Proof
+  rw[step_def, exec_def, gpu_hosts_def]
+QED
+
 (* A step changes the GPU only by a hostio on its capability, granted; and the rest of the world only by a granted call on another. *)
 Theorem gpu_world_frame:
   step fo (gpu_hosts gc gr hst) p s (w, g) = (s', (w', g')) ==>
@@ -363,7 +387,7 @@ val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
               val bad = List.filter (fn t => t <> "DISK_THM") oracles
           in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
-          [("gpu_hostio", gpu_hostio), ("step_lift", step_lift), ("gpu_world_frame", gpu_world_frame),
+          [("gpu_hostio", gpu_hostio), ("step_lift", step_lift), ("step_lift_gen", step_lift_gen), ("gpu_host_word", gpu_host_word), ("gpu_world_frame", gpu_world_frame),
            ("gpu_step_grant", gpu_step_grant), ("gsys_instance_frame", gsys_instance_frame),
            ("gsys_run_no_gpu", gsys_run_no_gpu), ("gpu_non_interference", gpu_non_interference),
            ("dispatch_frame", dispatch_frame), ("chan_step_bufs", chan_step_bufs)];

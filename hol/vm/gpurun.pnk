@@ -1,0 +1,80 @@
+// The GPU runner (hol/gpu/channel.md): an instance with a FahrGPU instance, stepped so that the channel runs in Pancake.
+//
+// Instance k's GPU is the block at g, reached on capability gc; gc of 2^32 or more names no capability, since a capability number is a
+// 32-bit immediate. A host or hostio on gc that the machine would not refuse is the channel's: host answers 0, and hostio is gpu_chan,
+// which does one operation on the GPU and the instance's memory, returns the reply and leaves at g the number of bytes it answered.
+// Every other step, the refused calls on gc included, is vm_step's, unchanged.
+fun vm_gpu_step(1 k, 1 gc, 1 g) {
+  var status = lds 1 (k + 16);
+  var fuel = lds 1 (k + 8);
+  var pc = lds 1 k;
+  var clen = lds 1 (k + 64);
+  if ((status == 0) && (fuel != 0) && (pc <+ clen)) {
+    var c = lds 1 (k + 56);
+    var ia = c + (pc << 3);
+    var op = ld8 ia;
+    var a = ld8 (ia + 1);
+    var b = ld8 (ia + 2);
+    var cc = ld8 (ia + 3);
+    var imm = (ld8 (ia + 4)) | ((ld8 (ia + 5)) << 8) | ((ld8 (ia + 6)) << 16) | ((ld8 (ia + 7)) << 24);
+    if (((op == 64) || (op == 65)) && (a == 0) && (b == 0) && (cc == 0) && (imm == gc)) {
+      var tb = lds 1 (k + 80);
+      var tn = lds 1 (k + 88);
+      var 1 granted = has_cap(tb, tn, imm);
+      if (granted == 1) {
+        if (op == 64) {
+          st (k + 8), (fuel - 1);
+          var 1 z = next(k, 0, 0);
+          return 0;
+        }
+        var 1 xa = reg(k, 1);
+        var 1 xl = reg(k, 2);
+        var 1 ya = reg(k, 3);
+        var 1 yl = reg(k, 4);
+        var msz = lds 1 (k + 48);
+        var 1 ok1 = fits(xa, xl, msz);
+        var 1 ok2 = fits(ya, yl, msz);
+        var lim = lds 1 (k + 96);
+        if ((ok1 == 1) && (ok2 == 1) && (lim >=+ xl) && (lim >=+ yl)) {
+          st (k + 8), (fuel - 1);
+          var 1 x5 = reg(k, 5);
+          var m = lds 1 (k + 40);
+          var 1 ret = gpu_chan(g, x5, m, xa, xl, ya, yl);
+          var len = lds 1 g;
+          var r = lds 1 (k + 32);
+          st r, ret;
+          st (r + 8), len;
+          var 1 z = goto(k, pc + 1);
+          return 0;
+        }
+      }
+    }
+  }
+  var 1 z = vm_step(k);
+  return 0;
+}
+
+// The main loop with the GPU: step until the status is no longer 0, and return it.
+fun vm_gpu_run(1 k, 1 gc, 1 g) {
+  var s = 0;
+  while (s == 0) {
+    var 1 z = vm_gpu_step(k, gc, g);
+    s = lds 1 (k + 16);
+  }
+  return s;
+}
+
+// Several instances, each with its GPU: as vm_sys_run, but word i from gcs is instance i's GPU capability and word i from gs its GPU.
+fun vm_gpu_sys_run(1 ks, 1 gcs, 1 gs, 1 n, 1 sp, 1 len) {
+  var j = 0;
+  while (j <+ len) {
+    var i = lds 1 (sp + (j << 3));
+    if (i >=+ n) { return 1; }
+    var k = lds 1 (ks + (i << 3));
+    var gc = lds 1 (gcs + (i << 3));
+    var g = lds 1 (gs + (i << 3));
+    var 1 z = vm_gpu_step(k, gc, g);
+    j = j + 1;
+  }
+  return 0;
+}

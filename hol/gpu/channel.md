@@ -38,10 +38,30 @@ world. The queue the implementation keeps between the two machines is not in the
 3. **Non-interference across instances** (`gpu_non_interference`): the existing theorem asks that no other instance hold any
    capability. With a GPU each it generalizes: if every other instance holds no capability but its own GPU's, instance `i`, its GPU
    and the world end the same under any schedule, whatever the others are, hold or do with their own GPUs.
-4. **In Pancake:** the VM's `hostio` branches on the GPU capability into a channel written in Pancake, which calls FahrGPU's
-   interpreter (`gpu.pnk`) for a dispatch; everything else still goes to `@hostio`. `vm_step` is then proved against `step` with
-   `gpu_hosts` over the FFI and the GPU's state in Pancake memory, and `vm_sys_run` against `gsys_run`. This reopens `vmOpT64`,
-   `vmOpT65`, `vmSys` and the compiled code, and needs the loader for the layout of kernels and buffers.
+4. **In Pancake:** the channel runs in Pancake, not behind the FFI, so the whole system is proved down to Pancake: a call on the GPU
+   capability reaches `gpu_chan`, which keeps the GPU's buffers and kernels in Pancake memory and calls FahrGPU's interpreter
+   (`gpu.pnk`) for a dispatch. Every other host call still goes to `@host` and `@hostio`.
+
+## Where the branch to the channel lives: a runner beside `vm_step`
+
+The branch is in [`../vm/gpurun.pnk`](../vm/gpurun.pnk), not inside `vm.pnk`. `vm_gpu_step(k, gc, g)` reads the instruction at the pc;
+if it is `host` or `hostio` on the instance's GPU capability `gc`, granted, and the machine would not refuse it (fuel, the pc, both
+ranges, the io limit), it does the call itself, through `gpu_chan`; otherwise it calls `vm_step(k)`, unchanged. `vm_gpu_run` and
+`vm_gpu_sys_run` are `vm_run` and `vm_sys_run` over it.
+
+Why, on the merits:
+
+- **Nothing proved is reopened.** Inside `vm.pnk`, the branch needs the GPU capability and the GPU's address in the control block:
+  either new words in `rep`, which every opcode's proof establishes, or a new hypothesis on `vm_step_correct` carried through
+  `vmLoop`, `vmSys`, `nfrun.pnk`, `nfrunMain` and `compiled/`. And any edit to `vm.pnk` rebuilds the 70 theories above it, hours a try.
+  Beside it, `vm_step_correct` is used as it stands: the runner's proof is the GPU path, from `rep`, plus `vm_step_correct` and
+  `step_lift_gen` (what `vm_step` does is what `step` with `gpu_hosts` does, the call on the GPU capability aside).
+- **The same guarantee.** The channel is still Pancake, proved, with no FFI between the VM and FahrGPU.
+- **A host without a GPU pays nothing.** It runs `vm_run` as now; only the GPU runner decodes the instruction twice, a few loads a step.
+- **The cost:** a program with a GPU needs the runner's entry points, in `nfrun` and the C API, beside the existing ones.
+
+`step_lift_gen` and `gpu_host_word` in [`gpuSysScript.sml`](gpuSysScript.sml) are the two machine facts the runner's proof needs
+beyond `gpu_hostio`.
 
 ## Proved
 
