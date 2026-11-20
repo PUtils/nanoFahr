@@ -724,35 +724,53 @@ fun match_tac (ctx : pctx) line e arms block : tactic = fn (g as (asl, w)) =>
     val ctors = map ctor_of disjs
     val used = ref []
     fun same c k = let val a = dest_thy_const c val b = dest_thy_const k in #Name a = #Name b andalso #Thy a = #Thy b end
+    (* The names a pattern gives the arguments of the constructor c, if it is a pattern for c. A constructor's bare name is
+       it with any arguments, unnamed. *)
+    fun single c p =
+      case p of
+        S.PCon (k, ps) => if same c (find_const line k)
+                          then SOME (map (fn S.PVar v => SOME v | S.PWild => NONE | _ => err line "patterns inside patterns are not elaborated yet") ps)
+                          else NONE
+      | S.PVar v => (case find_const_opt line v of SOME k => if is_ctor k andalso same c k then SOME [] else NONE
+                                                 | NONE => err line ("a catch-all " ^ v ^ " is not elaborated in proofs yet; write _"))
+      | S.PNum "0" => if same c numSyntax.zero_tm then SOME [] else NONE
+      | S.PSucc v => if same c numSyntax.suc_tm then SOME [SOME v] else NONE
+      | S.PWild => NONE
+      | _ => err line "this pattern is not elaborated yet"
+    (* An arm may name several cases, Halt | Li | Mov; each must be a case of what is matched, and named once. *)
+    val _ = List.app (fn (ps, _) =>
+                        if length ps < 2 then ()
+                        else List.app (fn q => if q = S.PWild then err line "_ cannot be one of several patterns: it is all the rest"
+                                               else if List.exists (fn c => Option.isSome (single c q)) ctors then ()
+                                               else err line (S.print_pat q ^ " is not a case of " ^ show_term x)) ps) arms
     fun arm_for c =
       let
-        fun names_of (i, (p, body)) =
-          case p of
-            S.PCon (k, ps) => if same c (find_const line k)
-                              then SOME (i, map (fn S.PVar v => SOME v | S.PWild => NONE | _ => err line "patterns inside patterns are not elaborated yet") ps, body)
-                              else NONE
-          | S.PVar v => (case find_const_opt line v of SOME k => if is_ctor k andalso same c k then SOME (i, [], body) else NONE
-                                                     | NONE => err line ("a catch-all " ^ v ^ " is not elaborated in proofs yet; write _"))
-          | S.PNum "0" => if same c numSyntax.zero_tm then SOME (i, [], body) else NONE
-          | S.PSucc v => if same c numSyntax.suc_tm then SOME (i, [SOME v], body) else NONE
-          | S.PWild => NONE
-          | _ => err line "this pattern is not elaborated yet"
+        fun names_of (i, (ps, body)) =
+          case List.mapPartial (single c) ps of
+            [ns] => SOME (i, ns, body)
+          | [] => NONE
+          | _ => err line ("this arm names " ^ alias_of c ^ " twice")
         val indexed = ListPair.zip (List.tabulate (length arms, fn i => i), arms)
       in
         case List.mapPartial names_of indexed of
           [a] => a
-        | [] => (case List.find (fn (_, (p, _)) => p = S.PWild) indexed of
+        | [] => (case List.find (fn (_, (ps, _)) => ps = [S.PWild]) indexed of
                    SOME (i, (_, body)) => (i, [], body)
                  | NONE => err line ("this match does not cover " ^ alias_of c))
         | _ => err line ("this match has two arms for " ^ alias_of c)
       end
+    (* An arm for several cases is proved once for each, and a failure says which case it was. *)
+    fun several i = case #1 (List.nth (arms, i)) of [S.PWild] => true | [_] => false | _ => true
+    fun in_case i eq (tac : tactic) : tactic =
+      if not (several i) then tac
+      else fn g => tac g handle Elab (msg, l) => raise Elab ("in the case " ^ show_term (rhs (concl eq)) ^ ": " ^ msg, l)
     fun disj_tac (c, d) : thm_tactic = fn dth =>
       let
         val (i, names, body) = arm_for c
         val _ = used := i :: !used
         val (bvs, _) = strip_exists d
         fun choose [] _ = (fn eq => (if is_var x then SUBST_ALL_TAC eq else (ASSUME_TAC eq THEN TRY (SUBST1_TAC eq)))
-                                    THEN block (#2 (List.nth (arms, i))))
+                                    THEN in_case i eq (block (#2 (List.nth (arms, i)))))
           | choose (bv :: rest) ns = fn th => fn (g as (asl, w)) =>
               let val name = case ns of (SOME n) :: _ => n | _ => fst (dest_var bv)
                   val v = variant (free_varsl (concl th :: w :: asl)) (mk_var (name, type_of bv))
@@ -862,8 +880,8 @@ fun theorem_item line {name, params, requires, decreases, ensures, body, lines} 
                                 | _ => err line ("a proof with decreases is one match on " ^ n ^ ", with arms 0 and k + 1")
             val (zero, (k, succ)) =
               case arms of
-                [(S.PNum "0", z), (S.PSucc k, s)] => (z, (k, s))
-              | [(S.PSucc k, s), (S.PNum "0", z)] => (z, (k, s))
+                [([S.PNum "0"], z), ([S.PSucc k], s)] => (z, (k, s))
+              | [([S.PSucc k], s), ([S.PNum "0"], z)] => (z, (k, s))
               | _ => err aline ("the match on " ^ n ^ " has two arms, 0 and k + 1")
             val rest = List.filter (fn (x, _) => x <> n) ps
             val kv = mk_var (k, num_ty)

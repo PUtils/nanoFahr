@@ -35,7 +35,7 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
 | [`test/sameScript.sml`](test/sameScript.sml) | **Fails the build unless `fpSyntax.sml` prints and parses as the proved functions do,** on random trees and both `.fp` files |
 | [`test/roundtripScript.sml`](test/roundtripScript.sml) | The printer and parser: files, random trees, and every checked statement printed and read back |
-| [`test/errorsScript.sml`](test/errorsScript.sml) | Fourteen wrong files, each refused at the right line for the right reason |
+| [`test/errorsScript.sml`](test/errorsScript.sml) | Sixteen wrong files, each refused at the right line for the right reason |
 | [`test/syntax.fp`](test/syntax.fp) | The design's examples, sets, arrays and loop invariants included, in this grammar |
 | [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about four minutes |
 
@@ -96,10 +96,54 @@ moving to it replaces those calls and leaves every `.fp` file as it is.
 ## What the port shows, and what it does not
 
 The short proofs stay one line, as in the original, but say which facts they use. The longer ones read as steps: `read_confinement`
-is now four case splits a reader can follow, where the original was `TRY (gvs[agree_def] >> NO_TAC)`, twice, around a `CASE_TAC`. `exec_agree`
-is still a method pipeline over twenty instructions, and reads no better than the script it replaces; leaf automation that
-states what it closes is step 4. The design's first test, showing the port to a programmer who has never used a prover, has not
-been done.
+is now four case splits a reader can follow, where the original was `TRY (gvs[agree_def] >> NO_TAC)`, twice, around a `CASE_TAC`.
+The design's first test, showing the port to a programmer who has never used a prover, has not been done.
+
+**Leaf automation, the start of step 4.** `exec_agree` says that one instruction run on two states that agree leaves them
+agreeing. It was a method pipeline run over all twenty instructions at once, and read no better than the script it replaced:
+
+```
+    have forall num a, num n where a + n <= p.mem_size implies load_le(s1.mem, a, n) == load_le(s2.mem, a, n)
+        by strip, apply(load_le_agree), simplify(agree);
+    have forall num a, num n where a + n <= p.mem_size implies read_bytes(s1.mem, a, n) == read_bytes(s2.mem, a, n)
+        by strip, apply(read_bytes_agree), simplify(agree);
+    // The rest is one case per instruction.
+    by simplify(agree), cases(i), simplify(exec), rewrite(), simplify(in_bounds), split_pairs,
+       simplify(goto, mem_write, write_bytes), rewrite(), simplify();
+```
+
+Now an arm of a `match` may name several cases, and is proved once for each, so the twenty instructions fall into groups that
+hold for one reason, and each group's `by` names the facts of that reason. The automation still closes every leaf; the text now
+says which leaf and with what:
+
+```
+    match (i) {
+        // Halting changes the status only.
+        Halt => { by simplify(exec, agree); }
+        // These change registers and the pc, and keep memory as it is, so the two still agree.
+        Li | Mov | Ext | Alu | FBin | FCmp | FUn | Jmp | Bnz | Jal | Jr => { by simplify(exec, goto_agree); }
+        // Division traps on the same zero divisor in both, and otherwise is one of the above.
+        Divu | Remu | Divs | Rems => { by simplify(exec), split_ifs, simplify(agree, goto_agree); }
+        // A load inside the block reads bytes on which the two memories agree.
+        Load(wd, a, b, imm) => {
+            let ea = to_num(s1.regs(b) + sign_extend(imm));
+            if (in_bounds(p, ea, width_bytes(wd))) {
+                load_le_agree(width_bytes(wd), s1.mem, s2.mem, ea)    by arith(in_bounds);
+                by simplify(exec, goto_agree);
+            } else {
+                by simplify(exec, agree);
+            }
+        }
+        // A store writes the same bytes at the same place in both.
+        Store => { by simplify(exec), split_ifs, simplify(agree, goto_agree, mem_write); }
+        ...
+    }
+```
+
+The groups were found with the elaborator itself: a block that fails for one case of its arm says which, `in the case
+Store(...): ... did not finish. What is left: ...`, so a wrong grouping points at the instruction that does not fit. What is
+not done: the facts of a `by` are the ones it may use, not checked to be the ones it needs, and the VM proofs, which step 4
+also names, are not ported.
 
 ## Limits of this slice
 

@@ -403,13 +403,20 @@ Proof
   rw[pby_def]
 QED
 
-val OKT = OKX @ [ok_pby, ok_simple, ok_loop, ok_ind, nc_stmt, praw_nonempty, psimple_nonempty, pblock_last,
+(* The patterns of an arm, Halt | Li | Mov: a space on each side of every |. *)
+Theorem ok_pchoice:
+  !ps. EVERY wf_pat ps ==> ok (pchoice ps)
+Proof
+  Induct >> rw[pchoice_def] >> fs[ok_pat] >> simp OKX >> fs[ok_pat, nc_pat] >> rw[] >> simp OKX >> fs[ok_pat, nc_pat]
+QED
+
+val OKT = OKX @ [ok_pchoice, ok_pby, ok_simple, ok_loop, ok_ind, nc_stmt, praw_nonempty, psimple_nonempty, pblock_last,
                  pstmts_last, psarms_last, rep_space, ok_pat, nc_pat, ok_reason, pby_hd, ind_def]
 
 Theorem ok_stmt:
   (!s. wf_stmt s ==> !n. ok (praw n s)) /\
   (!arms. wf_sarms arms ==> !m. ok (psarms m arms)) /\
-  (!a: pat # stmt list. wf_stmts (SND a) ==> (!n. ok (pblock n (SND a))) /\ !m. ok (pstmts m (SND a))) /\
+  (!a: pat list # stmt list. wf_stmts (SND a) ==> (!n. ok (pblock n (SND a))) /\ !m. ok (pstmts m (SND a))) /\
   (!b. wf_else b ==> !n. ok (pelse n b)) /\
   (!ss. wf_stmts ss ==> (!m. ok (pstmts m ss)) /\ (!n. ok (pblock n ss)) /\ (!n. ok (pelse1 n ss)))
 Proof
