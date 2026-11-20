@@ -8,7 +8,6 @@ Theory fpAst
 Ancestors
   string list rich_list
 
-fun show_left (asl, w) = (print ("LEFT: " ^ term_to_string w ^ "\n"); NO_TAC (asl, w))
 
 (* ---- The tree ---- *)
 
@@ -216,7 +215,7 @@ Termination
                | INR (INR (INR (INR (INL fs)))) => list_size (pair_size (list_size char_size) expr_size) fs
                | INR (INR (INR (INR (INR (INL a))))) => list_size (pair_size pat_size expr_size) a
                | INR (INR (INR (INR (INR (INR bs))))) => list_size (pair_size ty_size (list_size char_size)) bs)` >>
-  rw[fetch "-" "ty_size_def"] >> show_left
+  rw[fetch "-" "ty_size_def"]
 End
 
 Definition pcommas_def:
@@ -291,7 +290,7 @@ Termination
                | INR (INR (INR (INL (n, b)))) => 4 * option_size (list_size stmt_size) b + 3
                | INR (INR (INR (INR (INL (n, ss))))) => 4 * list_size stmt_size ss + 2
                | INR (INR (INR (INR (INR (m, a))))) => 4 * list_size (pair_size pat_size (list_size stmt_size)) a + 3)` >>
-  rw[fetch "-" "stmt_size_def"] >> show_left
+  rw[fetch "-" "stmt_size_def"]
 End
 
 Definition pparam_def:

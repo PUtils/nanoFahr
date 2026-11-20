@@ -9,7 +9,6 @@ Theory fpParse
 Ancestors
   fpAst fpLex string list rich_list
 
-fun show_left (asl, w) = (print ("LEFT: " ^ term_to_string w ^ "\n"); NO_TAC (asl, w))
 
 Definition sym_def:
   sym s ts = case ts of SYM s' :: r => if s' = s then SOME r else NONE | _ => NONE
@@ -496,5 +495,5 @@ Definition parse_def:
 Termination
   WF_REL_TAC `measure (\(g, ts). LENGTH ts * 16 + rank g)` >> rw[rank_def] >>
   imp_res_tac sym_shorter >> imp_res_tac kwd_shorter >> imp_res_tac name_shorter >> imp_res_tac cmp_op_shorter >>
-  fs[arithmeticTheory.MIN_DEF] >> show_left
+  fs[arithmeticTheory.MIN_DEF]
 End

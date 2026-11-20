@@ -4,7 +4,6 @@ Theory fpLex
 Ancestors
   fpAst string list rich_list
 
-fun show_left (asl, w) = (print ("LEFT: " ^ term_to_string w ^ "\n"); NO_TAC (asl, w))
 
 Definition takew_def:
   takew P [] = [] /\
@@ -65,7 +64,7 @@ Definition lex_def:
     else NONE
 Termination
   WF_REL_TAC `measure LENGTH` >> rw[] >> imp_res_tac close_shorter >> Cases_on `cs` >> fs[] >>
-  simp[dropw_lt, dropw_def] >> show_left
+  simp[dropw_lt, dropw_def]
 End
 
 (* ---- When printed pieces read back ---- *)

@@ -421,3 +421,67 @@ Proof
   fs[Once praw_def, pblock_eq, pelse_eq, pelse1_eq, psarms_eq, ind_def, is_single_if_def] >> fs[pstmts_eq] >>
   rw[] >> fs OKT >> rw[] >> fs OKT
 QED
+
+val OKB = OKT @ [el 5 (CONJUNCTS ok_stmt), el 1 (CONJUNCTS ok_stmt)]
+
+Theorem ok_param:
+  wf_param p ==> ok (pparam p) /\ EVERY nc (toks (pparam p))
+Proof
+  PairCases_on `p` >> rw[wf_param_def, pparam_def] >>
+  `!ms. EVERY (\m. m = "read" \/ m = "write") ms ==>
+        ok (FLAT (MAP (\m. [kw m; sp]) ms)) /\ EVERY nc (toks (FLAT (MAP (\m. [kw m; sp]) ms))) /\
+        (FLAT (MAP (\m. [kw m; sp]) ms) = [] <=> ms = []) /\
+        (ms <> [] ==> LAST (FLAT (MAP (\m. [kw m; sp]) ms)) = sp)` by
+    (Induct >> rw[] >> fs OKT >> rw[] >> fs OKT >> Cases_on `ms` >> fs[]) >>
+  fs[] >> simp OKT >> rw[] >> simp OKT
+QED
+
+Theorem ok_preqs:
+  !es. EVERY wf_e es /\ MEM w ["requires"; "ensures"] ==>
+       ok (preqs w es) /\ (preqs w es = [] <=> es = []) /\
+       (es <> [] ==> HD (preqs w es) = Ws "    " /\ LAST (preqs w es) = nl)
+Proof
+  Induct >> rw[preqs_def] >> fs[GSYM preqs_def] >> simp OKT >> rw[] >> fs OKT >> Cases_on `es` >> fs[preqs_def]
+QED
+
+Theorem ok_body:
+  wf_body b ==> ok (pbody b) /\ (pbody b = [] <=> F) /\ LAST (pbody b) = nl
+Proof
+  `!ps. EVERY wf_param ps ==> ok (pcommas pparam ps) /\ EVERY nc (toks (pcommas pparam ps))` by
+    (rw[] >- (irule ok_commas >> fs[EVERY_MEM, ok_param]) >> irule nc_comma >> rw[] >>
+     PairCases_on `x` >> rw[pparam_def] >> Induct_on `x0` >> rw[]) >>
+  `!ns. EVERY good_name ns ==> ok (pcommas (\n. [kw n]) ns) /\ EVERY nc (toks (pcommas (\n. [kw n]) ns))` by
+    (rw[] >- (irule ok_commas >> fs[EVERY_MEM] >> simp OKB) >> irule nc_comma >> rw[]) >>
+  `!w es. EVERY nc (toks (preqs w es))` by simp[toks_preqs, reqtoks_def, EVERY_FLAT, EVERY_MAP] >>
+  Cases_on `b` >> rw[wf_body_def, pbody_def] >> TRY CASE_TAC >> fs[] >>
+  imp_res_tac (Q.GEN `w` ok_preqs) >> fs[] >> simp (OKB @ [ok_preqs]) >> rw[] >> fs (OKB @ [ok_preqs]) >>
+  rw[] >> simp (OKB @ [ok_preqs])
+QED
+
+Theorem ok_item:
+  wf_item i ==> ok (pitem i) /\ (pitem i = [] <=> F) /\ LAST (pitem i) = nl
+Proof
+  Cases_on `i` >> rw[wf_item_def, pitem_def] >> drule ok_body >> strip_tac >>
+  `!docs. EVERY (\d. ~MEM #"\n" d) docs ==>
+          ok (FLAT (MAP (\d. [Tk (CMT d); nl]) docs)) /\
+          (FLAT (MAP (\d. [Tk (CMT d); nl]) docs) = [] <=> docs = []) /\
+          (docs <> [] ==> LAST (FLAT (MAP (\d. [Tk (CMT d); nl]) docs)) = nl)` by
+    (Induct >> rw[] >> fs OKB >> rw[valid_tok_def, stops_after_def] >> fs OKB >> Cases_on `docs` >> fs[]) >>
+  fs[] >> simp OKB >> rw[] >> fs OKB
+QED
+
+Theorem ok_file:
+  !f. wf_file f ==> ok (pfile f)
+Proof
+  Induct >> simp[pfile_def, ok_cons, wf_file_def] >> rpt strip_tac >> fs[GSYM wf_file_def] >>
+  drule ok_item >> strip_tac >> rw[] >> simp OKB
+QED
+
+(* ---- The round trip ---- *)
+
+(* What you read is what is checked: the parser reads the printed text of any file the printer prints as that file. *)
+Theorem parse_print:
+  !f. wf_file f ==> parse_file (print_file f) = SOME f
+Proof
+  rw[parse_file_def, print_file_def] >> drule ok_file >> strip_tac >> drule lex_render >> simp[file_rt]
+QED
