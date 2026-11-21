@@ -28,6 +28,27 @@ other capability goes to `host`. A step of the system (`gsys_step`) is one insta
 shared world; `gsys_run` runs a schedule, as `sys_run` does. The state is the nanoFahr instances, their GPUs, and the rest of the
 world. The queue the implementation keeps between the two machines is not in the definition, whose meaning is sequential.
 
+## The grant's limits
+
+The first `chan_step` limited only the buffers' words and a dispatch's work, so it accepted states no finite host holds: any number
+of buffers (`create 0` always fit), any number and size of kernels, and a dispatch whose threads' registers (numbered up to 2^32) and
+frames need more memory than there is. The grant now has a limit for each, each checked on its own and refused with `NoRoom`:
+
+| Field | What it bounds |
+|---|---|
+| `max_words` | The words of all buffers, as before |
+| `max_buffers` | How many buffers exist, empty ones included |
+| `max_kernels` | How many kernels are loaded |
+| `max_cells` | The cells of the loaded kernels' trees (`kernel_cells`, the loader's count, eight of them its block) and of a dispatch's working space (`scratch_cells`: every thread's registers, five cells per frame, its count, and the workgroup memory), together |
+| `max_work` | The thread steps of one dispatch, as before (`TooMuchWork`) |
+
+**One budget of cells, not two.** Kernel storage and dispatch scratch share `max_cells`: a dispatch is refused when the kernels already
+loaded and its own working space would go over it. The channel keeps the kernels from the bottom of one region and lays the dispatch
+out right after the last of them, so the region is exactly `max_cells` cells, none kept for a use the program does not make. Split in
+two, the host would size each part for its worst case, and a program with one kernel and a large dispatch, or many kernels and small
+dispatches, would be refused while memory sat free in the other part. The cost is that loading more kernels leaves less room for a
+dispatch; that is in the definition, so it is the same on every host. The scratch is freed when the dispatch returns.
+
 ## The theorems
 
 1. **The channel computes the definition** (`gpu_hostio`): a `hostio` on the GPU capability, its registers set as above, leaves the
@@ -77,5 +98,6 @@ In [`gpuSysScript.sml`](gpuSysScript.sml), no cheat:
 | `gsys_run_no_gpu` | With no GPU capability granted, the system is `sys_run`, every GPU unchanged |
 | `gpu_non_interference` | If every other instance holds no capability but its own GPU's, instance `i`, its GPU and the world end the same under any schedule, whatever the others hold or do |
 
-In [`gpuChannelScript.sml`](gpuChannelScript.sml), FahrGPU's own frame: `dispatch_frame` (a dispatch leaves every buffer it does not
+In [`gpuChannelScript.sml`](gpuChannelScript.sml), `chan_step_limits` (no operation takes the buffers, the kernels or the kernels'
+cells past the grant), and FahrGPU's own frame: `dispatch_frame` (a dispatch leaves every buffer it does not
 name as it was) and `chan_step_bufs` (an operation changes a buffer only if it names it).

@@ -57,6 +57,7 @@ which words a thread touches can depend on the data.
 | Theorem | What it says |
 |---|---|
 | `chan_step_frame` | No operation changes the instance's memory size or a buffer's size, or removes a buffer or kernel, or takes buffers past the grant; only Download writes the instance's memory, and only inside its range |
+| `chan_step_limits` | Nor past the grant's other limits: how many buffers, how many kernels, and the kernels' cells |
 | `dec_enc_kernel`, `load_kernel_bytes` | A kernel the loader accepts reads back from its encoding, and LoadKernel of its bytes loads exactly it |
 
 `gpuSweepScript.sml`, the schedule FahrGPU's interpreter will run:

@@ -188,8 +188,10 @@ End
 Datatype: gpu = <| bufs : word32 list list ; kernels : kernel list ; frame : (num # num # word32 list) option |>
 End
 
-(* What the host grants with the capability: how many words of buffers, and how many thread steps one dispatch may take. *)
-Datatype: grant = <| max_words : num ; max_work : num |>
+(* What the host grants with the capability, each limit checked on its own: how many words of buffers, how many thread steps one
+   dispatch may take, how many buffers and how many kernels, and how many cells the kernels' nodes and a dispatch's working space
+   (every thread's registers and frames, and the workgroup memory) take together. *)
+Datatype: grant = <| max_words : num ; max_work : num ; max_buffers : num ; max_kernels : num ; max_cells : num |>
 End
 
 Datatype:
@@ -211,6 +213,65 @@ Definition buf_words_def:
   buf_words g = SUM (MAP LENGTH g.bufs)
 End
 
+(* The cells a kernel's tree takes in the loader's block, eight of them the block's own; one more than the highest register named; and
+   how many frames running a statement can need. As the loader counts them, in gpuLoad's scells and snr and gpuRep's sdepth. *)
+Definition exp_cells_def:
+  exp_cells (Un op e) = exp_cells e + 3 /\
+  exp_cells (Bin op e1 e2) = exp_cells e1 + exp_cells e2 + 4 /\
+  exp_cells (Const w) = (2 : num) /\ exp_cells (Reg r) = 2 /\
+  exp_cells _ = 1
+End
+
+Definition stmt_cells_def:
+  stmt_cells (Set r e) = exp_cells e + (3 : num) /\
+  stmt_cells (Load r sp e) = exp_cells e + 4 /\
+  stmt_cells (Store sp e1 e2) = exp_cells e1 + exp_cells e2 + 4 /\
+  stmt_cells (Atomic op sp e1 e2) = exp_cells e1 + exp_cells e2 + 5 /\
+  stmt_cells (Seq s1 s2) = stmt_cells s1 + stmt_cells s2 + 3 /\
+  stmt_cells (If e s1 s2) = exp_cells e + stmt_cells s1 + stmt_cells s2 + 4 /\
+  stmt_cells (Loop r b s) = stmt_cells s + 4 /\
+  stmt_cells _ = 1
+End
+
+Definition kernel_cells_def:
+  kernel_cells k = stmt_cells k.body + 8
+End
+
+Definition kernels_cells_def:
+  kernels_cells g = SUM (MAP kernel_cells g.kernels)
+End
+
+Definition exp_regs_n_def:
+  exp_regs_n (Reg r) = r + 1 /\
+  exp_regs_n (Un op e) = exp_regs_n e /\
+  exp_regs_n (Bin op e1 e2) = MAX (exp_regs_n e1) (exp_regs_n e2) /\
+  exp_regs_n _ = 0
+End
+
+Definition stmt_regs_n_def:
+  stmt_regs_n (Set r e) = MAX (r + 1) (exp_regs_n e) /\
+  stmt_regs_n (Load r sp e) = MAX (r + 1) (exp_regs_n e) /\
+  stmt_regs_n (Store sp e1 e2) = MAX (exp_regs_n e1) (exp_regs_n e2) /\
+  stmt_regs_n (Atomic op sp e1 e2) = MAX (exp_regs_n e1) (exp_regs_n e2) /\
+  stmt_regs_n (Seq s1 s2) = MAX (stmt_regs_n s1) (stmt_regs_n s2) /\
+  stmt_regs_n (If e s1 s2) = MAX (exp_regs_n e) (MAX (stmt_regs_n s1) (stmt_regs_n s2)) /\
+  stmt_regs_n (Loop r b s) = MAX (r + 1) (stmt_regs_n s) /\
+  stmt_regs_n _ = 0
+End
+
+Definition frames_n_def:
+  frames_n (Seq s1 s2) = MAX (frames_n s1 + 1) (frames_n s2) /\
+  frames_n (If e s1 s2) = MAX (frames_n s1) (frames_n s2) /\
+  frames_n (Loop r b s) = frames_n s + 1 /\
+  frames_n _ = 1
+End
+
+(* A dispatch's working space, in the order the loader lays it out: every thread's registers, its frames of five cells, and its
+   count, then the workgroup memory. *)
+Definition scratch_cells_def:
+  scratch_cells k gs = gs * stmt_regs_n k.body + gs * frames_n k.body * 5 + gs + k.shared
+End
+
 (* Words off to off + len - 1 of buffer b replaced by ws. *)
 Definition put_words_def:
   put_words off (ws : word32 list) (b : word32 list) =
@@ -226,7 +287,7 @@ Definition chan_step_def:
   chan_step gr op (h, g) =
     case op of
       Create n =>
-        if buf_words g + n <= gr.max_words then
+        if buf_words g + n <= gr.max_words /\ LENGTH g.bufs < gr.max_buffers then
           (Handle (LENGTH g.bufs), h, g with bufs := g.bufs ++ [REPLICATE n 0w])
         else (Refused NoRoom, h, g)
     | Upload b off a len =>
@@ -239,15 +300,19 @@ Definition chan_step_def:
         else
           (case dec_kernel (words_of h.mem a (len DIV 4)) of
              NONE => (Refused BadKernel, h, g)
-           | SOME k => (Handle (LENGTH g.kernels), h, g with kernels := g.kernels ++ [k]))
+           | SOME k =>
+               if LENGTH g.kernels < gr.max_kernels /\ kernels_cells g + kernel_cells k <= gr.max_cells then
+                 (Handle (LENGTH g.kernels), h, g with kernels := g.kernels ++ [k])
+               else (Refused NoRoom, h, g))
     | Dispatch kh ng gs hs bs =>
         if ~(kh < LENGTH g.kernels) then (Refused NoKernel, h, g)
         else if ~EVERY (\x. x < LENGTH g.bufs) hs then (Refused NoBuffer, h, g)
         else
           let k = EL kh g.kernels in
-          if dispatch_fuel (denv k g.bufs hs bs ng gs) k <= gr.max_work /\ k.shared <= gr.max_words then
+          if ~(dispatch_fuel (denv k g.bufs hs bs ng gs) k <= gr.max_work) then (Refused TooMuchWork, h, g)
+          else if kernels_cells g + scratch_cells k gs <= gr.max_cells then
             (Ok, h, g with bufs := dispatch k g.bufs hs bs ng gs)
-          else (Refused TooMuchWork, h, g)
+          else (Refused NoRoom, h, g)
     | Download b off a len =>
         if ~(b < LENGTH g.bufs) then (Refused NoBuffer, h, g)
         else if off + len <= LENGTH (EL b g.bufs) /\ a + 4 * len <= h.size then
@@ -308,6 +373,16 @@ Proof
   rw[buf_words_def, dispatch_def, write_back_lengths, write_back_length, SUM_APPEND, EL_APPEND1, EL_LUPDATE,
      put_words_length, lupdate_lengths, put_bytes_def] >>
   fs[buf_words_def] >> pop_assum mp_tac >> rw[]
+QED
+
+(* Nor beyond the other limits: how many buffers and kernels, and the kernels' cells. *)
+Theorem chan_step_limits:
+  chan_step gr op (h, g) = (r, h', g') /\ LENGTH g.bufs <= gr.max_buffers /\ LENGTH g.kernels <= gr.max_kernels /\
+  kernels_cells g <= gr.max_cells ==>
+  LENGTH g'.bufs <= gr.max_buffers /\ LENGTH g'.kernels <= gr.max_kernels /\ kernels_cells g' <= gr.max_cells
+Proof
+  strip_tac >> Cases_on `op` >> fs[chan_step_def] >> gvs[AllCaseEqs()] >>
+  fs[kernels_cells_def, SUM_APPEND, dispatch_def, write_back_def]
 QED
 
 (* ---- A dispatch touches only the buffers it names ---- *)
@@ -472,9 +547,10 @@ Proof
   simp[get_word_def, get_word_bytes]
 QED
 
-(* So LoadKernel of the bytes of a kernel the loader accepts, wherever they are in memory, loads exactly that kernel. *)
+(* So LoadKernel of the bytes of a kernel the loader accepts, wherever they are in memory, loads exactly that kernel, if there is room. *)
 Theorem load_kernel_bytes:
   kernel_ok k /\ stmt_fits k.body /\ k.shared < dimword (:32) /\
+  LENGTH g.kernels < gr.max_kernels /\ kernels_cells g + kernel_cells k <= gr.max_cells /\
   len = LENGTH (bytes_of (enc_kernel k)) /\ a + len <= h.size /\
   (!i. i < len ==> h.mem (a + i) = EL i (bytes_of (enc_kernel k))) ==>
   chan_step gr (LoadKernel a len) (h, g) = (Handle (LENGTH g.kernels), h, g with kernels := g.kernels ++ [k])
