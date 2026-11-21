@@ -87,7 +87,7 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
 
 ## The statements
 
-Each theorem cited above, as HOL4 prints it from the built theory: what is claimed, word for word.
+Each theorem cited above, as HOL4 prints it from the built theory: what is claimed, word for word, and the definitions of this repository its statement uses, which are what a reader must read to know what it means.
 
 <details><summary><code>file_safety</code>, in <code>hol/endToEndScript.sml</code></summary>
 
@@ -105,6 +105,8 @@ stat <> Running /\
      run fo h2 n (loaded_prog f i) (loaded_state f i fuel) w)
 ```
 
+Its statement uses [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`grant_ok`](hol/fileScript.sml#L125), [`parse`](hol/fileScript.sml#L84).
+
 </details>
 
 <details><summary><code>vm_step_correct</code>, in <code>hol/vm/vmStepAllScript.sml</code></summary>
@@ -112,6 +114,8 @@ stat <> Running /\
 ```
 vm_step_ok ieee_ops (:'ffi)
 ```
+
+Its statement uses [`ieee_ops`](hol/floatSpecScript.sml#L35), [`vm_step_ok`](hol/vm/vmLoopScript.sml#L18).
 
 </details>
 
@@ -138,6 +142,8 @@ host_ok t.ffi.oracle /\ (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
   (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
 ```
 
+Its statement uses [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`rep`](hol/vm/vmStepScript.sml#L26), [`frame`](hol/vm/vmStepScript.sml#L86), [`stat_code`](hol/vm/vmStepScript.sml#L11), [`vm_run_body`](hol/vm/vmProgScript.sml), [`step_clock`](hol/vm/vmLoopScript.sml#L11), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16), [`layout`](hol/vm/vmStepScript.sml#L58).
+
 </details>
 
 <details><summary><code>vm_sys_run_correct</code>, in <code>hol/vm/vmSysScript.sml</code></summary>
@@ -163,6 +169,8 @@ SUM (MAP (\i. step_clock (hf i) (progs i) + 3) sched) <= t.clock ==>
   sys_rep ks n kf rf mf cf hf M' t.memaddrs t.be progs
     (FST (sys_run ieee_ops ffi_hosts progs sched ss t.ffi))
 ```
+
+Its statement uses [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`sys_run`](hol/machineScript.sml#L423), [`sys_rep`](hol/vm/vmSysScript.sml#L45), [`sys_wr`](hol/vm/vmSysScript.sml#L51), [`vm_sys_run_body`](hol/vm/vmSysProgScript.sml), [`step_clock`](hol/vm/vmLoopScript.sml#L11), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16), [`sched_at`](hol/vm/vmSysScript.sml#L68), [`sys_layout`](hol/vm/vmSysScript.sml#L57).
 
 </details>
 
@@ -198,6 +206,8 @@ i < n /\ progs1 i = progs2 i /\ ss1 i = ss2 i /\
   rep (kf i) (rf i) (mf i) (cf i) (hf i) M2 t2.memaddrs t2.be (progs1 i) s
 ```
 
+Its statement uses [`rep`](hol/vm/vmStepScript.sml#L26), [`vm_sys_run_body`](hol/vm/vmSysProgScript.sml), [`step_clock`](hol/vm/vmLoopScript.sml#L11), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16), [`sched_at`](hol/vm/vmSysScript.sml#L68), [`sys_layout`](hol/vm/vmSysScript.sml#L57), [`sys_rep`](hol/vm/vmSysScript.sml#L45).
+
 </details>
 
 <details><summary><code>main_correct</code>, in <code>hol/vm/nfrunMainScript.sml</code></summary>
@@ -228,6 +238,8 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)),t') /\
   t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
 ```
+
+Its statement uses [`ieee_ops`](hol/floatSpecScript.sml#L35), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L981), [`main_end`](hol/vm/nfrunMainScript.sml#L587), [`main_body`](hol/vm/nfrunProgScript.sml), [`le64`](hol/fileScript.sml#L47), [`args_lims`](hol/vm/nfrunMainScript.sml#L976), [`parse`](hol/fileScript.sml#L84), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
 
 </details>
 
@@ -273,6 +285,8 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
       !h. run ieee_ops h (SUC (le64 ab 0)) (loaded_prog fb i)
             (loaded_state fb i (le64 ab 0)) ffi0 = (s,ffi')))
 ```
+
+Its statement uses [`le64`](hol/fileScript.sml#L47), [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`run_out`](hol/vm/nfrunMainScript.sml#L431), [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`grant_ok`](hol/fileScript.sml#L125), [`args_lims`](hol/vm/nfrunMainScript.sml#L976), [`parse`](hol/fileScript.sml#L84), [`err_num`](hol/vm/nfrunFunsScript.sml#L393), [`main_end`](hol/vm/nfrunMainScript.sml#L587), [`main_body`](hol/vm/nfrunProgScript.sml), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L981), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
 
 </details>
 
@@ -327,5 +341,7 @@ is_arm8_machine_config mc ==>
            (SOME (FST (read_limits mc.target.config nfrun_config mc ms))))
         {nfrun_behaviour ab allow fb ffi0}
 ```
+
+Its statement uses [`nfrun_behaviour`](hol/vm/compiled/nfrunCompiledScript.sml#L19), [`nfrun_config`](hol/vm/compiled/nfrunCompiledScript.sml#L14), [`nfrun_decls`](hol/vm/compiled/nfrunCodeScript.sml#L19), [`args_lims`](hol/vm/nfrunMainScript.sml#L976), [`parse`](hol/fileScript.sml#L84), [`le64`](hol/fileScript.sml#L47), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_bitmaps`](hol/vm/compiled/nfrunCompileScript.sml), [`nfrun_bytes`](hol/vm/compiled/nfrunCompileScript.sml).
 
 </details>

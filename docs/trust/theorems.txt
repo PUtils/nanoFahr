@@ -16,9 +16,17 @@ thm endToEnd.file_safety ok
   ((!c. ~(loaded_prog f i).granted c) ==>
    !n. run fo h1 n (loaded_prog f i) (loaded_state f i fuel) w =
        run fo h2 n (loaded_prog f i) (loaded_state f i fuel) w)
+uses file.loaded_state
+uses file.loaded_prog
+uses machine.run
+uses file.allowed
+uses file.grant_ok
+uses file.parse
 end
 thm vmStepAll.vm_step_correct ok
   vm_step_ok ieee_ops (:'ffi)
+uses floatSpec.ieee_ops
+uses vmLoop.vm_step_ok
 end
 thm vmStepAll.vm_run_implements_run ok
   rep k r m c h t.memory t.memaddrs t.be p s /\
@@ -39,6 +47,18 @@ thm vmStepAll.vm_run_implements_run ok
     rep k r m c h M' t.memaddrs t.be p
       (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
     (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
+uses vmStep.ffi_hosts
+uses floatSpec.ieee_ops
+uses machine.run
+uses vmStep.rep
+uses vmStep.frame
+uses vmStep.stat_code
+uses vmProg.vm_run_body
+uses vmLoop.step_clock
+uses vmStep.host_ok
+uses vmFloatProg.float_in
+uses vmProg.core_in
+uses vmStep.layout
 end
 thm vmSys.vm_sys_run_correct ok
   sys_rep ks n kf rf mf cf hf t.memory t.memaddrs t.be progs ss /\
@@ -60,6 +80,18 @@ thm vmSys.vm_sys_run_correct ok
     (!a. ~sys_wr n kf rf mf hf progs a ==> M' a = t.memory a) /\
     sys_rep ks n kf rf mf cf hf M' t.memaddrs t.be progs
       (FST (sys_run ieee_ops ffi_hosts progs sched ss t.ffi))
+uses vmStep.ffi_hosts
+uses floatSpec.ieee_ops
+uses machine.sys_run
+uses vmSys.sys_rep
+uses vmSys.sys_wr
+uses vmSysProg.vm_sys_run_body
+uses vmLoop.step_clock
+uses vmStep.host_ok
+uses vmFloatProg.float_in
+uses vmProg.core_in
+uses vmSys.sched_at
+uses vmSys.sys_layout
 end
 thm vmSys.vm_sys_non_interference ok
   sys_rep ks n kf rf mf cf hf t1.memory t1.memaddrs t1.be progs1 ss1 /\
@@ -89,6 +121,15 @@ thm vmSys.vm_sys_non_interference ok
      t2 with <|locals := FEMPTY; clock := ck2; memory := M2; ffi := w|>) /\
     rep (kf i) (rf i) (mf i) (cf i) (hf i) M1 t1.memaddrs t1.be (progs1 i) s /\
     rep (kf i) (rf i) (mf i) (cf i) (hf i) M2 t2.memaddrs t2.be (progs1 i) s
+uses vmStep.rep
+uses vmSysProg.vm_sys_run_body
+uses vmLoop.step_clock
+uses vmStep.host_ok
+uses vmFloatProg.float_in
+uses vmProg.core_in
+uses vmSys.sched_at
+uses vmSys.sys_layout
+uses vmSys.sys_rep
 end
 thm nfrunMain.main_correct ok
   t.locals = FEMPTY /\ aligned 3 t.base_addr /\
@@ -115,6 +156,18 @@ thm nfrunMain.main_correct ok
     evaluate (main_body,t) =
     (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)),t') /\
     t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
+uses floatSpec.ieee_ops
+uses nfrunMain.nfrun_out
+uses nfrunMain.main_end
+uses nfrunProg.main_body
+uses file.le64
+uses nfrunMain.args_lims
+uses file.parse
+uses nfrunMain.fills
+uses vmStep.host_ok
+uses nfrunProg.nfrun_in
+uses vmFloatProg.float_in
+uses vmProg.core_in
 end
 thm nfrunSafe.main_safe ok
   t.locals = FEMPTY /\ aligned 3 t.base_addr /\
@@ -155,6 +208,26 @@ thm nfrunSafe.main_safe ok
        ((!c. ~(loaded_prog fb i).granted c) ==>
         !h. run ieee_ops h (SUC (le64 ab 0)) (loaded_prog fb i)
               (loaded_state fb i (le64 ab 0)) ffi0 = (s,ffi')))
+uses file.le64
+uses file.loaded_state
+uses file.loaded_prog
+uses floatSpec.ieee_ops
+uses machine.run
+uses file.allowed
+uses nfrunMain.run_out
+uses vmStep.ffi_hosts
+uses file.grant_ok
+uses nfrunMain.args_lims
+uses file.parse
+uses nfrunFuns.err_num
+uses nfrunMain.main_end
+uses nfrunProg.main_body
+uses nfrunMain.nfrun_out
+uses nfrunMain.fills
+uses vmStep.host_ok
+uses nfrunProg.nfrun_in
+uses vmFloatProg.float_in
+uses vmProg.core_in
 end
 thm nfrunCompiled.nfrun_compiled_correct ok
   is_arm8_machine_config mc ==>
@@ -204,4 +277,14 @@ thm nfrunCompiled.nfrun_compiled_correct ok
           (option_lt (SND (compile_prog_max nfrun_config mc nfrun_decls))
              (SOME (FST (read_limits mc.target.config nfrun_config mc ms))))
           {nfrun_behaviour ab allow fb ffi0}
+uses nfrunCompiled.nfrun_behaviour
+uses nfrunCompiled.nfrun_config
+uses nfrunCode.nfrun_decls
+uses nfrunMain.args_lims
+uses file.parse
+uses file.le64
+uses nfrunMain.fills
+uses vmStep.host_ok
+uses nfrunCompile.nfrun_bitmaps
+uses nfrunCompile.nfrun_bytes
 end

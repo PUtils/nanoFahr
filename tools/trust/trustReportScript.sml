@@ -25,6 +25,22 @@ fun words l = String.tokens Char.isSpace l;
 val cited = map words (read_lines "../../build/trust/cited.txt");
 val ours = List.filter (fn t => mem t loaded) (List.concat (List.mapPartial (fn ("ours" :: ts) => SOME ts | _ => NONE) cited));
 
+(* The definitions of this repository a statement uses, in order of first use: what a reader must read to know what it claims.
+   A constructor, or a record's field or its update, is read as syntax, not as a definition. *)
+fun is_syntax c =
+  let val {Name, ...} = dest_thy_const c
+      val field = case total dom_rng (type_of c) of
+                    SOME (d, _) => (TypeBase.is_record_type d handle HOL_ERR _ => false) andalso
+                                   String.isPrefix (fst (dest_type d) ^ "_") Name
+                  | NONE => false
+  in (TypeBase.is_constructor c handle HOL_ERR _ => false) orelse field orelse String.isSuffix "_fupd" Name
+     orelse String.isPrefix "recordtype." Name end;
+fun definitions_in tm =
+  List.foldl (fn (c, acc) => let val {Name, Thy, ...} = dest_thy_const c
+                             in if mem Thy ours andalso not (is_syntax c) andalso not (mem (Thy, Name) acc) then acc @ [(Thy, Name)]
+                                else acc end)
+             [] (find_terms is_const tm);
+
 val out = TextIO.openOut "../../docs/trust/theorems.txt";
 fun put s = TextIO.output (out, s ^ "\n");
 val _ = put "# Written by tools/trust/trustReportScript.sml from the built theories, for tools/trust.py. Do not edit.";
@@ -44,6 +60,7 @@ val _ = List.app (fn ["theory", t] =>
                             (put ("thm " ^ t ^ "." ^ n ^ " " ^ (case rests_on th of [] => "ok" | r => "rests-on " ^ String.concatWith "," r));
                              List.app (fn l => put ("  " ^ l))
                                       (String.fields (fn c => c = #"\n") (term_to_string (list_mk_imp (hyp th, concl th))));
+                             List.app (fn (t, n) => put ("uses " ^ t ^ "." ^ n)) (definitions_in (list_mk_imp (hyp th, concl th)));
                              put "end"))
                    | _ => ()) cited;
 val _ = TextIO.closeOut out;

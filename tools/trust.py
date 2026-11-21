@@ -62,16 +62,30 @@ def record():
             (theories if w[1] == "theory" else thms)[w[2]] = None
             i += 1
         elif w[0] == "thm":
-            body = []
+            body, uses = [], []
             i += 1
             while lines[i] != "end":
-                body.append(lines[i][2:])
+                if lines[i].startswith("uses "):
+                    uses.append(lines[i][5:])
+                else:
+                    body.append(lines[i][2:])
                 i += 1
-            thms[w[1]] = (w[2] == "ok", " ".join(w[3:]), "\n".join(body))
+            thms[w[1]] = (w[2] == "ok", " ".join(w[3:]), "\n".join(body), uses)
             i += 1
         else:
             raise SystemExit(f"{RECORD}: cannot read {lines[i]!r}")
     return checked, theories, thms
+
+
+def definition_line(path, name):
+    """Where a constant is defined: its Definition, or else the first line that defines it some other way."""
+    lines = open(os.path.join(ROOT, path)).read().split("\n")
+    for pattern in [r"Definition\s+" + re.escape(name) + r"(_def)?\b", r"(Datatype|Type|Overload)\b.*\b" + re.escape(name) + r"\b",
+                    r"^\s*" + re.escape(name) + r"\b.*="]:
+        for n, l in enumerate(lines, 1):
+            if re.match(pattern, l):
+                return n
+    return None
 
 
 def theorem_line(path, name):
@@ -126,10 +140,18 @@ def render_text():
                         f"This file is generated (`make trust`) from the built theories: {total} theorems in {n} theories of `hol/`, "
                         f"none resting on an oracle or an axiom, and each theorem named below is there, at the line linked.")
     statements = ["## The statements\n",
-                  "Each theorem cited above, as HOL4 prints it from the built theory: what is claimed, word for word.\n"]
+                  "Each theorem cited above, as HOL4 prints it from the built theory: what is claimed, word for word, and the definitions of "
+                  "this repository its statement uses, which are what a reader must read to know what it means.\n"]
     for key in used:
         thy, name = key.split(".", 1)
-        statements.append(f"<details><summary><code>{name}</code>, in <code>{where[thy]}</code></summary>\n\n```\n{thms[key][2]}\n```\n\n</details>\n")
+        uses = []
+        for u in thms[key][3]:
+            t, n = u.split(".", 1)
+            path = where.get(t)
+            line = definition_line(path, n) if path else None
+            uses.append(f"[`{n}`]({path}#L{line})" if line else f"[`{n}`]({path})" if path else f"`{n}`")
+        said = f"\n\nIts statement uses {', '.join(uses)}." if uses else ""
+        statements.append(f"<details><summary><code>{name}</code>, in <code>{where[thy]}</code></summary>\n\n```\n{thms[key][2]}\n```{said}\n\n</details>\n")
     text = text.replace("{{statements}}", "\n".join(statements))
     if errors:
         raise SystemExit("FAIL trust:\n  " + "\n  ".join(errors))
