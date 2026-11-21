@@ -135,6 +135,21 @@ In [`gpuSysScript.sml`](gpuSysScript.sml), no cheat:
 | `gsys_run_no_gpu` | With no GPU capability granted, the system is `sys_run`, every GPU unchanged |
 | `gpu_non_interference` | If every other instance holds no capability but its own GPU's, instance `i`, its GPU and the world end the same under any schedule, whatever the others hold or do |
 
+In [`chan/`](chan), `chan.pnk` against the definition, so far (each theory ends with a no-cheat check):
+
+| Theory | What it proves |
+|---|---|
+| `gpuChanSpec` | What `chan.pnk` relies on of `chan_step`: a dispatch of no threads changes nothing (`dispatch_no_threads`); the rank and the work held at a cap compare with the cap as the numbers do (`min_mul`, `min_seq`, `min_loop`, `min_fuel`, `min_cap`); a kernel takes at most four cells a word (`kernel_cells_words`), which sizes the loader's slack |
+| `chanWalk` | The walks over a loaded tree, by induction on it: `ecells` and `scells` return `exp_cells` and `stmt_cells`, and `srank` returns `MIN (srank env s) c` from the bounds in memory, every sum and product below 2^64 |
+| `chanBytes` | `rdw` reads `get_word`'s word from four byte loads; what a byte store does to every later byte load (`store_byte_load`) |
+
+Left, in order: `wrw` and `refused`; the copy loops (create's zeros, upload, download, staging, a dispatch's table and bounds);
+`dkernel = dec_kernel` and `stmt_cells = scells`, `stmt_regs_n = snr`, `frames_n = sdepth`, so that `load_correct` and `prep_correct` speak
+of `chan_step`'s kernel; then the GPU block's representation (the grant, what is used, each buffer's words, each kernel's
+`load_at`, the image, every region apart: `dgeom` for a dispatch) and each operation against `chan_step`, with `loaded_dispatch` for a
+dispatch; then `gpu_chan` against `chan_io`, and `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the VM's
+theories) and `vm_gpu_sys_run` against `gsys_run`.
+
 In [`gpuChannelScript.sml`](gpuChannelScript.sml), `chan_step_limits` (no operation takes the buffers, the kernels or the kernels'
 cells past the grant), and FahrGPU's own frame: `dispatch_frame` (a dispatch leaves every buffer it does not
 name as it was) and `chan_step_bufs` (an operation changes a buffer only if it names it).
