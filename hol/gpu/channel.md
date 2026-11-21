@@ -141,9 +141,9 @@ In [`chan/`](chan), `chan.pnk` against the definition, so far (each theory ends 
 |---|---|
 | `gpuChanSpec` | What `chan.pnk` relies on of `chan_step`: a dispatch of no threads changes nothing (`dispatch_no_threads`); the rank and the work held at a cap compare with the cap as the numbers do (`min_mul`, `min_seq`, `min_loop`, `min_fuel`, `min_cap`); a kernel takes at most four cells a word (`kernel_cells_words`), which sizes the loader's slack |
 | `chanWalk` | The walks over a loaded tree, by induction on it: `ecells` and `scells` return `exp_cells` and `stmt_cells`, and `srank` returns `MIN (srank env s) c` from the bounds in memory, every sum and product below 2^64 |
-| `chanBytes` | `rdw` reads `get_word`'s word from four byte loads; what a byte store does to every later byte load (`store_byte_load`) |
+| `chanBytes` | `rdw` reads `get_word`'s word from four byte loads, and `wrw` writes a word's four `byte`s, leaving every other byte and word as it was; what a byte store does to every later byte load (`store_byte_load`) |
 
-Left, in order: `wrw` and `refused`; the copy loops (create's zeros, upload, download, staging, a dispatch's table and bounds);
+Left, in order: `refused`; the copy loops (create's zeros, upload, download, staging, a dispatch's table and bounds);
 `dkernel = dec_kernel` and `stmt_cells = scells`, `stmt_regs_n = snr`, `frames_n = sdepth`, so that `load_correct` and `prep_correct` speak
 of `chan_step`'s kernel; then the GPU block's representation (the grant, what is used, each buffer's words, each kernel's
 `load_at`, the image, every region apart: `dgeom` for a dispatch) and each operation against `chan_step`, with `loaded_dispatch` for a
