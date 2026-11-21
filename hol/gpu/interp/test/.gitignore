@@ -1,3 +1,10 @@
 all.pnk
 gpu.S
 gputest
+opsall.pnk
+ops.S
+opstest
+loadall.pnk
+load.S
+load.err
+loadtest
