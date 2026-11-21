@@ -165,15 +165,17 @@ dispatches on the CPU and compares hashes, so a driver bug is a reported mismatc
 1. **FahrGPU's definition** in HOL: buffers, the instruction set, the execution model and its rules, totality, the channel. Then
    schedule independence, which is the theorem the design stands on; if it does not go through, the rules change before anything else
    is built. **Done** ([`hol/gpu`](../../hol/gpu/README.md)): it went through without weakening the rules, with the precisions above.
-2. **The interpreter,** in Pancake, proved: every platform can compute on FahrGPU, slowly. **Done, but for the loader**
+2. **The interpreter,** in Pancake, proved: every platform can compute on FahrGPU, slowly. **Done**
    ([`hol/gpu/interp`](../../hol/gpu/interp/README.md)): its schedule is proved to be the fixed order
    ([`gpuSweep`](../../hol/gpu/README.md)): workgroup by workgroup, a sweep over the threads in order, each passing its barrier and
    running alone to the next, for every dispatch, racy ones included. The interpreter runs that schedule and is proved to compute
-   FahrGPU's `dispatch` (`interp_dispatch`), from memory laid out as the loader will lay it out, with every value operation proved
-   too, the floats as binary32 in software on 64-bit words, proved against `machine_ieee`. It agrees with the definition, run in
-   Python, on 15,000 random kernels, and its floats with numpy's binary32. Still to do:
-   - **The loader:** the tree and the layout from a kernel's words, each thread's registers and frame stack sized from the kernel
-     (the highest register named, and the nesting depth), so the format needs no new fields.
+   FahrGPU's `dispatch` (`interp_dispatch`), with every value operation proved too, the floats as binary32 in software on 64-bit
+   words, proved against `machine_ieee`. The loader builds the tree from a kernel's words, refusing any that are not one kernel the
+   format allows, and lays out the dispatch, each thread's registers and frame stack sized from the kernel (the highest register
+   named, and the nesting depth), so the format needs no new fields; that composed with the interpreter is proved too
+   (`loaded_dispatch`), given the buffer table, the bounds and the buffers apart from the rest, which the channel writes. It agrees
+   with the definition, run in Python, on 15,000 random kernels and 15,000 more through the loader, and its floats with numpy's
+   binary32.
 3. **The channel** in the nanoFahr VM and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.

@@ -1,6 +1,7 @@
-(* The loader, gpuload.pnk's load: a kernel's words decoded (dkernel), and load proved to build the decoded kernel's tree as the
+(* The loader, gpuload.pnk: a kernel's words decoded (dkernel), and load proved to build the decoded kernel's tree as the
    interpreter's proofs assume it (stmt_at), with the registers it names and the frames it needs, or to refuse words that do not
-   decode. *)
+   decode; and prep proved to write the control block's cells from the loaded kernel (prep_mem), or to refuse a dispatch that does
+   not fit. *)
 Theory gpuLoad
 Ancestors
   panSem panLang gpuMachine gpuRep gpuLoadProg
@@ -1139,4 +1140,48 @@ val _ = e (`DROP q' WS <> []` by simp[DROP_NIL] >> fs[] >> run >>
   simp[state_component_equality] >> fr_tac);
 val _ = e (fs[] >> run >> simp[state_component_equality] >> Cases_on `r = []` >> fs[] >> fr_tac);
 val load_correct = save_thm ("load_correct", top_thm ());
+val _ = drop ();
+
+(* ---- prep ---- *)
+
+val ix_lit2 = prove(``(b + 72w = ix b 9) /\ (b + 80w = ix b 10) /\ (b + 88w = ix b 11) /\ (b + 96w = ix b 12) /\
+   (b + 104w = ix b 13) /\ (b + 112w = ix b 14) /\ (b + 120w = ix b 15) /\ (b + 128w = ix b 16) /\ (b + 136w = ix b 17) /\
+   (b + 144w = ix b 18) /\ (b + 152w = ix b 19) /\ (b + 160w = ix b 20) /\ (b + 168w = ix b 21) /\ (b + 176w = ix b 22) /\
+   (b + 184w = ix b 23) /\ (b + 192w = ix b 24)``, rewrite_tac[ix_def] >> EVAL_TAC);
+val prep_mem_def = Define `
+  prep_mem (M : word64 -> 64 word_lab) k ar nr d ba sh gs ng =
+    (ix k 13 =+ Word (n2w ng)) ((ix k 12 =+ Word (n2w gs)) ((ix k 9 =+ Word (n2w sh))
+      ((ix k 8 =+ Word (ix ar (gs * nr + gs * d * 5 + gs))) ((ix k 5 =+ Word ba) ((ix k 4 =+ Word (n2w d))
+      ((ix k 3 =+ Word (ix ar (gs * nr + gs * d * 5))) ((ix k 2 =+ Word (ix ar (gs * nr))) ((ix k 1 =+ Word (n2w nr))
+      ((k =+ Word ar) M)))))))))`;
+val _ = g `(!c. c < 25 ==> ix k c IN t.memaddrs) /\ ix L 4 IN t.memaddrs /\ ix L 5 IN t.memaddrs /\ ix L 6 IN t.memaddrs /\
+  ix L 7 IN t.memaddrs /\ (!c i. c < 25 /\ 4 <= i /\ i < 8 ==> ix k c <> ix L i) /\
+  t.memory (ix L 4) = Word (n2w nr) /\ t.memory (ix L 5) = Word ba /\ t.memory (ix L 6) = Word (n2w d) /\
+  t.memory (ix L 7) = Word (n2w sh) /\ nr < 2 ** 64 /\ d < 2 ** 64 /\ sh < 2 ** 32 /\ gs < 2 ** 64 /\ ng < 2 ** 64 /\ asz < 2 ** 64 /\
+  t.locals = FEMPTY |+ («k», ValWord k) |+ («L», ValWord L) |+ («ar», ValWord ar) |+ («asz», ValWord (n2w asz)) |+
+             («gs», ValWord (n2w gs)) |+ («ng», ValWord (n2w ng)) ==>
+  ?rv M'. evaluate (prep_body, (t : (64, 'ffi) panSem$state)) = (SOME (Return (ValWord rv)), t with <|locals := FEMPTY; memory := M'|>) /\
+    if 0 < gs /\ 0 < ng /\ gs < 2 ** 24 /\ nr < 2 ** 24 /\ d < 2 ** 24 /\ gs * nr + gs * d * 5 + gs + sh <= asz then
+      rv = 1w /\ M' = prep_mem t.memory k ar nr d ba sh gs ng
+    else rv = 0w /\ M' = t.memory`;
+val _ = e (strip_tac >> `!c. c < 25 ==> ix k c <> ix L 5` by simp[] >>
+  map_every (fn c => assume_tac (SIMP_RULE (srw_ss()) [ix_lit] (Q.SPEC c (ASSUME ``!c. c < 25 ==> ix k c <> ix L 5``)))) [`0`,`1`,`2`,`3`,`4`] >>
+  `ix k 0 IN t.memaddrs` by simp[] >> fs[ix_lit] >>
+  simp[prep_body_def] >> Cases_on `0 < gs /\ 0 < ng /\ gs < 2 ** 24 /\ nr < 2 ** 24 /\ d < 2 ** 24 /\ gs * nr + gs * d * 5 + gs + sh <= asz`);
+val _ = e (fs ([ix_lit2, word_mul_n2w, word_add_n2w] @ ss6) >> run);
+val ixa = prove(``ix (b + n2w (40 * m)) i = ix b (5 * m + i)``,
+  rewrite_tac[ix_def] >> `8 * (5 * m + i) = 40 * m + 8 * i` by decide_tac >>
+  asm_rewrite_tac[GSYM word_add_n2w, WORD_ADD_ASSOC]);
+val _ = e (rewrite_tac[ixa]);
+val _ = e (`5 * (d * gs) + (gs + gs * nr) = gs * nr + gs * d * 5 + gs /\ 5 * (d * gs) + gs * nr = gs * nr + gs * d * 5` by simp[]);
+val _ = e (pop_assum (fn th => rewrite_tac[th]));
+val _ = e (rewrite_tac[prep_mem_def] >> simp[state_component_equality]);
+val sz_tac =
+  `gs * nr <= 16777215 * 16777215 /\ d * gs <= 16777215 * 16777215` by (conj_tac >> irule LESS_MONO_MULT2 >> simp[]) >>
+  `(n2w gs + n2w sh + 5w * (n2w d * n2w gs) + n2w gs * n2w nr : word64) = n2w (gs + sh + 5 * (d * gs) + gs * nr)` by
+     simp[word_mul_n2w, word_add_n2w] >>
+  `gs + sh + 5 * (d * gs) + gs * nr < 18446744073709551616` by decide_tac >>
+  fs[word_lo_n2w] >> rfs[arithmeticTheory.LESS_MOD];
+val _ = e (`asz MOD 18446744073709551616 = asz` by simp[] >> simp ss6 >> run >> simp[state_component_equality] >> fs[] >> sz_tac);
+val prep_correct = save_thm ("prep_correct", top_thm ());
 val _ = drop ();
