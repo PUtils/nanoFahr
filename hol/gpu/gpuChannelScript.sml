@@ -14,11 +14,12 @@ Libs
 (* ---- The kernel format ----
 
    A kernel is a list of 32-bit words, little-endian in the bytes: the workgroup memory's size, then the body in prefix order, each
-   node a tag followed by its fields. Numbers are words, so registers, buffers and bounds are below 2^32. *)
+   node a tag followed by its fields. Numbers are words, so registers and bounds are below 2^32, and buffers below 2^32 - 1. *)
 
+(* A space is one word, as the loader reads it: 0 for workgroup memory, b + 1 for buffer b. *)
 Definition enc_space_def:
   enc_space Shared = [0w] /\
-  enc_space (Buf b) = [1w; n2w b] : word32 list
+  enc_space (Buf b) = [n2w (b + 1)] : word32 list
 End
 
 Definition enc_exp_def:
@@ -52,9 +53,7 @@ End
 Definition dec_space_def:
   dec_space (ws : word32 list) =
     case ws of
-      t :: r => if t = 0w then SOME (Shared, r)
-                else if t = 1w then (case r of b :: r => SOME (Buf (w2n b), r) | [] => NONE)
-                else NONE
+      t :: r => if t = 0w then SOME (Shared, r) else SOME (Buf (w2n t - 1), r)
     | [] => NONE
 End
 
@@ -445,7 +444,7 @@ QED
 (* ---- The format reads back ---- *)
 
 Definition space_fits_def:
-  space_fits (Buf b) = (b < dimword (:32)) /\ space_fits Shared = T
+  space_fits (Buf b) = (b + 1 < dimword (:32)) /\ space_fits Shared = T
 End
 
 Definition exp_fits_def:
@@ -483,7 +482,7 @@ QED
 Theorem dec_enc_space[local]:
   space_fits sp ==> dec_space (enc_space sp ++ r) = SOME (sp, r)
 Proof
-  Cases_on `sp` >> rw[space_fits_def, enc_space_def, dec_space_def]
+  Cases_on `sp` >> rw[space_fits_def, enc_space_def, dec_space_def] >> fs[dimword_32]
 QED
 
 Theorem dec_enc_exp:

@@ -1,0 +1,18 @@
+// Runs gpu_chan on calls from C: @next writes the next call's fields from @base (cell 0 is 1 for a call, 0 at the end; then r5,
+// the input's address and length, the output's address and length) and its input bytes into the instance's memory, 2 MiB on; the
+// GPU block is at 1 KiB on, laid out by C. The reply goes in cell 6, and @report has C print it, the bytes answered and the image.
+fun main() {
+  var B = @base;
+  var running = 1;
+  while (running == 1) {
+    @next(0, 0, B, 4194304);
+    if ((lds 1 B) == 0) {
+      running = 0;
+    } else {
+      var 1 r = gpu_chan(B + 1024, lds 1 (B + 8), B + 2097152, lds 1 (B + 16), lds 1 (B + 24), lds 1 (B + 32), lds 1 (B + 40));
+      st (B + 48), r;
+      @report(0, 0, B, 4194304);
+    }
+  }
+  return 0;
+}
