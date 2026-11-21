@@ -190,7 +190,7 @@ theorem read_bytes_exact(num n, fn(num) -> word8 m, num a, num i)
         0 => { contradiction; }    // nothing is below 0
         k + 1 => {
             match (i) {
-                0 => { by simplify(read_bytes, element); }
+                0 => { by simplify(read_bytes); }
                 j + 1 => {
                     read_bytes_exact(k, m, a + 1, j);
                     by simplify(read_bytes, element);
@@ -358,7 +358,7 @@ theorem module_off_traps(floatops fo, hosts<'a> host, prog p, state s, 'a w)
     requires 96 <= to_num(p.code_byte(s.pc * 8 + 0))
     ensures  first(step(fo, host, p, s, w)).stat == Trapped(Illegal)
 {
-    by rewrite(step_running), simplify(fetch, module_on, charged);
+    by rewrite(step_running), simplify(fetch, module_on);
 }
 
 spec bool is_float(instr x) {

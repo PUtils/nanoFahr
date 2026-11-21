@@ -54,6 +54,9 @@ val cases = [
   ("an arm cannot name a case of another type",
    "import machine;\ntheorem t(option<num> x)\n    ensures x == x\n{\n    match (x) {\n        None | Halt => { by simplify(); }\n        Some => { by simplify(); }\n    }\n}\n",
    5, "Halt is not a case of x"),
+  ("a fact a by does not need",
+   "import machine;\ntheorem t(num a)\n    ensures a + 0 == a\n{\n    by simplify(add_one);\n}\n",
+   5, "add_one is not needed here"),
   ("a program is parsed but not elaborated yet",
    "import machine;\nnum f(num a)\n    ensures result == a\n{\n    return a;\n}\n",
    2, "proofs about programs are not elaborated yet")

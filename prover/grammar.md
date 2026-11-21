@@ -143,3 +143,8 @@ reason    = name                                      a fact (a theorem, or a de
   that follows from the `int` equations here, by `INT_RING_TAC`; a goal that is not one is left as it is), `by_contradiction`. A `by` list runs its methods in order,
   each given the list's facts; a list of facts only is `simplify`. A block with nothing to close it ends with `simplify()`,
   then `use()`. The library fact `update` evaluates `update(x, v, f)(y)`.
+- **Each fact a `by` names is needed.** After a step closes, it is run again without each of its facts in turn (a fact alone in
+  the list, or one given to `simplify`, `rewrite`, `use`, `arith` or `split_pairs`), and it must fail without it. A `by` run for
+  several goals, as in an arm for several cases, needs a fact if one of those goals does. A fact never needed refuses the
+  theorem, at the line of the `by`: `charged is not needed here: the step closes without it`. So a `by` list is what the step
+  uses, and a reader can trust it as that. The lemma of `apply` and `forward` is not checked, nor are methods.

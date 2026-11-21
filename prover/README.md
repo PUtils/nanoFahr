@@ -35,7 +35,7 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
 | [`test/sameScript.sml`](test/sameScript.sml) | **Fails the build unless `fpSyntax.sml` prints and parses as the proved functions do,** on random trees and both `.fp` files |
 | [`test/roundtripScript.sml`](test/roundtripScript.sml) | The printer and parser: files, random trees, and every checked statement printed and read back |
-| [`test/errorsScript.sml`](test/errorsScript.sml) | Sixteen wrong files, each refused at the right line for the right reason |
+| [`test/errorsScript.sml`](test/errorsScript.sml) | Seventeen wrong files, each refused at the right line for the right reason |
 | [`test/syntax.fp`](test/syntax.fp) | The design's examples, sets, arrays and loop invariants included, in this grammar |
 | [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about four minutes |
 
@@ -141,9 +141,11 @@ says which leaf and with what:
 ```
 
 The groups were found with the elaborator itself: a block that fails for one case of its arm says which, `in the case
-Store(...): ... did not finish. What is left: ...`, so a wrong grouping points at the instruction that does not fit. What is
-not done: the facts of a `by` are the ones it may use, not checked to be the ones it needs, and the VM proofs, which step 4
-also names, are not ported.
+Store(...): ... did not finish. What is left: ...`, so a wrong grouping points at the instruction that does not fit. Each fact a
+`by` names must also be needed: the elaborator runs the step again without each one, and refuses a fact it can do without.
+That found two in `isolation.fp`, `element` in `read_bytes_exact` and `charged` in `module_off_traps`, now gone. What is not
+done: the VM proofs, which step 4 also names, are not ported; and microFahr's `mfc --proofs` still writes one fixed list of
+facts for every loop check, so its proofs fail this check until it writes the facts each loop needs.
 
 ## Limits of this slice
 
