@@ -1075,4 +1075,68 @@ val _ = e (`9 <= w2n h` by decide_tac >> fs ss6 >> simp[state_component_equality
 val dstmt_correct = save_thm ("dstmt_correct", top_thm ());
 val _ = drop ();
 
+(* ---- load ---- *)
 
+(* What a load leaves in the block at L: the body's tree in the nodes from L+64, the registers it names, the frames it needs and the
+   workgroup memory's size. *)
+Definition load_at_def:
+  load_at (M : word64 -> 64 word_lab) L (k : kernel) <=>
+    M (ix L 4) = Word (n2w (snr k.body)) /\ M (ix L 5) = Word (ix L 8) /\ M (ix L 6) = Word (n2w (sdepth k.body)) /\
+    M (ix L 7) = Word (n2w k.shared) /\ stmt_at M (nodes L 0 (scells k.body)) (ix L 8) k.body
+End
+
+val call_dstmt0 = Q.INST [`n` |-> `LENGTH WS - 1`] (SPEC_ALL (MATCH_MP call_dstmt_of (Q.SPEC `n` dstmt_correct)));
+val dkernel_eq = prove(``WS <> [] ==> dkernel WS =
+    case dstmt (LENGTH WS - 1) F (DROP 1 WS) of
+      SOME (s, r) => if r = [] then SOME <| body := s ; shared := w2n (EL 0 WS) |> else NONE
+    | NONE => NONE``,
+  Cases_on `WS` >> simp[dkernel_def] >> every_case_tac >> fs[]);
+val lframe_out = prove(``lframe L cap p M M' /\ (!i. i < cap ==> x <> ix L i) ==> M' x = M x``,
+  rw[lframe_def] >> first_x_assum irule >> metis_tac[]);
+val _ = g `lgeom t.memaddrs L wa WS cap /\ (!i. i < LENGTH WS ==> t.memory (ix wa i) = Word (w2w (EL i WS))) /\ load_in t.code /\
+  t.locals = FEMPTY |+ («L», ValWord L) |+ («kw», ValWord wa) |+ («n», ValWord (n2w (LENGTH WS))) |+ («cap», ValWord (n2w cap)) /\
+  4 * LENGTH WS + 2 <= t.clock ==>
+  ?ck M' rv. evaluate (load_body, (t : (64, 'ffi) panSem$state)) = (SOME (Return (ValWord rv)), t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
+    ck <= t.clock /\
+    (!x. (!i. i < cap ==> x <> ix L i) ==> M' x = t.memory x) /\
+    case dkernel WS of NONE => rv = 0w | SOME k => if scells k.body + 8 <= cap then rv = 1w /\ load_at M' L k /\ t.clock <= ck + 4 * LENGTH WS + 2 else rv = 0w`;
+val _ = e (strip_tac >> `LENGTH WS < 2 ** 61 /\ cap < 2 ** 61` by fs[lgeom_def] >>
+  `!i j. i < LENGTH WS /\ j < cap ==> ix wa i <> ix L j /\ ix L j <> ix wa i` by fs[lgeom_def] >>
+  `(!i. i < cap ==> ix L i IN t.memaddrs) /\ (!i. i < LENGTH WS ==> ix wa i IN t.memaddrs)` by fs[lgeom_def] >>
+  simp[load_body_def] >> Cases_on `WS = []`
+  >- (fs ss6 >> qexistsl_tac [`t.clock`, `t.memory`] >> simp[state_component_equality, dkernel_def]) >>
+  Cases_on `cap < 8`
+  >- (`LENGTH WS <> 0` by (Cases_on `WS` >> fs[]) >> fs ss6 >> qexistsl_tac [`t.clock`, `t.memory`] >>
+      simp[state_component_equality, dkernel_def] >> every_case_tac >> fs[] >> rw[] >>
+      qspec_then `q` mp_tac sdepth_bounds >> simp[]));
+val _ = e (`8 <= cap /\ 0 < LENGTH WS /\ LENGTH WS - 1 < 2 ** 64 /\ cap - 8 < 2 ** 64 /\ LENGTH WS < 2 ** 64 /\ cap < 2 ** 64` by
+     (Cases_on `WS` >> fs[]) >> `L IN t.memaddrs` by (`ix L 0 IN t.memaddrs` by fs[] >> fs[ix_lit]) >> fs ss6 >> run);
+val _ = e (qabbrev_tac `M1 = (ix L 4 =+ Word 0w) ((ix L 3 =+ Word (n2w (cap - 8))) ((ix L 2 =+ Word (ix L 8))
+     ((ix L 1 =+ Word (n2w (LENGTH WS - 1))) ((L =+ Word (ix wa 1)) t.memory))))` >>
+  `!i. i < LENGTH WS ==> L <> ix wa i` by (rpt strip_tac >> qpat_x_assum `!i j. _ ==> ix wa i <> ix L j /\ _` (qspecl_then [`i`, `0`] mp_tac) >> simp[ix_lit]) >>
+  `lst M1 L wa WS cap 1 0 0` by (simp[Abbr `M1`, lst_def] >> simp (w2w_def :: lss)) >>
+  ctac [call_dstmt0] [] side6);
+val _ = e (simp[dkernel_eq] >> spost >> fs[] >> Cases_on `dstmt (LENGTH WS - 1) F (DROP 1 WS)`);
+val fr_tac = rpt strip_tac >>
+  qpat_x_assum `lframe _ _ _ M1 M'` (fn lf => qpat_assum `!i. i < cap ==> x <> _` (fn h => assume_tac (MATCH_MP lframe_out (CONJ lf h)))) >>
+  `!i. i < 8 ==> ix L i <> x` by (rpt strip_tac >> qpat_x_assum `!i. i < cap ==> x <> _` (qspec_then `i` mp_tac) >> simp[]) >>
+  qpat_x_assum `!i. i < 8 ==> _` (fn th => map_every (fn i => assume_tac (SIMP_RULE (srw_ss()) [ix_lit] (Q.SPEC i th))) [`0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`]) >>
+  asm_simp_tac std_ss [Abbr `M1`, APPLY_UPDATE_THM] >> fs[] >> rfs[];
+val _ = e (fs[] >> run >> simp[state_component_equality] >> fr_tac);
+val _ = e (rename1 `dstmt _ F (DROP 1 WS) = SOME pr` >> PairCases_on `pr` >> rename1 `dstmt _ F (DROP 1 WS) = SOME (s, r)` >> fs[] >>
+  Cases_on `scells s + 8 <= cap`);
+val _ = e (fs[] >> dnz ``s:stmt`` >> `M' (ix L 1) = Word (n2w (LENGTH WS - q'))` by fs[lst_def] >> Cases_on `q' = LENGTH WS`);
+val _ = e (`r = []` by simp[DROP_LENGTH_TOO_LONG] >> `M' (ix wa 0) = Word (w2w (EL 0 WS))` by fs[lst_def] >>
+  `ix L 5 <> wa /\ ix L 6 <> wa /\ ix L 7 <> wa` by (rpt conj_tac >>
+     qpat_x_assum `!i j. _ ==> ix wa i <> ix L j /\ _` (fn th => map_every (fn j => mp_tac (Q.SPECL [`0`, j] th)) [`5`, `6`, `7`]) >> simp[ix_lit]) >>
+  `wa IN t.memaddrs /\ M' wa = Word (w2w (HD WS))` by (qpat_x_assum `!i. i < LENGTH WS ==> ix wa i IN _` (qspec_then `0` mp_tac) >>
+     fs[ix_lit] >> Cases_on `WS` >> fs[]) >>
+  fs[] >> run >>
+  simp[state_component_equality] >> rpt conj_tac);
+val _ = e fr_tac;
+val _ = e (simp ([load_at_def, stmt_at_upd, nodes_mem, w2w_def] @ lss) >> fs[lst_def]);
+val _ = e (`DROP q' WS <> []` by simp[DROP_NIL] >> fs[] >> run >>
+  simp[state_component_equality] >> fr_tac);
+val _ = e (fs[] >> run >> simp[state_component_equality] >> Cases_on `r = []` >> fs[] >> fr_tac);
+val load_correct = save_thm ("load_correct", top_thm ());
+val _ = drop ();
