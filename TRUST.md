@@ -22,9 +22,8 @@ Every theorem below is checked by HOL4, with no cheat, oracle or axiom: `hol/che
 These are hypotheses of `nfrun_compiled_correct`. [hol4-compiled-code.md](docs/design/hol4-compiled-code.md) gives them in full.
 
 - **The machine layout** that the loader and CakeML's start-up code set up: the registers bounding the heap, the stack limits, and the
-  code installed where the theorem says. Every CakeML end-to-end theorem keeps these.
-- **Two facts about the heap:** its base is 8-byte aligned, and every heap address holds a word. Both probably follow from CakeML's own
-  start-state conditions. Neither is proved yet.
+  code installed where the theorem says. Every CakeML end-to-end theorem keeps these. That the heap's base is 8-byte aligned, and
+  that every heap address holds a word, are proved from them, not assumed.
 - **The C side's contract.** `hol/vm/rt/nfrt.c` must fill the buffers of @args, @allow and @file as their lengths say, and the hosts
   must answer as `host_ok` says. It is about 180 lines that move bytes and decide nothing, and it is not proved.
 - **That the file fits in the heap.** `main` checks this and refuses with status 2 when it does not, but the theorem assumes it.

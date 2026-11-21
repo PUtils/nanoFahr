@@ -97,6 +97,10 @@ two facts:
 - **The start state:**
   - `addresses` holds every word below the top (`words_in_addresses`), but not the top (`top_not_in_addresses`);
   - `heap_fits`: the heap does not wrap.
+- **The two heap facts** that `main_correct` needs, proved rather than assumed:
+  - `installed_base_aligned`: the heap's base is 8-byte aligned. `pan_installed` has the start-up code leave its heap register
+    `byte_aligned`, `mc_init_ok` makes that register `len_reg`, and `target_state_rel` makes it the machine's `len_reg`;
+  - `pan_memory_words`: every heap address holds a `Word`, since Pancake's `word_lab` has no other constructor.
 - **`nfrun_semantics`:** `main_correct` run at a clock above its bound, which depends only on the file, gives `semantics_decls`.
 
 The theory ends by checking that these theorems rest on no cheat and no oracle, as `vmSys` does.
@@ -110,13 +114,7 @@ keeps them:
 - the stack limits;
 - `pan_installed`.
 
-**Two facts about the heap.** Both are stated about the Pancake state `s`, which the theorem relates to the machine through
-`pan_installed`:
-
-- `aligned 3 s.base_addr`;
-- every heap address holds a `Word`.
-
-The first probably follows from `pan_installed`'s `byte_aligned`, and the second from `good_init_state`. Neither is proved yet.
+`aligned 3 s.base_addr` and that every heap address holds a `Word`, which earlier versions assumed, follow from these and are proved.
 
 **The C side's contract,** trusted as the hosts are:
 

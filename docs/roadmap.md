@@ -26,7 +26,7 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
       version: see [the plan](design/hol4-rewrite.md). Decided 2026-11-06, for licensing and so MicroFahr's proof targets the real machine.
       Done 2026-11-18: the runner's machine code is proved, and the Rocq and C version is the tag `rocq-c-final`.
-- [ ] Prove the two heap facts `nfrun_compiled_correct` still assumes, and a theorem for calling the VM from C
+- [ ] A theorem for calling the VM from C. The two heap facts `nfrun_compiled_correct` assumed are proved (2026-11-21)
 - [x] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
       have an oracle again. Done 2026-11-18: `run.sh` tests against it, with the recorded answers as a cross-check
 

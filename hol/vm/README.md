@@ -85,7 +85,8 @@ have set up, those bytes do one of two things:
 - or they stop early for lack of stack or heap.
 
 [`arm8BackendScript.sml`](compiled/arm8BackendScript.sml) proves CakeML's Arm64-specialised backend equal to its backend, which
-CakeML does not do for a Pancake program. What stays a hypothesis is listed in
+CakeML does not do for a Pancake program. The heap's alignment, and that it holds only words, are proved from the machine layout. What
+stays a hypothesis is listed in
 [hol4-compiled-code.md](../../docs/design/hol4-compiled-code.md).
 
 The compile writes `compiled/nfrun_compiled.S`. `test/run.sh` builds a binary from it and runs `files.py` on the same 12,037 files,
