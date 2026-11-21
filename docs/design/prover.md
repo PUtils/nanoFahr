@@ -4,7 +4,7 @@
 the surface language with [its grammar](../../prover/grammar.md), a parser and printer whose round trip is
 [proved](../../prover/roundtrip.md) (of the same functions written in HOL, which the SML ones are tested equal to), and an
 elaborator to HOL4 terms and tactics. [`isolationScript.sml`](../../hol/isolationScript.sml) is ported, every theorem proved
-by HOL4's kernel, and a check compares each statement with the original's as HOL terms. Programs and loop invariants parse and
+by HOL4's kernel, and a check compares each statement with the original's as HOL terms. A readability test of the port passed on 2026-11-21 ([guide](../../prover/readability/guide.md)). Programs and loop invariants parse and
 print, and are not elaborated. On 2026-11-20, microFahr's `mfc --proofs` began writing a program's
 `spec`, `theorem` and `example` items, with its functions as data of its semantics' slice, for this elaborator; `sum_to.mfahr`,
 a loop, is proved there with a while rule and an invariant (step 7, by way of microFahr's semantics, not yet Fahr's). The rest of
@@ -302,7 +302,7 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
 
 1. **The surface language:** `spec` functions, theorems with `requires` and `ensures`, loop invariants and `have` steps, with the grammar written down and the parser and
    printer round-trip proved. Its syntax follows Fahr's, where Fahr's is decided.
-2. **The elaborator to HOL4,** checked by HOL4's kernel. Port `isolationScript.sml` and test it on programmers.
+2. **The elaborator to HOL4,** checked by HOL4's kernel. Port `isolationScript.sml` and test it on programmers. Done: ported, and the readability test passed, 2026-11-21.
 3. **Rendering:** folded views, goal-by-goal HTML, and the generated trust report, replacing TRUST.md's hand-kept parts.
 4. **Leaf automation** that states what it closes, and error messages in the source syntax. Port the VM proofs.
 5. **Certificates** and a separate checker.
