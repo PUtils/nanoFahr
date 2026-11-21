@@ -28,7 +28,8 @@ echo "== isolationScript.sml as HOL4 wrote it, replayed step by step and rendere
 "$HOLDIR/bin/Holmake" $J isolationPageTheory 2>&1 | quiet
 spage=../build/prover/isolationScript.html
 grep -q 'class="goal"' "$spage" || { echo "FAIL: $spage shows no goal"; exit 1; }
-echo "$spage: $(grep -o '<details class="proof">' "$spage" | wc -l | tr -d ' ') proofs, $(grep -o 'class="goal"' "$spage" | wc -l | tr -d ' ') goals, $(grep -o 'The goals stop at line' "$spage" | wc -l | tr -d ' ') replays that stop early"
+! grep -q 'The goals stop at line' "$spage" || { echo "FAIL: $spage has a proof whose replay stops early"; exit 1; }
+echo "$spage: $(grep -o '<details class="proof">' "$spage" | wc -l | tr -d ' ') proofs, $(grep -o 'class="goal"' "$spage" | wc -l | tr -d ' ') goals, every proof replayed to the end"
 echo "== the port states exactly what isolationScript.sml states"
 "$HOLDIR/bin/Holmake" $J isolationFpCheckTheory 2>&1 | quiet
 echo "== the round trip of the printer and the parser, proved by HOL4's kernel"

@@ -312,7 +312,7 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
    the built theories): each theorem it cites is linked where it is, checked to be proved and to rest on no oracle or axiom, and
    printed in full at its end with the definitions its statement uses, linked; `make test` fails if it is out of date. Its claims and its gaps are still written by hand. A HOL4 script
    renders goal by goal too ([`fpScript.sml`](../../prover/fpScript.sml)): its proofs split into steps by HOL4's `TacticParse`, replayed
-   with `goalFrag`, and each step shown with its goals in the surface syntax; 20 of `isolationScript.sml`'s 24 replay to the end.
+   with `goalFrag`, and each step shown with its goals in the surface syntax; all 24 of `isolationScript.sml`'s replay to the end.
 4. **Leaf automation** that states what it closes, and error messages in the source syntax. Port the VM proofs.
 5. **Certificates** and a separate checker.
 6. **The verified kernel,** option B, if step 2's limits are reached.

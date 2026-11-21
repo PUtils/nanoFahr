@@ -150,9 +150,10 @@ facts for every loop check, so its proofs fail this check until it writes the fa
 
 ## Limits of this slice
 
-- A HOL4 script's page replays each proof in a context with its built theory and ancestors opened, not the script's own: a step
-  that names a value local to the script, or behaves differently replayed one step at a time, ends that proof's goals, and the page
-  says where and why. For `isolationScript.sml`, 20 of 24 proofs replay to the end.
+- A HOL4 script's page replays each proof in a context with its built theory and ancestors opened, not the script's own, so a step
+  naming a value local to the script would end that proof's goals, and the page would say where and why. A `TRY`, `ORELSE`, `FIRST`
+  or repeat is one step, with the goal before it, not the goals inside it. All 24 of `isolationScript.sml`'s proofs replay to the end,
+  with no goal left, and `test.sh` fails if one does not.
 - The page shows the goal before each step and, inside the `k + 1` case of a proof with `decreases`, the claim for `k` above it,
   marked "by induction". The trust report is per file: what each theorem rests on, and the definitions its statement uses.
 

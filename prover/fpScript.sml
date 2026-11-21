@@ -106,8 +106,7 @@ fun frag_code src f : string list =
   | T.FFOpen o' => ["val _ = gs := " ^ open_code o' ^ " (!gs);"]
   | T.FFMid m => ["val _ = gs := " ^ mid_code m ^ " (!gs);"]
   | T.FFClose c => ["val _ = gs := " ^ close_code c ^ " (!gs);"]
-  | T.FGroup (_, ls) =>
-      ["val _ = gs := goalFrag.open_paren (!gs);"] @ List.concat (map (frag_code src) ls) @ ["val _ = gs := goalFrag.close_paren (!gs);"]
+  | T.FGroup (_, ls) => List.concat (map (frag_code src) ls)    (* a span only, as TacticParse's own slicer reads it *)
   | T.FBracket (o', ls, c, _) =>
       ["val _ = gs := " ^ open_code o' ^ " (!gs);"] @ List.concat (map (frag_code src) ls) @ ["val _ = gs := " ^ close_code c ^ " (!gs);"]
   | T.FMBracket (o', m, c, lss, _) =>
@@ -117,14 +116,27 @@ fun frag_code src f : string list =
                                 (List.tabulate (length lss, fn i => i), lss)) @
       ["val _ = gs := " ^ close_code c ^ " (!gs);"]
 
+(* At the end of a replay no goal should be left: the replay then did what the script did. *)
+fun finished name gs =
+  case (goalFrag.top_goals (!gs) handle _ => []) of
+    [] => ()
+  | left => stopped := (name, (case !steps of (l, _, _) :: _ => l | [] => 0),
+                        Int.toString (length left) ^ " goals were left at the end of the replay") :: !stopped
+
 fun at pos text gs = record pos text (goalFrag.top_goals (!gs)) handle _ => ()
+
+(* A TRY, an ORELSE or FIRST, or a repeat is replayed as one step: taken apart, a failure inside it would not be caught as it is when
+   the whole runs, since goalFrag leaves the choice of alternative to whoever steps through. *)
+fun whole e = case e of T.Try _ => true | T.First _ => true | T.Repeat _ => true
+                      | T.LTry _ => true | T.LFirst _ => true | T.LRepeat _ => true | T.LFirstLT _ => true | _ => false
 
 (* Each theorem's replay is one SML file of its own, so that a step that does not compile or fails stops that theorem only. *)
 fun replay thy src (name, tac) =
   let
-    val frags = T.linearize (fn _ => false) (T.parseTacticBlock tac)
+    val frags = T.linearize whole (T.parseTacticBlock tac)
     val code = ["val gs = ref (goalFrag.new_goal ([], concl (DB.fetch \"" ^ thy ^ "\" \"" ^ name ^ "\")));"] @
-               List.concat (map (frag_code src) frags)
+               List.concat (map (frag_code src) frags) @
+               ["val _ = fpScript.finished " ^ Lib.mlquote name ^ " gs;"]
     val text = String.concatWith "\n" code ^ "\n"
   in
     use_string text
