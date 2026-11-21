@@ -2,7 +2,7 @@
 // held zero-extended in 64-bit words, and every result is too. Operations are numbered in their datatype's order.
 //
 // Floats are binary32 in software: every rounded operation computes an integer q, an exponent e and whether bits below q were lost, and
-// rnd rounds that to nearest even.
+// rnd32 rounds that to nearest even.
 
 // Sign extension of the low 32 bits.
 fun sx(1 x) {
@@ -52,7 +52,7 @@ fun canon(1 x) {
 
 // The value (q + d) * 2^(e - 512), for some d with 0 <= d < 1 that is 0 just when sk is 0, rounded to nearest even, with the sign sg (0
 // or 2^31); zs if it rounds to zero. q is not 0 and below 2^63, and at least 2^25 if sk is not 0; e is at least 200.
-fun rnd(1 sg, 1 zs, 1 q, 1 sk, 1 e) {
+fun rnd32(1 sg, 1 zs, 1 q, 1 sk, 1 e) {
   var qq = q;
   var ee = e;
   if (sk == 0) {
@@ -97,7 +97,7 @@ fun udiv64(1 x, 1 y) {
   return q;
 }
 
-fun fadd(1 x, 1 y) {
+fun fadd32(1 x, 1 y) {
   var ax = x & 2147483647;
   var ay = y & 2147483647;
   if ((ax >+ 2139095040) || (ay >+ 2139095040)) { return 2143289344; }
@@ -132,11 +132,11 @@ fun fadd(1 x, 1 y) {
   var q = aa + bs;
   if (((a ^ b) & 2147483648) != 0) { q = aa - bs - sk; }
   if (q == 0) { return x & y & 2147483648; }
-  var 1 res = rnd(a & 2147483648, 0, q, sk, ea + 324);
+  var 1 res = rnd32(a & 2147483648, 0, q, sk, ea + 324);
   return res;
 }
 
-fun fmul(1 x, 1 y) {
+fun fmul32(1 x, 1 y) {
   var ax = x & 2147483647;
   var ay = y & 2147483647;
   if ((ax >+ 2139095040) || (ay >+ 2139095040)) { return 2143289344; }
@@ -152,11 +152,11 @@ fun fmul(1 x, 1 y) {
   var eb = (y >>> 23) & 255;
   var mb = y & 8388607;
   if (eb == 0) { eb = 1; } else { mb = mb | 8388608; }
-  var 1 res = rnd(sg, sg, ma * mb, 0, ea + eb + 212);
+  var 1 res = rnd32(sg, sg, ma * mb, 0, ea + eb + 212);
   return res;
 }
 
-fun fdiv(1 x, 1 y) {
+fun fdiv32(1 x, 1 y) {
   var ax = x & 2147483647;
   var ay = y & 2147483647;
   if ((ax >+ 2139095040) || (ay >+ 2139095040)) { return 2143289344; }
@@ -195,11 +195,11 @@ fun fdiv(1 x, 1 y) {
   var 1 qd = udiv64(n, mb);
   var sk = 0;
   if (n != qd * mb) { sk = 1; }
-  var 1 res = rnd(sg, sg, qd, sk, ka + 473 - kb);
+  var 1 res = rnd32(sg, sg, qd, sk, ka + 473 - kb);
   return res;
 }
 
-fun fsqrt(1 x) {
+fun fsqrt32(1 x) {
   var ax = x & 2147483647;
   if (ax >+ 2139095040) { return 2143289344; }
   if (ax == 0) { return x; }
@@ -228,12 +228,12 @@ fun fsqrt(1 x) {
   }
   var sk = 0;
   if (r * r != mm) { sk = 1; }
-  var 1 res = rnd(0, 0, r, sk, (k >>> 1) + 322);
+  var 1 res = rnd32(0, 0, r, sk, (k >>> 1) + 322);
   return res;
 }
 
 // Float to integer, rounding toward zero and saturating, NaN 0: signed, or unsigned if uns is not 0.
-fun ftoi(1 x, 1 uns) {
+fun ftoi32(1 x, 1 uns) {
   var ax = x & 2147483647;
   if (ax >+ 2139095040) { return 0; }
   var neg = x & 2147483648;
@@ -273,7 +273,7 @@ fun itof(1 x, 1 uns) {
     sg = 2147483648;
     mag = (0 - x) & 4294967295;
   }
-  var 1 res = rnd(sg, 0, mag << 31, 0, 481);
+  var 1 res = rnd32(sg, 0, mag << 31, 0, 481);
   return res;
 }
 
@@ -284,7 +284,7 @@ fun fkey(1 x) {
 }
 
 // Float comparison: equal if op is 0, less if 1, less or equal if 2; false on a NaN.
-fun fcmp(1 op, 1 x, 1 y) {
+fun fcmp32(1 op, 1 x, 1 y) {
   if (((x & 2147483647) >+ 2139095040) || ((y & 2147483647) >+ 2139095040)) { return 0; }
   var 1 a = fkey(x);
   var 1 b = fkey(y);
@@ -306,15 +306,15 @@ fun un(1 op, 1 x) {
     return a;
   }
   if (op == 4) {
-    var 1 sq = fsqrt(x);
+    var 1 sq = fsqrt32(x);
     return sq;
   }
   if (op == 5) {
-    var 1 fi = ftoi(x, 0);
+    var 1 fi = ftoi32(x, 0);
     return fi;
   }
   if (op == 6) {
-    var 1 fu = ftoi(x, 1);
+    var 1 fu = ftoi32(x, 1);
     return fu;
   }
   if (op == 7) {
@@ -376,22 +376,22 @@ fun bin(1 op, 1 x, 1 y) {
     return 0;
   }
   if (op == 19) {
-    var 1 fa = fadd(x, y);
+    var 1 fa = fadd32(x, y);
     return fa;
   }
   if (op == 20) {
-    var 1 fs = fadd(x, y ^ 2147483648);
+    var 1 fs = fadd32(x, y ^ 2147483648);
     return fs;
   }
   if (op == 21) {
-    var 1 fm = fmul(x, y);
+    var 1 fm = fmul32(x, y);
     return fm;
   }
   if (op == 22) {
-    var 1 fd = fdiv(x, y);
+    var 1 fd = fdiv32(x, y);
     return fd;
   }
-  var 1 fc = fcmp(op - 23, x, y);
+  var 1 fc = fcmp32(op - 23, x, y);
   return fc;
 }
 

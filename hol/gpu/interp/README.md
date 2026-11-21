@@ -11,7 +11,7 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | [`gpuRepScript.sml`](gpuRepScript.sml) | How memory holds a dispatch, and `ops_ok`, what the proofs need of the operations |
 | [`gpuRoundScript.sml`](gpuRoundScript.sml) | **`rnd_spec_round`:** rounding a value given as an integer, an exponent and whether bits were lost, to nearest even, against `machine_ieee` |
 | [`gpuFloatScript.sml`](gpuFloatScript.sml) | Each float operation as a function on words (`fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w`, `ftoi_w`, `fkey`), proved equal to `machine_ieee`'s |
-| [`gpuFopsScript.sml`](gpuFopsScript.sml) | `gpuops.pnk`'s float functions (`rnd`, `udiv64`, `fadd`, `fmul`, `fdiv`, `fsqrt`, `itof`, `ftoi`, `fkey`, `fcmp`) against those functions |
+| [`gpuFopsScript.sml`](gpuFopsScript.sml) | `gpuops.pnk`'s float functions (`rnd32`, `udiv64`, `fadd32`, `fmul32`, `fdiv32`, `fsqrt32`, `itof`, `ftoi32`, `fkey`, `fcmp32`) against those functions; named apart from the VM's double-precision ones, since the channel puts both in one program |
 | [`gpuOpsScript.sml`](gpuOpsScript.sml) | **`ops_in_ok`:** `gpuops.pnk`'s `un`, `bin` and `atom` meet `ops_ok`, against `unop`, `binop` and `aop` |
 | [`gpuEvScript.sml`](gpuEvScript.sml) | **`ev_correct`:** the expression evaluator computes `eval`, by induction on the expression |
 | [`gpuThrScript.sml`](gpuThrScript.sml) | What stores do to the representation: the kernel and the control block untouched, frames and registers by name, popping a frame |
@@ -44,7 +44,7 @@ It is built up loop by loop, each against a function on one thread or one workgr
   divides the magnitudes and fixes the sign, as `word_quot` and `word_rem` are defined. Float negation and absolute value flip or clear
   the sign bit, and a NaN is made canonical by its bits (`nan_bits`).
 - **The floats** (`gpuRound`, `gpuFloat`, `gpuFops`): each rounded operation computes an integer, an exponent and whether bits below the
-  integer were lost, exactly, and `rnd` rounds that to nearest even; `rnd_spec_round` proves the rounding against `machine_ieee`'s
+  integer were lost, exactly, and `rnd32` rounds that to nearest even; `rnd_spec_round` proves the rounding against `machine_ieee`'s
   `float_round`, subnormals and overflow to infinity included. On words, `fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w` and `ftoi_w`
   are proved equal to `fp32_add`, `fp32_mul`, `fp32_div`, `fp32_sqrt`, `int_to_fp32` and `fp32_to_int` with NaNs made canonical, and the
   comparisons to the order of `fkey`. The Pancake functions are then proved to compute those: their loops (normalising a significand,
