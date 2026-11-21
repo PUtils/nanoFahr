@@ -58,7 +58,7 @@ and stmt' =
   | Contradiction
   | LetS of string * expr               (* let x = e; *)
   | IfS of expr * stmt list * stmt list option
-  | MatchS of expr * (pat * stmt list) list
+  | MatchS of expr * (pat list * stmt list) list    (* an arm may name several cases: Halt | Li | Mov => { ... } *)
   | Assert of expr
   | Decl of ty * string * expr          (* i64 x = 0; *)
   | Assign of expr * string * expr      (* x = e;  x += e;  x -= e; *)
@@ -343,7 +343,8 @@ fun parse (src : string) : item list =
               (advance (); sym "(";
                let val e = expr false val _ = sym ")" val _ = sym "{"
                    fun arms acc = if is_sym "}" then (advance (); rev acc)
-                                  else let val p = pat () val _ = sym "=>" in arms ((p, block ()) :: acc) end
+                                  else let val ps = choice () val _ = sym "=>" in arms ((ps, block ()) :: acc) end
+                   and choice () = let val p = pat () in if is_sym "|" then (advance (); p :: choice ()) else [p] end
                in MatchS (e, arms []) end)
           | ID "while" =>
               (advance (); sym "(";
@@ -556,7 +557,9 @@ and print_stmt n (St (_, s)) =
    | IfS _ => print_if n s
    | MatchS (e, arms) =>
        "match (" ^ print_expr 0 e ^ ") {\n" ^
-       String.concat (map (fn (p, b) => indent (n + 1) ^ print_pat p ^ " => " ^ print_block (n + 1) b ^ "\n") arms) ^ indent n ^ "}"
+       String.concat (map (fn (ps, b) => if null ps then raise Unprintable "an arm with no pattern"
+                                          else indent (n + 1) ^ String.concatWith " | " (map print_pat ps) ^ " => " ^
+                                               print_block (n + 1) b ^ "\n") arms) ^ indent n ^ "}"
    | While (c, l, b) => "while (" ^ print_expr 0 c ^ ")" ^ print_loopspec n l ^ "\n" ^ indent n ^ print_block n b
    | For (St (_, i), c, St (_, x), l, b) =>
        "for (" ^ print_simple i ^ "; " ^ print_expr 0 c ^ "; " ^ print_simple x ^ ")" ^ print_loopspec n l ^ "\n" ^

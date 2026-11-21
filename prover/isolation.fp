@@ -190,7 +190,7 @@ theorem read_bytes_exact(num n, fn(num) -> word8 m, num a, num i)
         0 => { contradiction; }    // nothing is below 0
         k + 1 => {
             match (i) {
-                0 => { by simplify(read_bytes, element); }
+                0 => { by simplify(read_bytes); }
                 j + 1 => {
                     read_bytes_exact(k, m, a + 1, j);
                     by simplify(read_bytes, element);
@@ -269,14 +269,43 @@ theorem exec_agree(floatops fo, hosts<'a> host, prog p, state s1, state s2, 'a w
     ensures  agree(p, first(exec(fo, host, p, s1, w, i)), first(exec(fo, host, p, s2, w, i)))
          and second(exec(fo, host, p, s1, w, i)) == second(exec(fo, host, p, s2, w, i))
 {
-    // Loads and the bytes a host is shown come from inside the block only, where the two memories agree.
-    have forall num a, num n where a + n <= p.mem_size implies load_le(s1.mem, a, n) == load_le(s2.mem, a, n)
-        by strip, apply(load_le_agree), simplify(agree);
-    have forall num a, num n where a + n <= p.mem_size implies read_bytes(s1.mem, a, n) == read_bytes(s2.mem, a, n)
-        by strip, apply(read_bytes_agree), simplify(agree);
-    // The rest is one case per instruction.
-    by simplify(agree), cases(i), simplify(exec), rewrite(), simplify(in_bounds), split_pairs,
-       simplify(goto, mem_write, write_bytes), rewrite(), simplify();
+    have s1.regs == s2.regs and s1.pc == s2.pc and s1.fuel == s2.fuel and s1.stat == s2.stat
+         and forall num x where x < p.mem_size implies s1.mem(x) == s2.mem(x)    by simplify(agree);
+    // One case per instruction. An instruction sees the registers, which agree, and memory only inside the block.
+    match (i) {
+        // Halting changes the status only.
+        Halt => { by simplify(exec, agree); }
+        // These change registers and the pc, and keep memory as it is, so the two still agree.
+        Li | Mov | Ext | Alu | FBin | FCmp | FUn | Jmp | Bnz | Jal | Jr => { by simplify(exec, goto_agree); }
+        // Division traps on the same zero divisor in both, and otherwise is one of the above.
+        Divu | Remu | Divs | Rems => { by simplify(exec), split_ifs, simplify(agree, goto_agree); }
+        // A load inside the block reads bytes on which the two memories agree.
+        Load(wd, a, b, imm) => {
+            let ea = to_num(s1.regs(b) + sign_extend(imm));
+            if (in_bounds(p, ea, width_bytes(wd))) {
+                load_le_agree(width_bytes(wd), s1.mem, s2.mem, ea)    by arith(in_bounds);
+                by simplify(exec, goto_agree);
+            } else {
+                by simplify(exec, agree);
+            }
+        }
+        // A store writes the same bytes at the same place in both.
+        Store => { by simplify(exec), split_ifs, simplify(agree, goto_agree, mem_write); }
+        // The host is given r1 and r2, which agree, so it answers the same.
+        Host => { by simplify(exec), split_ifs, split_pairs, simplify(agree, goto_agree); }
+        // The host is shown bytes inside the block, the same in both, so it answers the same, and both write its answer
+        // the same way.
+        HostIo => {
+            let a = to_num(s1.regs(1));
+            let n = to_num(s1.regs(2));
+            if (in_bounds(p, a, n)) {
+                read_bytes_agree(n, s1.mem, s2.mem, a)    by arith(in_bounds);
+                by simplify(exec), split_ifs, split_pairs, split_ifs, simplify(agree, goto_agree, write_bytes);
+            } else {
+                by simplify(exec), split_ifs, simplify(agree);
+            }
+        }
+    }
 }
 
 // Memory outside the block cannot influence the program at all, not even through what it reads: start two states that
@@ -329,7 +358,7 @@ theorem module_off_traps(floatops fo, hosts<'a> host, prog p, state s, 'a w)
     requires 96 <= to_num(p.code_byte(s.pc * 8 + 0))
     ensures  first(step(fo, host, p, s, w)).stat == Trapped(Illegal)
 {
-    by rewrite(step_running), simplify(fetch, module_on, charged);
+    by rewrite(step_running), simplify(fetch, module_on);
 }
 
 spec bool is_float(instr x) {

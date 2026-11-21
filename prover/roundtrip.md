@@ -37,7 +37,7 @@ item; `parse_file` reads each item with the comments taken out and goes on after
 A tree prints, in `fpSyntax.sml` and in `wf`, when its names are names (a letter or `_`, then letters, digits and `_`, then primes;
 not a keyword; not `_` in a pattern), its numbers are digits, its type variables `'a`, its operators the sixteen of the grammar, its
 quantifiers `forall` or `exists`, its parameter modifiers `read` or `write`, and its comment lines one line each; when tuples have
-two parts or more, `with` and `match` and quantifiers at least one field, arm or variable, `by` and `import` at least one name, an
+two parts or more, `with` and `match` and quantifiers at least one field, arm or variable, an arm of a match statement at least one pattern, `by` and `import` at least one name, an
 array is not one of functions, the head of a `for` is two simple statements; and when what is assigned to, or incremented, is a
 name, a field or an element.
 

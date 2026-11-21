@@ -81,8 +81,8 @@ and stmtH (S.St (_, s)) =
   | S.LetS (x, e) => app "LetS" [str x, exH e]
   | S.IfS (x, a, b) => app "IfS" [exH x, blockH a, opt (listSyntax.mk_list_type stmtT_) (Option.map blockH b)]
   | S.MatchS (e, arms) =>
-      app "MatchS" [exH e, lst (pairSyntax.mk_prod (patT_, listSyntax.mk_list_type stmtT_))
-                               (map (fn (p, b) => mk_pair (patH p, blockH b)) arms)]
+      app "MatchS" [exH e, lst (pairSyntax.mk_prod (listSyntax.mk_list_type patT_, listSyntax.mk_list_type stmtT_))
+                               (map (fn (ps, b) => mk_pair (lst patT_ (map patH ps), blockH b)) arms)]
   | S.Assert e => app "Assert" [exH e]
   | S.Decl (t, x, e) => app "Decl" [tyH t, str x, exH e]
   | S.Assign (l, o', r) => app "Assign" [exH l, str o', exH r]

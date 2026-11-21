@@ -92,12 +92,13 @@ stmt      = "have" expr [ "by" reasons ] ";"          a fact, proved here, known
           | "contradiction" ";"                       the facts contradict each other: last in its block
           | "let" name "=" expr ";"                   a name for an expression
           | "if" "(" expr ")" block [ "else" ( block | if ) ]
-          | "match" "(" expr ")" "{" { pat "=>" block } "}"
+          | "match" "(" expr ")" "{" { arm "=>" block } "}"
           | "assert" expr ";"                         in an example
           | "return" expr ";"
           | "while" "(" expr ")" loop block
           | "for" "(" simple ";" expr ";" simple ")" loop block
           | simple ";"
+arm       = pat { "|" pat }                           Halt | Li | Mov: one block for several cases
 simple    = type name "=" expr | expr ( "=" | "+=" | "-=" ) expr | expr ( "++" | "--" ) | name "(" [ expr { "," expr } ] ")"
 loop      = { "invariant" expr } [ "decreases" expr ]
 reasons   = reason { "," reason }
@@ -127,6 +128,12 @@ reason    = name                                      a fact (a theorem, or a de
   `k` for `n`, is the induction hypothesis.
 - **Facts** are known from where they are proved on, one for each part of an `and`. An `exists` names its witnesses as written:
   after `have exists int t where P;`, `t` is a name, and `P` is known of it. The same holds for what a lemma call ensures.
+- **Cases in a proof.** A `match` in a proof has one arm per constructor, or `_` for the rest. An arm may name several
+  constructors, `Halt | Li | Mov => { ... }`, and a constructor's bare name stands for it with any arguments, unnamed. The
+  block is proved once for each case it covers, so an arm groups the cases that hold for one reason and its `by` says which
+  facts that reason is: the automation is used at the leaves, one group at a time, and the source states what each use closes.
+  A failure in an arm for several cases, or in `_`, names the case, `in the case Load(wd, a, b, imm): ...`, before the goal
+  left. Each pattern of an arm must be a case of what is matched, named once in the whole match.
 - **A lemma call** passes its arguments in the order of the lemma's parameters. A theorem of an imported theory takes them in
   the order of its outer `forall`, and an implication under it is its requires.
 - **Methods:** `simplify` (HOL's `gvs`, with the facts here), `rewrite` (`rw`, which also splits cases), `use` (`metis_tac`),
@@ -136,3 +143,8 @@ reason    = name                                      a fact (a theorem, or a de
   that follows from the `int` equations here, by `INT_RING_TAC`; a goal that is not one is left as it is), `by_contradiction`. A `by` list runs its methods in order,
   each given the list's facts; a list of facts only is `simplify`. A block with nothing to close it ends with `simplify()`,
   then `use()`. The library fact `update` evaluates `update(x, v, f)(y)`.
+- **Each fact a `by` names is needed.** After a step closes, it is run again without each of its facts in turn (a fact alone in
+  the list, or one given to `simplify`, `rewrite`, `use`, `arith` or `split_pairs`), and it must fail without it. A `by` run for
+  several goals, as in an arm for several cases, needs a fact if one of those goals does. A fact never needed refuses the
+  theorem, at the line of the `by`: `charged is not needed here: the step closes without it`. So a `by` list is what the step
+  uses, and a reader can trust it as that. The lemma of `apply` and `forward` is not checked, nor are methods.

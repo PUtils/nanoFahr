@@ -92,12 +92,15 @@ fun stmt d : S.stmt =
     | 6 => simple 2
     | 7 => S.IfS (expr 2, block (d - 1), if rand 2 = 0 then NONE else SOME (block (d - 1)))
     | 8 => S.IfS (expr 2, block (d - 1), SOME [stmt (d - 1)])
-    | 9 => S.MatchS (expr 2, many 0 3 (fn () => (pat 1, block (d - 1))))
+    | 9 => S.MatchS (expr 2, many 0 3 (fn () => (arm_pats (), block (d - 1))))
     | 10 => S.While (expr 2, loopspec (), block (d - 1))
     | 11 => S.For (S.St (0, simple 1), expr 2, S.St (0, simple 1), loopspec (), block (d - 1))
     | _ => simple 2)
 
 and block d = many 0 3 (fn () => stmt d)
+
+(* An arm of a match in a proof may name several cases; one with none is for the printer to refuse. *)
+and arm_pats () = if !bad andalso rand 20 = 0 then [] else if rand 3 = 0 then many 2 3 (fn () => pat 1) else [pat 1]
 
 fun param () = (many 0 1 (fn () => pick ["read", "write"]), ty 2, nm ())
 

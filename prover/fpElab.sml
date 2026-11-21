@@ -632,6 +632,52 @@ fun reasons_tac ctx line (rs : S.reason list) : tactic =
     if null steps then (fn g => gvs shared g) else List.foldl (fn (s, acc) => acc THEN step s) ALL_TAC steps
   end
 
+(* Each fact a by names must be needed: the step, run again without it, must fail. A fact named at one place may be needed for
+   only some of the goals it closes there, as in an arm for several cases, so a fact is needed if it is needed once, and the
+   theorem is refused at its end if a fact is never needed. *)
+val fact_methods = ["simplify", "rewrite", "use", "arith", "split_pairs"]
+
+fun bare rs = map (fn S.RName n => if mem n methods then S.RCall (n, []) else S.RName n | r => r) rs
+
+(* The facts of a by, in order, as the place each is written and the name it is written as. *)
+fun fact_slots rs =
+  List.concat (map (fn S.RName n => [S.print_reason (S.RName n)]
+                     | S.RCall (m, args) => if mem m fact_methods then map (fn a => S.print_expr 0 a) args else []
+                     | _ => []) (bare rs))
+
+(* The same by, without its k-th fact. *)
+fun without k rs =
+  let
+    val i = ref 0
+    fun keep () = (i := !i + 1; !i - 1 <> k)
+  in
+    List.mapPartial (fn S.RName n => if keep () then SOME (S.RName n) else NONE
+                      | S.RCall (m, args) => if mem m fact_methods then SOME (S.RCall (m, List.filter (fn _ => keep ()) args))
+                                             else SOME (S.RCall (m, args))
+                      | r => SOME r) (bare rs)
+  end
+
+val needed : ((int * int) * (string * bool)) list ref = ref []
+
+fun note line k name was_needed =
+  case assoc (line, k) (!needed) of
+    SOME (_, b) => needed := ((line, k), (name, b orelse was_needed)) :: List.filter (fn (key, _) => key <> (line, k)) (!needed)
+  | NONE => needed := ((line, k), (name, was_needed)) :: !needed
+
+fun closes (tac : tactic) g = (null (fst (tac g)) handle Interrupt => raise Interrupt | _ => false)
+
+fun check_needed ctx line rs (tac_of : S.reason list -> tactic) : tactic = fn g =>
+  let val result = tac_of rs g
+      val _ = List.foldl (fn (name, k) => (note line k name (not (closes (tac_of (without k rs)) g)); k + 1)) 0 (fact_slots rs)
+  in result end
+
+fun unneeded_facts () =
+  case List.filter (fn (_, (_, b)) => not b) (!needed) of
+    [] => ()
+  | bad => let val ((line, _), (name, _)) = List.last (Listsort.sort (fn (((a, i), _), ((b, j), _)) =>
+                                                                         case Int.compare (b, a) of EQUAL => Int.compare (j, i) | c => c) bad)
+           in err line (name ^ " is not needed here: the step closes without it. A by names the facts it uses, so leave it out") end
+
 val default_tac : tactic = fn g => ((gvs [] THEN NO_TAC) ORELSE metis_tac []) g
 
 fun by_what [] = "the automation"
@@ -703,7 +749,7 @@ fun call_tac (ctx : pctx) line f args rs : tactic = fn g =>
       let val (r, _) = dest_imp (concl inst) in
         (SUBGOAL_THEN r (fn rth => obtain line (MP inst rth))
          THENL [closing line ("proving the requires of " ^ f ^ ", " ^ by_what rs)
-                  (if null rs then default_tac else reasons_tac ctx line rs), ALL_TAC]) g
+                  (if null rs then default_tac else check_needed ctx line rs (reasons_tac ctx line)), ALL_TAC]) g
       end
     else obtain line inst g
   end
@@ -724,35 +770,53 @@ fun match_tac (ctx : pctx) line e arms block : tactic = fn (g as (asl, w)) =>
     val ctors = map ctor_of disjs
     val used = ref []
     fun same c k = let val a = dest_thy_const c val b = dest_thy_const k in #Name a = #Name b andalso #Thy a = #Thy b end
+    (* The names a pattern gives the arguments of the constructor c, if it is a pattern for c. A constructor's bare name is
+       it with any arguments, unnamed. *)
+    fun single c p =
+      case p of
+        S.PCon (k, ps) => if same c (find_const line k)
+                          then SOME (map (fn S.PVar v => SOME v | S.PWild => NONE | _ => err line "patterns inside patterns are not elaborated yet") ps)
+                          else NONE
+      | S.PVar v => (case find_const_opt line v of SOME k => if is_ctor k andalso same c k then SOME [] else NONE
+                                                 | NONE => err line ("a catch-all " ^ v ^ " is not elaborated in proofs yet; write _"))
+      | S.PNum "0" => if same c numSyntax.zero_tm then SOME [] else NONE
+      | S.PSucc v => if same c numSyntax.suc_tm then SOME [SOME v] else NONE
+      | S.PWild => NONE
+      | _ => err line "this pattern is not elaborated yet"
+    (* An arm may name several cases, Halt | Li | Mov; each must be a case of what is matched, and named once. *)
+    val _ = List.app (fn (ps, _) =>
+                        if length ps < 2 then ()
+                        else List.app (fn q => if q = S.PWild then err line "_ cannot be one of several patterns: it is all the rest"
+                                               else if List.exists (fn c => Option.isSome (single c q)) ctors then ()
+                                               else err line (S.print_pat q ^ " is not a case of " ^ show_term x)) ps) arms
     fun arm_for c =
       let
-        fun names_of (i, (p, body)) =
-          case p of
-            S.PCon (k, ps) => if same c (find_const line k)
-                              then SOME (i, map (fn S.PVar v => SOME v | S.PWild => NONE | _ => err line "patterns inside patterns are not elaborated yet") ps, body)
-                              else NONE
-          | S.PVar v => (case find_const_opt line v of SOME k => if is_ctor k andalso same c k then SOME (i, [], body) else NONE
-                                                     | NONE => err line ("a catch-all " ^ v ^ " is not elaborated in proofs yet; write _"))
-          | S.PNum "0" => if same c numSyntax.zero_tm then SOME (i, [], body) else NONE
-          | S.PSucc v => if same c numSyntax.suc_tm then SOME (i, [SOME v], body) else NONE
-          | S.PWild => NONE
-          | _ => err line "this pattern is not elaborated yet"
+        fun names_of (i, (ps, body)) =
+          case List.mapPartial (single c) ps of
+            [ns] => SOME (i, ns, body)
+          | [] => NONE
+          | _ => err line ("this arm names " ^ alias_of c ^ " twice")
         val indexed = ListPair.zip (List.tabulate (length arms, fn i => i), arms)
       in
         case List.mapPartial names_of indexed of
           [a] => a
-        | [] => (case List.find (fn (_, (p, _)) => p = S.PWild) indexed of
+        | [] => (case List.find (fn (_, (ps, _)) => ps = [S.PWild]) indexed of
                    SOME (i, (_, body)) => (i, [], body)
                  | NONE => err line ("this match does not cover " ^ alias_of c))
         | _ => err line ("this match has two arms for " ^ alias_of c)
       end
+    (* An arm for several cases is proved once for each, and a failure says which case it was. *)
+    fun several i = case #1 (List.nth (arms, i)) of [S.PWild] => true | [_] => false | _ => true
+    fun in_case i eq (tac : tactic) : tactic =
+      if not (several i) then tac
+      else fn g => tac g handle Elab (msg, l) => raise Elab ("in the case " ^ show_term (rhs (concl eq)) ^ ": " ^ msg, l)
     fun disj_tac (c, d) : thm_tactic = fn dth =>
       let
         val (i, names, body) = arm_for c
         val _ = used := i :: !used
         val (bvs, _) = strip_exists d
         fun choose [] _ = (fn eq => (if is_var x then SUBST_ALL_TAC eq else (ASSUME_TAC eq THEN TRY (SUBST1_TAC eq)))
-                                    THEN block (#2 (List.nth (arms, i))))
+                                    THEN in_case i eq (block (#2 (List.nth (arms, i)))))
           | choose (bv :: rest) ns = fn th => fn (g as (asl, w)) =>
               let val name = case ns of (SOME n) :: _ => n | _ => fst (dest_var bv)
                   val v = variant (free_varsl (concl th :: w :: asl)) (mk_var (name, type_of bv))
@@ -790,10 +854,10 @@ and block' (ctx : pctx) (ss : S.stmt list) : tactic =
           S.Have (e, rs) =>
             (fn g => (SUBGOAL_THEN (elab_in ctx g line (SOME bool) e) (obtain line)
                       THENL [closing line ("have " ^ pr e ^ ", " ^ by_what rs)
-                               (if null rs then default_tac else reasons_tac ctx line rs),
+                               (if null rs then default_tac else check_needed ctx line rs (reasons_tac ctx line)),
                              block ctx rest]) g)
         | S.CallS (f, args, rs) => call_tac ctx line f args rs THEN block ctx rest
-        | S.By rs => (last "a by"; closing line (by_what rs) (reasons_tac ctx line rs))
+        | S.By rs => (last "a by"; closing line (by_what rs) (check_needed ctx line rs (reasons_tac ctx line)))
         | S.Contradiction =>
             (last "contradiction";
              closing line "contradiction" (fn g => ((CCONTR_TAC THEN gvs [] THEN NO_TAC) ORELSE metis_tac []) g))
@@ -862,8 +926,8 @@ fun theorem_item line {name, params, requires, decreases, ensures, body, lines} 
                                 | _ => err line ("a proof with decreases is one match on " ^ n ^ ", with arms 0 and k + 1")
             val (zero, (k, succ)) =
               case arms of
-                [(S.PNum "0", z), (S.PSucc k, s)] => (z, (k, s))
-              | [(S.PSucc k, s), (S.PNum "0", z)] => (z, (k, s))
+                [([S.PNum "0"], z), ([S.PSucc k], s)] => (z, (k, s))
+              | [([S.PSucc k], s), ([S.PNum "0"], z)] => (z, (k, s))
               | _ => err aline ("the match on " ^ n ^ " has two arms, 0 and k + 1")
             val rest = List.filter (fn (x, _) => x <> n) ps
             val kv = mk_var (k, num_ty)
@@ -879,9 +943,11 @@ fun theorem_item line {name, params, requires, decreases, ensures, body, lines} 
                      block {thm = name, line = aline, lets = [], ih = SOME (ih, n, kv), params = ps} succ)]
           end
       | SOME _ => err line "decreases names a parameter"
+    val _ = needed := []
     val th = TAC_PROOF (([], goal), tac)
                handle e as Elab _ => raise e
                     | e => err line ("the proof of " ^ name ^ " did not go through: " ^ hol_msg e)
+    val _ = unneeded_facts ()
     val _ = save_thm (name, th)
   in metas := (name, {params = ps, nreq = nreq}) :: !metas; th end
 

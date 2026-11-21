@@ -30,7 +30,7 @@ End
 
 Datatype:
   stmt = Have expr (reason list) | CallS string (expr list) (reason list) | By (reason list) | Contradiction
-       | LetS string expr | IfS expr (stmt list) (stmt list option) | MatchS expr ((pat # stmt list) list)
+       | LetS string expr | IfS expr (stmt list) (stmt list option) | MatchS expr ((pat list # stmt list) list)
        | Assert expr | Decl ty string expr | Assign expr string expr | Incr expr string | Return expr
        | While expr (expr list # expr option) (stmt list)
        | For stmt expr stmt (expr list # expr option) (stmt list)
@@ -261,6 +261,12 @@ Definition pby_def:
   pby rs = if rs = [] then [] else [sp; kw "by"; sp] ++ pcommas preason rs
 End
 
+(* The patterns of an arm of a match statement, which may name several cases: Halt | Li | Mov. *)
+Definition pchoice_def:
+  pchoice [] = [] /\
+  pchoice (p :: ps) = ppat p ++ (if ps = [] then [] else [sp; sy "|"; sp] ++ pchoice ps)
+End
+
 Definition ind_def:
   ind n = if n = 0 then [] else [Ws (REPLICATE (4 * n) #" ")]
 End
@@ -309,7 +315,7 @@ Definition praw_def:
   (pelse1 n [] = pblock n []) /\
   (pelse1 n (s :: ss) = if is_single_if (s :: ss) then praw n s else pblock n (s :: ss)) /\
   (psarms m [] = []) /\
-  (psarms m ((p, b) :: arms) = ind m ++ ppat p ++ [sp; sy "=>"; sp] ++ pblock m b ++ [nl] ++ psarms m arms)
+  (psarms m ((ps, b) :: arms) = ind m ++ pchoice ps ++ [sp; sy "=>"; sp] ++ pblock m b ++ [nl] ++ psarms m arms)
 Termination
   WF_REL_TAC `measure (\x. case x of
                  INL (n, s) => 4 * stmt_size s
@@ -317,7 +323,7 @@ Termination
                | INR (INR (INL (m, ss))) => 4 * list_size stmt_size ss
                | INR (INR (INR (INL (n, b)))) => 4 * option_size (list_size stmt_size) b + 3
                | INR (INR (INR (INR (INL (n, ss))))) => 4 * list_size stmt_size ss + 2
-               | INR (INR (INR (INR (INR (m, a))))) => 4 * list_size (pair_size pat_size (list_size stmt_size)) a + 3)` >>
+               | INR (INR (INR (INR (INR (m, a))))) => 4 * list_size (pair_size (list_size pat_size) (list_size stmt_size)) a + 3)` >>
   rw[fetch "-" "stmt_size_def"]
 End
 
@@ -451,7 +457,7 @@ Definition wf_stmt_def:
   (wf_stmt (CallS f args rs) = wf_simple (CallS f args rs)) /\
   (wf_stmts [] = T) /\ (wf_stmts (s :: ss) = (wf_stmt s /\ wf_stmts ss)) /\
   (wf_else NONE = T) /\ (wf_else (SOME ss) = wf_stmts ss) /\
-  (wf_sarms [] = T) /\ (wf_sarms ((p, b) :: arms) = (wf_pat p /\ wf_stmts b /\ wf_sarms arms))
+  (wf_sarms [] = T) /\ (wf_sarms ((ps, b) :: arms) = (ps <> [] /\ EVERY wf_pat ps /\ wf_stmts b /\ wf_sarms arms))
 End
 
 Definition wf_param_def:

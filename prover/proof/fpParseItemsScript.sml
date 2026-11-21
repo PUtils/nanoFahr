@@ -119,12 +119,28 @@ Definition rsemi_def:
   rsemi ts = case rexpr ts of SOME (e, r) => (case sym ";" r of SOME r1 => SOME (e, r1) | NONE => NONE) | NONE => NONE
 End
 
+(* p | p | ...: the patterns of an arm of a match statement. *)
+Definition rpats_def:
+  rpats ts =
+    case rpat ts of
+      SOME (p, r) =>
+        (case sym "|" r of
+           SOME r1 =>
+             if LENGTH r1 < LENGTH ts then
+               (case rpats r1 of SOME (ps, r2) => SOME (p :: ps, r2) | NONE => NONE)
+             else NONE
+         | NONE => SOME ([p], r))
+    | NONE => NONE
+Termination
+  WF_REL_TAC `measure LENGTH`
+End
+
 Datatype:
   sgoal = SBlock | SStmts | SStmt | SIf | SArms
 End
 
 Datatype:
-  sres = RSt stmt | RSts (stmt list) | RSArms ((pat # stmt list) list)
+  sres = RSt stmt | RSts (stmt list) | RSArms ((pat list # stmt list) list)
 End
 
 Definition srank_def:
@@ -273,7 +289,7 @@ Definition rst_def:
       (case sym "}" ts of
          SOME r => SOME (RSArms [], r)
        | NONE =>
-           (case rpat ts of
+           (case rpats ts of
               SOME (p, r) =>
                 (case sym "=>" r of
                    SOME r1 =>

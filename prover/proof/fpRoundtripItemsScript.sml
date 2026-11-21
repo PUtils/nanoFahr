@@ -366,7 +366,7 @@ Proof
 QED
 
 Theorem psarms_eq:
-  psarms m [] = [] /\ psarms m ((p, b) :: arms) = ind m ++ ppat p ++ [sp; sy "=>"; sp] ++ pblock m b ++ [nl] ++ psarms m arms
+  psarms m [] = [] /\ psarms m ((ps, b) :: arms) = ind m ++ pchoice ps ++ [sp; sy "=>"; sp] ++ pblock m b ++ [nl] ++ psarms m arms
 Proof
   simp[Once praw_def] >> simp[Once praw_def]
 QED
@@ -449,11 +449,27 @@ Proof
   rw[sarmsf_def, psarms_eq] >> simp[Once rst_def]
 QED
 
-Theorem sarms_cons:
-  wf_pat p /\ blockf b /\ sarmsf arms ==> sarmsf ((p, b) :: arms)
+(* The patterns of an arm, Halt | Li | Mov, read back as they were printed, up to the => after them. *)
+Theorem pchoice_first:
+  ps <> [] ==> sym "}" (toks (pchoice ps) ++ X) = NONE
 Proof
-  rw[sarmsf_def, psarms_eq] >> fs (RA @ [blockf_def]) >> simp (RA @ [Once rst_def, pat_first]) >>
-  simp (RA @ [rpat_rt, pstop_def]) >> simp (RA @ [toks_pblock])
+  Cases_on `ps` >> rw[pchoice_def] >> simp (RA @ [pat_first])
+QED
+
+Theorem rpats_rt:
+  !ps r. ps <> [] /\ EVERY wf_pat ps ==>
+         rpats (toks (pchoice ps) ++ SYM "=>" :: r) = SOME (ps, SYM "=>" :: r)
+Proof
+  Induct >> simp[pchoice_def] >> rpt strip_tac >> simp[Once rpats_def] >> Cases_on `ps = []` >> fs[]
+  >- simp (RA @ [rpat_rt, pstop_def, sym_def])
+  >- (simp (RA @ [rpat_rt, pstop_def, sym_def]) >> `0 < LENGTH (toks (ppat h))` by simp[pat_first] >> simp[])
+QED
+
+Theorem sarms_cons:
+  ps <> [] /\ EVERY wf_pat ps /\ blockf b /\ sarmsf arms ==> sarmsf ((ps, b) :: arms)
+Proof
+  rw[sarmsf_def, psarms_eq] >> fs (RA @ [blockf_def]) >> simp (RA @ [Once rst_def, pchoice_first]) >>
+  simp (RA @ [rpats_rt]) >> simp (RA @ [toks_pblock])
 QED
 
 Theorem semi_ssep[simp]:
@@ -585,7 +601,7 @@ val stmt_tacs = [
 Theorem stmt_rt:
   (!s. wf_stmt s ==> stmtf s) /\
   (!arms. wf_sarms arms ==> sarmsf arms) /\
-  (!a: pat # stmt list. wf_stmts (SND a) ==> blockf (SND a)) /\
+  (!a: pat list # stmt list. wf_stmts (SND a) ==> blockf (SND a)) /\
   (!b: stmt list option. wf_else b ==> elsef b) /\
   (!ss. wf_stmts ss ==> stmtsf ss /\ blockf ss /\ single_if_f ss)
 Proof
@@ -837,9 +853,15 @@ Proof
   Cases_on `l` >> rw[ploopspec_def] >- (Induct_on `q` >> rw[]) >> CASE_TAC >> rw[] >> Induct_on `q` >> rw[]
 QED
 
+Theorem nc_pchoice[simp]:
+  !ps. EVERY nc (toks (pchoice ps))
+Proof
+  Induct >> rw[pchoice_def, nc_pat]
+QED
+
 Theorem nc_stmt:
   (!s n. EVERY nc (toks (praw n s))) /\ (!arms m. EVERY nc (toks (psarms m arms))) /\
-  (!a: pat # stmt list. !n. EVERY nc (toks (pblock n (SND a)))) /\ (!b n. EVERY nc (toks (pelse n b))) /\
+  (!a: pat list # stmt list. !n. EVERY nc (toks (pblock n (SND a)))) /\ (!b n. EVERY nc (toks (pelse n b))) /\
   (!ss. (!m. EVERY nc (toks (pstmts m ss))) /\ (!n. EVERY nc (toks (pblock n ss))) /\
         (!n. EVERY nc (toks (pelse1 n ss))))
 Proof

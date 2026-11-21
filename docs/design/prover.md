@@ -7,7 +7,10 @@ elaborator to HOL4 terms and tactics. [`isolationScript.sml`](../../hol/isolatio
 by HOL4's kernel, and a check compares each statement with the original's as HOL terms. A readability test of the port passed on 2026-11-21. Programs and loop invariants parse and
 print, and are not elaborated. On 2026-11-20, microFahr's `mfc --proofs` began writing a program's
 `spec`, `theorem` and `example` items, with its functions as data of its semantics' slice, for this elaborator; `sum_to.mfahr`,
-a loop, is proved there with a while rule and an invariant (step 7, by way of microFahr's semantics, not yet Fahr's). The rest of
+a loop, is proved there with a while rule and an invariant (step 7, by way of microFahr's semantics, not yet Fahr's). Step 4 has
+begun: an arm of a proof's `match` may name several cases, so automation closes one group of cases at a time and the source says
+which facts close each, as `exec_agree` now does, and a fact a `by` names is refused unless the step fails without it. The VM
+proofs are not ported. The rest of
 the page is still design, and the surface syntax still waits on Fahr's.
 
 ## What is wanted
