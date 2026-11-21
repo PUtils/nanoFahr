@@ -1,0 +1,207 @@
+# Written by tools/trust/trustReportScript.sml from the built theories, for tools/trust.py. Do not edit.
+checked 1352 89 0
+theory theorems 29 0
+theory isolation 31 0
+theory encoding 9 0
+theory floatSpec 13 0
+thm endToEnd.file_safety ok
+  parse l f = Accepted i /\ grant_ok allow f i ==>
+  (!c. (loaded_prog f i).granted c ==> allowed allow c) /\
+  (!n x.
+     (loaded_prog f i).mem_size <= x ==>
+     (FST (run fo host n (loaded_prog f i) (loaded_state f i fuel) w)).mem x =
+     0w) /\
+  (FST (run fo host (SUC fuel) (loaded_prog f i) (loaded_state f i fuel) w)).
+  stat <> Running /\
+  ((!c. ~(loaded_prog f i).granted c) ==>
+   !n. run fo h1 n (loaded_prog f i) (loaded_state f i fuel) w =
+       run fo h2 n (loaded_prog f i) (loaded_state f i fuel) w)
+end
+thm vmStepAll.vm_step_correct ok
+  vm_step_ok ieee_ops (:'ffi)
+end
+thm vmStepAll.vm_run_implements_run ok
+  rep k r m c h t.memory t.memaddrs t.be p s /\
+  layout k r m c h t.memaddrs p /\ s.stat = Running /\ core_in t.code /\
+  float_in t.code /\ t.locals = fmupdate «k» (ValWord k) FEMPTY /\
+  host_ok t.ffi.oracle /\ (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
+  ?ck M'.
+    evaluate (vm_run_body,t) =
+    (SOME
+       (Return
+          (ValWord
+             (stat_code
+                (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat))),
+     t with
+     <|locals := FEMPTY; clock := ck; memory := M';
+       ffi := SND (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)|>) /\
+    frame k r m h p M' t.memory /\
+    rep k r m c h M' t.memaddrs t.be p
+      (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
+    (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
+end
+thm vmSys.vm_sys_run_correct ok
+  sys_rep ks n kf rf mf cf hf t.memory t.memaddrs t.be progs ss /\
+  sys_layout ks n kf rf mf cf hf t.memaddrs progs sp (LENGTH sched) /\
+  sched_at t.memory sp sched /\ EVERY (\i. i < n) sched /\ core_in t.code /\
+  float_in t.code /\ host_ok t.ffi.oracle /\
+  FLOOKUP t.locals «ks» = SOME (ValWord ks) /\
+  FLOOKUP t.locals «n» = SOME (ValWord (n2w n)) /\
+  FLOOKUP t.locals «sp» = SOME (ValWord sp) /\
+  FLOOKUP t.locals «len» = SOME (ValWord (n2w (LENGTH sched))) /\
+  FLOOKUP t.locals «j» = NONE /\
+  SUM (MAP (\i. step_clock (hf i) (progs i) + 3) sched) <= t.clock ==>
+  ?ck M'.
+    evaluate (vm_sys_run_body,t) =
+    (SOME (Return (ValWord 0w)),
+     t with
+     <|locals := FEMPTY; clock := ck; memory := M';
+       ffi := SND (sys_run ieee_ops ffi_hosts progs sched ss t.ffi)|>) /\
+    (!a. ~sys_wr n kf rf mf hf progs a ==> M' a = t.memory a) /\
+    sys_rep ks n kf rf mf cf hf M' t.memaddrs t.be progs
+      (FST (sys_run ieee_ops ffi_hosts progs sched ss t.ffi))
+end
+thm vmSys.vm_sys_non_interference ok
+  sys_rep ks n kf rf mf cf hf t1.memory t1.memaddrs t1.be progs1 ss1 /\
+  sys_rep ks n kf rf mf cf hf t2.memory t2.memaddrs t2.be progs2 ss2 /\
+  sys_layout ks n kf rf mf cf hf t1.memaddrs progs1 sp (LENGTH sched) /\
+  sys_layout ks n kf rf mf cf hf t2.memaddrs progs2 sp (LENGTH sched) /\
+  sched_at t1.memory sp sched /\ sched_at t2.memory sp sched /\
+  EVERY (\i. i < n) sched /\ core_in t1.code /\ float_in t1.code /\
+  core_in t2.code /\ float_in t2.code /\ host_ok t1.ffi.oracle /\
+  t2.ffi = t1.ffi /\ t1.locals = t2.locals /\
+  FLOOKUP t1.locals «ks» = SOME (ValWord ks) /\
+  FLOOKUP t1.locals «n» = SOME (ValWord (n2w n)) /\
+  FLOOKUP t1.locals «sp» = SOME (ValWord sp) /\
+  FLOOKUP t1.locals «len» = SOME (ValWord (n2w (LENGTH sched))) /\
+  FLOOKUP t1.locals «j» = NONE /\
+  SUM (MAP (\i. step_clock (hf i) (progs1 i) + 3) sched) <= t1.clock /\
+  SUM (MAP (\i. step_clock (hf i) (progs2 i) + 3) sched) <= t2.clock /\
+  i < n /\ progs1 i = progs2 i /\ ss1 i = ss2 i /\
+  (!j c. j <> i ==> ~(progs1 j).granted c) /\
+  (!j c. j <> i ==> ~(progs2 j).granted c) ==>
+  ?ck1 M1 ck2 M2 s w.
+    evaluate (vm_sys_run_body,t1) =
+    (SOME (Return (ValWord 0w)),
+     t1 with <|locals := FEMPTY; clock := ck1; memory := M1; ffi := w|>) /\
+    evaluate (vm_sys_run_body,t2) =
+    (SOME (Return (ValWord 0w)),
+     t2 with <|locals := FEMPTY; clock := ck2; memory := M2; ffi := w|>) /\
+    rep (kf i) (rf i) (mf i) (cf i) (hf i) M1 t1.memaddrs t1.be (progs1 i) s /\
+    rep (kf i) (rf i) (mf i) (cf i) (hf i) M2 t2.memaddrs t2.be (progs1 i) s
+end
+thm nfrunMain.main_correct ok
+  t.locals = FEMPTY /\ aligned 3 t.base_addr /\
+  t.top_addr = t.base_addr + n2w (8 * nw) /\
+  w2n t.base_addr + 8 * nw < 18446744073709551616 /\
+  (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
+  (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ (t.be <=> F) /\
+  core_in t.code /\ float_in t.code /\ nfrun_in t.code /\
+  host_ok t.ffi.oracle /\ LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\
+  fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
+  le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
+  LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
+  320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
+  3 * LENGTH fb + 100 <= t.clock /\
+  (!i. parse (args_lims ab) fb = Accepted i ==>
+       i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+       320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
+       8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
+       8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
+       (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
+       2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+  ?ffi0 t'.
+    ffi0.oracle = t.ffi.oracle /\
+    evaluate (main_body,t) =
+    (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)),t') /\
+    t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
+end
+thm nfrunSafe.main_safe ok
+  t.locals = FEMPTY /\ aligned 3 t.base_addr /\
+  t.top_addr = t.base_addr + n2w (8 * nw) /\
+  w2n t.base_addr + 8 * nw < 18446744073709551616 /\
+  (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
+  (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ (t.be <=> F) /\
+  core_in t.code /\ float_in t.code /\ nfrun_in t.code /\
+  host_ok t.ffi.oracle /\ LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\
+  fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
+  le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
+  LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
+  320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
+  3 * LENGTH fb + 100 <= t.clock /\
+  (!i. parse (args_lims ab) fb = Accepted i ==>
+       i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+       320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
+       8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
+       8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
+       (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
+       2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+  ?ffi0 out ffi' t'.
+    ffi0.oracle = t.ffi.oracle /\
+    nfrun_out ieee_ops ab allow fb ffi0 = (out,ffi') /\
+    evaluate (main_body,t) = (FST (main_end (out,ffi')),t') /\
+    t'.ffi = SND (main_end (out,ffi')) /\
+    ((?e. parse (args_lims ab) fb = Rejected e /\
+          out = (1w,n2w (err_num e),0w,0w) /\ ffi' = ffi0) \/
+     (?i. parse (args_lims ab) fb = Accepted i /\ ~grant_ok allow fb i /\
+          out = (1w,8w,0w,0w) /\ ffi' = ffi0) \/
+     ?i s.
+       parse (args_lims ab) fb = Accepted i /\ grant_ok allow fb i /\
+       run ieee_ops ffi_hosts (SUC (le64 ab 0)) (loaded_prog fb i)
+         (loaded_state fb i (le64 ab 0)) ffi0 = (s,ffi') /\ out = run_out s /\
+       s.stat <> Running /\
+       (!c. (loaded_prog fb i).granted c ==> allowed allow c) /\
+       (!x. (loaded_prog fb i).mem_size <= x ==> s.mem x = 0w) /\
+       ((!c. ~(loaded_prog fb i).granted c) ==>
+        !h. run ieee_ops h (SUC (le64 ab 0)) (loaded_prog fb i)
+              (loaded_state fb i (le64 ab 0)) ffi0 = (s,ffi')))
+end
+thm nfrunCompiled.nfrun_compiled_correct ok
+  is_arm8_machine_config mc ==>
+  ?c'.
+    FST (compile_prog_max nfrun_config mc nfrun_decls) =
+    SOME (nfrun_bytes,nfrun_bitmaps,c') /\
+    !ms s nw ab allow fb cbspace data_sp.
+      s.code = FEMPTY /\ s.locals = FEMPTY /\ s.globals = FEMPTY /\
+      s.eshapes = FEMPTY /\ 0w <+ mc.target.get_reg ms mc.len_reg /\
+      mc.target.get_reg ms mc.len_reg <+ mc.target.get_reg ms mc.ptr2_reg /\
+      s.base_addr = mc.target.get_reg ms mc.len_reg /\
+      nw = w2n (mc.target.get_reg ms mc.ptr2_reg + -1w * s.base_addr) DIV 8 /\
+      s.top_addr = s.base_addr + bytes_in_word * n2w nw /\
+      s.memaddrs = addresses s.base_addr nw /\
+      aligned 4
+        (mc.target.get_reg ms mc.ptr2_reg +
+         -1w * mc.target.get_reg ms mc.len_reg) /\
+      mc.target.get_reg ms mc.len_reg + bytes_in_word * n2w max_stack_alloc <=+
+      mc.target.get_reg ms mc.ptr2_reg /\
+      mc.target.get_reg ms mc.ptr2_reg <=+
+      mc.target.get_reg ms mc.len2_reg - bytes_in_word * n2w max_stack_alloc /\
+      w2n
+        (mc.target.get_reg ms mc.ptr2_reg +
+         -1w * mc.target.get_reg ms mc.len_reg) <=
+      w2n bytes_in_word * (2 * max_heap_limit (:64) nfrun_config.data_conf - 1) /\
+      ~s.be /\
+      pan_installed nfrun_bytes cbspace nfrun_bitmaps data_sp
+        c'.lab_conf.ffi_names (heap_regs nfrun_config.stack_conf.reg_names) mc
+        c'.lab_conf.shmem_extra ms (wlab_wloc o s.memory) s.memaddrs
+        s.sh_memaddrs /\ aligned 3 s.base_addr /\
+      (!x. x IN s.memaddrs ==> ?w. s.memory x = Word w) /\
+      host_ok s.ffi.oracle /\ LENGTH ab = 64 /\ fills s.ffi.oracle «args» ab /\
+      fills s.ffi.oracle «allow» allow /\ fills s.ffi.oracle «file» fb /\
+      le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
+      LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
+      320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <=
+      8 * nw /\
+      (!i. parse (args_lims ab) fb = Accepted i ==>
+           i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+           320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
+           8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
+           8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw) ==>
+      ?ffi0.
+        ffi0.oracle = s.ffi.oracle /\
+        machine_sem mc s.ffi ms SUBSET
+        extend_with_resource_limit'
+          (option_lt (SND (compile_prog_max nfrun_config mc nfrun_decls))
+             (SOME (FST (read_limits mc.target.config nfrun_config mc ms))))
+          {nfrun_behaviour ab allow fb ffi0}
+end

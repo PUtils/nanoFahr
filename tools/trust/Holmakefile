@@ -1,0 +1,7 @@
+# The trust report reads the built theories of hol/, hol/vm and hol/vm/compiled, from the directory BUILT names in the environment.
+# make trust sets it: to this checkout's hol/, or BUILT=/other/checkout/hol for another checkout's, whose sources must be the same.
+INCLUDES = $(BUILT) $(BUILT)/vm $(BUILT)/vm/compiled $(CAKEMLDIR)/pancake/semantics $(CAKEMLDIR)/pancake/parser \
+           $(CAKEMLDIR)/pancake/proofs $(CAKEMLDIR)/misc $(CAKEMLDIR)/compiler/backend/arm8/proofs \
+           $(CAKEMLDIR)/compiler/backend/cv_compute $(CAKEMLDIR)/cv_translator $(CAKEMLDIR)/compiler/backend/reg_alloc \
+           $(CAKEMLDIR)/unverified/reg_alloc $(CAKEMLDIR)/basis/pure $(HOLDIR)/src/floating-point
+HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
