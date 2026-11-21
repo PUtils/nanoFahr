@@ -770,7 +770,16 @@ fun match_tac (ctx : pctx) line e arms block : tactic = fn (g as (asl, w)) =>
                      (List.tabulate (length arms, fn i => i))
   in result end
 
+(* The goal before each step of a proof, as the proof ran: one entry each time a step runs, so a step inside a match or an induction
+   has one for each case. The renderer shows them, so a proof can be read goal by goal. *)
+val trace : (int * goal) list ref = ref []
+
 fun block (ctx : pctx) (ss : S.stmt list) : tactic =
+  case ss of
+    S.St (line, _) :: _ => (fn g => (trace := (line, g) :: !trace; block' ctx ss g))
+  | _ => block' ctx ss
+
+and block' (ctx : pctx) (ss : S.stmt list) : tactic =
   case ss of
     [] => closing (#line ctx) "the end of this block, where the goal should follow from the facts" default_tac
   | S.St (line, s) :: rest =>
@@ -953,6 +962,7 @@ fun load_source name src : result list =
     val items = S.parse src handle S.Syntax (msg, line) => raise Failed (name, line, msg)
     val _ = imports := []
     val _ = metas := []
+    val _ = trace := []
     fun go [] acc = rev acc
       | go (it :: rest) acc =
           let val rs = item it handle Elab (msg, line) => raise Failed (name, line, msg)

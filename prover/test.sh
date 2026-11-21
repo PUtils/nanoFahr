@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the prover and runs its tests: the port of isolationScript.sml, its comparison with the original, the proof of the round
+# Builds the prover and runs its tests: the port of isolationScript.sml, its page, its comparison with the original, the proof of the round
 # trip of the printer and parser and the test that fpSyntax.sml is what is proved, the other round trips, and the error messages. HOLDIR is HOL4's directory. One Holmake job unless HOLJ says otherwise,
 # as on a 16 GB machine another HOL build may be running.
 set -eo pipefail
@@ -16,6 +16,14 @@ quiet() { grep -v -e '^Holmake: Scanning' -e 'HOL warning' -e '^<<HOL' -e '^Save
 
 echo "== the port: isolation.fp, elaborated and checked by HOL4's kernel"
 "$HOLDIR/bin/Holmake" $J isolationFpTheory 2>&1 | quiet
+echo "== the port, rendered: each theorem's proof folded, the goal of each step, and what each theorem rests on"
+page=../build/prover/isolation.html
+proofs=$(grep -o '<details class="proof">' "$page" | wc -l | tr -d ' ')
+theorems=$(grep -c '^theorem ' isolation.fp)
+[ "$proofs" = "$theorems" ] || { echo "FAIL: $page folds $proofs proofs, and isolation.fp has $theorems theorems"; exit 1; }
+grep -q 'class="goal"' "$page" || { echo "FAIL: $page shows no goal"; exit 1; }
+grep -q 'none resting on an oracle or an axiom' "$page" || { echo "FAIL: $page does not say what the theorems rest on"; exit 1; }
+echo "$page: $proofs proofs, $(grep -o 'class="goal"' "$page" | wc -l | tr -d ' ') goals"
 echo "== the port states exactly what isolationScript.sml states"
 "$HOLDIR/bin/Holmake" $J isolationFpCheckTheory 2>&1 | quiet
 echo "== the round trip of the printer and the parser, proved by HOL4's kernel"

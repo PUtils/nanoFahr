@@ -303,7 +303,9 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
 1. **The surface language:** `spec` functions, theorems with `requires` and `ensures`, loop invariants and `have` steps, with the grammar written down and the parser and
    printer round-trip proved. Its syntax follows Fahr's, where Fahr's is decided.
 2. **The elaborator to HOL4,** checked by HOL4's kernel. Port `isolationScript.sml` and test it on programmers. Done: ported, and the readability test passed, 2026-11-21.
-3. **Rendering:** folded views, goal-by-goal HTML, and the generated trust report, replacing TRUST.md's hand-kept parts.
+3. **Rendering:** folded views, goal-by-goal HTML, and the generated trust report, replacing TRUST.md's hand-kept parts. Begun
+   2026-11-21: [`fpRender.sml`](../../prover/fpRender.sml) renders a proof file as one page, with the proofs folded, the goal of
+   each step, and each theorem's oracles, axioms and definitions. TRUST.md is not generated yet.
 4. **Leaf automation** that states what it closes, and error messages in the source syntax. Port the VM proofs.
 5. **Certificates** and a separate checker.
 6. **The verified kernel,** option B, if step 2's limits are reached.

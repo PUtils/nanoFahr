@@ -28,7 +28,8 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`fpSyntax.sml`](fpSyntax.sml) | The syntax tree, lexer, parser and printer. Knows nothing of HOL |
 | [`fpElab.sml`](fpElab.sml) | **The elaborator:** types, names, terms, definitions, and proofs as tactics; and the printer from HOL terms back to the surface |
 | [`isolation.fp`](isolation.fp) | **[`hol/isolationScript.sml`](../hol/isolationScript.sml), written in the surface language:** all 27 theorems and 5 definitions |
-| [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp` |
+| [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp`, and renders it as `../build/prover/isolation.html` |
+| [`fpRender.sml`](fpRender.sml) | **A proof file as a page to read,** one HTML file with no scripts: what is claimed first, each theorem with what it rests on and the definitions its statement uses, then the proofs folded, each step showing the goal it was given as the proof ran |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
 | [`roundtrip.md`](roundtrip.md) | **The round trip of the printer and the parser, proved:** what is proved, how, and what it leaves |
 | [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
@@ -101,6 +102,10 @@ states what it closes is step 4. The design's first test, showing the port to a 
 been done.
 
 ## Limits of this slice
+
+- The page shows the goal before each step. The induction hypothesis of a proof with `decreases` is not among its `have`s, because
+  it is held for calls, not as a fact, so a step that calls the theorem on `k` does not show it. The trust report is per file: what
+  each theorem rests on, and the definitions its statement uses. It does not yet replace TRUST.md's hand-kept parts.
 
 - Calls with arguments take a theorem of the same file in its declared order, and one of an imported theory in the order of its
   outer `forall`, which its statement shows but does not name.
