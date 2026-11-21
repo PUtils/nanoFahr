@@ -197,6 +197,61 @@ fun page path (results : E.result list) =
       "</body></html>\n"]
   end
 
+(* A HOL4 script as a page, from what fpScript replayed: each theorem's statement, then its proof folded, each step showing the goal
+   it was given. *)
+fun script_page {path, src, theorems, trace, stopped, thy} =
+  let
+    val v = lines_of src
+    (* A proof line: opened, each step on it, with the goals it was given. *)
+    fun step_line n =
+      let
+        val text = line_at v n
+        val here = rev (List.filter (fn (l, _, _) => l = n) trace)
+        fun step (t, gs) =
+          "<div class=\"case\">before <code>" ^ esc t ^ "</code>" ^
+          (case length gs of 0 => ": no goal left" | 1 => "" | k => ", " ^ Int.toString k ^ " goals") ^ "</div>" ^
+          String.concat (map (fn g => goal_html (g, NONE)) gs)
+      in
+        case here of
+          [] => "<div class=\"" ^ (if is_comment text then "c" else "l") ^ "\">" ^ line_no n ^ esc text ^ "</div>\n"
+        | _ => "<details class=\"step\"><summary>" ^ line_no n ^ esc text ^ "</summary>" ^
+               String.concat (map (fn (_, t, gs) => step (t, gs)) here) ^ "</details>\n"
+      end
+    fun step_lines (a, b) = String.concat (List.tabulate (Int.max (0, b - a + 1), fn i => step_line (a + i)))
+    val n = Vector.length v
+    val name = OS.Path.file path
+    fun proof_line (a, b) = let fun go k = if k > b then NONE else if trim (line_at v k) = "Proof" then SOME k else go (k + 1)
+                            in go a end
+    fun theorem_at l = List.find (fn (_, a, _) => a = l) theorems
+    val replayed = length (List.filter (fn (nm, _, _) => not (List.exists (fn (s, _, _) => s = nm) stopped)) theorems)
+    fun go l acc =
+      if l > n then rev acc
+      else case theorem_at l of
+             SOME (nm, a, b) =>
+               let val p = proof_line (a, b)
+                   val stop = case p of SOME k => k | NONE => b
+                   val note = case List.find (fn (s, _, _) => s = nm) stopped of
+                                SOME (_, sl, why) => "<div class=\"rests\">The goals stop at line " ^ Int.toString sl ^ ": " ^ esc why ^ "</div>"
+                              | NONE => ""
+                   val html = "<div class=\"item\" id=\"" ^ esc nm ^ "\">" ^ lines_html [] v (a, stop) ^
+                              "<details class=\"proof\"><summary>the proof: open a step to see its goal</summary>" ^
+                              step_lines (stop + 1, b) ^ "</details>" ^ note ^ "</div>\n"
+               in go (b + 1) (html :: acc) end
+           | NONE => go (l + 1) ((if is_blank (line_at v l) then "" else code_line [] v l) :: acc)
+  in
+    String.concat [
+      "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">",
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+      "<title>", esc name, "</title><style>\n", style, "\n</style></head><body>\n",
+      "<header>", logo, "<h1>", esc name, "</h1></header>\n",
+      "<p class=\"sub\">A HOL4 script, read goal by goal: ", Int.toString (length theorems), " proofs, ",
+      Int.toString replayed, " replayed to the end from the built theory ", esc thy,
+      " by HOL4's TacticParse and goalFrag. The goals are shown in the prover's syntax. Open a proof, then any step of it, to see the ",
+      "goal that step was given.</p>\n",
+      String.concat (go 1 []),
+      "</body></html>\n"]
+  end
+
 fun write path results out =
   let
     val dir = OS.Path.dir out

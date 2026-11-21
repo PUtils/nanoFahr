@@ -29,6 +29,7 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`fpElab.sml`](fpElab.sml) | **The elaborator:** types, names, terms, definitions, and proofs as tactics; and the printer from HOL terms back to the surface |
 | [`isolation.fp`](isolation.fp) | **[`hol/isolationScript.sml`](../hol/isolationScript.sml), written in the surface language:** all 27 theorems and 5 definitions |
 | [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp`, and renders it as `../build/prover/isolation.html` |
+| [`fpScript.sml`](fpScript.sml), [`isolationPageScript.sml`](isolationPageScript.sml) | **A HOL4 script read goal by goal:** each `Theorem`'s proof split into its steps by HOL4's `TacticParse`, replayed with `goalFrag` from the built theory, and rendered with the goal before each step, in the surface syntax. `isolationPageScript.sml` writes `../build/prover/isolationScript.html` |
 | [`fpRender.sml`](fpRender.sml) | **A proof file as a page to read,** one HTML file with no scripts: what is claimed first, each theorem with what it rests on and the definitions its statement uses, then the proofs folded, each step showing the goal it was given as the proof ran |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
 | [`roundtrip.md`](roundtrip.md) | **The round trip of the printer and the parser, proved:** what is proved, how, and what it leaves |
@@ -149,6 +150,9 @@ facts for every loop check, so its proofs fail this check until it writes the fa
 
 ## Limits of this slice
 
+- A HOL4 script's page replays each proof in a context with its built theory and ancestors opened, not the script's own: a step
+  that names a value local to the script, or behaves differently replayed one step at a time, ends that proof's goals, and the page
+  says where and why. For `isolationScript.sml`, 20 of 24 proofs replay to the end.
 - The page shows the goal before each step and, inside the `k + 1` case of a proof with `decreases`, the claim for `k` above it,
   marked "by induction". The trust report is per file: what each theorem rests on, and the definitions its statement uses.
 

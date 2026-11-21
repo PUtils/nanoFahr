@@ -310,7 +310,9 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
    2026-11-21: [`fpRender.sml`](../../prover/fpRender.sml) renders a proof file as one page, with the proofs folded, the goal of
    each step, and each theorem's oracles, axioms and definitions. TRUST.md is generated (`make trust`, from `TRUST.in.md` and
    the built theories): each theorem it cites is linked where it is, checked to be proved and to rest on no oracle or axiom, and
-   printed in full at its end with the definitions its statement uses, linked; `make test` fails if it is out of date. Its claims and its gaps are still written by hand.
+   printed in full at its end with the definitions its statement uses, linked; `make test` fails if it is out of date. Its claims and its gaps are still written by hand. A HOL4 script
+   renders goal by goal too ([`fpScript.sml`](../../prover/fpScript.sml)): its proofs split into steps by HOL4's `TacticParse`, replayed
+   with `goalFrag`, and each step shown with its goals in the surface syntax; 20 of `isolationScript.sml`'s 24 replay to the end.
 4. **Leaf automation** that states what it closes, and error messages in the source syntax. Port the VM proofs.
 5. **Certificates** and a separate checker.
 6. **The verified kernel,** option B, if step 2's limits are reached.
