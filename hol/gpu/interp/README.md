@@ -22,6 +22,7 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | [`gpuSimScript.sml`](gpuSimScript.sml) | The thread-level runs (`tseg` ... `tgroups`) against `gpuSweep`'s schedule (`seg` ... `groups`), and **`dispatch_tgroups`** |
 | [`gpuDispScript.sml`](gpuDispScript.sml) | The phase and group loops, and **`interp_dispatch`:** the interpreter against FahrGPU's `dispatch` |
 | [`gpuLoadScript.sml`](gpuLoadScript.sml) | The kernel format (`dkernel`), **`load_correct`** and **`prep_correct`** |
+| [`gpuClockScript.sml`](gpuClockScript.sml) | **`grclk_dclk`:** the clock a dispatch takes, in closed form (`dclk`), and `interp_dispatch` and `loaded_dispatch` with it |
 | [`gpuLayoutScript.sml`](gpuLayoutScript.sml) | The arena apart from the rest (`dgeom`), **`prep_layout`**, and **`loaded_dispatch`:** the loader with `interp_dispatch` |
 
 ## What is proved
@@ -68,6 +69,19 @@ It is built up loop by loop, each against a function on one thread or one workgr
 - **`loaded_dispatch`:** so a loaded and laid-out kernel, with the buffer table and the bounds in place (`mem_at`, `bounds_at`), is run
   by `dispatch` as FahrGPU's `dispatch` says.
 
+**`grclk_dclk`** (`gpuClock`): the clock `interp_dispatch` asks for, `grclk`, a function of the run, is at most `dclk`, one of the
+kernel and the dispatch's shape:
+
+```
+dclk = ngroups * (wsize + gs * nr + 2 * gs + 4 + (kclk + 14 + gs * (2 * kclk + 62)) * (gs * srank body))
+```
+
+where `kclk` adds up the clock of every statement of the kernel (`sclock`), more than any one step takes, and `srank body` is the
+rank every thread starts with, the bound on its steps the definition already uses. Every step lowers its thread's rank, every turn of
+a thread that has not finished takes a step, and every sweep of a live workgroup so lowers the workgroup's rank: so each step, turn and
+sweep is paid for by rank the threads start with. A thread only ever runs statements of the kernel (`tok`), which is what bounds a step.
+`interp_dispatch_dclk` and `loaded_dispatch_dclk` are `interp_dispatch` and `loaded_dispatch` with `dclk` in place of `grclk`.
+
 The longer proofs were developed in HOL's proof manager and are replayed in the theory files step by step, so `gpuStep` takes a few
 minutes to build, `gpuFops` about five, and `gpuLoad` about twenty-five.
 
@@ -95,7 +109,6 @@ a signed comparison made unsigned, signed division rounding down, an atomic min 
 
 - **The channel,** step 3: what writes the buffer table, the bounds and the buffers, and so meets `loaded_dispatch`'s `mem_at`,
   `bounds_at` and `dgeom`.
-- **The clock:** `grclk` is a function of the run, not a bound in closed form.
 
 ## Building
 
