@@ -1,0 +1,28 @@
+// Runs load, prep and dispatch on test images: @next has C write the next image from @base, with the kernel's words, the loader's
+// block, the buffers, the buffer table, the bounds and an arena, their places in cells 25 to 32, and 1 in cell 24 if there was one.
+// Cell 33 gets 1 if load took the kernel, plus 2 if prep laid the dispatch out; @report has C print the image after the dispatch.
+fun main() {
+  var k = @base;
+  var running = 1;
+  while (running == 1) {
+    @next(0, 0, k, 4194304);
+    var more = lds 1 (k + 192);
+    if (more == 0) {
+      running = 0;
+    } else {
+      var L = lds 1 (k + 216);
+      var 1 r = load(L, lds 1 (k + 200), lds 1 (k + 208), lds 1 (k + 224));
+      var res = r;
+      if (r != 0) {
+        var 1 p = prep(k, L, lds 1 (k + 232), lds 1 (k + 240), lds 1 (k + 248), lds 1 (k + 256));
+        if (p != 0) {
+          res = 3;
+          var 1 z = dispatch(k);
+        }
+      }
+      st (k + 264), res;
+      @report(0, 0, k, 4194304);
+    }
+  }
+  return 0;
+}

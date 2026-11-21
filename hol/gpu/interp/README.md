@@ -6,6 +6,7 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | File | What it is |
 |---|---|
 | [`gpu.pnk`](gpu.pnk) | The interpreter: the kernel as a tree of nodes, each thread's registers and frame stack, one thread step, and the sweep |
+| [`gpuload.pnk`](gpuload.pnk) | The loader: a kernel's words to the tree (`load`), and the control block and every thread's cells laid out (`prep`) |
 | [`gpuops.pnk`](gpuops.pnk) | The value operations: integers, with division by a shift-and-subtract loop, and binary32 floats in software on 64-bit words |
 | [`gpuRepScript.sml`](gpuRepScript.sml) | How memory holds a dispatch, and `ops_ok`, what the proofs need of the operations |
 | [`gpuRoundScript.sml`](gpuRoundScript.sml) | **`rnd_spec_round`:** rounding a value given as an integer, an exponent and whether bits were lost, to nearest even, against `machine_ieee` |
@@ -20,6 +21,8 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | [`gpuSwpScript.sml`](gpuSwpScript.sml) | **`sweep_correct`**, **`live_correct`** and **`start_correct`:** a sweep, the liveness test, and a workgroup's start |
 | [`gpuSimScript.sml`](gpuSimScript.sml) | The thread-level runs (`tseg` ... `tgroups`) against `gpuSweep`'s schedule (`seg` ... `groups`), and **`dispatch_tgroups`** |
 | [`gpuDispScript.sml`](gpuDispScript.sml) | The phase and group loops, and **`interp_dispatch`:** the interpreter against FahrGPU's `dispatch` |
+| [`gpuLoadScript.sml`](gpuLoadScript.sml) | The kernel format (`dkernel`), **`load_correct`** and **`prep_correct`** |
+| [`gpuLayoutScript.sml`](gpuLayoutScript.sml) | The arena apart from the rest (`dgeom`), **`prep_layout`**, and **`loaded_dispatch`:** the loader with `interp_dispatch` |
 
 ## What is proved
 
@@ -50,8 +53,23 @@ It is built up loop by loop, each against a function on one thread or one workgr
   fuel `dispatch` uses; and every workgroup has finished once its turn ends (from `groups_sim`), which is why the interpreter's loop
   until no thread is live stops where `phases` does.
 
+**`loaded_dispatch`** (`gpuLayout`) takes `interp_dispatch` from memory as the loader leaves it:
+
+- **`load_correct`:** `load` on a kernel's words returns 1 if they are one kernel exactly (`dkernel`) and its nodes fit in the cells
+  given, with the tree built at the block's ninth cell as `stmt_at` needs it, one more than the highest register named, and the frames
+  a thread needs (`sdepth`); otherwise 0. It writes only the block, within a clock of four per word. `dexp_correct` and
+  `dstmt_correct` prove the recursive decoders, by induction on the fuel.
+- **`prep_correct`:** `prep` returns 1 and writes the control block's ten cells (`prep_mem`) if the workgroup size, the register
+  count and the depth are below 2^24 and every thread's registers, frames and count, and the workgroup memory, fit in the arena;
+  otherwise 0, writing nothing.
+- **`prep_layout`:** those cells, in an arena apart from the control block, the loader's block, the buffer table, the bounds and the
+  buffers (`dgeom`), give `dlayout` and `taddrs`: every thread's cells apart from each other's, from what a step only reads, and from
+  every word a thread can name.
+- **`loaded_dispatch`:** so a loaded and laid-out kernel, with the buffer table and the bounds in place (`mem_at`, `bounds_at`), is run
+  by `dispatch` as FahrGPU's `dispatch` says.
+
 The longer proofs were developed in HOL's proof manager and are replayed in the theory files step by step, so `gpuStep` takes a few
-minutes to build, and `gpuFops` about five.
+minutes to build, `gpuFops` about five, and `gpuLoad` about twenty-five.
 
 ## Tested
 
@@ -64,14 +82,19 @@ operation, aliased buffers, accesses out of range, loops with missing bounds, ba
 [`test/opsharness.pnk`](test/opsharness.pnk), against numpy's binary32 on random and edge values (zeros, subnormals, infinities, NaNs,
 halfway cases), with no differences.
 
+[`test/checkload.py`](test/checkload.py) encodes kernels as words and runs `load`, `prep` and the interpreter on them, compiled
+with [`test/harness_load.pnk`](test/harness_load.pnk), against `check.py`'s definition: 15,012 kernels over three seeds, some cut short
+or run on, with a tag or an operation out of range, a barrier inside an if, or the node cells or the arena one cell short. Each is
+refused exactly when it should be, and the rest give the definition's buffers.
+
 Eleven bugs planted in the interpreter and the operations were all caught: a barrier not passed, a sequence run in the wrong order, the
 local id given the workgroup's, workgroup memory not cleared, a missing loop bound read as 1, a loop one short, a load one past the end,
 a signed comparison made unsigned, signed division rounding down, an atomic min done as max, and shifts taken modulo 64.
 
 ## Not done
 
-- **The loader,** which builds the tree and the layout from a kernel's words, and so meets `interp_dispatch`'s assumptions; and the
-  channel.
+- **The channel,** step 3: what writes the buffer table, the bounds and the buffers, and so meets `loaded_dispatch`'s `mem_at`,
+  `bounds_at` and `dgeom`.
 - **The clock:** `grclk` is a function of the run, not a bound in closed form.
 
 ## Building
@@ -81,4 +104,4 @@ export HOLDIR=path/to/HOL CAKEMLDIR=path/to/cakeml
 $HOLDIR/bin/Holmake -j1
 ```
 
-Holmake does not see the `.pnk` files: after editing `gpu.pnk`, `touch gpuProgScript.sml`; after `gpuops.pnk`, `touch gpuOpsProgScript.sml`.
+Holmake does not see the `.pnk` files: after editing `gpu.pnk`, `touch gpuProgScript.sml`; after `gpuops.pnk`, `touch gpuOpsProgScript.sml`; after `gpuload.pnk`, `touch gpuLoadProgScript.sml`.
