@@ -6,7 +6,7 @@ the surface language with [its grammar](../../prover/grammar.md), a parser and p
 elaborator to HOL4 terms and tactics. [`isolationScript.sml`](../../hol/isolationScript.sml) is ported, every theorem proved
 by HOL4's kernel, and a check compares each statement with the original's as HOL terms. Programs and loop invariants parse and
 print, and are not elaborated. On 2026-11-20, microFahr's `mfc --proofs` began writing a program's
-`spec`, `theorem` and `example` items, with its functions as data of its semantics' slice, for this elaborator; `sum_to.fahr`,
+`spec`, `theorem` and `example` items, with its functions as data of its semantics' slice, for this elaborator; `sum_to.mfahr`,
 a loop, is proved there with a while rule and an invariant (step 7, by way of microFahr's semantics, not yet Fahr's). The rest of
 the page is still design, and the surface syntax still waits on Fahr's.
 
@@ -195,7 +195,7 @@ theorem live_cells_at_most_all_cells(u8[H][W] board)
 
 **Proofs about programs live in the program.** A function states what it guarantees with `ensures`, and each loop states what stays
 true with `invariant`. The checker shows each invariant holds on entry and after every pass, and then the `ensures`. Nothing about
-the function is restated somewhere else. This is `count` from microFahr's `examples/life.fahr`, with its contract:
+the function is restated somewhere else. This is `count` from microFahr's `examples/life.mfahr`, with its contract:
 
 ```
 i64 count(read u8[H][W] board)

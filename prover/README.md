@@ -109,7 +109,7 @@ been done.
 
 ## Used by microFahr
 
-microFahr's `mfc --proofs` writes the `spec`, `theorem` and `example` items of a `.fahr` file to a `.fp` file, line for line, with
+microFahr's `mfc --proofs` writes the `spec`, `theorem` and `example` items of a `.mfahr` file to a `.fp` file, line for line, with
 the functions inside its semantics' slice as data, and its `make proofs` hands that file to this elaborator, importing the slice's
-theories. The first program proved that way is `examples/sum_to.fahr`, a loop summing 1 to n. Its proof is what added
+theories. The first program proved that way is `examples/sum_to.mfahr`, a loop summing 1 to n. Its proof is what added
 `have exists` naming its witnesses, calls of imported theorems with arguments, and the `arith(facts)` and `algebra` methods.
