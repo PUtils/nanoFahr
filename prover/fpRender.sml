@@ -45,8 +45,12 @@ fun definitions_in imports tm =
     fun add (c, acc) = if keep c andalso not (mem (name c) acc) then acc @ [name c] else acc
   in List.foldl add [] cs end
 
-fun goal_html (asl, w) =
+fun goal_html ((asl, w), ih) =
   "<div class=\"goal\">" ^
+  (case ih of
+     NONE => ""
+   | SOME (k, c) => "<div class=\"have\"><span class=\"k\">have, for " ^ esc k ^ " (by induction)</span> " ^
+                    esc (E.show_term c) ^ "</div>") ^
   String.concat (map (fn a => "<div class=\"have\"><span class=\"k\">have</span> " ^ esc (E.show_term a) ^ "</div>") (rev asl)) ^
   "<div class=\"show\"><span class=\"k\">to show</span> " ^ esc (E.show_term w) ^ "</div></div>"
 

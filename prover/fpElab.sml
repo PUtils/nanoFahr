@@ -835,12 +835,16 @@ fun match_tac (ctx : pctx) line e arms block : tactic = fn (g as (asl, w)) =>
   in result end
 
 (* The goal before each step of a proof, as the proof ran: one entry each time a step runs, so a step inside a match or an induction
-   has one for each case. The renderer shows them, so a proof can be read goal by goal. *)
-val trace : (int * goal) list ref = ref []
+   has one for each case. The renderer shows them, so a proof can be read goal by goal. Inside the k + 1 case of a proof with
+   decreases, a step can also use the claim itself for k, which is held for calls and is not a fact of the goal: it is recorded
+   beside the goal, with the name of k. *)
+val trace : (int * (goal * (string * term) option)) list ref = ref []
 
 fun block (ctx : pctx) (ss : S.stmt list) : tactic =
   case ss of
-    S.St (line, _) :: _ => (fn g => (trace := (line, g) :: !trace; block' ctx ss g))
+    S.St (line, _) :: _ =>
+      (fn g => (trace := (line, (g, Option.map (fn (ih, _, k) => (fst (dest_var k), concl ih)) (#ih ctx))) :: !trace;
+                block' ctx ss g))
   | _ => block' ctx ss
 
 and block' (ctx : pctx) (ss : S.stmt list) : tactic =

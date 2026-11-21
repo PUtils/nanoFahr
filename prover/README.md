@@ -149,9 +149,8 @@ facts for every loop check, so its proofs fail this check until it writes the fa
 
 ## Limits of this slice
 
-- The page shows the goal before each step. The induction hypothesis of a proof with `decreases` is not among its `have`s, because
-  it is held for calls, not as a fact, so a step that calls the theorem on `k` does not show it. The trust report is per file: what
-  each theorem rests on, and the definitions its statement uses. It does not yet replace TRUST.md's hand-kept parts.
+- The page shows the goal before each step and, inside the `k + 1` case of a proof with `decreases`, the claim for `k` above it,
+  marked "by induction". The trust report is per file: what each theorem rests on, and the definitions its statement uses.
 
 - Calls with arguments take a theorem of the same file in its declared order, and one of an imported theory in the order of its
   outer `forall`, which its statement shows but does not name.
