@@ -137,8 +137,8 @@ cannot be proved. Only benchmarks can show real speed.
   the program. Open: re-checking only what changed, which range types make local, since a function's proof depends only on what it calls'
   signatures; what a reload does to data whose layout changed; and **proving hot reload,** which is required, later. This is not a JIT. A JIT
   would reuse the proved native translator at runtime, and buys Fahr little, as its types are already known when it compiles.
-- File extensions: `.nfahr` for nanoFahr source, `.fahr` for Fahr source, like `.c`, and
-  `.ifahr` for what a Fahr file imports, like a header.
+- File extensions: `.nfahr` for nanoFahr source, `.mfahr` for microFahr source, `.fahr` for Fahr source, like `.c`, and
+  `.ifahr` for what a Fahr file imports, like a header. `.fahr` is reserved for Fahr: microFahr does not use it.
 - A proof checker written in Fahr. CompCert would only show it was compiled faithfully,
   so its soundness needs a proof of its own.
 - A WebAssembly runtime written in Fahr and formally proven, as its own repository, later.

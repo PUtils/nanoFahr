@@ -188,7 +188,7 @@ theorem live_cells_at_most_all_cells(u8[H][W] board)
 
 **Proofs about programs live in the program.** A function states what it guarantees with `ensures`, and each loop states what stays
 true with `invariant`. The checker shows each invariant holds on entry and after every pass, and then the `ensures`. Nothing about
-the function is restated somewhere else. This is `count` from microFahr's `examples/life.fahr`, with its contract:
+the function is restated somewhere else. This is `count` from microFahr's `examples/life.mfahr`, with its contract:
 
 ```
 i64 count(read u8[H][W] board)
