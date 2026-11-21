@@ -1,4 +1,4 @@
-# nanoFahr
+<h1><img src="docs/logo/nanofahr.svg" alt="nanoFahr" height="64"></h1>
 
 A small bytecode machine designed to be a sandbox, with its security properties proved in [HOL4](https://hol-theorem-prover.org/). It
 is the foundation for the Fahr language and the ENOUGH! engine.
