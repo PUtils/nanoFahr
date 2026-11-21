@@ -1,0 +1,1 @@
+INCLUDES = .. ../../hol $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point

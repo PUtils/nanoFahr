@@ -26,8 +26,17 @@ val offset_line : (int -> int) ref = ref (fn _ => 1)
 fun record pos text gs = steps := (!offset_line pos, text, gs) :: !steps
 
 (* SML text compiled and run here, quotations and all, as smlExecute does; an error is raised. *)
+val this_theory = ref "-"
+
 fun use_string text =
   let
+    (* "-" names the theory being built: in the replay that is the script's theory, which is loaded, not the page's. *)
+    val text = let val parts = Substring.full text
+                   fun go acc s = let val (a, b) = Substring.position "DB.fetch \"-\"" s
+                                  in if Substring.isEmpty b then rev (a :: acc)
+                                     else go (Substring.full ("DB.fetch \"" ^ !this_theory ^ "\"") :: a :: acc)
+                                             (Substring.triml (size "DB.fetch \"-\"") b) end
+               in Substring.concat (go [] parts) end
     val stream = TextIO.openString (HOLSource.fromString {quietOpen = false, print = K ()} text)
     fun infn () = TextIO.input1 stream
   in
@@ -100,7 +109,7 @@ fun frag_code src f : string list =
   case f of
     T.FAtom a =>
       let val pos = case T.topSpan a of SOME (l, _) => l | NONE => 0
-          val ex = if T.isTac a then "goalFrag.expandf" else "goalFrag.expand_listf"
+          val ex = if T.isTac a then "goalFrag.expand" else "goalFrag.expand_list"
       in ["val _ = fpScript.at " ^ Int.toString pos ^ " " ^ Lib.mlquote (tac_text src a) ^ " gs;",
           "val _ = gs := " ^ ex ^ " (" ^ tac_text src a ^ ") (!gs);"] end
   | T.FFOpen o' => ["val _ = gs := " ^ open_code o' ^ " (!gs);"]
@@ -128,20 +137,33 @@ fun at pos text gs = record pos text (goalFrag.top_goals (!gs)) handle _ => ()
 (* A TRY, an ORELSE or FIRST, or a repeat is replayed as one step: taken apart, a failure inside it would not be caught as it is when
    the whole runs, since goalFrag leaves the choice of alternative to whoever steps through. *)
 fun whole e = case e of T.Try _ => true | T.First _ => true | T.Repeat _ => true
-                      | T.LTry _ => true | T.LFirst _ => true | T.LRepeat _ => true | T.LFirstLT _ => true | _ => false
+                      | T.LTry _ => true | T.LFirst _ => true | T.LRepeat _ => true | T.LFirstLT _ => true
+                      | T.LTacsToLT _ => true    (* >| [...]: one tactic for each goal, given together *)
+                      | _ => false
 
 (* Each theorem's replay is one SML file of its own, so that a step that does not compile or fails stops that theorem only. *)
-fun replay thy src (name, tac) =
+fun replay thy src (name, statement, tac) =
   let
     val frags = T.linearize whole (T.parseTacticBlock tac)
-    val code = ["val gs = ref (goalFrag.new_goal ([], concl (DB.fetch \"" ^ thy ^ "\" \"" ^ name ^ "\")));"] @
+    (* The goal: the stored theorem's statement, or, for one the theory does not keep (a [local] one), its statement parsed. *)
+    val goal =
+      case total (DB.fetch thy) name of
+        SOME _ => "concl (DB.fetch " ^ Lib.mlquote thy ^ " " ^ Lib.mlquote name ^ ")"
+      | NONE => "Parse.Term [QUOTE " ^ Lib.mlquote statement ^ "]"
+    val code = ["val gs = ref (goalFrag.new_goal ([], " ^ goal ^ "));"] @
                List.concat (map (frag_code src) frags) @
-               ["val _ = fpScript.finished " ^ Lib.mlquote name ^ " gs;"]
+               ["val _ = fpScript.finished " ^ Lib.mlquote name ^ " gs;",
+                (* The theorem, under its name, for the proofs after it, as in the script. *)
+                "val " ^ name ^ " = goalFrag.finish (!gs);"]
     val text = String.concatWith "\n" code ^ "\n"
   in
     use_string text
-    handle e => stopped := (name, (case !steps of (l, _, _) :: _ => l | [] => 0),
-                            "the replay could not go on here (" ^ General.exnMessage e ^ ")") :: !stopped
+    handle e => ((if List.exists (fn (n, _, _) => n = name) (!stopped) then ()
+                  else stopped := (name, (case !steps of (l, _, _) :: _ => l | [] => 0),
+                                   "the replay could not go on here (" ^ General.exnMessage e ^ ")") :: !stopped);
+                 (* Later proofs may still use it: bind the stored theorem, when the theory keeps one. *)
+                 (use_string ("val " ^ name ^ " = DB.fetch " ^ Lib.mlquote thy ^ " " ^ Lib.mlquote name ^ ";\n")
+                  handle _ => ()))
   end
 
 (* ---- The page ---- *)
@@ -149,7 +171,8 @@ fun replay thy src (name, tac) =
 fun theorems src =
   List.mapPartial (fn HOLSourceAST.HOLTheoremDecl r =>
                         (case #proof_ r of
-                           SOME _ => SOME (#2 (#id r), #theorem_ r, #stop r, #tac r)
+                           SOME {proof_, ...} => SOME (#2 (#id r), #theorem_ r, #stop r, #tac r,
+                                                       String.substring (src, #colon r + 1, proof_ - #colon r - 1))
                          | NONE => NONE)
                     | _ => NONE) (decs src)
 
@@ -160,18 +183,44 @@ fun write path thy out =
     val _ = offset_line := lineof
     val _ = steps := []
     val _ = stopped := []
+    val _ = this_theory := thy
     val ths = theorems src
     (* The script's context: its ancestors' theories and its own, opened, and its libraries loaded. *)
     val opens = map (fn t => t ^ "Theory") (header_names "Ancestors" src @ [thy])
     val libs = header_names "Libs" src
     val _ = use_string ("open HolKernel Parse boolLib bossLib " ^ String.concatWith " " (libs @ opens) ^ ";\n")
-    val _ = List.app (fn (n, _, _, tac) => replay thy src (n, tac)) ths
+    (* The script in order: its own SML declarations run as they did, so its helpers are there, and each theorem replayed where
+       it stands. HOL declarations (definitions, datatypes, overloads) are already in the loaded theory. *)
+    fun sml_dec d = case d of
+                      HOLSourceAST.DecVal _ => true | HOLSourceAST.DecFun _ => true | HOLSourceAST.DecLocal _ => true
+                    | HOLSourceAST.DecOpen _ => true | HOLSourceAST.DecInfix _ => true | HOLSourceAST.DecInfixr _ => true
+                    | HOLSourceAST.DecStructure _ => true | _ => false
+    val _ = List.app (fn d =>
+                        case d of
+                          HOLSourceAST.HOLTheoremDecl r =>
+                            (case List.find (fn (n, _, _, _, _) => n = #2 (#id r)) ths of
+                               SOME (n, _, _, tac, st) => replay thy src (n, st, tac)
+                             | NONE => (use_string ("val " ^ #2 (#id r) ^ " = DB.fetch " ^ Lib.mlquote thy ^ " " ^
+                                                    Lib.mlquote (#2 (#id r)) ^ ";\n") handle _ => ()))
+                        | _ => if sml_dec d then
+                                 let val (a, b) = HOLSourceAST.decSpan d
+                                 in use_string (String.substring (src, a, b - a) ^ ";\n") handle _ => () end
+                               else ())
+                     (decs src)
     val trace = !steps
-    val page = R.script_page {path = path, src = src, theorems = map (fn (n, a, b, _) => (n, lineof a, lineof b)) ths,
+    val page = R.script_page {path = path, src = src, theorems = map (fn (n, a, b, _, _) => (n, lineof a, lineof b)) ths,
                               trace = trace, stopped = map (fn (n, l, why) => (n, l, why)) (!stopped), thy = thy}
     fun mkdirs d = if d = "" orelse OS.FileSys.access (d, []) then () else (mkdirs (OS.Path.dir d); OS.FileSys.mkDir d)
     val _ = mkdirs (OS.Path.dir out)
     val o' = TextIO.openOut out
-  in TextIO.output (o', page); TextIO.closeOut o' end
+    val _ = (TextIO.output (o', page); TextIO.closeOut o')
+    (* What the page shows, for an index: the proofs, how many replayed to the end, and how many goals were recorded; also
+       written beside the page, out.summary, for an index built in another process. *)
+    val r = {proofs = length ths, replayed = length ths - length (!stopped),
+             goals = List.foldl (fn ((_, _, gs), a) => a + length gs) 0 trace}
+    val so = TextIO.openOut (out ^ ".summary")
+    val _ = TextIO.output (so, String.concatWith " " (map Int.toString [#proofs r, #replayed r, #goals r]) ^ "\n")
+    val _ = TextIO.closeOut so
+  in r end
 
 end

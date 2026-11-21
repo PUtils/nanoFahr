@@ -8,6 +8,8 @@ structure fpRender =
 struct
 
 open HolKernel boolLib
+(* Named in full once, so that Holmake sees what this needs: it does not follow the abbreviations below. *)
+val _ = (fpSyntax.parse, fpElab.show_term)
 structure S = fpSyntax
 structure E = fpElab
 
@@ -103,6 +105,7 @@ val style = String.concatWith "\n" [
   "code, .l, .c, summary, .goal { font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }",
   ".l, .c, summary { white-space: pre; overflow-x: auto; }",
   ".c { color: var(--mute); }",
+  ".p { white-space: pre; overflow-x: auto; font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; opacity: 0.8; }",
   ".n { display: inline-block; width: 3.2em; color: var(--mute); user-select: none; }",
   ".item { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin: 10px 0; overflow-x: auto; }",
   ".rests { font-size: 13px; color: var(--mute); margin-top: 6px; }",
@@ -125,7 +128,7 @@ val logo =
   "<path d=\"M35 47 L41 53 L54 38\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"5.5\" stroke-linecap=\"round\" " ^
   "stroke-linejoin=\"round\"/></g></svg>"
 
-fun page path (results : E.result list) =
+fun page path (results : E.result list) (program : (string * string) option) =   (* the program's file and text *)
   let
     val src = S.read_file path
     val v = lines_of src
@@ -164,16 +167,56 @@ fun page path (results : E.result list) =
           end
       | S.Example _ => "<div class=\"item\">" ^ lines_html [] v (a, b) ^ "<div class=\"rests\"><b>Checked</b> by evaluation in HOL4.</div></div>\n"
       | _ => "<div class=\"item\">" ^ lines_html [] v (a, b) ^ "</div>\n"
-    (* What sits between items: their comments, and section headings. *)
-    fun gap (prev_end, (a, _)) =
-      let val first = prev_end + 1
-          val last = a - 1
-          val ls = List.filter (fn n => not (is_blank (line_at v n))) (List.tabulate (Int.max (0, last - first + 1), fn i => first + i))
-      in if null ls then "" else "<div class=\"gap\">" ^ String.concat (map (code_line [] v) ls) ^ "</div>\n" end
-    val prev_ends = 0 :: map #2 spans
-    val body = String.concat (ListPair.map (fn ((it, sp), pe) => gap (pe, sp) ^ item_html (it, sp))
-                                           (ListPair.zip (items, spans), prev_ends))
-    val name = OS.Path.file path
+    (* What sits between items: their comments, and section headings; and, for a file written from a program, as mfc --proofs
+       writes one, line for line, the program's own lines where the proof file has none. *)
+    val pv = Option.map (lines_of o #2) program
+    fun program_line n = case pv of SOME p => line_at p n | NONE => ""
+    fun gap_line n =
+      if not (is_blank (line_at v n)) then code_line [] v n
+      else "<div class=\"p\">" ^ line_no n ^ esc (program_line n) ^ "</div>\n"
+    fun gap (first, last) =
+      let val ls = List.filter (fn n => not (is_blank (line_at v n)) orelse not (is_blank (program_line n)))
+                               (List.tabulate (Int.max (0, last - first + 1), fn i => first + i))
+      in if null ls then "" else "<div class=\"gap\">" ^ String.concat (map gap_line ls) ^ "</div>\n" end
+    val last_line = Int.max (Vector.length v, case pv of SOME p => Vector.length p | NONE => 0)
+    (* A line mfc --proofs wrote, in place of a line of the program: the program's line, with what was written for it folded
+       under it, the checks it proved and their goals included. *)
+    fun generated a = case pv of SOME _ => not (is_blank (program_line a)) andalso trim (program_line a) <> trim (line_at v a)
+                               | NONE => false
+    fun written_html (a, its) =
+      let
+        val names = List.mapPartial (fn S.Item (_, _, S.Theorem {name, ...}) => SOME name | _ => NONE) its
+        val specs = length (List.filter (fn S.Item (_, _, S.Spec _) => true | _ => false) its)
+        val imports_here = List.exists (fn S.Item (_, _, S.Import _) => true | _ => false) its
+        fun note name =
+          case List.find (fn (n, _) => n = name) proved of
+            SOME (_, th) => "<div class=\"rests\" id=\"" ^ esc name ^ "\"><code>" ^ esc name ^ "</code>: " ^
+                            (if null (rests_on th) then "<b>proved by HOL4's kernel,</b> with no oracle or axiom."
+                             else "rests on " ^ esc (String.concatWith ", " (rests_on th)) ^ ".") ^ "</div>"
+          | NONE => ""
+        fun plural n w = Int.toString n ^ " " ^ w ^ (if n = 1 then "" else "s")
+      in
+        "<div class=\"item\">" ^ "<div class=\"p\">" ^ line_no a ^ esc (program_line a) ^ "</div>" ^
+        "<details class=\"proof\"><summary>what mfc --proofs writes for this line: " ^
+        String.concatWith " and " ((if imports_here then ["the theories the proofs use"] else []) @
+                                   (if specs > 0 then [plural specs "definition"] else []) @
+                                   (if null names then [] else [plural (length names) "checked theorem"])) ^
+        "</summary>" ^ code_line trace v a ^ String.concat (map note names) ^ "</details></div>\n"
+      end
+    (* The items, a line at a time: the items that start on a line are shown together. *)
+    val groups = List.foldr (fn ((it, sp), acc) => case acc of
+                                                    (a, its, b) :: rest => if a = #1 sp then (a, it :: its, Int.max (b, #2 sp)) :: rest
+                                                                           else (#1 sp, [it], #2 sp) :: acc
+                                                  | [] => [(#1 sp, [it], #2 sp)])
+                            [] (ListPair.zip (items, spans))
+    fun go prev [] = gap (prev + 1, last_line)
+      | go prev ((a, its, b) :: rest) =
+          gap (prev + 1, a - 1) ^
+          (if generated a then written_html (a, its)
+           else String.concat (map (fn it => item_html (it, (a, b))) its)) ^
+          go b rest
+    val body = go 0 groups
+    val name = case program of SOME (file, _) => OS.Path.file file ^ ", with its proofs" | NONE => OS.Path.file path
     fun count n w = Int.toString n ^ " " ^ w ^ (if n = 1 then "" else "s")
     val claims =
       "<table>" ^
@@ -252,6 +295,39 @@ fun script_page {path, src, theorems, trace, stopped, thy} =
       "</body></html>\n"]
   end
 
+(* An index of script pages: each script, its proofs, how many replayed to the end, and its goals. *)
+fun index_page title (pages : (string * {proofs : int, replayed : int, goals : int}) list) =
+  let
+    fun row (s, {proofs, replayed, goals}) =
+      "<tr><td><a href=\"" ^ esc s ^ "Script.html\">" ^ esc s ^ "Script.sml</a></td><td>" ^ Int.toString proofs ^ " proofs</td><td>" ^
+      (if replayed = proofs then "all replayed" else Int.toString replayed ^ " replayed, " ^ Int.toString (proofs - replayed) ^ " stop early") ^
+      "</td><td>" ^ Int.toString goals ^ " goals</td></tr>"
+    val total = List.foldl (fn ((_, r), a) => a + #proofs r) 0 pages
+    val ok = List.foldl (fn ((_, r), a) => a + #replayed r) 0 pages
+  in
+    String.concat [
+      "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">",
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+      "<title>", esc title, "</title><style>\n", style, "\n</style></head><body>\n",
+      "<header>", logo, "<h1>", esc title, "</h1></header>\n",
+      "<p class=\"sub\">", Int.toString total, " proofs in ", Int.toString (length pages), " scripts, ", Int.toString ok,
+      " of them replayed to the end, each step with the goal it was given, in the prover's syntax.</p>\n",
+      "<table>", String.concat (map row pages), "</table>\n</body></html>\n"]
+  end
+
+fun write_page out text =
+  let
+    val dir = OS.Path.dir out
+    fun mkdirs d = if d = "" orelse OS.FileSys.access (d, []) then ()
+                   else (mkdirs (OS.Path.dir d); OS.FileSys.mkDir d)
+    val _ = mkdirs dir
+    val os = TextIO.openOut out
+  in TextIO.output (os, text); TextIO.closeOut os end
+
+(* A proof file written line for line from a program, as mfc --proofs writes one: the page shows the program's lines between the
+   proofs, so it reads as the program with its proofs. *)
+fun write_program path program results out = write_page out (page path results (SOME (program, S.read_file program)))
+
 fun write path results out =
   let
     val dir = OS.Path.dir out
@@ -259,6 +335,6 @@ fun write path results out =
                    else (mkdirs (OS.Path.dir d); OS.FileSys.mkDir d)
     val _ = mkdirs dir
     val os = TextIO.openOut out
-  in TextIO.output (os, page path results); TextIO.closeOut os end
+  in TextIO.output (os, page path results NONE); TextIO.closeOut os end
 
 end

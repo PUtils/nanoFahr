@@ -30,7 +30,8 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`isolation.fp`](isolation.fp) | **[`hol/isolationScript.sml`](../hol/isolationScript.sml), written in the surface language:** all 27 theorems and 5 definitions |
 | [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp`, and renders it as `../build/prover/isolation.html` |
 | [`fpScript.sml`](fpScript.sml), [`isolationPageScript.sml`](isolationPageScript.sml) | **A HOL4 script read goal by goal:** each `Theorem`'s proof split into its steps by HOL4's `TacticParse`, replayed with `goalFrag` from the built theory, and rendered with the goal before each step, in the surface syntax. `isolationPageScript.sml` writes `../build/prover/isolationScript.html` |
-| [`fpRender.sml`](fpRender.sml) | **A proof file as a page to read,** one HTML file with no scripts: what is claimed first, each theorem with what it rests on and the definitions its statement uses, then the proofs folded, each step showing the goal it was given as the proof ran |
+| [`pages/`](pages/) | **Every script of `hol/` read goal by goal**, each in a build of its own: `python3 gen.py && Holmake holIndexTheory` there writes `../build/prover/hol/`, with an index. It needs `hol/` built. 303 of its 304 proofs replay to the end |
+| [`fpRender.sml`](fpRender.sml) | **A proof file as a page to read** (and, with `write_program`, a program with its proofs, as microFahr's `make proofs` writes for each program), one HTML file with no scripts: what is claimed first, each theorem with what it rests on and the definitions its statement uses, then the proofs folded, each step showing the goal it was given as the proof ran |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
 | [`roundtrip.md`](roundtrip.md) | **The round trip of the printer and the parser, proved:** what is proved, how, and what it leaves |
 | [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
@@ -150,10 +151,12 @@ facts for every loop check, so its proofs fail this check until it writes the fa
 
 ## Limits of this slice
 
-- A HOL4 script's page replays each proof in a context with its built theory and ancestors opened, not the script's own, so a step
-  naming a value local to the script would end that proof's goals, and the page would say where and why. A `TRY`, `ORELSE`, `FIRST`
-  or repeat is one step, with the goal before it, not the goals inside it. All 24 of `isolationScript.sml`'s proofs replay to the end,
-  with no goal left, and `test.sh` fails if one does not.
+- A HOL4 script's page replays the script in order, from its built theory and ancestors: its own SML declarations run, and each
+  theorem is replayed where it stands and bound under its name for the proofs after it, a `[local]` one from its statement. A `TRY`,
+  `ORELSE`, `FIRST`, repeat or `>| [...]` is one step, with the goal before it, not the goals inside it. All 24 of
+  `isolationScript.sml`'s proofs replay to the end, with no goal left, and `test.sh` fails if one does not; over all of `hol/`, 303
+  of 304 do. The one that does not, `serialize_parse` in `fileScript.sml`, stops at a `suffices_by` whose tactic splits the goal,
+  and its page says so.
 - The page shows the goal before each step and, inside the `k + 1` case of a proof with `decreases`, the claim for `k` above it,
   marked "by induction". The trust report is per file: what each theorem rests on, and the definitions its statement uses.
 
