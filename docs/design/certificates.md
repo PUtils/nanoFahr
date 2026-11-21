@@ -1,6 +1,8 @@
 # Certificates: proofs a separate checker can check
 
-**Status: design, 2026-11-21; nothing built yet.** Step 5 of [the prover's design](prover.md#order).
+**Status: in progress, 2026-11-21.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built,
+[`certificates/`](../../certificates/) writes an article for every theory of `hol/`, and what is left is the translation of HOL4's
+library into OpenTheory's standard names, described below.
 
 The prover's rule is de Bruijn's: trusting a result should mean trusting a checker short enough to read, not the system that
 produced it. Today every theorem here is checked by HOL4's kernel as it is proved, and by nothing else. A certificate is the proof
@@ -27,6 +29,27 @@ or the library's own articles checked first and their theorems taken as the next
 The report the checker prints is the certificate's meaning: these theorems, with these statements, from these assumptions. The
 trust report can then say, for each theorem, "checked by HOL4's kernel" and "checked again by the proved article checker", and
 list any assumption that is not an axiom.
+
+## What is built, and what was learned
+
+- **The writer.** HOL4 at the pinned commit, built with `bin/build --otknl` in its own directory, writes a theory's raw article
+  with `Holmake ./NAME.art` when its Holmakefile names the target. [`certificates/articles.sh`](../../certificates/articles.sh)
+  does that for every theory of `hol/` in a copy of it under `build/certificates/hol`. `isolation.art` is 10 MB: 189,419 primitive
+  inferences behind its 31 theorems, written in two minutes.
+- **The checker.** CakeML's reader and `reader_sound` build in 22 minutes, and
+  [`certificates/reader/`](../../certificates/reader/) compiles it to Arm64 in the logic, through `backend_arm8_cv`, as the runner
+  is compiled: `reader_compiled`, in under three minutes.
+- **The reader starts from almost nothing:** the types `bool`, `ind` and functions, the constants `=` and `@`, and HOL's three axioms.
+  Every other constant, the connectives included, must be defined by an article, under OpenTheory's standard names. It checks
+  OpenTheory's own `bool-def` article, and prints its context: exactly the three axioms.
+- **So HOL4's articles need translating** into those names: HOL4's constants renamed through its interpretation, `hol4.int`, and
+  HOL4's own definitions of the connectives, and its primitive `==>`, matched to the standard ones. HOL4's build does this with the
+  `opentheory` tool when built with `--otknl`. Built with Poly/ML, the tool ran for nine hours on the first step without finishing;
+  built with MLton, its authors' default, it reads articles more than twice as fast. Whether the translation finishes is the open
+  question now.
+- **What the chain will be:** OpenTheory's standard library from the three axioms, then HOL4's library translated, then this
+  repository's theories, read by the reader as one stream. A short script then checks that every axiom the reader reports is one of
+  the three, or a theorem an earlier article proved.
 
 ## Order
 
