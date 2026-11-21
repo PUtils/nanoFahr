@@ -408,6 +408,28 @@ Definition rblock_def:
   rblock ts = case rst SBlock ts of SOME (RSts b, r) => SOME (b, r) | _ => NONE
 End
 
+(* The fields of a struct, after its {: type name; ..., then }. *)
+Definition rsfields_def:
+  rsfields ts =
+    case sym "}" ts of
+      SOME r => SOME ([], r)
+    | NONE =>
+        (case rty ts of
+           SOME (t, r) =>
+             (case name r of
+                SOME (f, r1) =>
+                  (case sym ";" r1 of
+                     SOME r2 =>
+                       if LENGTH r2 < LENGTH ts then
+                         (case rsfields r2 of SOME (fs, r3) => SOME ((t, f) :: fs, r3) | NONE => NONE)
+                       else NONE
+                   | NONE => NONE)
+              | NONE => NONE)
+         | NONE => NONE)
+Termination
+  WF_REL_TAC `measure LENGTH`
+End
+
 (* An item, without its comment lines. *)
 Definition rbody_def:
   rbody ts =
@@ -454,6 +476,13 @@ Definition rbody_def:
            | NONE => NONE)
         else if k = "example" then
           (case rblock r of SOME (b, r1) => SOME (Example b, r1) | NONE => NONE)
+        else if k = "struct" then
+          (case name r of
+             SOME (x, r1) =>
+               (case sym "{" r1 of
+                  SOME r2 => (case rsfields r2 of SOME (fs, r3) => SOME (Struct x fs, r3) | NONE => NONE)
+                | NONE => NONE)
+           | NONE => NONE)
         else func
     | _ => func
 End

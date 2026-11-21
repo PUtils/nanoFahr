@@ -18,7 +18,7 @@ End
 Datatype:
   ty = TCon string (ty list) | TVar string | TFun (ty list) ty | TTuple (ty list) | TArray ty expr
   ;
-  expr = Id string | Num string | Bool bool | Call expr (expr list) | Field expr string | Index expr expr
+  expr = Id string | Num string | Str string | Bool bool | Call expr (expr list) | Field expr string | Index expr expr
        | With expr ((string # expr) list) | Not expr | Neg expr | Bin string expr expr | If expr expr expr
        | Match expr ((pat # expr) list) | Let pat expr expr | Tuple (expr list) | ListLit (expr list)
        | Quant string ((ty # string) list) expr | Lambda ((ty # string) list) expr | SetOf expr expr
@@ -42,6 +42,7 @@ Datatype:
        | Theorem string ((string list # ty # string) list) (expr list) (expr option) expr (stmt list)
        | Example (stmt list)
        | Func string ty ((string list # ty # string) list) (expr list) (expr list) (stmt list)
+       | Struct string ((ty # string) list)
 End
 
 Datatype:
@@ -51,13 +52,13 @@ End
 (* ---- Tokens ---- *)
 
 Datatype:
-  tok = ID string | TYV string | NUMT string | SYM string | CMT string
+  tok = ID string | TYV string | NUMT string | STR string | SYM string | CMT string
 End
 
 Definition keywords_def:
   keywords = ["spec"; "theorem"; "example"; "assert"; "requires"; "ensures"; "decreases"; "invariant"; "have"; "by";
               "if"; "else"; "match"; "return"; "let"; "in"; "forall"; "exists"; "where"; "and"; "or"; "not"; "implies";
-              "true"; "false"; "with"; "fn"; "import"; "for"; "while"; "contradiction"; "read"; "write"; "subset"]
+              "true"; "false"; "with"; "fn"; "import"; "for"; "while"; "contradiction"; "read"; "write"; "subset"; "struct"]
 End
 
 Definition is_kw_def:
@@ -125,6 +126,11 @@ Proof
   rw[valid_tyv_def] >> BasicProvers.EVERY_CASE_TAC >> fs[]
 QED
 
+(* A string literal: no quote and no line break inside. *)
+Definition valid_str_def:
+  valid_str s <=> EVERY (\c. c <> #"\"" /\ c <> #"\n") s
+End
+
 (* ---- The printer, as pieces ---- *)
 
 Datatype:
@@ -132,7 +138,7 @@ Datatype:
 End
 
 Definition text_def:
-  text (ID s) = s /\ text (TYV s) = s /\ text (NUMT s) = s /\ text (SYM s) = s /\
+  text (ID s) = s /\ text (TYV s) = s /\ text (NUMT s) = s /\ text (STR s) = "\"" ++ s ++ "\"" /\ text (SYM s) = s /\
   text (CMT d) = "//" ++ (if d = "" then "" else " " ++ d)
 End
 
@@ -182,7 +188,7 @@ Definition prec_def:
   prec (Bin op l r) = bprec op /\ prec (Not a) = 4 /\ prec (Neg a) = 8 /\
   prec (Call f a) = 9 /\ prec (Field r f) = 9 /\ prec (Index a i) = 9 /\ prec (With r fs) = 9 /\
   prec (If c a b) = 0 /\ prec (Let p v b) = 0 /\ prec (Quant q bs b) = 0 /\ prec (Lambda bs b) = 0 /\
-  prec (Id x) = 10 /\ prec (Num n) = 10 /\ prec (Bool b) = 10 /\ prec (Match x arms) = 10 /\ prec (Tuple es) = 10 /\
+  prec (Id x) = 10 /\ prec (Num n) = 10 /\ prec (Str s) = 10 /\ prec (Bool b) = 10 /\ prec (Match x arms) = 10 /\ prec (Tuple es) = 10 /\
   prec (ListLit es) = 10 /\ prec (SetOf x c) = 10
 End
 
@@ -198,13 +204,15 @@ Definition ppat_def:
 End
 
 Definition pe_def:
-  (pty (TCon n ts) = if ts = [] then [kw n] else [kw n; sy "<"] ++ ptys ts ++ [sy ">"]) /\
+  (pty (TCon n ts) = if ts = [] /\ valid_num n then [Tk (NUMT n)]
+                     else if ts = [] then [kw n] else [kw n; sy "<"] ++ ptys ts ++ [sy ">"]) /\
   (pty (TVar v) = [Tk (TYV v)]) /\
   (pty (TFun ts r) = [kw "fn"; sy "("] ++ ptys ts ++ [sy ")"; sp; sy "->"; sp] ++ pty r) /\
   (pty (TTuple ts) = [sy "("] ++ ptys ts ++ [sy ")"]) /\
   (pty (TArray t e) = pty t ++ [sy "["] ++ pe 0 e ++ [sy "]"]) /\
   (pe k (Id x) = [kw x]) /\
   (pe k (Num n) = [Tk (NUMT n)]) /\
+  (pe k (Str s) = [Tk (STR s)]) /\
   (pe k (Bool b) = [kw (if b then "true" else "false")]) /\
   (pe k (Call f args) = paren (9 < k) (pe 9 f ++ [sy "("] ++ pes args ++ [sy ")"])) /\
   (pe k (Field r f) = paren (9 < k) (pe 9 r ++ [sy "."; kw f])) /\
@@ -346,7 +354,10 @@ Definition pbody_def:
   pbody (Example b) = [kw "example"; sp] ++ pblock 0 b ++ [nl] /\
   pbody (Func x t ps rs es b) =
     pty t ++ [sp; kw x; sy "("] ++ pcommas pparam ps ++ [sy ")"; nl] ++ preqs "requires" rs ++ preqs "ensures" es ++
-    pblock 0 b ++ [nl]
+    pblock 0 b ++ [nl] /\
+  pbody (Struct x fs) =
+    [kw "struct"; sp; kw x; sp; sy "{"; nl] ++ FLAT (MAP (\(t, f). [Ws "    "] ++ pty t ++ [sp; kw f; sy ";"; nl]) fs) ++
+    [sy "}"; nl]
 End
 
 Definition pitem_def:
@@ -384,13 +395,14 @@ Definition wf_pat_def:
 End
 
 Definition wf_def:
-  (wf_ty (TCon n ts) = (good_name n /\ wf_tys ts)) /\
+  (wf_ty (TCon n ts) = if ts = [] /\ valid_num n then T else good_name n /\ wf_tys ts) /\
   (wf_ty (TVar v) = valid_tyv v) /\
   (wf_ty (TFun ts r) = (wf_tys ts /\ wf_ty r)) /\
   (wf_ty (TTuple ts) = (2 <= LENGTH ts /\ wf_tys ts)) /\
   (wf_ty (TArray t e) = (~is_tfun t /\ wf_ty t /\ wf_e e)) /\
   (wf_e (Id x) = good_name x) /\
   (wf_e (Num n) = valid_num n) /\
+  (wf_e (Str s) = valid_str s) /\
   (wf_e (Bool b) = T) /\
   (wf_e (Call f args) = (wf_e f /\ wf_es args)) /\
   (wf_e (Field r f) = (wf_e r /\ good_name f)) /\
@@ -472,7 +484,8 @@ Definition wf_body_def:
      wf_stmts b) /\
   wf_body (Example b) = wf_stmts b /\
   wf_body (Func x t ps rs es b) =
-    (good_name x /\ wf_ty t /\ EVERY wf_param ps /\ EVERY wf_e rs /\ EVERY wf_e es /\ wf_stmts b)
+    (good_name x /\ wf_ty t /\ EVERY wf_param ps /\ EVERY wf_e rs /\ EVERY wf_e es /\ wf_stmts b) /\
+  wf_body (Struct x fs) = (good_name x /\ fs <> [] /\ EVERY (\(t, f). wf_ty t /\ good_name f) fs)
 End
 
 Definition wf_item_def:

@@ -47,6 +47,7 @@ and exH e =
   case e of
     S.Id x => app "Id" [str x]
   | S.Num n => app "Num" [str n]
+  | S.Str x => app "Str" [str x]
   | S.Bool b => app "Bool" [if b then T else F]
   | S.Call (f, a) => app "Call" [exH f, lst exT_ (map exH a)]
   | S.Field (r, f) => app "Field" [exH r, str f]
@@ -104,7 +105,8 @@ fun itemH (S.Item (_, docs, b)) =
     | S.Example b => app "Example" [blockH b]
     | S.Func {name, ret, params, requires, ensures, body} =>
         app "Func" [str name, tyH ret, paramsH params, lst exT_ (map exH requires), lst exT_ (map exH ensures),
-                    blockH body]]
+                    blockH body]
+    | S.Struct {name, fields} => app "Struct" [str name, lst (pairSyntax.mk_prod (tyT_, strT_)) (map bindH fields)]]
 fun fileH f = lst itemT_ (map itemH f)
 
 (* ---- The comparisons ---- *)
@@ -131,13 +133,28 @@ fun check what f =
 val _ = fpRandom.seed := 20261121
 val trials = 80
 val printed = ref 0
+(* How many printed files hold a struct, a string and a numeric type, so that a run that tests none of them fails. *)
+val seen = ref (0, 0, 0)
+fun has sub s = String.isSubstring sub s
 fun trial i =
   (fpRandom.bad := (i mod 4 = 0);
-   if check ("random tree " ^ Int.toString i) (fpRandom.many 1 2 fpRandom.item) then printed := !printed + 1 else ())
+   let val f = fpRandom.many 1 2 fpRandom.item in
+     if check ("random tree " ^ Int.toString i) f then
+       let val s = S.print_file f val (a, b, c) = !seen in
+         printed := !printed + 1;
+         seen := (a + (if has "struct " s then 1 else 0), b + (if has "\"" s then 1 else 0),
+                  c + (if List.exists (fn n => has ("<" ^ n) s orelse has (", " ^ n ^ ">") s) ["64", "8", "0"] then 1 else 0))
+       end
+     else ()
+   end)
 val _ = List.app trial (List.tabulate (trials, fn i => i))
 val _ = print ("  random  " ^ Int.toString trials ^ " random files: printed alike by fpSyntax.sml and print_file (" ^
                Int.toString (!printed) ^ "), refused by both (" ^ Int.toString (trials - !printed) ^
                "), and read back alike\n")
+val _ = case !seen of
+          (a, b, c) => if a = 0 orelse b = 0 orelse c = 0 then raise Fail "the random files test no struct, string or numeric type"
+                       else print ("  random  of them, " ^ Int.toString a ^ " with a struct, " ^ Int.toString b ^
+                                   " with a string, " ^ Int.toString c ^ " with a numeric type\n")
 
 (* 2. Each item of the two files, printed. *)
 fun items path =

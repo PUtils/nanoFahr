@@ -55,12 +55,12 @@ End
 
 Definition fst_ok_def:
   fst_ok k t <=>
-    (?x. t = ID x /\ (5 <= k ==> x <> "not")) \/ (?n. t = NUMT n) \/ t = SYM "(" \/ t = SYM "[" \/ t = SYM "{" \/
+    (?x. t = ID x /\ (5 <= k ==> x <> "not")) \/ (?n. t = NUMT n) \/ (?s. t = STR s) \/ t = SYM "(" \/ t = SYM "[" \/ t = SYM "{" \/
     (k <= 8 /\ t = SYM "-")
 End
 
 Definition tfst_ok_def:
-  tfst_ok t <=> (?x. t = ID x) \/ (?v. t = TYV v) \/ t = SYM "("
+  tfst_ok t <=> (?x. t = ID x) \/ (?v. t = TYV v) \/ (?n. t = NUMT n) \/ t = SYM "("
 End
 
 Theorem pe_paren:
@@ -169,11 +169,11 @@ QED
 
 Theorem tok_simps[simp]:
   sym s [] = NONE /\ sym s (SYM s' :: r) = (if s' = s then SOME r else NONE) /\ sym s (ID x :: r) = NONE /\
-  sym s (TYV x :: r) = NONE /\ sym s (NUMT x :: r) = NONE /\ sym s (CMT x :: r) = NONE /\
+  sym s (TYV x :: r) = NONE /\ sym s (NUMT x :: r) = NONE /\ sym s (STR x :: r) = NONE /\ sym s (CMT x :: r) = NONE /\
   kwd k [] = NONE /\ kwd k (ID k' :: r) = (if k' = k then SOME r else NONE) /\ kwd k (SYM x :: r) = NONE /\
-  kwd k (TYV x :: r) = NONE /\ kwd k (NUMT x :: r) = NONE /\ kwd k (CMT x :: r) = NONE /\
+  kwd k (TYV x :: r) = NONE /\ kwd k (NUMT x :: r) = NONE /\ kwd k (STR x :: r) = NONE /\ kwd k (CMT x :: r) = NONE /\
   name [] = NONE /\ name (ID n :: r) = (if is_kw n then NONE else SOME (n, r)) /\ name (SYM x :: r) = NONE /\
-  name (TYV x :: r) = NONE /\ name (NUMT x :: r) = NONE /\ name (CMT x :: r) = NONE
+  name (TYV x :: r) = NONE /\ name (NUMT x :: r) = NONE /\ name (STR x :: r) = NONE /\ name (CMT x :: r) = NONE
 Proof
   rw[sym_def, kwd_def, name_def]
 QED
@@ -185,7 +185,7 @@ Theorem not_kw:
                s <> "have" /\ s <> "contradiction" /\ s <> "assert" /\ s <> "return" /\ s <> "while" /\
                s <> "for" /\ s <> "import" /\ s <> "spec" /\ s <> "theorem" /\ s <> "example" /\
                s <> "read" /\ s <> "write" /\ s <> "requires" /\ s <> "ensures" /\ s <> "decreases" /\
-               s <> "invariant"
+               s <> "invariant" /\ s <> "struct"
 Proof
   rw[is_kw_def, keywords_def] >> CCONTR_TAC >> fs[]
 QED
@@ -481,6 +481,12 @@ Proof
   rw[coref_def, pe_def, prec_def, toks_def] >> simp[pGE10]
 QED
 
+Theorem c_Str:
+  coref (Str x)
+Proof
+  rw[coref_def, pe_def, prec_def, toks_def] >> simp[pGE10]
+QED
+
 Theorem c_Bool:
   coref (Bool b)
 Proof
@@ -661,10 +667,22 @@ Proof
   Cases_on `rest` >> fs[tstop_def] >> Cases_on `h` >> fs[]
 QED
 
+Theorem good_not_num:
+  good_name n ==> ~valid_num n
+Proof
+  rpt strip_tac >> fs[good_name_def, valid_id_def, valid_num_def] >> Cases_on `n` >> fs[] >> metis_tac[digit_facts]
+QED
+
+Theorem c_TNum:
+  valid_num n ==> arrf (TCon n [])
+Proof
+  rw[arrf_def, pe_def] >> simp (RA @ [Once pGTy])
+QED
+
 Theorem c_TCon:
   good_name n /\ tysf ts ==> arrf (TCon n ts)
 Proof
-  rw[arrf_def, pe_def, good_name_def] >> imp_res_tac not_kw >> fs[tysf_def] >> simp (RA @ [Once pGTy]) >>
+  rw[arrf_def, pe_def] >> imp_res_tac good_not_num >> fs[good_name_def] >> imp_res_tac not_kw >> fs[tysf_def] >> simp (RA @ [Once pGTy]) >>
   Cases_on `rest` >> fs[nolt_def] >> Cases_on `h` >> fs[]
 QED
 
@@ -772,11 +790,13 @@ QED
 
 val case_tacs = [
   conj_tac >> TRY (irule arr_tyf) >> irule c_TCon >> simp[],
+  conj_tac >> TRY (irule arr_tyf) >> irule c_TNum >> simp[],
+  conj_tac >> TRY (irule arr_tyf) >> rw[] >> fs[] >> FIRST [irule c_TNum >> simp[] >> NO_TAC, irule c_TCon >> simp[]],
   conj_tac >> TRY (irule arr_tyf) >> simp[c_TVar],
   irule c_TFun >> simp[],
   conj_tac >> TRY (irule arr_tyf) >> irule c_TTuple >> simp[],
   conj_tac >> TRY (irule arr_tyf) >> irule c_TArray >> simp[],
-  irule combine_e >> simp[wf_def, prec_def, c_Id, c_Num, c_Bool],
+  irule combine_e >> simp[wf_def, prec_def, c_Id, c_Num, c_Str, c_Bool],
   irule combine_e >> simp[wf_def, prec_def] >> qmatch_goalsub_abbrev_tac `coref ee` >>
     `postf ee` by (unabbrev_all_tac >> FIRST (map (fn th => irule th >> simp[] >> NO_TAC)
                                              [c_Call, c_Field, c_Index, c_With])) >>

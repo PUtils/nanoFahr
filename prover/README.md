@@ -31,19 +31,21 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp`, and renders it as `../build/prover/isolation.html` |
 | [`fpRender.sml`](fpRender.sml) | **A proof file as a page to read,** one HTML file with no scripts: what is claimed first, each theorem with what it rests on and the definitions its statement uses, then the proofs folded, each step showing the goal it was given as the proof ran |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
+| [`vmStep.fp`](vmStep.fp), [`vm/`](vm/) | **[`hol/vm/vmStepScript.sml`](../hol/vm/vmStepScript.sml), written in the surface language,** its theory and its check, as for `isolation`; it needs CakeML's heap, so it builds in its own directory |
 | [`roundtrip.md`](roundtrip.md) | **The round trip of the printer and the parser, proved:** what is proved, how, and what it leaves |
 | [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
 | [`test/sameScript.sml`](test/sameScript.sml) | **Fails the build unless `fpSyntax.sml` prints and parses as the proved functions do,** on random trees and both `.fp` files |
 | [`test/roundtripScript.sml`](test/roundtripScript.sml) | The printer and parser: files, random trees, and every checked statement printed and read back |
-| [`test/errorsScript.sml`](test/errorsScript.sml) | Seventeen wrong files, each refused at the right line for the right reason |
+| [`test/errorsScript.sml`](test/errorsScript.sml) | Twenty-four wrong files, each refused at the right line for the right reason |
 | [`test/syntax.fp`](test/syntax.fp) | The design's examples, sets, arrays and loop invariants included, in this grammar |
-| [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about four minutes |
+| [`test.sh`](test.sh) | Builds all of it from clean and runs every test: about four minutes without the VM port, an hour and a half with it on a loaded 16 GB machine, most of it the needed-facts check rerunning the VM's code |
 
 ```
 HOLDIR=/path/to/HOL ./test.sh
 ```
 
-It needs `hol/`'s theories built (`cd ../hol && Holmake isolationTheory`, under a minute).
+It needs `hol/`'s theories built (`cd ../hol && Holmake isolationTheory`, under a minute), and for the VM port `CAKEMLDIR` and
+`hol/vm`'s (`cd ../hol/vm && Holmake vmStepTheory`, about twenty minutes).
 
 ## What is proved, what is checked, what is tested
 
@@ -143,9 +145,80 @@ says which leaf and with what:
 The groups were found with the elaborator itself: a block that fails for one case of its arm says which, `in the case
 Store(...): ... did not finish. What is left: ...`, so a wrong grouping points at the instruction that does not fit. Each fact a
 `by` names must also be needed: the elaborator runs the step again without each one, and refuses a fact it can do without.
-That found two in `isolation.fp`, `element` in `read_bytes_exact` and `charged` in `module_off_traps`, now gone. What is not
-done: the VM proofs, which step 4 also names, are not ported; and microFahr's `mfc --proofs` still writes one fixed list of
-facts for every loop check, so its proofs fail this check until it writes the facts each loop needs.
+That found two in `isolation.fp`, `element` in `read_bytes_exact` and `charged` in `module_off_traps`, now gone. microFahr's
+`mfc --proofs` still writes one fixed list of facts for every loop check, so its proofs fail this check until it writes the
+facts each loop needs.
+
+## The VM port, the rest of step 4
+
+[`vmStep.fp`](vmStep.fp) is [`hol/vm/vmStepScript.sml`](../hol/vm/vmStepScript.sml), the first of the VM's theories: one pass of
+`vm_step` against one machine step, when the machine has stopped, has no fuel or has a pc past the code, and the lemmas about
+addresses, stores and loads that the per-instruction theories use. [`vm/vmStepFpCheckScript.sml`](vm/vmStepFpCheckScript.sml)
+fails the build unless every one of the original's 70 theorems and definitions, 31 of them those HOL generates for its record
+`hblk`, is the same HOL term in the port, with the port's types and constants renamed to the original's; and unless no theorem
+rests on an oracle or an axiom. The port proves nine theorems more: five the original keeps local (`shl3`, `load_st`,
+`readable_st_byte`, `dec1`, `nums`) and four it keeps inside a tactic (`not_written`, `frame_update`, `rep_set_status`,
+`rep_set_fuel`). The original's four local lemmas about flags and addresses (`flag`, `addr_ne`, `and01`, `or01b`) are not
+needed: the check of each `by` found the VM's code runs without them.
+
+The design page's own example of an unreadable proof is in it. `wr_facts` says that a word the step does not write is none of
+the words it writes. This was the proof:
+
+```
+  rw[wr_def] >> CCONTR_TAC >> gvs[] >>
+  FIRST [qpat_x_assum `!i. _ = _ + _ ==> _` (qspec_then `0` mp_tac) >> simp[] >> NO_TAC,
+         qpat_x_assum `!i. _ = _ + _ ==> _` (qspec_then `i` mp_tac) >> fs[] >> NO_TAC,
+         qpat_x_assum `!j. _ = byte_align (n2w j + h.sb) ==> _` (qspec_then `j` mp_tac) >> fs[] >> NO_TAC,
+         ...
+```
+
+This is the port's:
+
+```
+    have not (a in ctrl(k))    by use(wr);
+    have forall num i where i < 16 implies a != r + shift_left(to_word(i), 3)    by use(wr);
+    have a != r    by at(0), simplify();
+    have forall num j where j < p.mem_size implies byte_align(m + to_word(j)) != a    by use(wr);
+    have forall num j where j < 24 + p.io_cap implies byte_align(h.sb + to_word(j)) != a    by use(wr);
+    have forall num j where j < 16 + p.io_cap implies byte_align(h.ob + to_word(j)) != a    by use(wr);
+    // The first 24 and the first 8 bytes of the buffers are among those.
+    by arith();
+```
+
+Each line states one of the words the step writes and says it is not `a`, by the definition of `wr`; `at(0)` is the register
+`r + 0`. Where the original hid an idea in a tactic, the port names it: the three VM steps are each the machine's step stated,
+the facts of the control block the VM reads, the VM's code run (`run_vm`), and then two lemmas the original did not have,
+`rep_set_status` and `rep_set_fuel` (writing one control word keeps `rep`, for the state with that field changed), with
+`frame_update` for what changed. `stores_load` is three cases a reader can follow, where the original was a nest of
+`qpat_x_assum` and `Cases_on` over goals the text never shows.
+
+**What the language needed, and got.** A record declaration, `struct hblk { ... }`, as microFahr writes one. String literals,
+for CakeML's `«host»`. Numbers as type arguments, `word_lab<64>`. These three changed the syntax tree, and
+[`proof/`](proof/) proves the round trip with them. And, in the elaborator only: `x in l` of a list; `-x` on words; a theory's name
+before a name two theories define, `ffi.ExtCall`, `panSem.Return`; type names chosen by their number of arguments, so `state`
+is the machine's and `state<64, 'a>` Pancake's; `to_word64(n)` and `resize_to_word64(w)`, the design's named conversions; library
+names (`shift_left`, `power`, `uncurry`, `arbitrary`, `map_update`, ...) and library facts named as words; the methods `bits`,
+`compute`, `at`, `substitute`, `split_cases`; and methods and facts a theory adds for its own goals.
+[`vm/vmStepFpScript.sml`](vm/vmStepFpScript.sml) adds `run_vm`, which is [`hol/vm/vmTacsLib.sml`](../hol/vm/vmTacsLib.sml)'s
+`run_tac`, the automation the original uses, with `funs`' call lemmas; and it adds two CakeML lemmas on bytes at 64 bits.
+
+**What it cost.** One long session, most of it on three things. Plain rewriting, which `substitute` is, cannot use a negated
+`exists`: HOL turns `not (exists i where P)` into a rule about `P`, which never matches the `exists` in an `if`. Stating the
+condition as `(exists i where P) == true` does. The simplifier reorders sums, `mb + ea + k` into `ea + mb + k`, so a lemma about
+the first stops applying; `use`, which does not reorder, does. And HOL proves the last case of a split first and builds each
+case's theorem as soon as it closes, so a slow `have` can look like a slow step after it; the elaborator's `verbose` switch,
+which prints each step and each rerun of the needed-facts check with its time, found that. And the needed-facts check is slow
+on a VM step: `run_vm` without a fact it needs splits at every `if` of the VM's code. Run again without a fact, it is bounded in
+rounds, twice what the step took and twenty more, so the check takes minutes, not hours, and gives the same answer on every
+machine; a bound can only keep a fact, never refuse one. The check also caught a statement that was equivalent and not the same:
+HOL's `‖` groups to the right, and the port's `imm_word` grouped it to the left.
+
+**What it does not show.** The three VM steps read as steps, but their middle, the VM's code run, is one `run_vm` whose facts
+are named and checked as needed and whose work is not shown: a reader learns which facts the run uses, not what the code does.
+The call lemmas it applies are fixed in the method, not named in the `by`. The host's record is built as `arbitrary with
+{ h_word = ..., h_bytes = ... }`, which is HOL's `<| ... |>` but reads as less than it is. A few facts keep HOL's names, as
+`state_component_equality`. No programmer has read this port. The per-instruction theories, `vmOpT*`, `vmHost`, `vmHostIo` and
+the rest, are not ported.
 
 ## Limits of this slice
 

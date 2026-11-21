@@ -18,11 +18,21 @@ fun nm () = if !bad andalso rand 40 = 0 then pick bad_names else pick good_names
 val fields = ["pc", "regs", "fuel", "mem"]
 val tynames = ["num", "bool", "state", "word64", "hosts"]
 
+(* A number is a numeric type, word_lab<64>; one that is not all digits, or one given arguments, is for the printer to refuse. *)
+fun numty () =
+  if !bad andalso rand 10 = 0 then pick [S.TCon ("6x", []), S.TCon ("64", [S.TCon ("num", [])])]
+  else S.TCon (pick ["64", "8", "0"], [])
+
+(* A string literal; one with a quote or a line break in it is for the printer to refuse. *)
+fun strlit () = if !bad andalso rand 10 = 0 then pick ["a\"b", "two\nlines"] else pick ["host", "", "a b", "x // y", "{ }"]
+
 fun ty d : S.ty =
-  case (if d = 0 then rand 2 else rand 6) of
+  case (if d = 0 then rand 3 else rand 8) of
     0 => S.TCon (pick tynames, [])
+  | 2 => numty ()
+  | 6 => S.TCon (pick ["word_lab", "state"], many 1 2 (fn () => if rand 2 = 0 then numty () else ty (d - 1)))
   | 1 => S.TVar (pick ["'a", "'w"])
-  | 2 => S.TCon ("list", [ty (d - 1)])
+  | 7 => S.TCon ("list", [ty (d - 1)])
   | 3 => S.TFun (many 0 2 (fn () => ty (d - 1)), ty (d - 1))
   | 4 => S.TTuple (many 2 3 (fn () => ty (d - 1)))
   | _ => S.TArray (S.TCon (pick tynames, []), expr 0)
@@ -38,10 +48,10 @@ and pat d : S.pat =
 
 and expr d : S.expr =
   if d = 0 then
-    case rand 3 of 0 => S.Id (nm ()) | 1 => S.Num (Int.toString (rand 100)) | _ => S.Bool (rand 2 = 0)
+    case rand 4 of 0 => S.Id (nm ()) | 1 => S.Num (Int.toString (rand 100)) | 2 => S.Str (strlit ()) | _ => S.Bool (rand 2 = 0)
   else
     let fun e () = expr (d - 1) in
-      case rand 19 of
+      case rand 20 of
         0 => S.Id (nm ())
       | 1 => S.Call (e (), many 0 3 e)
       | 2 => S.Field (e (), pick fields)
@@ -61,6 +71,7 @@ and expr d : S.expr =
       | 15 => S.SetOf (e (), e ())
       | 16 => S.Bin (pick ["and", "or", "implies"], e (), S.Bin (pick ["and", "or", "implies"], e (), e ()))
       | 17 => S.Bin (pick ["+", "-", "*"], S.Bin (pick ["+", "-", "*"], e (), e ()), e ())
+      | 18 => S.Call (S.Id "ExtCall", [S.Str (strlit ())])
       | _ => S.Num (Int.toString (rand 1000))
     end
 
@@ -106,8 +117,9 @@ fun param () = (many 0 1 (fn () => pick ["read", "write"]), ty 2, nm ())
 
 fun item () : S.item =
   S.Item (0, many 0 2 (fn () => if !bad andalso rand 20 = 0 then "two\nlines" else pick ["", "a comment", "  indented", "with // inside"]),
-    case rand 5 of
-      0 => S.Import (many 1 3 (fn () => nm ()))
+    case rand 6 of
+      5 => S.Struct {name = nm (), fields = if !bad andalso rand 5 = 0 then [] else many 1 3 (fn () => (ty 2, pick fields))}
+    | 0 => S.Import (many 1 3 (fn () => nm ()))
     | 1 => S.Spec {name = nm (), ret = ty 2, params = many 0 3 param, body = block 2}
     | 2 => S.Theorem {name = nm (), params = many 0 3 param, requires = many 0 3 (fn () => expr 3),
                       decreases = if rand 2 = 0 then NONE else SOME (expr 1), ensures = expr 4, body = block 3,

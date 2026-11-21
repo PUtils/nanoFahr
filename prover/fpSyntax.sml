@@ -9,7 +9,7 @@ struct
 (* ---- Abstract syntax ---- *)
 
 datatype ty =
-    TCon of string * ty list            (* num, word64, list<word8>, hosts<'w> *)
+    TCon of string * ty list            (* num, word64, list<word8>, hosts<'w>; a number, 64, is a numeric type *)
   | TVar of string                      (* 'w, stored with its quote *)
   | TFun of ty list * ty                (* fn(num, num) -> bool, curried *)
   | TTuple of ty list                   (* (word64, 'w) *)
@@ -26,6 +26,7 @@ and pat =
 and expr =
     Id of string
   | Num of string
+  | Str of string                       (* "host": no " and no line break inside *)
   | Bool of bool
   | Call of expr * expr list            (* f(a, b) *)
   | Field of expr * string              (* s.pc *)
@@ -77,6 +78,7 @@ and item' =
                 body : stmt list, lines : int list}   (* lines: where each requires starts, then the ensures; [] if not known *)
   | Example of stmt list
   | Func of {name : string, ret : ty, params : param list, requires : expr list, ensures : expr list, body : stmt list}
+  | Struct of {name : string, fields : (ty * string) list}    (* struct hblk { word64 tb; list<word64> caps; } *)
 
 (* For comparing what was parsed with what was printed: line numbers do not count. *)
 fun strip_stmt (St (_, s)) = St (0, strip_stmt' s)
@@ -99,14 +101,14 @@ fun strip_item (Item (_, d, i)) =
 
 (* ---- Lexer ---- *)
 
-datatype tok = ID of string | TYV of string | NUMT of string | SYM of string | CMT of string | EOF
+datatype tok = ID of string | TYV of string | NUMT of string | STR of string | SYM of string | CMT of string | EOF
 
 exception Syntax of string * int        (* message, line *)
 
 val keywords =
   ["spec", "theorem", "example", "assert", "requires", "ensures", "decreases", "invariant", "have", "by", "if", "else",
    "match", "return", "let", "in", "forall", "exists", "where", "and", "or", "not", "implies", "true", "false", "with", "fn",
-   "import", "for", "while", "contradiction", "read", "write", "subset"]
+   "import", "for", "while", "contradiction", "read", "write", "subset", "struct"]
 fun is_keyword s = List.exists (fn k => k = s) keywords
 
 val symbols = ["=>", "->", "==", "!=", "<=", ">=", "++", "--", "+=", "-=", "(", ")", "{", "}", "[", "]", ",", ";", ".", ":",
@@ -146,6 +148,13 @@ fun lex (src : string) : (tok * int) list =
             let fun idend j = if is_id_char (at j) then idend (j + 1) else j
                 val j = idend (i + 1)
             in go j line ((TYV (String.substring (src, i, j - i)), line) :: acc) end
+          else if c = #"\"" then
+            let fun close j = if j >= n then raise Syntax ("a string is not closed", line)
+                              else if at j = #"\"" then j
+                              else if at j = #"\n" then raise Syntax ("a string ends on the line it starts", line)
+                              else close (j + 1)
+                val j = close (i + 1)
+            in go (j + 1) line ((STR (String.substring (src, i + 1, j - i - 1)), line) :: acc) end
           else if Char.isDigit c then
             let fun numend j = if Char.isDigit (at j) then numend (j + 1) else j
                 val j = numend i
@@ -158,7 +167,8 @@ fun lex (src : string) : (tok * int) list =
   in go 0 1 [] end
 
 fun tok_to_string t =
-  case t of ID s => s | TYV s => s | NUMT s => s | SYM s => s | CMT _ => "a comment" | EOF => "the end of the file"
+  case t of ID s => s | TYV s => s | NUMT s => s | STR s => "\"" ^ s ^ "\"" | SYM s => s | CMT _ => "a comment"
+          | EOF => "the end of the file"
 
 (* ---- Parser ---- *)
 
@@ -194,6 +204,7 @@ fun parse (src : string) : item list =
       let val base =
             case peek () of
               TYV v => (advance (); TVar v)
+            | NUMT n => (advance (); TCon (n, []))
             | ID "fn" => (advance (); sym "("; let val args = comma_list ")" ty in sym "->"; TFun (args, ty ()) end)
             | SYM "(" => (advance ();
                           let val ts = comma_list ")" ty in
@@ -264,6 +275,7 @@ fun parse (src : string) : item list =
     and primary ni =
       case peek () of
         NUMT n => (advance (); Num n)
+      | STR s => (advance (); Str s)
       | ID "true" => (advance (); Bool true)
       | ID "false" => (advance (); Bool false)
       | ID "if" => (advance (); sym "(";
@@ -409,6 +421,12 @@ fun parse (src : string) : item list =
                in Theorem {name = n, params = ps, requires = map #2 rs, decreases = dec, ensures = ens, body = block (),
                            lines = map #1 rs @ [el]} end)
           | ID "example" => (advance (); Example (block ()))
+          | ID "struct" =>
+              (advance ();
+               let val n = ident () val _ = sym "{"
+                   fun fields acc = if is_sym "}" then (advance (); rev acc)
+                                    else let val t = ty () val f = ident () in sym ";"; fields ((t, f) :: acc) end
+               in Struct {name = n, fields = fields []} end)
           | _ =>
               let val r = ty () val n = ident () val ps = params ()
                   fun clauses rs es =
@@ -438,6 +456,9 @@ fun is_name s =
 fun name s = if is_name s then s else raise Unprintable ("the name " ^ s)
 fun pname s = if s = "_" then raise Unprintable "_ as a name in a pattern" else name s
 fun number n = if size n > 0 andalso CharVector.all Char.isDigit n then n else raise Unprintable ("the number " ^ n)
+fun string_lit s =
+  if CharVector.exists (fn c => c = #"\"" orelse c = #"\n") s then raise Unprintable "a string with a \" or a line break in it"
+  else "\"" ^ s ^ "\""
 fun tyvar v =
   if size v >= 2 andalso String.sub (v, 0) = #"'" andalso is_id_start (String.sub (v, 1)) andalso
      CharVector.all is_id_char (String.extract (v, 1, NONE)) then v
@@ -447,7 +468,7 @@ fun is_lvalue e = case e of Id _ => true | Field (r, _) => is_lvalue r | Index (
 
 fun print_ty t =
   case t of
-    TCon (n, []) => name n
+    TCon (n, []) => if size n > 0 andalso Char.isDigit (String.sub (n, 0)) then number n else name n
   | TCon (n, args) => name n ^ "<" ^ commas print_ty args ^ ">"
   | TVar v => tyvar v
   | TFun (args, r) => "fn(" ^ commas print_ty args ^ ") -> " ^ print_ty r
@@ -481,6 +502,7 @@ and print_expr ctx e =
       case e of
         Id x => name x
       | Num n => number n
+      | Str x => string_lit x
       | Bool b => if b then "true" else "false"
       | Call (f, args) => print_expr 9 f ^ "(" ^ commas (print_expr 0) args ^ ")"
       | Field (r, f) => print_expr 9 r ^ "." ^ name f
@@ -592,7 +614,10 @@ fun print_item (Item (_, docs, i)) =
    | Func {name = x, ret, params, requires, ensures, body} =>
        print_ty ret ^ " " ^ name x ^ "(" ^ commas print_param params ^ ")\n" ^
        String.concat (map (fn r => "    requires " ^ print_expr 0 r ^ "\n") requires) ^
-       String.concat (map (fn r => "    ensures  " ^ print_expr 0 r ^ "\n") ensures) ^ print_block 0 body ^ "\n")
+       String.concat (map (fn r => "    ensures  " ^ print_expr 0 r ^ "\n") ensures) ^ print_block 0 body ^ "\n"
+   | Struct {name = x, fields} =>
+       if null fields then raise Unprintable "a struct of no fields"
+       else "struct " ^ name x ^ " {\n" ^ String.concat (map (fn (t, f) => "    " ^ print_ty t ^ " " ^ name f ^ ";\n") fields) ^ "}\n")
 
 fun print_file items = String.concatWith "\n" (map print_item items)
 

@@ -120,7 +120,7 @@ Definition tfst_okl_def:
 End
 
 Definition tlast_ok_def:
-  tlast_ok y <=> (?s. y = ID s) \/ (?v. y = TYV v) \/ y = SYM ">" \/ y = SYM ")" \/ y = SYM "]"
+  tlast_ok y <=> (?s. y = ID s) \/ (?v. y = TYV v) \/ (?n. y = NUMT n) \/ y = SYM ">" \/ y = SYM ")" \/ y = SYM "]"
 End
 
 Definition tlast_okl_def:
@@ -151,7 +151,8 @@ Theorem lt_jn:
   ok B /\ tfst_okl B ==> stops_after (SYM "<") (HD (render [HD B]))
 Proof
   rw[tfst_okl_def, tfst_ok_def] >> fs[ok_def, valid_tok_def, valid_id_ex, valid_tyv_ex, stops_after_def, sym2_def, text_def] >>
-  imp_res_tac id_start_not >> simp[]
+  TRY (imp_res_tac id_start_not >> simp[] >> NO_TAC) >>
+  fs[valid_num_def] >> Cases_on `n` >> fs[] >> imp_res_tac digit_not >> simp[]
 QED
 
 Theorem gt_jn:
@@ -251,7 +252,7 @@ Proof
 QED
 
 Theorem valid_lits:
-  (valid_num n ==> valid_tok (NUMT n)) /\ (valid_tyv v ==> valid_tok (TYV v))
+  (valid_num n ==> valid_tok (NUMT n)) /\ (valid_tyv v ==> valid_tok (TYV v)) /\ (valid_str x ==> valid_tok (STR x))
 Proof
   simp[valid_tok_def]
 QED
@@ -451,6 +452,16 @@ Proof
   Induct >> rw[preqs_def] >> fs[GSYM preqs_def] >> simp OKT >> rw[] >> fs OKT >> Cases_on `es` >> fs[preqs_def]
 QED
 
+Theorem ok_sfields:
+  !fs. EVERY (\(t, f). wf_ty t /\ good_name f) fs ==>
+       ok (FLAT (MAP (\(t, f). Ws "    " :: (pty t ++ [sp; kw f; sy ";"; nl])) fs)) /\
+       (fs <> [] ==> HD (FLAT (MAP (\(t, f). Ws "    " :: (pty t ++ [sp; kw f; sy ";"; nl])) fs)) = Ws "    " /\
+                     LAST (FLAT (MAP (\(t, f). Ws "    " :: (pty t ++ [sp; kw f; sy ";"; nl])) fs)) = nl)
+Proof
+  Induct_on `fs` >> simp[] >> rpt strip_tac >> TRY (Cases_on `h`) >> fs[] >> TRY (Cases_on `fs`) >> fs[] >>
+  TRY (Cases_on `h`) >> fs[] >> simp OKB >> rw[] >> fs OKB >> rw[] >> fs OKB
+QED
+
 Theorem ok_body:
   wf_body b ==> ok (pbody b) /\ (pbody b = [] <=> F) /\ LAST (pbody b) = nl
 Proof
@@ -460,7 +471,9 @@ Proof
   `!ns. EVERY good_name ns ==> ok (pcommas (\n. [kw n]) ns) /\ EVERY nc (toks (pcommas (\n. [kw n]) ns))` by
     (rw[] >- (irule ok_commas >> fs[EVERY_MEM] >> simp OKB) >> irule nc_comma >> rw[]) >>
   `!w es. EVERY nc (toks (preqs w es))` by simp[toks_preqs, reqtoks_def, EVERY_FLAT, EVERY_MAP] >>
-  Cases_on `b` >> rw[wf_body_def, pbody_def] >> TRY CASE_TAC >> fs[] >>
+  Cases_on `b` >>
+  TRY (rw[wf_body_def, pbody_def] >> drule ok_sfields >> strip_tac >> fs[] >> simp OKB >> rw[] >> fs OKB >> NO_TAC) >>
+  rw[wf_body_def, pbody_def] >> TRY CASE_TAC >> fs[] >>
   imp_res_tac (Q.GEN `w` ok_preqs) >> fs[] >> simp (OKB @ [ok_preqs]) >> rw[] >> fs (OKB @ [ok_preqs]) >>
   rw[] >> simp (OKB @ [ok_preqs])
 QED
