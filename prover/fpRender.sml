@@ -88,12 +88,13 @@ fun proof_start v (a, b) =
   let fun go n = if n > b then NONE else if trim (line_at v n) = "{" then SOME n else go (n + 1) in go a end
 
 val style = String.concatWith "\n" [
-  ":root { --bg: #fdfcf9; --fg: #1d1d1b; --mute: #6b6a64; --line: #e6e3da; --accent: #2f5d8a; --goal: #f3f1ea; --ok: #2e6b3a; }",
+  ":root { --bg: #fdfcf9; --fg: #1d1d1b; --mute: #6b6a64; --line: #e6e3da; --accent: #3F3FD1; --goal: #f3f1ea; --ok: #2e6b3a; }",
   "@media (prefers-color-scheme: dark) { :root { --bg: #1b1b19; --fg: #e8e6df; --mute: #9a988f; --line: #33322e;",
-  "  --accent: #8db7e0; --goal: #252522; --ok: #8fcf98; } }",
+  "  --accent: #8B8BFF; --goal: #252522; --ok: #8fcf98; } }",
   "body { background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 980px;",
   "  padding: 24px 16px 64px; }",
-  "h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 32px 0 8px; border-bottom: 1px solid var(--line); }",
+  "header { display: flex; align-items: center; gap: 12px; margin: 0 0 4px; } header svg { width: 44px; height: 44px; color: var(--accent); flex: none; }",
+  "h1 { font-size: 22px; margin: 0; } h2 { font-size: 17px; margin: 32px 0 8px; border-bottom: 1px solid var(--line); }",
   ".sub { color: var(--mute); margin: 0 0 16px; }",
   "code, .l, .c, summary, .goal { font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }",
   ".l, .c, summary { white-space: pre; overflow-x: auto; }",
@@ -112,6 +113,13 @@ val style = String.concatWith "\n" [
   ".case { margin: 4px 0 0 3.2em; font-size: 12px; color: var(--mute); }",
   "a { color: var(--accent); }",
   "table { border-collapse: collapse; } td { padding: 2px 12px 2px 0; vertical-align: top; }"]
+
+(* The Fahr prover's mark, docs/logo/fahr-prover-mark.svg, in the page's accent colour. *)
+val logo =
+  "<svg viewBox=\"0 0 64 64\" role=\"img\" aria-label=\"Fahr prover\"><g transform=\"translate(9.5 0) skewX(-10)\" fill=\"currentColor\">" ^
+  "<path d=\"M13 10 H45 L53 15 L45 20 H23 V27 H38 V36 H23 V54 H13 Z\"/>" ^
+  "<path d=\"M35 47 L41 53 L54 38\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"5.5\" stroke-linecap=\"round\" " ^
+  "stroke-linejoin=\"round\"/></g></svg>"
 
 fun page path (results : E.result list) =
   let
@@ -174,7 +182,7 @@ fun page path (results : E.result list) =
       "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">",
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
       "<title>", esc name, "</title><style>\n", style, "\n</style></head><body>\n",
-      "<h1>", esc name, "</h1>\n",
+      "<header>", logo, "<h1>", esc name, "</h1></header>\n",
       "<p class=\"sub\">", count (length proved) "theorem", " proved by HOL4's kernel, ",
       (if null bad then "none resting on an oracle or an axiom" else count (length bad) "resting on an oracle or an axiom"),
       "; ", count (length defined) "definition", "; ", count examples "example", " checked by evaluation. ",
