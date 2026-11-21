@@ -84,6 +84,43 @@ Why, on the merits:
 `step_lift_gen` and `gpu_host_word` in [`gpuSysScript.sml`](gpuSysScript.sml) are the two machine facts the runner's proof needs
 beyond `gpu_hostio`.
 
+## The channel in Pancake: `chan.pnk`
+
+[`chan/chan.pnk`](chan/chan.pnk) is the channel's body: `gpu_chan(g, r5, m, xa, xl, ya, yl)` does one operation of `chan_step`, as
+`chan_io` reads it from the call, on the GPU block at `g` and the instance's memory at `m`, returns the reply word and leaves at `g` the
+number of bytes answered, written from `ya`. It is in the same program as the VM, the interpreter and the loader, so the GPU's float
+functions are named `fadd32` ... `rnd32` and the loader's `lreg`, apart from the VM's double-precision `fadd` ... and its `reg`.
+
+The GPU block holds the grant, what is used of it, and its regions, each sized from the grant: the buffer table and the buffer words
+(`max_words`), the kernel table, one region of `max_cells` cells for the kernels' blocks from the bottom and a dispatch's working
+space after the last of them, staging words for a call's input, a dispatch's control block, buffer table and bounds, and the image
+presented. A buffer's words are 32-bit values held zero-extended, one a cell, as the interpreter reads them, so a dispatch runs on the
+buffers in place.
+
+- **LoadKernel** stages the words and calls the loader's `load` where the kernels' cells end, with the cells left: it takes the kernel
+  exactly if it is one and fits (`load_correct`). If not, it calls `load` again with a slack after `max_cells`, enough for a kernel of
+  the most words a call can bring (four cells a word, an `if` being one word and four cells), which then answers exactly whether the
+  words are a kernel: `NoRoom` or `BadKernel`, in `chan_step`'s order. The kernel's cells are counted from its tree (`scells`).
+- **Dispatch** checks the kernel and the buffers, then the work: `srank` from the tree and the bounds, held at `max_work + 1` at most
+  so that nothing overflows, times the threads; then the cells: the working space as `prep` lays it out. It then writes the
+  dispatch's buffer table (the named buffers' addresses and sizes) and bounds, and calls `prep` and the interpreter's `dispatch`.
+- **Create, Upload, Download, Present** move words between the instance's bytes and the buffer cells.
+
+What the host must give the block, beyond the grant (the proof's hypotheses): `max_work < 2^31`, `max_cells < 2^24` (so `prep`'s
+limits follow from the room check), `max_words < 2^32`; staging words for the most bytes one call can bring (`io_cap`), the slack four
+times that and eight more; and every region apart from the others and from the instance's memory.
+
+**The kernel format changed to the loader's.** `gpuChannel` first wrote a buffer as two words, `[1; b]`; the loader, proved down to
+Pancake, reads one, `b + 1` (0 for workgroup memory). The definition now reads it as the loader does, so the format is one; a kernel
+can name buffers below `2^32 - 1`.
+
+**Tested** ([`chan/test`](chan/test)): `checkchan.py` runs `gpu_chan`, compiled with cake with the interpreter and the loader,
+against `chan_step` and `chan_io` written out in Python with `check.py`'s dispatch, on 1,200 random sessions of about 20 calls each
+(23,000 calls, 440 dispatches done, 186 of them changing a buffer): every operation, on buffers and kernels that exist or not, kernels cut short, run on or with a bad word, inputs of
+the wrong length, and the work and cell limits at exactly a dispatch's need and one below. Every reply, every byte answered and every
+image agree. Of ten bugs planted in `chan.pnk` (a rank, a count of cells, both room checks and the work check off by one, the bytes
+answered, the buffer limit, the If's children, the second load's slack), all nine that changed the code were caught.
+
 ## Proved
 
 In [`gpuSysScript.sml`](gpuSysScript.sml), no cheat:
