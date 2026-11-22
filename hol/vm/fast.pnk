@@ -32,7 +32,7 @@ fun prep_one(1 ia, 1 i, 1 clen, 1 e) {
   var imm = (ld8 (ia + 4)) | ((ld8 (ia + 5)) << 8) | ((ld8 (ia + 6)) << 16) | ((ld8 (ia + 7)) << 24);
   var kd = 0;
   var x = 0;
-  var sx = (imm << 32) >> 32;
+  var 1 sx = sext32(imm);
   // The fields every kind but the three-register ones needs: b and c for li and the jumps, c alone for mov and memory.
   if (a <+ 16) {
     if (b <+ 16) {
