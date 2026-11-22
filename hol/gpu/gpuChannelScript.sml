@@ -188,9 +188,10 @@ Datatype: gpu = <| bufs : word32 list list ; kernels : kernel list ; frame : (nu
 End
 
 (* What the host grants with the capability, each limit checked on its own: how many words of buffers, how many thread steps one
-   dispatch may take, how many buffers and how many kernels, and how many cells the kernels' nodes and a dispatch's working space
-   (every thread's registers and frames, and the workgroup memory) take together. *)
-Datatype: grant = <| max_words : num ; max_work : num ; max_buffers : num ; max_kernels : num ; max_cells : num |>
+   dispatch may take, how many buffers and how many kernels, how many cells the loaded kernels' nodes take, and how many cells one
+   dispatch's working space (every thread's registers and frames, and the workgroup memory) takes. *)
+Datatype:
+  grant = <| max_words : num ; max_work : num ; max_buffers : num ; max_kernels : num ; max_kernel_cells : num ; max_scratch : num |>
 End
 
 Datatype:
@@ -300,7 +301,7 @@ Definition chan_step_def:
           (case dec_kernel (words_of h.mem a (len DIV 4)) of
              NONE => (Refused BadKernel, h, g)
            | SOME k =>
-               if LENGTH g.kernels < gr.max_kernels /\ kernels_cells g + kernel_cells k <= gr.max_cells then
+               if LENGTH g.kernels < gr.max_kernels /\ kernels_cells g + kernel_cells k <= gr.max_kernel_cells then
                  (Handle (LENGTH g.kernels), h, g with kernels := g.kernels ++ [k])
                else (Refused NoRoom, h, g))
     | Dispatch kh ng gs hs bs =>
@@ -309,7 +310,7 @@ Definition chan_step_def:
         else
           let k = EL kh g.kernels in
           if ~(dispatch_fuel (denv k g.bufs hs bs ng gs) k <= gr.max_work) then (Refused TooMuchWork, h, g)
-          else if kernels_cells g + scratch_cells k gs <= gr.max_cells then
+          else if scratch_cells k gs <= gr.max_scratch then
             (Ok, h, g with bufs := dispatch k g.bufs hs bs ng gs)
           else (Refused NoRoom, h, g)
     | Download b off a len =>
@@ -377,8 +378,8 @@ QED
 (* Nor beyond the other limits: how many buffers and kernels, and the kernels' cells. *)
 Theorem chan_step_limits:
   chan_step gr op (h, g) = (r, h', g') /\ LENGTH g.bufs <= gr.max_buffers /\ LENGTH g.kernels <= gr.max_kernels /\
-  kernels_cells g <= gr.max_cells ==>
-  LENGTH g'.bufs <= gr.max_buffers /\ LENGTH g'.kernels <= gr.max_kernels /\ kernels_cells g' <= gr.max_cells
+  kernels_cells g <= gr.max_kernel_cells ==>
+  LENGTH g'.bufs <= gr.max_buffers /\ LENGTH g'.kernels <= gr.max_kernels /\ kernels_cells g' <= gr.max_kernel_cells
 Proof
   strip_tac >> Cases_on `op` >> fs[chan_step_def] >> gvs[AllCaseEqs()] >>
   fs[kernels_cells_def, SUM_APPEND, dispatch_def, write_back_def]
@@ -549,7 +550,7 @@ QED
 (* So LoadKernel of the bytes of a kernel the loader accepts, wherever they are in memory, loads exactly that kernel, if there is room. *)
 Theorem load_kernel_bytes:
   kernel_ok k /\ stmt_fits k.body /\ k.shared < dimword (:32) /\
-  LENGTH g.kernels < gr.max_kernels /\ kernels_cells g + kernel_cells k <= gr.max_cells /\
+  LENGTH g.kernels < gr.max_kernels /\ kernels_cells g + kernel_cells k <= gr.max_kernel_cells /\
   len = LENGTH (bytes_of (enc_kernel k)) /\ a + len <= h.size /\
   (!i. i < len ==> h.mem (a + i) = EL i (bytes_of (enc_kernel k))) ==>
   chan_step gr (LoadKernel a len) (h, g) = (Handle (LENGTH g.kernels), h, g with kernels := g.kernels ++ [k])

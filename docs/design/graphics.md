@@ -192,8 +192,8 @@ definition says is in the buffer at that point. The program cannot tell that the
 them on the GPU in the background, blocking only at a download; so it gets the GPU's pipelining and a deterministic run.
 
 **Limits.** The host grants with the capability a limit for each thing the GPU holds, each checked on its own, as `max_mem` limits the
-instance's memory: the words of all buffers, how many buffers and how many kernels, and the cells that the loaded kernels' trees and a
-dispatch's working space (every thread's registers and frames, and the workgroup memory) take together. A dispatch's grid and bounds
+instance's memory: the words of all buffers, how many buffers and how many kernels, the cells of the loaded kernels' trees, and the cells
+of one dispatch's working space (every thread's registers and frames, and the workgroup memory). A dispatch's grid and bounds
 count against one more, the work, so the host bounds GPU work as fuel bounds CPU work. Going over any of them is refused, so a finite
 host can hold every GPU state a program reaches.
 

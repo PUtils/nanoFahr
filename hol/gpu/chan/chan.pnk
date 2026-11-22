@@ -5,17 +5,18 @@
 //
 // The GPU block at g, one cell each:
 //   g+0 how many bytes the last call answered
-//   g+8 max_words, g+16 max_work, g+24 max_buffers, g+32 max_kernels, g+40 max_cells: the grant
+//   g+8 max_words, g+16 max_work, g+24 max_buffers, g+32 max_kernels, g+40 max_kernel_cells, g+192 max_scratch: the grant
 //   g+48 the buffers' words, g+56 how many buffers, g+64 how many kernels, g+72 the kernels' cells: what is used of it
 //   g+80 the buffer table, two cells per buffer: its first word's address and its size
 //   g+88 the buffer words, max_words cells
 //   g+96 the kernel table, one cell per kernel: its loader block
-//   g+104 the cells region: the kernels' blocks from the bottom, then a dispatch's working space; max_cells cells and the slack after
+//   g+104 the kernels' region: their blocks from the bottom, max_kernel_cells cells and the slack after
 //   g+112 the slack, in cells: enough that a kernel from the most words a call can bring always fits, so the loader can tell a
 //         kernel it refuses from one that does not fit
 //   g+120 the staging words, g+128 how many: a call's input as words, one a cell
 //   g+136 a dispatch's control block, 25 cells; g+144 its buffer table, two cells per buffer named; g+152 its loop bounds
 //   g+160 1 once an image is presented, g+168 its width, g+176 its height, g+184 its words, max_words cells
+//   g+200 a dispatch's working space, max_scratch cells
 //
 // Buffer words are 32-bit values held zero-extended, one a cell, as the interpreter holds them.
 
@@ -241,8 +242,7 @@ fun chan_dispatch(1 g, 1 a, 1 n) {
   var nr = lds 1 (L + 32);
   var d = lds 1 (L + 48);
   var sh = lds 1 (L + 56);
-  var cu = lds 1 (g + 72);
-  var rem = (lds 1 (g + 40)) - cu;
+  var rem = lds 1 (g + 192);
   var sc = sh;
   if (gs != 0) {
     if ((16777216 <=+ gs) || (16777216 <=+ nr) || (16777216 <=+ d)) { return refused(3); }
@@ -264,7 +264,7 @@ fun chan_dispatch(1 g, 1 a, 1 n) {
   st (k + 56), nh;
   st (k + 80), bd;
   st (k + 88), nbd;
-  var 1 p = prep(k, L, (lds 1 (g + 104)) + (cu << 3), rem, gs, ng);
+  var 1 p = prep(k, L, lds 1 (g + 200), rem, gs, ng);
   var 1 z = dispatch(k);
   return 0;
 }

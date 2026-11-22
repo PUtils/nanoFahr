@@ -134,14 +134,14 @@ def scratch(k, gs):
 
 class Gpu:
     def __init__(self, gr):
-        self.gr = gr          # max_words, max_work, max_buffers, max_kernels, max_cells
+        self.gr = gr          # max_words, max_work, max_buffers, max_kernels, max_kernel_cells, max_scratch
         self.bufs, self.kernels, self.frame = [], [], None
 
     def kcells(self):
         return sum(scells(k['body']) + 8 for k in self.kernels)
 
     def step(self, op, mem, size):
-        mw, mk, mb, mn, mc = self.gr
+        mw, mk, mb, mn, mc, ms = self.gr
         t = op[0]
         if t == 'Create':
             n = op[1]
@@ -175,7 +175,7 @@ class Gpu:
             if not all(h < len(self.bufs) for h in hs): return ('Refused', 'NoBuffer'), mem
             k = self.kernels[kh]
             if ng * gs * srank(bs, k['body']) > mk: return ('Refused', 'TooMuchWork'), mem
-            if self.kcells() + scratch(k, gs) > mc: return ('Refused', 'NoRoom'), mem
+            if scratch(k, gs) > ms: return ('Refused', 'NoRoom'), mem
             if ng * gs:
                 self.bufs = dispatch(k['body'], k['shared'], self.bufs, hs, bs, ng, gs)[0]
             return ('Ok',), mem
@@ -217,7 +217,7 @@ def words_bytes(ws):
 
 def gen_session(r, sw):
     gr = (r.choice([0, 8, 40, 200, 200]), r.choice([0, 5, 60, 400, 1 << 20, 1 << 20]), r.choice([0, 1, 3, 6, 6]),
-          r.choice([0, 1, 2, 4, 4]), r.choice([0, 20, 120, 600, 3000, 3000]))
+          r.choice([0, 1, 2, 4, 4]), r.choice([0, 20, 120, 600, 3000, 3000]), r.choice([0, 10, 60, 400, 3000, 3000]))
     calls, slots = [], [1]
     # Most sessions make buffers and load kernels first, so that dispatches find them.
     warm = [0.05] * r.randrange(0, 4) + [0.4] * r.randrange(0, 3) if r.random() < 0.8 else []
@@ -266,16 +266,18 @@ def gen_session(r, sw):
 def rich_session(r, sw):
     """A generous grant, the gen_test kernels loaded whole, their buffers made and filled, dispatched, and every buffer read back."""
     calls = []
-    work, cells = 1 << 20, 6000
+    work, cells, scr = 1 << 20, 6000, 6000
     for i in range(r.randrange(1, 4)):
         t = gen_test(r)
         if i == 0:
             # The limits at exactly what this dispatch needs, or one less, so that the boundaries are tested.
             k = dict(body=t['body'], shared=t['wsize'])
             need_w = t['ngroups'] * t['gs'] * srank(t['bounds'], t['body'])
-            need_c = scells(t['body']) + 8 + scratch(k, t['gs'])
+            need_c = scells(t['body']) + 8
+            need_s = scratch(k, t['gs'])
             work = r.choice([need_w, need_w - 1, work])
             cells = r.choice([need_c, need_c - 1, cells])
+            scr = r.choice([need_s, need_s - 1, scr])
         ws = [t['wsize']] + enc_s(t['body'])
         if len(ws) * 4 > 4 * sw: continue
         calls.append((3, words_bytes(ws), 0))
@@ -285,7 +287,7 @@ def rich_session(r, sw):
             made.append(len(b))
             if b: calls.append((2 | ((len(made) - 1) << 8), words_bytes(b), 0))
         calls.append(('FIX', t, len(made)))
-    return (400, work, 8, 4, cells), calls
+    return (400, work, 8, 4, cells, scr), calls
 
 def resolve(calls):
     """Rich sessions name their buffers and kernels by order of creation; give each call its numbers."""
@@ -322,7 +324,7 @@ def main():
     for _ in range(args.count):
         if r.random() < 0.5: gr, calls = rich_session(r, sw); calls = resolve(calls)
         else: gr, calls = gen_session(r, sw)
-        lines.append('R %d %d %d %d %d %d' % (gr + (sw,)))
+        lines.append('R %d %d %d %d %d %d %d' % (gr + (sw,)))
         g = Gpu(gr)
         for x5, data, lim in calls:
             xa = r.randrange(0, 64)

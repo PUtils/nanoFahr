@@ -39,15 +39,14 @@ frames need more memory than there is. The grant now has a limit for each, each 
 | `max_words` | The words of all buffers, as before |
 | `max_buffers` | How many buffers exist, empty ones included |
 | `max_kernels` | How many kernels are loaded |
-| `max_cells` | The cells of the loaded kernels' trees (`kernel_cells`, the loader's count, eight of them its block) and of a dispatch's working space (`scratch_cells`: every thread's registers, five cells per frame, its count, and the workgroup memory), together |
+| `max_kernel_cells` | The cells of the loaded kernels' trees (`kernel_cells`, the loader's count, eight of them its block) |
+| `max_scratch` | The cells of one dispatch's working space (`scratch_cells`: every thread's registers, five cells per frame, its count, and the workgroup memory), freed when the dispatch returns |
 | `max_work` | The thread steps of one dispatch, as before (`TooMuchWork`) |
 
-**One budget of cells, not two.** Kernel storage and dispatch scratch share `max_cells`: a dispatch is refused when the kernels already
-loaded and its own working space would go over it. The channel keeps the kernels from the bottom of one region and lays the dispatch
-out right after the last of them, so the region is exactly `max_cells` cells, none kept for a use the program does not make. Split in
-two, the host would size each part for its worst case, and a program with one kernel and a large dispatch, or many kernels and small
-dispatches, would be refused while memory sat free in the other part. The cost is that loading more kernels leaves less room for a
-dispatch; that is in the definition, so it is the same on every host. The scratch is freed when the dispatch returns.
+**Two budgets of cells** (the user's choice, as are the names and the refusals). Going over `max_kernel_cells` or `max_scratch` is
+`NoRoom`, like the other room limits. `LoadKernel` refuses `OutOfRange`, then `BadKernel`, then `NoRoom` (too many kernels, or their
+cells over `max_kernel_cells`). `Dispatch` refuses `NoKernel`, then `NoBuffer`, then `TooMuchWork`, then `NoRoom` (its working space
+over `max_scratch`); whether a dispatch fits does not depend on the kernels loaded. The host reserves both, in separate regions.
 
 ## The theorems
 
@@ -92,21 +91,21 @@ number of bytes answered, written from `ya`. It is in the same program as the VM
 functions are named `fadd32` ... `rnd32` and the loader's `lreg`, apart from the VM's double-precision `fadd` ... and its `reg`.
 
 The GPU block holds the grant, what is used of it, and its regions, each sized from the grant: the buffer table and the buffer words
-(`max_words`), the kernel table, one region of `max_cells` cells for the kernels' blocks from the bottom and a dispatch's working
-space after the last of them, staging words for a call's input, a dispatch's control block, buffer table and bounds, and the image
+(`max_words`), the kernel table, a region of `max_kernel_cells` cells and a slack for the kernels' blocks from the bottom, a region of
+`max_scratch` cells for a dispatch's working space, staging words for a call's input, a dispatch's control block, buffer table and bounds, and the image
 presented. A buffer's words are 32-bit values held zero-extended, one a cell, as the interpreter reads them, so a dispatch runs on the
 buffers in place.
 
 - **LoadKernel** stages the words and calls the loader's `load` where the kernels' cells end, with the cells left: it takes the kernel
-  exactly if it is one and fits (`load_correct`). If not, it calls `load` again with a slack after `max_cells`, enough for a kernel of
+  exactly if it is one and fits (`load_correct`). If not, it calls `load` again with a slack after `max_kernel_cells`, enough for a kernel of
   the most words a call can bring (four cells a word, an `if` being one word and four cells), which then answers exactly whether the
   words are a kernel: `NoRoom` or `BadKernel`, in `chan_step`'s order. The kernel's cells are counted from its tree (`scells`).
 - **Dispatch** checks the kernel and the buffers, then the work: `srank` from the tree and the bounds, held at `max_work + 1` at most
-  so that nothing overflows, times the threads; then the cells: the working space as `prep` lays it out. It then writes the
+  so that nothing overflows, times the threads; then the working space as `prep` lays it out, against `max_scratch`. It then writes the
   dispatch's buffer table (the named buffers' addresses and sizes) and bounds, and calls `prep` and the interpreter's `dispatch`.
 - **Create, Upload, Download, Present** move words between the instance's bytes and the buffer cells.
 
-What the host must give the block, beyond the grant (the proof's hypotheses): `max_work < 2^31`, `max_cells < 2^24` (so `prep`'s
+What the host must give the block, beyond the grant (the proof's hypotheses): `max_work < 2^31`, `max_scratch < 2^24` (so `prep`'s
 limits follow from the room check), `max_words < 2^32`; staging words for the most bytes one call can bring (`io_cap`), the slack four
 times that and eight more; and every region apart from the others and from the instance's memory.
 
@@ -116,8 +115,8 @@ can name buffers below `2^32 - 1`.
 
 **Tested** ([`chan/test`](chan/test)): `checkchan.py` runs `gpu_chan`, compiled with cake with the interpreter and the loader,
 against `chan_step` and `chan_io` written out in Python with `check.py`'s dispatch, on 1,200 random sessions of about 20 calls each
-(23,000 calls, 440 dispatches done, 186 of them changing a buffer): every operation, on buffers and kernels that exist or not, kernels cut short, run on or with a bad word, inputs of
-the wrong length, and the work and cell limits at exactly a dispatch's need and one below. Every reply, every byte answered and every
+(23,000 calls, 285 dispatches done, 103 of them changing a buffer): every operation, on buffers and kernels that exist or not, kernels cut short, run on or with a bad word, inputs of
+the wrong length, and the work, kernel-cell and scratch limits at exactly a kernel's or a dispatch's need and one below. Every reply, every byte answered and every
 image agree. Of ten bugs planted in `chan.pnk` (a rank, a count of cells, both room checks and the work check off by one, the bytes
 answered, the buffer limit, the If's children, the second load's slack), all nine that changed the code were caught.
 

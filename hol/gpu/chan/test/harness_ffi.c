@@ -1,4 +1,4 @@
-/* The C side of harness.pnk. Each stdin line is "R max_words max_work max_buffers max_kernels max_cells staging", which lays out a
+/* The C side of harness.pnk. Each stdin line is "R max_words max_work max_buffers max_kernels max_kernel_cells max_scratch staging", which lays out a
    fresh GPU block, or "C r5 xa xl ya yl hexbytes", a call whose input bytes are written at xa in the instance's memory. After each
    call it prints the reply, the bytes answered (hex), and the image presented (1 width height words) or 0. Test code only. */
 #include <stdint.h>
@@ -13,7 +13,7 @@ static uint64_t *cell(unsigned char *a, uint64_t off) { return (uint64_t *)(a + 
 
 static void reset(unsigned char *a, char *p) {
   uint64_t mw = strtoull(p, &p, 10), mk = strtoull(p, &p, 10), mb = strtoull(p, &p, 10), mn = strtoull(p, &p, 10),
-           mc = strtoull(p, &p, 10), sw = strtoull(p, &p, 10);
+           mc = strtoull(p, &p, 10), ms = strtoull(p, &p, 10), sw = strtoull(p, &p, 10);
   memset(a + GB, 0, MB - GB);
   uint64_t *g = cell(a, GB);
   g[1] = mw; g[2] = mk; g[3] = mb; g[4] = mn; g[5] = mc;
@@ -32,6 +32,8 @@ static void reset(unsigned char *a, char *p) {
   TAKE(18, 2 * sw);
   TAKE(19, sw);
   TAKE(23, mw);
+  g[24] = ms;
+  TAKE(25, ms);
   if (next > MB) { fprintf(stderr, "block too big\n"); exit(2); }
 }
 
