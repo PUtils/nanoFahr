@@ -1,4 +1,4 @@
-# Graphics and GPU compute: FahrGPU
+<h1><img src="../logo/fahrgpu-mark.svg" alt="" height="32"> Graphics and GPU compute: FahrGPU</h1>
 
 **Status: design, 2026-11-17. Step 1 done: the definition and schedule independence are in [`hol/gpu`](../../hol/gpu/README.md).** Comes after the first public Fahr and the HOL4 rewrite's compiler join; the ENOUGH! engine,
 designed after that release, is its first large user. Replaces an earlier version of this page that made GPU work a module of the

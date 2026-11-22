@@ -1,4 +1,4 @@
-# Rewriting nanoFahr in HOL4
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Rewriting nanoFahr in HOL4</h1>
 
 **Status: decided 2026-11-06. The machine is written in HOL4 and agrees with the Rocq one on every integer conformance vector; see [hol/](../../hol/README.md).** nanoFahr is rewritten in HOL4, with the VM in Pancake compiled by CakeML. It replaces the
 Rocq and C version in this repository, which is then retired.

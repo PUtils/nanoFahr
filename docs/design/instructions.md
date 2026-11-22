@@ -1,4 +1,4 @@
-# Instruction additions
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Instruction additions</h1>
 
 **Status: the integer additions, the [fuel cost table](#fuel-costs), the module gate and the `f64`
 module are implemented and proved, with `fsqrt` resting on one stated assumption. Exact rationals,

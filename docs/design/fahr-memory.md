@@ -1,4 +1,4 @@
-# Memory in Fahr
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Memory in Fahr</h1>
 
 **Status: proposed. Nothing here is built or measured, and Fahr does not exist yet.** It records
 decisions made so far, so they can be tested against a prototype. Every cost below is reasoning,

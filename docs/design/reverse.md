@@ -1,4 +1,4 @@
-# reverse{} — provable code protection for Fahr
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> reverse{} — provable code protection for Fahr</h1>
 
 Status: design. Depends on the nanoFahr VM (the decrypting variant below is a small
 extension of `vm_step`) and on the Fahr language, which does not exist yet. This

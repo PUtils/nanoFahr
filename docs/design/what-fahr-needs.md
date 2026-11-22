@@ -1,4 +1,4 @@
-# What Fahr needs from nanoFahr
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> What Fahr needs from nanoFahr</h1>
 
 **Status: a first measurement, and nothing here is decided.** So instructions get added on evidence
 rather than on what seems likely.

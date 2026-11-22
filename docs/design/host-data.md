@@ -1,4 +1,4 @@
-# Host calls that exchange data
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Host calls that exchange data</h1>
 
 **Status: implemented and proved.** See `theories/vst/Io.v`.
 

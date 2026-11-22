@@ -1,4 +1,4 @@
-# A prover a programmer can read
+<h1><img src="../logo/fahr-prover-mark.svg" alt="" height="32"> A prover a programmer can read</h1>
 
 **Status: design, 2026-11-18. Nothing here is decided, and nothing is built.** It comes after the HOL4 rewrite and the first public
 Fahr, and its surface syntax waits on Fahr's.

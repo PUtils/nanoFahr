@@ -1,4 +1,4 @@
-# SIMD and threads
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> SIMD and threads</h1>
 
 **Status: a proposal for discussion. Nothing here is built or measured,** and no decision has been made.
 The principle throughout is the roadmap's: a speedup may never weaken a security theorem, and a program

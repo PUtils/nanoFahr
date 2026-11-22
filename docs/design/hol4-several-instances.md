@@ -1,4 +1,4 @@
-# Several instances in the Pancake VM
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Several instances in the Pancake VM</h1>
 
 **Status: decided 2026-11-16: several instances stay in the VM. Proved 2026-11-18** in [`vmSysScript.sml`](../../hol/vm/vmSysScript.sml), with the
 frame in [`vmStepScript.sml`](../../hol/vm/vmStepScript.sml), and tested by `tests/system.py` through `hol/vm/test/sysharness.pnk`. Step 3 of "After the VM's
