@@ -19,8 +19,8 @@
 // code, and the machine traps there. So a step vm_fast takes always leaves the pc inside the code. Opcodes 96 and up, the f64 module's, are all kind 0, so the modules need no check here.
 //
 // vm_fast takes a step itself only when the step will run, which means fuel left, the pc inside the code, a kind other than 0, and for a
-// memory instruction the access inside memory and for jr the target inside the code. Otherwise it writes the pc and the fuel back and
-// calls vm_step, which takes that step from exactly the state the machine is in. So the instructions vm_fast does itself never trap,
+// memory instruction the access inside memory and for jr the target inside the code. Otherwise it calls vm_step, which takes that
+// step from exactly the state the machine is in. So the instructions vm_fast does itself never trap,
 // and everything else is vm_step's.
 
 // The table entry for instruction i, at ia, written at e.
@@ -32,15 +32,23 @@ fun prep_one(1 ia, 1 i, 1 clen, 1 e) {
   var imm = (ld8 (ia + 4)) | ((ld8 (ia + 5)) << 8) | ((ld8 (ia + 6)) << 16) | ((ld8 (ia + 7)) << 24);
   var kd = 0;
   var x = 0;
-  var sx = imm;
-  if ((imm & 2147483648) != 0) { sx = imm | (0 - 4294967296); }
+  var sx = (imm << 32) >> 32;
   // The fields every kind but the three-register ones needs: b and c for li and the jumps, c alone for mov and memory.
   if (a <+ 16) {
     if (b <+ 16) {
       if (cc <+ 16) {
         if (imm == 0) {
           if (op == 3) { if (cc == 0) { kd = 2; } }
-          if ((op >=+ 16) && (op <=+ 25)) { kd = op - 13; }
+          if (op == 16) { kd = 3; }
+          if (op == 17) { kd = 4; }
+          if (op == 18) { kd = 5; }
+          if (op == 19) { kd = 6; }
+          if (op == 20) { kd = 7; }
+          if (op == 21) { kd = 8; }
+          if (op == 22) { kd = 9; }
+          if (op == 23) { kd = 10; }
+          if (op == 24) { kd = 11; }
+          if (op == 25) { kd = 12; }
           if (op == 28) { kd = 13; }
           if (op == 29) { kd = 14; }
         }
@@ -86,16 +94,17 @@ fun vm_prep(1 k, 1 pt) {
   return 0;
 }
 
-// The loop vm_fast runs between calls to vm_step, with no call of its own: from the pc and the fuel given, it takes steps from
-// the table until one it does not take itself, then writes the pc and the fuel back to the control block. The pc given is inside
-// the code, and every step it takes leaves it so.
-fun fast_loop(1 k, 1 pt, 1 pc0, 1 fuel0) {
+// The loop vm_fast runs between calls to vm_step, with no call of its own: it takes steps from the table until one it does not
+// take itself. The pc and the fuel live in locals, and each step writes them to the control block too, which costs nothing
+// measurable and keeps the control block the machine's state after every step. The pc is inside the code when it starts, and every
+// step it takes leaves it so.
+fun fast_loop(1 k, 1 pt) {
   var r = lds 1 (k + 32);
   var m = lds 1 (k + 40);
   var msz = lds 1 (k + 48);
   var clen = lds 1 (k + 64);
-  var pc = pc0;
-  var fuel = fuel0;
+  var pc = lds 1 k;
+  var fuel = lds 1 (k + 8);
   while (fuel != 0) {
     var e = pt + (pc << 4);
     var w = lds 1 e;
@@ -324,9 +333,9 @@ fun fast_loop(1 k, 1 pt, 1 pc0, 1 fuel0) {
       }
     }
     fuel = fuel - 1;
+    st k, pc;
+    st (k + 8), fuel;
   }
-  st k, pc;
-  st (k + 8), fuel;
   return 0;
 }
 
@@ -334,9 +343,8 @@ fun fast_loop(1 k, 1 pt, 1 pc0, 1 fuel0) {
 fun vm_fast(1 k, 1 pt) {
   var s = lds 1 (k + 16);
   while (s == 0) {
-    var pc = lds 1 k;
-    if (pc <+ (lds 1 (k + 64))) {
-      var 1 y = fast_loop(k, pt, pc, lds 1 (k + 8));
+    if ((lds 1 k) <+ (lds 1 (k + 64))) {
+      var 1 y = fast_loop(k, pt);
     }
     var 1 z = vm_step(k);
     s = lds 1 (k + 16);
