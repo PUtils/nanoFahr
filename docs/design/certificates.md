@@ -1,4 +1,4 @@
-# Certificates: proofs a separate checker can check
+<h1><img src="../logo/fahr-prover-mark.svg" alt="" height="32"> Certificates: proofs a separate checker can check</h1>
 
 **Status: in progress, 2026-11-21.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built,
 [`certificates/`](../../certificates/) writes an article for every theory of `hol/`, and what is left is the translation of HOL4's

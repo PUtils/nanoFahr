@@ -1,4 +1,4 @@
-# A prover a programmer can read
+<h1><img src="../logo/fahr-prover-mark.svg" alt="" height="32"> A prover a programmer can read</h1>
 
 **Status: design, 2026-11-18; first slice built, 2026-11-19.** Option A's steps 1 and 2 are in [`prover/`](../../prover/README.md):
 the surface language with [its grammar](../../prover/grammar.md), a parser and printer whose round trip is

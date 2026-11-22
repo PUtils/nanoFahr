@@ -1,6 +1,6 @@
 <!-- The source of TRUST.md. tools/trust.py writes TRUST.md from it and docs/trust/theorems.txt: each {{thm T.n}}, {{theory T}} and
      {{checked}} becomes what the built theories say, so a claim cannot cite a theorem that is not proved and checked. -->
-# What you are trusting
+<h1><img src="docs/logo/nanofahr-mark.svg" alt="" height="32"> What you are trusting</h1>
 
 Read this before relying on nanoFahr. A proof is only as strong as the gap between what it talks about and what actually runs.
 

@@ -1,4 +1,4 @@
-# The grammar
+<h1><img src="../docs/logo/fahr-prover-mark.svg" alt="" height="32"> The grammar</h1>
 
 What [`fpSyntax.sml`](fpSyntax.sml) parses and prints. `{ x }` is zero or more `x`, `[ x ]` is an optional `x`, `a | b` is a choice,
 and quoted text is literal. "Parsed" and "elaborated" are different: everything below parses and prints, and the last section

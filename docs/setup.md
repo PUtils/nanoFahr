@@ -1,4 +1,4 @@
-# Toolchain
+<h1><img src="logo/nanofahr-mark.svg" alt="" height="32"> Toolchain</h1>
 
 The proofs are checked with HOL4 `1fd05b5` and CakeML `v3479`, the commit of HOL4 just before that release. The programs are compiled
 with the `v3479` release of `cake` for Arm64. Other versions may not build the proofs.

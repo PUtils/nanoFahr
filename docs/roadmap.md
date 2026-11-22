@@ -1,4 +1,4 @@
-# Roadmap
+<h1><img src="logo/nanofahr-mark.svg" alt="" height="32"> Roadmap</h1>
 
 Security comes first. Speed is a later upgrade to the same machine, and it may never
 weaken a security theorem: a speedup that would break one gets dropped.

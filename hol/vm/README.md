@@ -1,4 +1,4 @@
-# The VM in Pancake
+<h1><img src="../../docs/logo/nanofahr-mark.svg" alt="" height="32"> The VM in Pancake</h1>
 
 The implementation of [the machine](../machineScript.sml), written in Pancake and proved, step by step, to do what `step` says. Compiled
 by CakeML's verified compiler, it replaced the C VM, `src/nf_vm.c` at the tag `rocq-c-final`. The approach was tried first in [`../trial`](../trial/README.md).

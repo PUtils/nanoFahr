@@ -1,4 +1,4 @@
-# The prover, first slice
+<h1><img src="../docs/logo/fahr-prover-mark.svg" alt="" height="32"> The prover, first slice</h1>
 
 The readable proof language of [the design](../docs/design/prover.md), built as its option A: a front end that elaborates to
 HOL4 terms and tactics, so every theorem is made by HOL4's kernel. This slice is steps 1 and 2 of the design's order: the

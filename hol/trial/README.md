@@ -1,4 +1,4 @@
-# Trial: one instruction in Pancake, proved
+<h1><img src="../../docs/logo/nanofahr-mark.svg" alt="" height="32"> Trial: one instruction in Pancake, proved</h1>
 
 The first step of [the HOL4 rewrite](../../docs/design/hol4-rewrite.md): can a nanoFahr instruction be written in Pancake and proved
 against a HOL4 specification, before the rest is written that way?

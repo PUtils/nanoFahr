@@ -1,4 +1,4 @@
-# FahrGPU in HOL4
+<h1><img src="../../docs/logo/fahrgpu-mark.svg" alt="" height="32"> FahrGPU in HOL4</h1>
 
 Step 1 of [graphics.md](../../docs/design/graphics.md): FahrGPU's definition, and schedule independence, the theorem the design stands on.
 No cheat, oracle or axiom: all 550 theorems carry only HOL's disk tag. Builds in about 35 seconds. Separate from `hol/` and `hol/vm/`: it needs only HOL's `words` and `machine_ieee`.

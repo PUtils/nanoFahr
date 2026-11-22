@@ -1,4 +1,4 @@
-# Carrying the Pancake VM's theorems to the compiled code
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Carrying the Pancake VM's theorems to the compiled code</h1>
 
 **Status: done 2026-11-18. `nfrun_compiled_correct` in [`hol/vm/compiled/nfrunCompiledScript.sml`](../../hol/vm/compiled/nfrunCompiledScript.sml).**
 This is step 1 of "After the VM's floats: what is left before retiring" in [the rewrite's plan](hol4-rewrite.md).

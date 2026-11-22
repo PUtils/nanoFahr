@@ -1,4 +1,4 @@
-# Assembly and the .nfb file
+<h1><img src="logo/nanofahr-mark.svg" alt="" height="32"> Assembly and the .nfb file</h1>
 
 Assemble a program, then run it. The runner refuses a file that asks for a capability you
 did not allow.

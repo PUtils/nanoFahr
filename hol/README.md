@@ -1,4 +1,4 @@
-# nanoFahr in HOL4
+<h1><img src="../docs/logo/nanofahr-mark.svg" alt="" height="32"> nanoFahr in HOL4</h1>
 
 The [rewrite](../docs/design/hol4-rewrite.md) of nanoFahr: the machine, the VM and their proofs, in HOL4 and Pancake. It replaced the Rocq
 and C version, which the tag `rocq-c-final` keeps; the Rocq files named below are there.

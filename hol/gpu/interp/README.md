@@ -1,4 +1,4 @@
-# FahrGPU's interpreter in Pancake
+<h1><img src="../../../docs/logo/fahrgpu-mark.svg" alt="" height="32"> FahrGPU's interpreter in Pancake</h1>
 
 Step 2 of [graphics.md](../../../docs/design/graphics.md): FahrGPU run on the CPU, in the schedule [`gpuSweep`](../README.md) proves is
 the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU computes on it.

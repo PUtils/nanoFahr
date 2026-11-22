@@ -99,7 +99,7 @@ val style = String.concatWith "\n" [
   "  --accent: #8B8BFF; --goal: #252522; --ok: #8fcf98; } }",
   "body { background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 980px;",
   "  padding: 24px 16px 64px; }",
-  "header { display: flex; align-items: center; gap: 12px; margin: 0 0 4px; } header svg { width: 44px; height: 44px; color: var(--accent); flex: none; }",
+  "header { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; } header svg { width: 32px; height: 32px; color: var(--accent); flex: none; }",
   "h1 { font-size: 22px; margin: 0; } h2 { font-size: 17px; margin: 32px 0 8px; border-bottom: 1px solid var(--line); }",
   ".sub { color: var(--mute); margin: 0 0 16px; }",
   "code, .l, .c, summary, .goal { font: 13px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }",

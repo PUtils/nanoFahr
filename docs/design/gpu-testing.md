@@ -1,4 +1,4 @@
-# Testing FahrGPU on GPUs
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Testing FahrGPU on GPUs</h1>
 
 **Status: design, 2026-11-19. Postponed until the first public version.** Nothing here is built. It belongs to step 5 of
 [graphics.md](graphics.md), the GPU backends, and starts once the repository is public, which also makes CI free. Steps 2 to 4 run

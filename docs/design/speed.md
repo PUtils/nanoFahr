@@ -1,4 +1,4 @@
-# Speed
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Speed</h1>
 
 The question was whether the machine has to change to get close to C: fuel on every
 instruction, `jr` to any instruction, and a bounds check on every access. The measurements
