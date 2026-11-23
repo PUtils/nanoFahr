@@ -26,21 +26,21 @@ fun sext16(1 v) {
   return x;
 }
 
-fun sext32(1 v) {
+inline fun sext32(1 v) {
   var x = v & 4294967295;
   if ((x & 2147483648) != 0) { return x | (0 - 4294967296); }
   return x;
 }
 
 // 1 if n bytes from ea fit in a block of msz bytes, without the sum wrapping.
-fun fits(1 ea, 1 n, 1 msz) {
+inline fun fits(1 ea, 1 n, 1 msz) {
   if (ea >+ msz) { return 0; }
   if (n >+ (msz - ea)) { return 0; }
   return 1;
 }
 
 // n bytes from address a, little endian.
-fun load_le(1 a, 1 n) {
+inline fun load_le(1 a, 1 n) {
   var v = ld8 a;
   if (n >=+ 2) { v = v | ((ld8 (a + 1)) << 8); }
   if (n >=+ 4) {
@@ -56,7 +56,7 @@ fun load_le(1 a, 1 n) {
   return v;
 }
 
-fun store_le(1 a, 1 n, 1 v) {
+inline fun store_le(1 a, 1 n, 1 v) {
   st8 a, v;
   if (n >=+ 2) { st8 (a + 1), (v >>> 8); }
   if (n >=+ 4) {

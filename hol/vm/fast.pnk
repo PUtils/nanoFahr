@@ -285,8 +285,10 @@ fun fast_loop(1 k, 1 pt) {
                 var rb = r + ((w >>> 16) & 255);
                 var x = lds 1 (e + 8);
                 var ea = (lds 1 rb) + x;
-                if (msz <=+ ea) { break; }
-                st ra, (ld8 (m + ea));
+                var 1 ok = fits(ea, 1, msz);
+                if (ok == 0) { break; }
+                var 1 v = load_le(m + ea, 1);
+                st ra, v;
                 pc = pc + 1;
                 fuel = fuel - 1;
                 st k, pc;
@@ -298,11 +300,9 @@ fun fast_loop(1 k, 1 pt) {
                   var rb = r + ((w >>> 16) & 255);
                   var x = lds 1 (e + 8);
                   var ea = (lds 1 rb) + x;
-                  if (msz <+ ea) { break; }
-                  if ((msz - ea) <+ 2) { break; }
-                  var a = m + ea;
-                  var v = ld8 a;
-                  v = v | ((ld8 (a + 1)) << 8);
+                  var 1 ok = fits(ea, 2, msz);
+                  if (ok == 0) { break; }
+                  var 1 v = load_le(m + ea, 2);
                   st ra, v;
                   pc = pc + 1;
                   fuel = fuel - 1;
@@ -314,13 +314,9 @@ fun fast_loop(1 k, 1 pt) {
                   var rb = r + ((w >>> 16) & 255);
                   var x = lds 1 (e + 8);
                   var ea = (lds 1 rb) + x;
-                  if (msz <+ ea) { break; }
-                  if ((msz - ea) <+ 4) { break; }
-                  var a = m + ea;
-                  var v = ld8 a;
-                  v = v | ((ld8 (a + 1)) << 8);
-                  v = v | ((ld8 (a + 2)) << 16);
-                  v = v | ((ld8 (a + 3)) << 24);
+                  var 1 ok = fits(ea, 4, msz);
+                  if (ok == 0) { break; }
+                  var 1 v = load_le(m + ea, 4);
                   st ra, v;
                   pc = pc + 1;
                   fuel = fuel - 1;
@@ -335,17 +331,9 @@ fun fast_loop(1 k, 1 pt) {
             var rb = r + ((w >>> 16) & 255);
             var x = lds 1 (e + 8);
             var ea = (lds 1 rb) + x;
-            if (msz <+ ea) { break; }
-            if ((msz - ea) <+ 8) { break; }
-            var a = m + ea;
-            var v = ld8 a;
-            v = v | ((ld8 (a + 1)) << 8);
-            v = v | ((ld8 (a + 2)) << 16);
-            v = v | ((ld8 (a + 3)) << 24);
-            v = v | ((ld8 (a + 4)) << 32);
-            v = v | ((ld8 (a + 5)) << 40);
-            v = v | ((ld8 (a + 6)) << 48);
-            v = v | ((ld8 (a + 7)) << 56);
+            var 1 ok = fits(ea, 8, msz);
+            if (ok == 0) { break; }
+            var 1 v = load_le(m + ea, 8);
             st ra, v;
             pc = pc + 1;
             fuel = fuel - 1;
@@ -360,8 +348,9 @@ fun fast_loop(1 k, 1 pt) {
               var rb = r + ((w >>> 16) & 255);
               var x = lds 1 (e + 8);
               var ea = (lds 1 rb) + x;
-              if (msz <=+ ea) { break; }
-              st8 (m + ea), (lds 1 ra);
+              var 1 ok = fits(ea, 1, msz);
+              if (ok == 0) { break; }
+              var 1 z = store_le(m + ea, 1, lds 1 ra);
               pc = pc + 1;
               fuel = fuel - 1;
               st k, pc;
@@ -373,12 +362,9 @@ fun fast_loop(1 k, 1 pt) {
                 var rb = r + ((w >>> 16) & 255);
                 var x = lds 1 (e + 8);
                 var ea = (lds 1 rb) + x;
-                if (msz <+ ea) { break; }
-                if ((msz - ea) <+ 2) { break; }
-                var a = m + ea;
-                var v = lds 1 ra;
-                st8 a, v;
-                st8 (a + 1), (v >>> 8);
+                var 1 ok = fits(ea, 2, msz);
+                if (ok == 0) { break; }
+                var 1 z = store_le(m + ea, 2, lds 1 ra);
                 pc = pc + 1;
                 fuel = fuel - 1;
                 st k, pc;
@@ -389,14 +375,9 @@ fun fast_loop(1 k, 1 pt) {
                 var rb = r + ((w >>> 16) & 255);
                 var x = lds 1 (e + 8);
                 var ea = (lds 1 rb) + x;
-                if (msz <+ ea) { break; }
-                if ((msz - ea) <+ 4) { break; }
-                var a = m + ea;
-                var v = lds 1 ra;
-                st8 a, v;
-                st8 (a + 1), (v >>> 8);
-                st8 (a + 2), (v >>> 16);
-                st8 (a + 3), (v >>> 24);
+                var 1 ok = fits(ea, 4, msz);
+                if (ok == 0) { break; }
+                var 1 z = store_le(m + ea, 4, lds 1 ra);
                 pc = pc + 1;
                 fuel = fuel - 1;
                 st k, pc;
@@ -409,18 +390,9 @@ fun fast_loop(1 k, 1 pt) {
             var rb = r + ((w >>> 16) & 255);
             var x = lds 1 (e + 8);
             var ea = (lds 1 rb) + x;
-            if (msz <+ ea) { break; }
-            if ((msz - ea) <+ 8) { break; }
-            var a = m + ea;
-            var v = lds 1 ra;
-            st8 a, v;
-            st8 (a + 1), (v >>> 8);
-            st8 (a + 2), (v >>> 16);
-            st8 (a + 3), (v >>> 24);
-            st8 (a + 4), (v >>> 32);
-            st8 (a + 5), (v >>> 40);
-            st8 (a + 6), (v >>> 48);
-            st8 (a + 7), (v >>> 56);
+            var 1 ok = fits(ea, 8, msz);
+            if (ok == 0) { break; }
+            var 1 z = store_le(m + ea, 8, lds 1 ra);
             pc = pc + 1;
             fuel = fuel - 1;
             st k, pc;
