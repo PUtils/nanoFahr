@@ -22,12 +22,15 @@ Definition tbl_ok_def:
 End
 
 (* What one pass of the loop body may do: break with the state as it was, or continue having taken the machine's step, with the pc and
-   the fuel in the locals and the control block alike, the machine still running and its pc inside the code. *)
+   the fuel in the locals and the control block alike, the machine still running and its pc inside the code. Either way it spends at
+   most three clock ticks, on the calls it makes. *)
 Definition body_ok_def:
   body_ok fo host p s w k r m c h (t : (64, 'ffi) panSem$state) res <=>
-    res = (SOME Break, t) \/
-    (?M'. res = (SOME Continue, t with <| locals := t.locals |+ («pc», ValWord (n2w (FST (step fo host p s w)).pc))
-                                                 |+ («fuel», ValWord (n2w (FST (step fo host p s w)).fuel)); memory := M' |>) /\
+    (?ck. res = (SOME Break, t with clock := ck) /\ ck <= t.clock /\ t.clock <= ck + 3) \/
+    (?M' ck. res = (SOME Continue, t with <| locals := t.locals |+ («pc», ValWord (n2w (FST (step fo host p s w)).pc))
+                                                   |+ («fuel», ValWord (n2w (FST (step fo host p s w)).fuel)); memory := M';
+                                             clock := ck |>) /\
+          ck <= t.clock /\ t.clock <= ck + 3 /\
           rep k r m c h M' t.memaddrs t.be p (FST (step fo host p s w)) /\ frame k r m h p M' t.memory /\
           (FST (step fo host p s w)).stat = Running /\ (FST (step fo host p s w)).pc < p.code_len /\
           SND (step fo host p s w) = w)
@@ -66,6 +69,7 @@ val LB = rand LW;
 
 val loop_hyp = ``rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\
   tbl pt p t.memory /\ tbl_ok k r m c h pt t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\ s.pc < p.code_len /\
+  core_in t.code /\ 3 <= t.clock /\
   t.locals = FEMPTY |+ («k», ValWord k) |+ («pt», ValWord pt) |+ («r», ValWord r) |+ («m», ValWord m) |+
              («msz», ValWord (n2w p.mem_size)) |+ («clen», ValWord (n2w p.code_len)) |+
              («pc», ValWord (n2w s.pc)) |+ («fuel», ValWord (n2w s.fuel))``;
@@ -77,11 +81,12 @@ fun op_lgoal n = ``^loop_hyp /\ p.code_byte (8 * s.pc) = n2w ^(numSyntax.term_of
 val lsetup = rpt strip_tac >>
    `16 * p.code_len < 2 ** 64` by fs[tbl_ok_def] >>
    `(n2w s.pc : word64) <+ n2w p.code_len /\ p.code_len < 2 ** 64` by fs[word_lo_n2w] >>
-   qpat_assum `tbl_ok _ _ _ _ _ _ _ _` (strip_assume_tac o SIMP_RULE std_ss [] o Q.SPEC `s.pc` o CONJUNCT2 o REWRITE_RULE [tbl_ok_def]) >>
-   qpat_assum `tbl _ _ _` (mp_tac o Q.SPEC `s.pc` o REWRITE_RULE [tbl_def]) >> simp[] >>
+   qpat_assum `s.pc < p.code_len` (fn lt =>
+     qpat_assum `tbl_ok _ _ _ _ _ _ _ _` (fn th => strip_assume_tac (MP (Q.SPEC `s.pc` (CONJUNCT2 (REWRITE_RULE [tbl_ok_def] th))) lt)) >>
+     qpat_assum `tbl _ _ _` (fn th => mp_tac (MP (Q.SPEC `s.pc` (REWRITE_RULE [tbl_def] th)) lt))) >>
    simp[prep_entry_def, fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, entry_of_def, alu_kind_def,
         ld_kind_def, st_kind_def] >>
-   rw[] >> fs[alu_kind_def];
+   rpt (IF_CASES_TAC >> simp[alu_kind_def]) >> rw[] >> fs[alu_kind_def];
 val rep_unfold = qpat_assum `rep _ _ _ _ _ _ _ _ _ _` mp_tac >> qpat_assum `layout _ _ _ _ _ _ _` mp_tac >>
   simp_tac std_ss [rep_def, layout_def, ctrl_def] >> rpt strip_tac >> fs[stat_code_def];
 val lss = fl_fields :: fl_fields2 :: shl4 :: mem_ss;
@@ -92,8 +97,12 @@ val mach_leaf = simp[step_def, step_cost_1, fetch_def, LET_THM, module_on_def, d
   simp[exec_def, goto_def, set_reg_def, alu_eval_def] >> `s.pc + 1 < 2 ** 64` by fs[] >> simp[word_add_n2w];
 val fast_leaf = simp[body_ok_def, panSemTheory.state_component_equality] >>
   TRY (mach_leaf >> conj_tac >- rep_leaf >> frame_tac);
-val op_ltac = lsetup >> Cases_on `s.pc + 1 < p.code_len` >> fs[] >> rpt strip_tac >> rep_unfold >> run_tac [] lss >> fast_leaf;
+(* The memory kinds call fits, load_le and store_le; the call to store_le is met with the control block's fuel word as it was. *)
+val call_store_rep = call_store_upd |> Q.INST [`M0` |-> `t.memory`, `ka` |-> `kk + 8w`, `wv` |-> `t.memory (kk + 8w)`]
+  |> SIMP_RULE std_ss [combinTheory.APPLY_UPDATE_ID];
+val llems = [call_fits, call_load_rep, call_store_rep];
+val op_ltac = lsetup >> Cases_on `s.pc + 1 < p.code_len` >> fs[] >> rpt strip_tac >> rep_unfold >> run_tac llems lss >> fast_leaf;
 
-val loop_ops = [16];
+val loop_ops = [48];
 
 val _ = List.app (fn n => ignore (save_thm ("fast_body_op" ^ Int.toString n, prove (op_lgoal n, op_ltac)))) loop_ops;
