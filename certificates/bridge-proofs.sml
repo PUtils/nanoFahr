@@ -59,9 +59,10 @@ val imp_antisym_ax = base_taut ``!t1 t2. (t1 ==> t2) ==> (t2 ==> t1) ==> (t1 <=>
 val F_IMP2 = base_taut ``!A. A ==> ~A ==> F``;
 
 (* HOL4 specifies RES_ABSTRACT, by new_specification, and no article defines it. This defines it: inside p as m, outside as
-   ARB. The statement is not trusted: where a proof cites it, certificates/chain.py makes it RES_ABSTRACT's definition, which
-   the reader accepts only for a constant nothing has defined yet. HOL4's specification then follows from it. *)
-val res_abstract_def = mk_thm ([], ``RES_ABSTRACT = \p m x. if (x:'a) IN p then (m x : 'b) else ARB``);
+   @y. T (not ARB, which bool_defs defines by a specification, after the bridge). The statement is not trusted: where a proof
+   cites it, certificates/chain.py makes it RES_ABSTRACT's definition, which the reader accepts only for a constant nothing has
+   defined yet. HOL4's specification then follows from it. *)
+val res_abstract_def = mk_thm ([], ``RES_ABSTRACT = \p m x. if (x:'a) IN p then (m x : 'b) else @y. T``);
 
 val special_tactics = [
   (* |- (!p m x. x IN p ==> RES_ABSTRACT p m x = m x) /\

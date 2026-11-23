@@ -1,9 +1,9 @@
 <h1><img src="../logo/fahr-prover-mark.svg" alt="" height="32"> Certificates: proofs a separate checker can check</h1>
 
-**Status: in progress, 2026-11-23.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built,
-[`certificates/`](../../certificates/) writes an article for every theory of `hol/`, and HOL4's base library is translated to
-OpenTheory's names and bridged to OpenTheory's base library, so that the whole of it rests on HOL's three axioms alone. What is
-left is the reader's memory: it reads its whole input before checking it, and the stream is too large for it. Below.
+**Status: in progress, 2026-11-23.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built.
+HOL4's base library, translated to OpenTheory's names and bridged to OpenTheory's base library, is checked by the proved reader
+from HOL's three axioms alone: 31 articles of HOL4, 36 million lines, in 47 seconds. What is left is this repository's theories
+and the rest of HOL4's library they rest on: words, integers, reals, floating point. Below.
 
 The prover's rule is de Bruijn's: trusting a result should mean trusting a checker short enough to read, not the system that
 produced it. Today every theorem here is checked by HOL4's kernel as it is proved, and by nothing else. A certificate is the proof
@@ -59,10 +59,16 @@ list any assumption that is not an axiom.
   `prove_base_assums`, adapted ([`bridge-proofs.sml`](../../certificates/bridge-proofs.sml)). Where a proof leans on one of
   boolTheory's theorems, that theorem is the next round's goal; [`bridge.sh`](../../certificates/bridge.sh) runs rounds until
   none is left, three rounds for HOL4's base library.
-- **What is open: the reader's memory.** CakeML's reader reads all of its input before it checks any of it. Base, the bridge
-  and HOL4's base library make a stream of 36 million lines, and the reader runs out of a 3.5 GB heap on it; on this machine,
-  shared with other builds, a larger heap is not there. The ways on: a reader that checks as it reads, which means changing
-  CakeML's reader and its proof of `readerProg`; or a larger heap on a machine that has it.
+- **A reader that checks as it reads.** CakeML's reader reads all of its input before it checks any of it, and ran out of a
+  3.5 GB heap on that stream. [`certificates/reader/readerStreamProgScript.sml`](../../certificates/reader/readerStreamProgScript.sml)
+  is CakeML's reader with that one change: an article named on the command line is read a line at a time, each line checked
+  before the next is read. It is proved as the original is, `reader_semantics`, that the program does what the HOL function
+  `reader_main` says, so `reader_sound`, proved of `reader_main`, holds of it unchanged. What is new is the proof that checking
+  line by line is checking all the lines (`readLines_readLines1`, `readLines1_APPEND`), and that the file is closed again
+  however the checking ends (`read_file_spec`). Compiled to Arm64 in the logic as before, it checks the stream in 1.4 GB.
+- **What the stream needed besides.** HOL4's own type `itself` and a few of boolTheory's constants are defined by no article;
+  the chain defines them before their first use, by definitions the reader checks (`itself` as HOL4 defines it, the
+  one-element subset of a type variable). `RES_ABSTRACT`, which HOL4 specifies, the bridge defines.
 - **What the chain will be:** OpenTheory's standard library from the three axioms, then the bridge, then HOL4's library, then
   this repository's theories, read by the reader as one stream, with the reader's context showing only the three axioms.
 

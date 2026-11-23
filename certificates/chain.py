@@ -222,11 +222,14 @@ def first_reading(items):
     out = {}
     for _, concl in c.definitions:
         out.setdefault(concl[1][2][1], concl[2])
-    return out, c.used
+    return out, c.used, {n: a for n, a in c.missing_types.items() if n not in c.defined}
 
 
 def definitions_of(items):
     return first_reading(items)[0]
+
+
+PRIMITIVE_TYPES = ("bool", "->", "ind")
 
 
 def tyvars_type(ty):
@@ -296,6 +299,7 @@ class Chain:
         self.defined = set()    # constants and types defined so far
         self.definitions = []   # (hypotheses, conclusion) of each constant's definition
         self.pending = {}       # constant -> the body of its definition somewhere in the stream, from a first reading
+        self.missing_types = {} # type -> its arity, for types used that no article defines
         self.used = set()       # statements of kept theorems a later article uses
         self.needed = None      # from a first reading, the ones to store in the reader's dictionary; None: all
         self.theorems = []      # (hypotheses, conclusion) of each kept theorem, in order
@@ -331,11 +335,27 @@ class Chain:
         stmt = ("A", ("A", ("C", "=", eq), ("C", n, ty)), t)
         out.append("%d\nref\n" % k)
         saved, self.emit = self.emit, out.append
-        self.keep([], stmt)
+        self.keep([], stmt, definition=True)
         self.emit = saved
         self.definitions.append(([], stmt))
         out.append("pop\n")
         return "".join(out)
+
+    def define_type(self, n, arity):
+        """Commands that define a type n no article defines, as HOL4 defines its type itself: the one-element subset
+        {x | x = @y. T} of a type variable. A type definition, which the reader checks; nothing is assumed about the type."""
+        if arity != 1:
+            raise ValueError("type %s is used but no article defines it" % n)
+        a, b = ("v", "A"), ("o", "bool", ())
+        fun = lambda x, y: ("o", "->", (x, y))
+        t = ("A", ("C", "select", fun(fun(a, b), a)), ("L", ("y", a), ("C", "Data.Bool.T", b)))
+        pred = ("L", ("x", a), ("A", ("A", ("C", "=", fun(a, fun(a, b))), ("V", "x", a)), t))
+        out = "".join(quote_name(x) + "\n" for x in (n, n + "_abs", n + "_rep"))
+        out += '"A"\nnil\ncons\n'
+        out += emit_term(("A", pred, t)) + "betaConv\nsym\n" + emit_term(t) + "refl\neqMp\n"
+        out += "defineTypeOp\n" + "pop\n" * 5
+        self.defined.update((n, n + "_abs", n + "_rep"))
+        return out
 
     def fresh(self):
         k = self.next
@@ -353,8 +373,9 @@ class Chain:
         rename[(kind, n)] = new
         return new
 
-    def keep(self, hyps, concl):
-        """Emits commands that store the theorem on top of the stack, leaving it there."""
+    def keep(self, hyps, concl, definition=False):
+        """Emits commands that store the theorem on top of the stack, leaving it there. A constant's definition is always
+        stored: the two readings may differ on where a constant is defined, and so on which uses refer to it."""
         stmt = article.statement(hyps, concl)
         if stmt in self.kept:
             return
@@ -363,7 +384,7 @@ class Chain:
         self.theorems.append((hyps, concl))
         if not hyps:
             self.pats.setdefault(head(concl), []).append((k, concl, stmt))
-        if self.needed is None or stmt in self.needed:
+        if definition or self.needed is None or stmt in self.needed:
             self.emit("%d\ndef\n" % k)
 
     def instance(self, hyps, concl):
@@ -448,6 +469,8 @@ class Chain:
                         n = rename[key]
                     if c == "const" and n not in self.defined and n in self.pending:
                         emit("pop\n" + self.predefine(n) + "%s\n" % quote_name(n))
+                    elif c == "typeOp" and n not in self.defined and n in self.missing_types:
+                        emit("pop\n" + self.define_type(n, self.missing_types[n]) + "%s\n" % quote_name(n))
                     elif renamed:
                         emit("pop\n%s\n" % quote_name(n))
                     stack.append(n)
@@ -457,7 +480,10 @@ class Chain:
                     stack.append(("v", pop()))
                 elif c == "opType":
                     args = pop()
-                    stack.append(("o", pop(), tuple(args)))
+                    n = pop()
+                    if n not in self.defined and n not in PRIMITIVE_TYPES:
+                        self.missing_types.setdefault(n, len(args))
+                    stack.append(("o", n, tuple(args)))
                 elif c == "var":
                     ty = pop()
                     stack.append((pop(), ty))
@@ -502,7 +528,7 @@ class Chain:
                             k = self.fresh()
                             emit("pop\npop\n%s\n%sdefineConst\n%d\ndef\npop\npop\n%d\nremove\n" % (quote_name(n), emit_term(t), k, k))
                             self.defined.add(n)
-                            self.keep([], concl)
+                            self.keep([], concl, definition=True)
                             self.definitions.append(([], concl))
                         else:
                             self.unproved.append((s, path, hyps, concl))
@@ -551,7 +577,7 @@ class Chain:
                         continue
                     self.defined.add(n)
                     emit("defineConst\n")
-                    self.keep([], dstmt)
+                    self.keep([], dstmt, definition=True)
                     self.definitions.append(([], dstmt))
                     continue
                 elif c == "defineConstList":
@@ -595,7 +621,7 @@ def main():
     out = sys.stdout
     items = spec(sys.argv[1])
     chain = Chain((lambda s: None) if goals else out.write)
-    chain.pending, chain.needed = first_reading(items)
+    chain.pending, chain.needed, chain.missing_types = first_reading(items)
     for item in items:
         if item[2:] != ("bridge",):
             chain.article(item[0], item[1], item[2:] == ("report",))
