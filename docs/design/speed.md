@@ -7,8 +7,8 @@ is in how the step is written, and how CakeML compiles it.
 
 Two steps take it most of the way, each proved equal to the machine, so neither can weaken a theorem:
 
-1. **A prepared interpreter**, `hol/vm/fast.pnk`: decode the code once, then run from the table. Measured at **12 to 16 times
-   faster** than `vm_run`, written, tested; its proof is in progress.
+1. **A prepared interpreter**, `hol/vm/fast.pnk`: decode the code once, then run from the table. Measured at **about 20 times
+   faster** than `vm_run`, 2.0 to 2.9 ns a step; written, tested; its proof is in progress.
 2. **A translator** from `.nfb` to Pancake, carried to machine code by CakeML's compiler theorem. Measured by hand-translating two
    workloads: **about 100 to 200 times faster** than `vm_run`, 1.2 to 5 times from native C.
 
@@ -23,12 +23,12 @@ the C version's answer.
 
 | Workload | Steps | `vm_run` | Prepared, `fast.pnk` | Translated by hand | Native C (clang -O2) |
 |---|---|---|---|---|---|
-| sieve, byte memory and branches | 261.6 M | 13.26 | 0.81 | 0.132 | 0.026 |
-| matmul, 64-bit memory | 255.3 M | — | 0.89 | — | 0.009 |
-| fib, calls and returns | 298.6 M | — | 1.31 | — | 0.029 |
-| hash, string-like work | 236.3 M | — | 0.71 | 0.061 | 0.052 |
+| sieve, byte memory and branches | 261.6 M | 13.26 | 0.512 | 0.132 | 0.026 |
+| matmul, 64-bit memory | 255.3 M | — | 0.582 | — | 0.009 |
+| fib, calls and returns | 298.6 M | — | 0.860 | — | 0.029 |
+| hash, string-like work | 236.3 M | — | 0.532 | 0.061 | 0.052 |
 
-Per step: `vm_run` about 51 ns (sieve); the prepared interpreter 3.0 to 4.4 ns. Fuel and bounds checks are on in every column but the
+Per step: `vm_run` about 51 ns (sieve); the prepared interpreter 2.0 to 2.9 ns. Fuel and bounds checks are on in every column but the
 last. TODO: rerun all four on a quiet machine, `vm_run` included.
 
 ### Where `vm_run`'s time goes
@@ -62,12 +62,41 @@ Measured along the way, sieve, ns per step:
 | Prepared table, one loop with the `vm_step` call in it, matched kinds still testing every later kind | 5.2 |
 | The loop in its own function, with no call, so nothing is spilled; `else` chains; one branch per memory width | 3.2 |
 | Writing the pc and the fuel to the control block on every step as well | 3.1 (no change) |
+| Kinds found by a balanced tree, each case ending in `continue` | 2.0 |
 
 The last row is there for the proof: with the control block current after every step, the interpreter's state is the machine's at
 every step, and the invariant is `rep`, the relation the rest of the proofs already use.
 
-The retired C prepared interpreter was 1.6 to 2.4 ns a step under CompCert. Pancake through CakeML is about 1.6 to 2 times slower for
-the same design. Fusing common pairs (`ltu` then `bnz`, `add` then `jmp`) gained 30% in C, and is not tried here yet.
+The retired C prepared interpreter was 1.6 to 2.4 ns a step under CompCert, so Pancake through CakeML now comes within about 1.2 times
+of it for the same design.
+
+### Further gains measured on the prepared interpreter
+
+Variants of `fast.pnk`, each checked by both test suites (`compare.py` and `fast_diff.py`) and by a fuzzer seeded with fusable pairs
+and aligned accesses. ns per step, CPU time, best of 5, interleaved with the baseline in the same round, load 7 to 13:
+
+| Variant | sieve | matmul | fib | hash | Proof cost |
+|---|---|---|---|---|---|
+| Chain of kind tests (the first version) | 3.01 | 3.48 | 4.29 | 2.94 | — |
+| **Balanced tree, each kind ending in `continue`** (adopted) | 1.95 | 2.26 | 2.85 | 2.17 | none |
+| Tree, plus `ltu`+`bnz`, `eq`+`bnz` and `add`+`jmp` fused, plus one aligned 64-bit access | 1.53 | 2.10 | 2.46 | 1.80 | a two-step lemma; little endian assumed |
+| The same with 64-byte entries holding absolute addresses | 1.49 | 1.69 | 2.17 | 1.58 | the table depends on where the registers are |
+| That, with fuel checked once per straight-line run | 1.65 | 1.87 | 2.38 | 1.62 | (slower: dropped) |
+
+- **The tree is most of it.** A chain tests up to eight kinds before the common ones; a tree with pivots chosen by how often each kind
+  runs takes about three. Reordering the old chain by frequency helped matmul and hurt fib.
+- **Fusion only pays once dispatch is cheap.** In the chain it made fib, matmul and hash slower. A fused entry runs only its first
+  instruction when the fuel is 1, so fuel stays exact, and the second instruction keeps its own entry, so a jump can still land on it.
+- **The aligned path** loads a 64-bit value with one word access when the address is aligned, instead of eight byte loads. Alone it is
+  within noise. It needs the proof to assume a little-endian target: Pancake's byte order is a parameter, and today's proofs hold for
+  either.
+- **Fuel per block is not worth it here.** Checking the fuel once per straight-line run saves three instructions a step and costs a
+  loop level.
+
+What CakeML does with this code, from reading it: a comparison with a constant is three instructions (`mov`, `cmp`, `b.cc`, never `cmp
+#imm` or `cbz`); jumps to jumps are not collapsed, which is why every kind ends in `continue`; stores and byte loads take no offset, so
+`st (k + 8)` is an `add` and a store; and `*` always computes an unused `umulh`. Each is a peephole CakeML's backend could do, proved
+once and paid back in every Pancake program. That is work on CakeML, not here.
 
 ### What a translator would gain
 
@@ -113,7 +142,8 @@ non-interference included, carries over.
 2. **The prepared interpreter, `vm_prep` and `vm_fast`.** Written in Pancake beside `vm.pnk`. The theorem: from a state `rep`
    relates to the machine, with the table `vm_prep` wrote, `vm_fast` returns the status of the state `run` stops in, and leaves memory
    representing it, exactly as `vm_run_implements_run` says of `vm_run`. Slow cases call `vm_step`, so they reuse its proof, and an
-   instruction can start slow and gain a fast case later. Measured 12 to 16 times faster. Then into the runner (`nfrun.pnk`, and
+   instruction can start slow and gain a fast case later. Measured about 20 times faster; fusion and the aligned path would take it
+   to about 30. Then into the runner (`nfrun.pnk`, and
    `nfrun_compiled_correct` redone) and the C API. Several instances need a version that stops after N steps.
 3. **Translator:** `.nfb` to Pancake, written in HOL4, proved to simulate the machine, and joined to CakeML's compiler theorem, as
    `nfrun_compiled_correct` is today. A bug in unproved translator output is a sandbox escape, so it ships only proved. Measured by
