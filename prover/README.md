@@ -31,7 +31,7 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`isolationFpScript.sml`](isolationFpScript.sml) | Hands `isolation.fp` to the elaborator, as the theory `isolationFp`, and renders it as `../build/prover/isolation.html` |
 | [`fpRender.sml`](fpRender.sml) | **A proof file as a page to read,** one HTML file with no scripts: what is claimed first, each theorem with what it rests on and the definitions its statement uses, then the proofs folded, each step showing the goal it was given as the proof ran |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
-| [`vmStep.fp`](vmStep.fp), [`vm/`](vm/) | **[`hol/vm/vmStepScript.sml`](../hol/vm/vmStepScript.sml), written in the surface language,** its theory and its check, as for `isolation`; it needs CakeML's heap, so it builds in its own directory |
+| [`vmStep.fp`](vmStep.fp), [`vmHost.fp`](vmHost.fp), [`vm/`](vm/) | **[`hol/vm/vmStepScript.sml`](../hol/vm/vmStepScript.sml) and [`vmHostScript.sml`](../hol/vm/vmHostScript.sml), written in the surface language,** their theories and their checks, as for `isolation`; they need CakeML's heap, so they build in their own directory |
 | [`roundtrip.md`](roundtrip.md) | **The round trip of the printer and the parser, proved:** what is proved, how, and what it leaves |
 | [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
 | [`test/sameScript.sml`](test/sameScript.sml) | **Fails the build unless `fpSyntax.sml` prints and parses as the proved functions do,** on random trees and both `.fp` files |
@@ -217,8 +217,48 @@ HOL's `‖` groups to the right, and the port's `imm_word` grouped it to the lef
 are named and checked as needed and whose work is not shown: a reader learns which facts the run uses, not what the code does.
 The call lemmas it applies are fixed in the method, not named in the `by`. The host's record is built as `arbitrary with
 { h_word = ..., h_bytes = ... }`, which is HOL's `<| ... |>` but reads as less than it is. A few facts keep HOL's names, as
-`state_component_equality`. No programmer has read this port. The per-instruction theories, `vmOpT*`, `vmHost`, `vmHostIo` and
-the rest, are not ported.
+`state_component_equality`. No programmer has read this port. The per-instruction theories, `vmOpT*`, `vmHostIo` and the rest, are
+not ported.
+
+### vmHost
+
+[`vmHost.fp`](vmHost.fp) is [`hol/vm/vmHostScript.sml`](../hol/vm/vmHostScript.sml): calling `has_cap`, `copy` and `zero` from
+`vm_step`, the byte arrays a foreign call reads and writes, and the foreign call itself.
+[`vm/vmHostFpCheckScript.sml`](vm/vmHostFpCheckScript.sml) checks all 20 of the original's theorems the same way, with `vmStepFp`
+renamed to `vmStep`. The port proves 16 more: ten the original keeps local, `add_offset` in place of its `off_add`,
+`write_bytearray_cons`, and an `_n` lemma under each of the four `write_bytearray` theorems. The language and the elaborator
+are as they were for vmStep, except for one fix the user approved: a number used as a word whose size is a type variable is
+`n2w` of it.
+
+`host_word_bytes` says a byte outside the scratch words reads the same after the word call. This was the proof:
+
+```
+  DEP_REWRITE_TAC [write_bytearray_other, stores_other] >> simp[readable_stores] >> rpt conj_tac >> rpt strip_tac >>
+  FIRST [qpat_x_assum `!j. j < 8 ==> _ <> NONE` (qspec_then `i` mp_tac) >> fs[] >> NO_TAC,
+         ...
+         qpat_x_assum `!j. j < 24 ==> u <> _` (qspec_then `i + 16` mp_tac) >> fs[off_add] >> ONCE_REWRITE_TAC [WORD_ADD_COMM] >> simp[] >> NO_TAC]
+```
+
+This is the port's, after it names the four stores `S1` to `S4`:
+
+```
+    write_bytearray_other(bs, ob, u, S4, dm, be)    by simplify(readable_stores);
+    stores_other(0, 8, S3, dm, be, ob, 0, u)    by simplify(readable_stores);
+    // The third and second stores write bytes 16 to 23 and 8 to 15 of the scratch block.
+    have forall num i where i < 8 implies mem_load_byte(M, dm, be, sb + to_word(i + 16)) != None    by strip, at(i + 16), arith();
+    have forall num i where i < 8 implies u != sb + to_word(i + 16)    by strip, at(i + 16), arith();
+    stores_other(0, 8, S2, dm, be, sb + 16, v3, u)    by substitute(add_offset), simplify(readable_stores);
+    ...
+```
+
+Each store and the answer is one lemma call, peeled from the outside in, and each instance the original found with a
+`FIRST` over the hypotheses is a `have` that says which bytes it is about.
+
+**What it does not show.** The four `write_bytearray` theorems are by induction on a list, and `decreases` takes only a `num`.
+So each is proved as an `_n` lemma, by induction on the length, followed by a one-line theorem. Induction on a list
+(`decreases bs`, with arms `NIL` and `CONS(b, rest)`) would read better. It would be new syntax, so it is left for the user to
+decide. `simplify` with a definition did not rewrite the `SUC n` that `cases(n)` leaves, so `rb_num` and `stores_n` use a
+`match` with a `k + 1` arm; why is not yet known. `vmHostIo` is not ported.
 
 ## Limits of this slice
 

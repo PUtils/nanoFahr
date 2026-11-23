@@ -366,7 +366,10 @@ fun literal line n t =
     if t = num_ty then numSyntax.mk_numeral (Arbnum.fromString n)
     else if t = intSyntax.int_ty then intSyntax.term_of_int (Arbint.fromString n)
     else if wordsSyntax.is_word_type t then
-      wordsSyntax.mk_wordi (Arbnum.fromString n, fcpSyntax.dest_int_numeric_type (wordsSyntax.dest_word_type t))
+      (* A word of a size the type leaves open, 'a word, is n2w of the number, as HOL reads 1w there. *)
+      if fcpSyntax.is_numeric_type (wordsSyntax.dest_word_type t)
+      then wordsSyntax.mk_wordi (Arbnum.fromString n, fcpSyntax.dest_int_numeric_type (wordsSyntax.dest_word_type t))
+      else wordsSyntax.mk_n2w (numSyntax.mk_numeral (Arbnum.fromString n), wordsSyntax.dest_word_type t)
     else err line ("the number " ^ n ^ " cannot be a " ^ show_ty t)
   end
 

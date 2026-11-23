@@ -2,3 +2,4 @@ INCLUDES = .. ../../hol/vm $(CAKEMLDIR)/pancake/semantics $(CAKEMLDIR)/pancake/p
 HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
 
 vmStepFpTheory.sml: ../vmStep.fp
+vmHostFpTheory.sml: ../vmHost.fp

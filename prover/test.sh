@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the prover and runs its tests: the ports of isolationScript.sml and vm/vmStepScript.sml, their pages, their comparisons with the originals, the proof of the round
+# Builds the prover and runs its tests: the ports of isolationScript.sml, vm/vmStepScript.sml and vm/vmHostScript.sml, their pages, their comparisons with the originals, the proof of the round
 # trip of the printer and parser and the test that fpSyntax.sml is what is proved, the other round trips, and the error messages. HOLDIR is HOL4's directory. One Holmake job unless HOLJ says otherwise,
 # as on a 16 GB machine another HOL build may be running.
 set -eo pipefail
@@ -37,6 +37,16 @@ grep -q 'none resting on an oracle or an axiom' "$page" || { echo "FAIL: $page d
 echo "$page: $proofs proofs"
 echo "== the VM port states exactly what vmStepScript.sml states"
 (cd vm && "$HOLDIR/bin/Holmake" $J vmStepFpCheckTheory 2>&1 | quiet)
+echo "== the VM port: vmHost.fp, elaborated and checked by HOL4's kernel"
+(cd vm && "$HOLDIR/bin/Holmake" $J vmHostFpTheory 2>&1 | quiet)
+page=../build/prover/vmHost.html
+proofs=$(grep -o '<details class="proof">' "$page" | wc -l | tr -d ' ')
+theorems=$(grep -c '^theorem ' vmHost.fp)
+[ "$proofs" = "$theorems" ] || { echo "FAIL: $page folds $proofs proofs, and vmHost.fp has $theorems theorems"; exit 1; }
+grep -q 'none resting on an oracle or an axiom' "$page" || { echo "FAIL: $page does not say what the theorems rest on"; exit 1; }
+echo "$page: $proofs proofs"
+echo "== the VM port states exactly what vmHostScript.sml states"
+(cd vm && "$HOLDIR/bin/Holmake" $J vmHostFpCheckTheory 2>&1 | quiet)
 echo "== the round trip of the printer and the parser, proved by HOL4's kernel"
 (cd proof && "$HOLDIR/bin/Holmake" $J fpPrintOkTheory 2>&1 | quiet)
 echo "== fpSyntax.sml prints and parses as the proved functions do"
