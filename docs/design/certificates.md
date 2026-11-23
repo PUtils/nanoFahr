@@ -1,8 +1,9 @@
 <h1><img src="../logo/fahr-prover-mark.svg" alt="" height="32"> Certificates: proofs a separate checker can check</h1>
 
-**Status: in progress, 2026-11-21.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built,
-[`certificates/`](../../certificates/) writes an article for every theory of `hol/`, and what is left is the translation of HOL4's
-library into OpenTheory's standard names, described below.
+**Status: in progress, 2026-11-23.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built,
+[`certificates/`](../../certificates/) writes an article for every theory of `hol/`, and HOL4's base library is translated to
+OpenTheory's names and bridged to OpenTheory's base library, so that the whole of it rests on HOL's three axioms alone. What is
+left is the reader's memory: it reads its whole input before checking it, and the stream is too large for it. Below.
 
 The prover's rule is de Bruijn's: trusting a result should mean trusting a checker short enough to read, not the system that
 produced it. Today every theorem here is checked by HOL4's kernel as it is proved, and by nothing else. A certificate is the proof
@@ -42,14 +43,28 @@ list any assumption that is not an axiom.
 - **The reader starts from almost nothing:** the types `bool`, `ind` and functions, the constants `=` and `@`, and HOL's three axioms.
   Every other constant, the connectives included, must be defined by an article, under OpenTheory's standard names. It checks
   OpenTheory's own `bool-def` article, and prints its context: exactly the three axioms.
-- **So HOL4's articles need translating** into those names: HOL4's constants renamed through its interpretation, `hol4.int`, and
-  HOL4's own definitions of the connectives, and its primitive `==>`, matched to the standard ones. HOL4's build does this with the
-  `opentheory` tool when built with `--otknl`. Built with Poly/ML, the tool ran for nine hours on the first step without finishing;
-  built with MLton, its authors' default, it reads articles more than twice as fast. Whether the translation finishes is the open
-  question now.
-- **What the chain will be:** OpenTheory's standard library from the three axioms, then HOL4's library translated, then this
-  repository's theories, read by the reader as one stream. A short script then checks that every axiom the reader reports is one of
-  the three, or a theorem an earlier article proved.
+- **The translation, without HOL4's packaging.** HOL4's own route, `opentheory info` over its whole library, ran for over
+  ten hours of CPU without finishing. [`certificates/chain.py`](../../certificates/chain.py) does it instead, as one stream for
+  the reader: names translated by `hol4.int`; each theorem an article exports kept in the reader's dictionary, and a later
+  article's assumption of it turned into a reference to it (or, for an instance, a `subst` step the reader checks); a
+  constant's definition that only appears as an assumption made into its definition; HOL Light's construction constants, which
+  OpenTheory's packages each define, made local to the article that defines them. Nothing here is trusted: a wrong reference
+  makes a later inference fail, never succeed wrongly, and an assumption nothing proves stays an `axiom` command, which the
+  reader rejects unless it is one of the three axioms. The reader checks OpenTheory's base library this way in three seconds:
+  1,308 theorems from exactly the three axioms.
+- **The bridge.** What HOL4's articles assume and neither base nor an earlier article proves, 116 statements for HOL4's base
+  library, is proved from base's theorems by [`certificates/bridge.sml`](../../certificates/bridge.sml), run under HOL4's
+  logging kernel, so that its proofs are articles too. Most are HOL4's theorems about the connectives, proved by a tautology
+  prover that cites base alone, by unfolding base's definitions, or by Metis; thirteen are HOL4's own proofs from
+  `prove_base_assums`, adapted ([`bridge-proofs.sml`](../../certificates/bridge-proofs.sml)). Where a proof leans on one of
+  boolTheory's theorems, that theorem is the next round's goal; [`bridge.sh`](../../certificates/bridge.sh) runs rounds until
+  none is left, three rounds for HOL4's base library.
+- **What is open: the reader's memory.** CakeML's reader reads all of its input before it checks any of it. Base, the bridge
+  and HOL4's base library make a stream of 36 million lines, and the reader runs out of a 3.5 GB heap on it; on this machine,
+  shared with other builds, a larger heap is not there. The ways on: a reader that checks as it reads, which means changing
+  CakeML's reader and its proof of `readerProg`; or a larger heap on a machine that has it.
+- **What the chain will be:** OpenTheory's standard library from the three axioms, then the bridge, then HOL4's library, then
+  this repository's theories, read by the reader as one stream, with the reader's context showing only the three axioms.
 
 ## Order
 
