@@ -53,14 +53,20 @@ Proof
   >> drule fetch_unknown >> simp[prep_entry_def]
 QED
 
-(* Every other byte: no test in prep_one passes, so it writes (0, 0), which is prep_entry_slow's. *)
+(* Every other byte: no opcode test in prep_one passes, so it writes (0, 0), which is prep_entry_slow's. The opcode is not known here,
+   so its 26 exclusions are kept as byte disequalities: as numbers, the arithmetic over them does not end. *)
+val byte_iff = prove(``!b:word8 n. n < 256 ==> (w2n b = n <=> b = n2w n)``, rw[] >> eq_tac >> rw[] >> simp[]);
+val b8w = prove(``!b:word8 n. n < 256 ==> (((n2w (w2n b) : word64) = n2w n) <=> b = n2w n)``,
+  rw[] >> `w2n b < 256` by (mp_tac (Q.ISPEC `b:word8` w2n_lt) >> simp[]) >> eq_tac >> rw[] >> fs[] >> simp[]);
+val slow_ss = i1 :: b8w :: List.filter (fn th => not (aconv (concl th) (concl small8))) mem_ss;
+
 Theorem prep_one_slow:
   ^prep_hyp /\ ~MEM (w2n (p.code_byte (8 * i))) fast_ops ==> ^prep_concl
 Proof
   strip_tac >> drule prep_entry_slow >> strip_tac >> pop_assum SUBST1_TAC >>
-  qpat_x_assum `~MEM _ _` (strip_assume_tac o SIMP_RULE (srw_ss()) [fast_ops_def]) >>
+  qpat_x_assum `~MEM _ _` (strip_assume_tac o SIMP_RULE (srw_ss()) [fast_ops_def, byte_iff]) >>
   qpat_x_assum `!j. j < 8 ==> _` (fn th =>
     map_every (fn j => mp_tac (Q.SPEC j th) >> simp_tac (srw_ss()) [] >> strip_tac) [`0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`]) >>
-  simp[prep_one_body_def] >> run_tac [call_sext32] (i1 :: mem_ss) >>
+  simp[prep_one_body_def] >> run_tac [call_sext32] slow_ss >>
   simp[panSemTheory.state_component_equality]
 QED
