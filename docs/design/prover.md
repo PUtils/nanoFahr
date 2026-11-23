@@ -1,7 +1,18 @@
 <h1><img src="../logo/fahr-prover-mark.svg" alt="" height="32"> A prover a programmer can read</h1>
 
-**Status: design, 2026-11-18. Nothing here is decided, and nothing is built.** It comes after the HOL4 rewrite and the first public
-Fahr, and its surface syntax waits on Fahr's.
+**Status: design, 2026-11-18; first slice built, 2026-11-19.** Option A's steps 1 and 2 are in [`prover/`](../../prover/README.md):
+the surface language with [its grammar](../../prover/grammar.md), a parser and printer whose round trip is
+[proved](../../prover/roundtrip.md) (of the same functions written in HOL, which the SML ones are tested equal to), and an
+elaborator to HOL4 terms and tactics. [`isolationScript.sml`](../../hol/isolationScript.sml) is ported, every theorem proved
+by HOL4's kernel, and a check compares each statement with the original's as HOL terms. A readability test of the port passed on 2026-11-21. Programs and loop invariants parse and
+print, and are not elaborated. On 2026-11-20, microFahr's `mfc --proofs` began writing a program's
+`spec`, `theorem` and `example` items, with its functions as data of its semantics' slice, for this elaborator; `sum_to.mfahr`,
+a loop, is proved there with a while rule and an invariant (step 7, by way of microFahr's semantics, not yet Fahr's). Step 4 has
+begun: an arm of a proof's `match` may name several cases, so automation closes one group of cases at a time and the source says
+which facts close each, as `exec_agree` now does, and a fact a `by` names is refused unless the step fails without it. The first VM
+theory, `vmStepScript.sml`, is ported as [`prover/vmStep.fp`](../../prover/vmStep.fp), checked statement for statement, and so is
+`vmHostScript.sml`, as [`prover/vmHost.fp`](../../prover/vmHost.fp); the per-instruction theories and `vmHostIo` are not. The rest of
+the page is still design, and the surface syntax still waits on Fahr's.
 
 ## What is wanted
 
@@ -295,8 +306,10 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
 
 1. **The surface language:** `spec` functions, theorems with `requires` and `ensures`, loop invariants and `have` steps, with the grammar written down and the parser and
    printer round-trip proved. Its syntax follows Fahr's, where Fahr's is decided.
-2. **The elaborator to HOL4,** checked by HOL4's kernel. Port `isolationScript.sml` and test it on programmers.
-3. **Rendering:** folded views, goal-by-goal HTML, and the generated trust report, replacing TRUST.md's hand-kept parts.
+2. **The elaborator to HOL4,** checked by HOL4's kernel. Port `isolationScript.sml` and test it on programmers. Done: ported, and the readability test passed, 2026-11-21.
+3. **Rendering:** folded views, goal-by-goal HTML, and the generated trust report, replacing TRUST.md's hand-kept parts. Begun
+   2026-11-21: [`fpRender.sml`](../../prover/fpRender.sml) renders a proof file as one page, with the proofs folded, the goal of
+   each step, and each theorem's oracles, axioms and definitions. TRUST.md is not generated yet.
 4. **Leaf automation** that states what it closes, and error messages in the source syntax. Port the VM proofs.
 5. **Certificates** and a separate checker.
 6. **The verified kernel,** option B, if step 2's limits are reached.
