@@ -191,8 +191,11 @@ match (gpu.load(scale)) {
 definition says is in the buffer at that point. The program cannot tell that the implementation queues uploads and dispatches and runs
 them on the GPU in the background, blocking only at a download; so it gets the GPU's pipelining and a deterministic run.
 
-**Limits.** Buffers count against a size the host grants with the capability, as `max_mem` limits the instance's memory, and a dispatch's
-grid and bounds against another, so the host bounds GPU work as fuel bounds CPU work.
+**Limits.** The host grants with the capability a limit for each thing the GPU holds, each checked on its own, as `max_mem` limits the
+instance's memory: the words of all buffers, how many buffers and how many kernels, the cells of the loaded kernels' trees, and the cells
+of one dispatch's working space (every thread's registers and frames, and the workgroup memory). A dispatch's grid and bounds
+count against one more, the work, so the host bounds GPU work as fuel bounds CPU work. Going over any of them is refused, so a finite
+host can hold every GPU state a program reaches.
 
 **The channel's proof** is the several-instance proof (step 3 of the HOL4 rewrite) with two kinds of machine: the system's state is the
 nanoFahr instance, the FahrGPU instance and the queue between them, and its run is defined by interleaving their steps as above. The

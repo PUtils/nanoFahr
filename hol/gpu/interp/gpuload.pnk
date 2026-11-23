@@ -26,7 +26,7 @@ fun grab(1 L, 1 ni, 1 no) {
 }
 
 // Register r is named.
-fun reg(1 L, 1 r) {
+fun lreg(1 L, 1 r) {
   if ((lds 1 (L + 32)) <=+ r) { st (L + 32), (r + 1); }
   return 0;
 }
@@ -41,7 +41,7 @@ fun dexp(1 L) {
     var 1 a = grab(L, 2, 2);
     if (a == 0) { return 0; }
     var x = lds 1 (c + 8);
-    if (tag == 1) { var 1 z = reg(L, x); }
+    if (tag == 1) { var 1 z = lreg(L, x); }
     st a, tag;
     st (a + 8), x;
     return 1;
@@ -106,7 +106,7 @@ fun dstmt(1 L, 1 f) {
     var 1 a = grab(L, 2, 3);
     if (a == 0) { return 0; }
     var r = lds 1 (c + 8);
-    var 1 z = reg(L, r);
+    var 1 z = lreg(L, r);
     var 1 x = dexp(L);
     if (x == 0) { return 0; }
     st a, 1;
@@ -119,7 +119,7 @@ fun dstmt(1 L, 1 f) {
     if (a == 0) { return 0; }
     var r = lds 1 (c + 8);
     var sp = lds 1 (c + 16);
-    var 1 z = reg(L, r);
+    var 1 z = lreg(L, r);
     var 1 x = dexp(L);
     if (x == 0) { return 0; }
     st a, 2;
@@ -198,7 +198,7 @@ fun dstmt(1 L, 1 f) {
     if (a == 0) { return 0; }
     var r = lds 1 (c + 8);
     var b = lds 1 (c + 16);
-    var 1 z = reg(L, r);
+    var 1 z = lreg(L, r);
     var 1 d = dstmt(L, f);
     if (d == 0) { return 0; }
     st a, 8;
