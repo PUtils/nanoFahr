@@ -1,7 +1,9 @@
 # CakeML's OpenTheory article reader, compiled to Arm64 in the logic: the checker for certificates. Its soundness, reader_sound, is
 # proved in $(CAKEMLDIR)/examples/opentheory, which this builds first.
 INCLUDES = $(CAKEMLDIR)/examples/opentheory $(CAKEMLDIR)/compiler/backend/arm8 $(CAKEMLDIR)/cv_translator \
-           $(CAKEMLDIR)/compiler/backend/cv_compute $(CAKEMLDIR)/basis/pure
+           $(CAKEMLDIR)/compiler/backend/cv_compute $(CAKEMLDIR)/basis/pure \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/candle/standard/ml_kernel $(CAKEMLDIR)/candle/standard/monadic \
+           $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator/monadic $(CAKEMLDIR)/translator/monadic/monad_base
 HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
 
 CFLAGS += -O2
