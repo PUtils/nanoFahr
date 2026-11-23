@@ -30,47 +30,47 @@ fun prep_one(1 ia, 1 i, 1 clen, 1 e) {
   var b = ld8 (ia + 2);
   var cc = ld8 (ia + 3);
   var imm = (ld8 (ia + 4)) | ((ld8 (ia + 5)) << 8) | ((ld8 (ia + 6)) << 16) | ((ld8 (ia + 7)) << 24);
-  var kd = 0;
-  var x = 0;
   var 1 sx = sext32(imm);
-  // The fields every kind but the three-register ones needs: b and c for li and the jumps, c alone for mov and memory.
-  if (a <+ 16) {
-    if (b <+ 16) {
-      if (cc <+ 16) {
-        if (imm == 0) {
-          if (op == 3) { if (cc == 0) { kd = 2; } }
-          if (op == 16) { kd = 3; }
-          if (op == 17) { kd = 4; }
-          if (op == 18) { kd = 5; }
-          if (op == 19) { kd = 6; }
-          if (op == 20) { kd = 7; }
-          if (op == 21) { kd = 8; }
-          if (op == 22) { kd = 9; }
-          if (op == 23) { kd = 10; }
-          if (op == 24) { kd = 11; }
-          if (op == 25) { kd = 12; }
-          if (op == 28) { kd = 13; }
-          if (op == 29) { kd = 14; }
-        }
-        if (cc == 0) {
-          if (op == 32) { kd = 15; x = sx; }
-          if (op == 36) { kd = 16; x = sx; }
-          if (op == 37) { kd = 17; x = sx; }
-          if (op == 33) { kd = 18; x = sx; }
-          if (op == 34) { kd = 19; x = sx; }
-          if (op == 38) { kd = 20; x = sx; }
-          if (op == 39) { kd = 21; x = sx; }
-          if (op == 35) { kd = 22; x = sx; }
-          if (b == 0) {
-            if (op == 2) { kd = 1; x = sx; }
-            if (op == 48) { if (a == 0) { if (imm <+ clen) { kd = 23; x = imm; } } }
-            if (op == 49) { if (imm <+ clen) { kd = 24; x = imm; } }
-            if (op == 50) { if (imm <+ clen) { kd = 25; x = imm; } }
-            if (op == 51) { if (imm == 0) { kd = 26; } }
-          }
-        }
-      }
-    }
+  // The kind the opcode would have, then the fields it needs: decode's conditions, the target inside the code for jmp, bnz and jal.
+  // Any other opcode stays kind 0 and its fields are not looked at.
+  var kd = 0;
+  if (op == 2) { kd = 1; }
+  if (op == 3) { kd = 2; }
+  if (op == 16) { kd = 3; }
+  if (op == 17) { kd = 4; }
+  if (op == 18) { kd = 5; }
+  if (op == 19) { kd = 6; }
+  if (op == 20) { kd = 7; }
+  if (op == 21) { kd = 8; }
+  if (op == 22) { kd = 9; }
+  if (op == 23) { kd = 10; }
+  if (op == 24) { kd = 11; }
+  if (op == 25) { kd = 12; }
+  if (op == 28) { kd = 13; }
+  if (op == 29) { kd = 14; }
+  if (op == 32) { kd = 15; }
+  if (op == 36) { kd = 16; }
+  if (op == 37) { kd = 17; }
+  if (op == 33) { kd = 18; }
+  if (op == 34) { kd = 19; }
+  if (op == 38) { kd = 20; }
+  if (op == 39) { kd = 21; }
+  if (op == 35) { kd = 22; }
+  if (op == 48) { kd = 23; }
+  if (op == 49) { kd = 24; }
+  if (op == 50) { kd = 25; }
+  if (op == 51) { kd = 26; }
+  var x = 0;
+  if (kd != 0) {
+    var ok = 0;
+    if (kd == 1) { if (a <+ 16) { if (b == 0) { if (cc == 0) { ok = 1; x = sx; } } } }
+    if (kd == 2) { if (a <+ 16) { if (b <+ 16) { if (cc == 0) { if (imm == 0) { ok = 1; } } } } }
+    if ((kd >=+ 3) && (kd <=+ 14)) { if (a <+ 16) { if (b <+ 16) { if (cc <+ 16) { if (imm == 0) { ok = 1; } } } } }
+    if ((kd >=+ 15) && (kd <=+ 22)) { if (a <+ 16) { if (b <+ 16) { if (cc == 0) { ok = 1; x = sx; } } } }
+    if (kd == 23) { if (a == 0) { if (b == 0) { if (cc == 0) { if (imm <+ clen) { ok = 1; x = imm; } } } } }
+    if ((kd == 24) || (kd == 25)) { if (a <+ 16) { if (b == 0) { if (cc == 0) { if (imm <+ clen) { ok = 1; x = imm; } } } } }
+    if (kd == 26) { if (a <+ 16) { if (b == 0) { if (cc == 0) { if (imm == 0) { ok = 1; } } } } }
+    if (ok == 0) { kd = 0; x = 0; }
   }
   if ((i + 1) == clen) {
     if ((kd != 23) && (kd != 25) && (kd != 26)) { kd = 0; x = 0; }

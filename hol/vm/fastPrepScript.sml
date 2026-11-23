@@ -36,6 +36,23 @@ val fast_op_nums = [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33
 
 val _ = List.app (fn n => ignore (save_thm ("prep_one_op" ^ Int.toString n, prove (op_goal n, prep_tac)))) fast_op_nums;
 
+(* Every other opcode gets (0, 0): a byte decode does not know fetches nothing, and each of the 27 it knows has no entry. *)
+val slow_nums = [1, 4, 5, 6, 7, 26, 27, 30, 31, 64, 65, 80, 81, 82, 83, 96, 97, 98, 99, 100, 101, 102, 104, 105, 106, 107, 108];
+val byte_eq = prove(``w2n (b : word8) = n ==> b = n2w n``, rw[] >> simp[]);
+val slow_thms = map (fn n => prove (``w2n (p.code_byte (8 * i)) = ^(numSyntax.term_of_int n) ==> prep_entry p i = (0w, 0w)``,
+  strip_tac >> imp_res_tac byte_eq >> simp[prep_entry_def, fetch_def, LET_THM, module_on_def] >> rw[] >>
+  simp[decode_def, LET_THM, alu_of_opcode_def, is_reg_def] >> rw[] >> simp[entry_of_def, alu_kind_def])) slow_nums;
+
+Theorem prep_entry_slow:
+  ~MEM (w2n (p.code_byte (8 * i))) fast_ops ==> prep_entry p i = (0w, 0w)
+Proof
+  strip_tac >> Cases_on `MEM (w2n (p.code_byte (8 * i))) known_ops`
+  >- (qpat_x_assum `~MEM _ _` (strip_assume_tac o SIMP_RULE (srw_ss()) [fast_ops_def]) >>
+      qpat_x_assum `MEM _ _` (strip_assume_tac o SIMP_RULE (srw_ss()) [known_ops_def]) >>
+      fs[] >> FIRST (map (fn th => irule th >> simp[] >> NO_TAC) slow_thms))
+  >> drule fetch_unknown >> simp[prep_entry_def]
+QED
+
 (* Every other byte: no test in prep_one passes, so it writes (0, 0), which is prep_entry_slow's. *)
 Theorem prep_one_slow:
   ^prep_hyp /\ ~MEM (w2n (p.code_byte (8 * i))) fast_ops ==> ^prep_concl

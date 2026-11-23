@@ -61,30 +61,6 @@ Proof
   rw[alu_of_opcode_def] >> simp[alu_opcode_def]
 QED
 
-(* Decoding gives back the opcode it decoded. *)
-Theorem decode_encode:
-  decode op a b c imm = SOME ins ==> encode_op ins = op
-Proof
-  rw[decode_def] >> gvs[encode_op_def] >> every_case_tac >> gvs[encode_op_def] >> metis_tac[alu_opcode_of]
-QED
-
-Theorem entry_fast:
-  entry_of n i ins = SOME e ==> MEM (encode_op ins) fast_ops
-Proof
-  Cases_on `ins` >> rw[entry_of_def] >> every_case_tac >> gvs[] >>
-  TRY (rename1 `alu_kind f` >> Cases_on `f` >> gvs[alu_kind_def]) >>
-  TRY (rename1 `width_bytes w` >> Cases_on `w`) >> TRY (rename1 `Load w` >> Cases_on `w`) >> TRY (rename1 `Store w` >> Cases_on `w`) >>
-  simp[encode_op_def, alu_opcode_def, fast_ops_def]
-QED
-
-(* An instruction whose opcode is not one of fast_ops gets (0, 0). *)
-Theorem prep_entry_slow:
-  ~MEM (w2n (p.code_byte (8 * i))) fast_ops ==> prep_entry p i = (0w, 0w)
-Proof
-  rw[prep_entry_def] >> every_case_tac >> simp[] >> fs[fetch_def, LET_THM] >> every_case_tac >> fs[] >>
-  imp_res_tac decode_encode >> imp_res_tac entry_fast >> gvs[]
-QED
-
 (* Every register an instruction names is one of the sixteen. *)
 Definition regs_ok_def:
   regs_ok ins <=>
