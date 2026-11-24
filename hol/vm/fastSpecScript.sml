@@ -75,20 +75,11 @@ Definition regs_ok_def:
     | Host _ => T | HostIo _ => T
 End
 
-Theorem fetch_regs:
-  fetch p i = SOME ins ==> regs_ok ins
-Proof
-  rw[fetch_def, LET_THM, decode_def] >> every_case_tac >> gvs[regs_ok_def, is_reg_def] >>
-  TRY (qmatch_goalsub_abbrev_tac `w2n imm32 < _` >> mp_tac (Q.ISPEC `imm32 : word32` w2n_lt) >> simp[]) >>
-  rpt (pop_assum mp_tac) >> rw[] >> fs[]
-QED
-
 (* Runs compose, and once stopped, a run stays where it stopped. *)
 Theorem run_add:
   !a s w. run fo host (a + b) p s w = (let (s1, w1) = run fo host a p s w in run fo host b p s1 w1)
 Proof
-  Induct >> rw[run_def] >> pairarg_tac >> fs[] >>
-  `SUC a + b = SUC (a + b)` by decide_tac >> pop_assum SUBST1_TAC >> simp[run_def]
+  Induct >> rw[run_def, arithmeticTheory.ADD_CLAUSES] >> Cases_on `step fo host p s w` >> simp[]
 QED
 
 Theorem run_settled:
