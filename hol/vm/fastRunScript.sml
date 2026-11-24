@@ -170,3 +170,25 @@ val while_tac = strip_tac >> completeInduct_on `f` >> rpt strip_tac >>
   unabbrev_all_tac >> fs[dec_clock_def, run_step2, panSemTheory.state_component_equality] >> metis_tac[frame_trans];
 
 val fast_loop_while = save_thm ("fast_loop_while", prove (while_goal, while_tac));
+
+(* fast_loop, called with the control block and the table: reads the machine's fields from the control block, runs the loop, and
+   returns 0, having taken n steps of the machine. *)
+Theorem fast_loop_correct:
+  rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\
+  tbl pt p t.memory /\ tbl_ok k r m c h pt t.memaddrs p /\ s.stat = Running /\ s.pc < p.code_len /\ core_in t.code /\
+  t.locals = FEMPTY |+ («k», ValWord k) |+ («pt», ValWord pt) /\ 4 * (s.fuel + 1) <= t.clock ==>
+  ?n M' ck. evaluate (fast_loop_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
+    rep k r m c h M' t.memaddrs t.be p (FST (run fo host n p s w)) /\ frame k r m h p M' t.memory /\ tbl pt p M' /\
+    (FST (run fo host n p s w)).stat = Running /\ (FST (run fo host n p s w)).pc < p.code_len /\
+    SND (run fo host n p s w) = w /\ ck <= t.clock /\ t.clock <= ck + 4 * (n + 1)
+Proof
+  rpt strip_tac >>
+  `EVERY (\a. a IN t.memaddrs) (ctrl k)` by fs[layout_def] >> fs[ctrl_def] >>
+  `t.memory (k + 32w) = Word r /\ t.memory (k + 40w) = Word m /\ t.memory (k + 48w) = Word (n2w p.mem_size) /\
+   t.memory (k + 64w) = Word (n2w p.code_len) /\ t.memory k = Word (n2w s.pc) /\ t.memory (k + 8w) = Word (n2w s.fuel)` by fs[rep_def] >>
+  simp (fast_loop_body_def :: mem_ss @ run_ss) >>
+  qmatch_goalsub_abbrev_tac `evaluate (While _ _, tt)` >>
+  mp_tac (Q.SPECL [`s.fuel`, `s`, `tt`] (MATCH_MP fast_loop_while fast_body_thm)) >> impl_tac >- (unabbrev_all_tac >> simp[]) >>
+  disch_then (qx_choosel_then [`n1`, `M2`, `ck2`] strip_assume_tac) >> qexistsl_tac [`n1`, `M2`, `ck2`] >>
+  unabbrev_all_tac >> fs[panSemTheory.state_component_equality]
+QED
