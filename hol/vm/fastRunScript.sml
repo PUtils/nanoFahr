@@ -2,7 +2,7 @@
    breaks for every opcode left to vm_step; then the loop, by induction on the fuel. *)
 Theory fastRun
 Ancestors
-  panSem panLang vmProg fastProg machine arith helpers calls funs vmStep vmSys fastSpec fastPrep fastLoop
+  panSem panLang vmProg fastProg machine theorems arith helpers calls funs vmStep vmSys fastSpec fastPrep fastLoop
 Libs
   preamble wordsLib blastLib vmTacsLib vmOpsLib
 
@@ -125,3 +125,48 @@ Proof
       FIRST (map (fn th => ftac th >> NO_TAC) body_thms))
   >> ftac body_slow
 QED
+
+(* The loop, by induction on the fuel: it ends having taken some n steps of the machine, each a pass that continued, with the pc and
+   the fuel in the locals, rep and the table kept, and at most four clock ticks a pass, the pass that ends it included. *)
+val wr_rd = prove(``wr k r m h p a ==> rd k r m c h p a``, rw[wr_def, rd_def] >> metis_tac[]);
+val tbl_frame = prove(``tbl pt p M /\ tbl_ok k r m c h pt dm p /\ frame k r m h p M' M ==> tbl pt p M'``,
+  rw[tbl_def, tbl_ok_def, frame_def] >> metis_tac[wr_rd]);
+val locs = ``(FEMPTY |+ («k», ValWord k) |+ («pt», ValWord pt) |+ («r», ValWord r) |+ («m», ValWord m) |+
+               («msz», ValWord (n2w p.mem_size)) |+ («clen», ValWord (n2w p.code_len))) : mlstring |-> 64 v``;
+val upd2 = prove(``(L : mlstring |-> 64 v) |+ («pc», a) |+ («fuel», b) |+ («pc», a') |+ («fuel», b') = L |+ («pc», a') |+ («fuel», b')``,
+  rw[fmap_eq_flookup, FLOOKUP_UPDATE] >> rw[]);
+val wcon = ``evaluate (^LW, (t : (64, 'ffi) panSem$state))``;
+val while_goal = ``fast_body_ok fo host (:'ffi) ==>
+  !f s (t : (64, 'ffi) panSem$state). s.fuel = f /\
+    rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\
+    tbl pt p t.memory /\ tbl_ok k r m c h pt t.memaddrs p /\ s.stat = Running /\ s.pc < p.code_len /\ core_in t.code /\
+    t.locals = ^locs |+ («pc», ValWord (n2w s.pc)) |+ («fuel», ValWord (n2w s.fuel)) /\ 4 * (f + 1) <= t.clock ==>
+    ?n M' ck. ^wcon = (NONE, t with <| locals := ^locs |+ («pc», ValWord (n2w (FST (run fo host n p s w)).pc))
+                                                       |+ («fuel», ValWord (n2w (FST (run fo host n p s w)).fuel));
+                                       memory := M'; clock := ck |>) /\
+      rep k r m c h M' t.memaddrs t.be p (FST (run fo host n p s w)) /\ frame k r m h p M' t.memory /\ tbl pt p M' /\
+      (FST (run fo host n p s w)).stat = Running /\ (FST (run fo host n p s w)).pc < p.code_len /\
+      SND (run fo host n p s w) = w /\ ck <= t.clock /\ t.clock <= ck + 4 * (n + 1)``;
+val fuel1 = prove(``s.stat = Running /\ s.fuel <> 0 ==> (FST (step fo host p s w)).fuel = s.fuel - 1``,
+  rw[] >> qspecl_then [`fo`, `host`, `p`, `s`, `w`] mp_tac fuel_decreases >> simp[step_cost_1]);
+val run_step2 = prove(``SND (step fo host p s w) = w ==> run fo host (SUC n) p s w = run fo host n p (FST (step fo host p s w)) w``,
+  Cases_on `step fo host p s w` >> rw[run_def]);
+val while_tac = strip_tac >> completeInduct_on `f` >> rpt strip_tac >>
+  ONCE_REWRITE_TAC [evaluate_def] >> simp[eval_def, FLOOKUP_UPDATE, asmTheory.word_cmp_def, wordLangTheory.word_op_def] >>
+  `s.fuel < 2 ** 64` by fs[rep_def] >> Cases_on `s.fuel = 0`
+  >- (simp[] >> qexistsl_tac [`0`, `t.memory`, `t.clock`] >> simp[run_def, panSemTheory.state_component_equality]) >>
+  `t.clock <> 0` by decide_tac >> simp[] >>
+  qpat_assum `fast_body_ok _ _ _` (mp_tac o REWRITE_RULE [fast_body_ok_def]) >>
+  disch_then (qspecl_then [`k`, `r`, `m`, `c`, `h`, `pt`, `p`, `s`, `w`, `dec_clock t`] mp_tac) >>
+  impl_tac >- simp[dec_clock_def] >>
+  simp[body_ok_def] >> strip_tac >> simp[fix_clock_def, dec_clock_def]
+  >- (qexistsl_tac [`0`, `t.memory`, `ck`] >> fs[run_def, panSemTheory.state_component_equality, dec_clock_def]) >>
+  `f MOD 18446744073709551616 = f` by (irule LESS_MOD >> fs[]) >> pop_assum SUBST1_TAC >>
+  `f <> 0` by fs[] >> simp[] >> qmatch_goalsub_abbrev_tac `evaluate (_, tt)` >>
+  qpat_x_assum `!m. m < f ==> _` (qspec_then `f - 1` mp_tac) >> impl_tac >- decide_tac >>
+  disch_then (qspecl_then [`FST (step fo host p s w)`, `tt`] mp_tac) >>
+  impl_tac >- (unabbrev_all_tac >> fs[dec_clock_def, fuel1, upd2] >> metis_tac[tbl_frame]) >>
+  disch_then (qx_choosel_then [`n1`, `M2`, `ck2`] strip_assume_tac) >> qexistsl_tac [`SUC n1`, `M2`, `ck2`] >>
+  unabbrev_all_tac >> fs[dec_clock_def, run_step2, panSemTheory.state_component_equality] >> metis_tac[frame_trans];
+
+val fast_loop_while = save_thm ("fast_loop_while", prove (while_goal, while_tac));
