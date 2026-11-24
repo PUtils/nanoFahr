@@ -349,6 +349,159 @@ Proof
    qexistsl_tac [`t.clock - 1`, `t.memory`] >> simp[state_component_equality, reply_word_def, gframe_refl]]
 QED
 
+(* ---- Download ---- *)
+
+val geom_apart1 = DISCH ``gpu_geom gr ly gb dm`` (LIST_CONJ (map UNDISCH (CONJUNCTS geom_apart)));
+
+(* The representation reads only the GPU's cells, and not cell 0, where a call leaves how many bytes it answered. *)
+Theorem chan_rep_agree:
+  gpu_geom gr ly gb dm /\ chan_rep gr g M gb ly /\ (!x. in_gpu gr ly gb x /\ x <> ix gb 0 ==> M' x = M x) ==>
+  chan_rep gr g M' gb ly
+Proof
+  strip_tac >> drule geom_regs1 >> drule geom_apart1 >> rpt strip_tac >>
+  `!k. 0 < k /\ k < 26 ==> M' (ix gb k) = M (ix gb k)` by (rpt strip_tac >> first_x_assum irule >> simp[in_gpu_regs]) >>
+  fs[chan_rep_def] >>
+  `(!i. i < 2 * gr.max_buffers ==> M' (ix ly.bt i) = M (ix ly.bt i)) /\ (!i. i < gr.max_words ==> M' (ix ly.bw i) = M (ix ly.bw i)) /\
+   (!i. i < gr.max_kernels ==> M' (ix ly.kt i) = M (ix ly.kt i)) /\
+   (!i. i < gr.max_kernel_cells + ly.sl ==> M' (ix ly.kr i) = M (ix ly.kr i)) /\
+   (!i. i < gr.max_words ==> M' (ix ly.fw i) = M (ix ly.fw i))` by
+    (rpt conj_tac >> rpt strip_tac >> first_x_assum irule >> simp[in_gpu_regs] >> fs[]) >>
+  imp_res_tac boff_le >> rpt strip_tac >> fs[buf_words_def]
+  >| [imp_res_tac boff_le >> fs[buf_words_def],
+      irule load_at_frame >> qexists_tac `M` >> reverse conj_tac >- fs[] >> imp_res_tac koff_le >> fs[kernels_cells_def] >> rw[ix_ix],
+      irule frame_rep_frame >> qexists_tac `M` >> rw[] >> res_tac >> fs[]]
+QED
+
+Theorem mlb_word:
+  mem_load_byte M dm be x = SOME v ==> byte_align x IN dm /\ ?w. M (byte_align x) = Word w
+Proof
+  rw[mem_load_byte_def] >> every_case_tac >> fs[]
+QED
+
+Theorem w2w32[local]:
+  w2w (w2w (x : word32) : word64) = x
+Proof
+  blastLib.BBLAST_TAC
+QED
+
+Theorem pa_ne[local]:
+  j < 2 ** 62 /\ k < 2 ** 62 /\ j <> k ==> (pa : word64) + n2w j <> pa + n2w k
+Proof
+  rw[addressTheory.WORD_EQ_ADD_CANCEL] >> fs[]
+QED
+
+Theorem split4[local]:
+  (a:num) <= j /\ j < a + 4 * len ==> ?c q. c < len /\ q < 4 /\ j = a + (4 * c + q)
+Proof
+  strip_tac >> qexistsl_tac [`(j - a) DIV 4`, `(j - a) MOD 4`] >> simp[DIV_LT_X] >>
+  qspec_then `4` mp_tac DIVISION >> simp[] >> disch_then (qspec_then `j - a` mp_tac) >> simp[]
+QED
+
+Theorem divmod4[local]:
+  q < 4 ==> (4 * c + q) DIV 4 = c /\ (4 * c + q) MOD 4 = q
+Proof
+  strip_tac >> `4 * c + q = c * 4 + q` by simp[] >> pop_assum SUBST1_TAC >> simp[DIV_MULT, MOD_MULT]
+QED
+
+(* A host byte's word: addressable, a word, and not the GPU's. *)
+val host_tac = asm_with ["in_gpu", "h.mem"] (fn th => mp_tac (Q.SPEC `a + (4 * c + q)` th)) >> impl_tac >- fs[] >>
+               disch_then strip_assume_tac >> imp_res_tac mlb_word >> fs[] >> metis_tac[];
+val clash2_tac = qpat_x_assum `~in_gpu _ _ _ _` mp_tac >> qpat_x_assum `byte_align _ = _` SUBST1_TAC >> asm_rewrite_tac[];
+
+(* Download b, off: len words of buffer b from word off, as bytes from host byte a; the instance's memory changes only there and
+   in the GPU's cells, and the block's cell 0 holds the bytes answered. *)
+Theorem download_correct:
+  chan_rep gr g t.memory gb ly /\ gpu_geom gr ly gb t.memaddrs /\ chan_in t.code /\
+  host_rep gr ly gb t.memory t.memaddrs t.be pa h /\
+  t.locals = FEMPTY |+ («g», ValWord gb) |+ («b», ValWord (n2w b)) |+ («off», ValWord (n2w off)) |+ («y», ValWord (pa + n2w a)) |+
+             («len», ValWord (n2w len)) /\
+  b < 2 ** 24 /\ off < 2 ** 32 /\ a + 4 * len <= h.size /\ 2 * len + 2 <= t.clock ==>
+  ?ck M'. evaluate (chan_download_body, (t : (64, 'ffi) panSem$state)) =
+            (SOME (Return (ValWord (reply_word (FST (chan_step gr (Download b off a len) (h, g)))))),
+             t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
+          chan_rep gr (SND (SND (chan_step gr (Download b off a len) (h, g)))) M' gb ly /\
+          host_rep gr ly gb M' t.memaddrs t.be pa (FST (SND (chan_step gr (Download b off a len) (h, g)))) /\
+          (FST (chan_step gr (Download b off a len) (h, g)) = Ok ==> M' gb = Word (n2w (4 * len))) /\
+          (FST (chan_step gr (Download b off a len) (h, g)) <> Ok ==> M' gb = t.memory gb) /\
+          !x. ~in_gpu gr ly gb x /\ (!j. j < h.size ==> x <> byte_align (pa + n2w j)) ==> M' x = t.memory x
+Proof
+  strip_tac >> drule geom_regs1 >> strip_tac >> fs[host_rep_def] >>
+  `gr.max_words < 2 ** 61 /\ gr.max_buffers < 2 ** 61 /\ len < 2 ** 62` by fs[] >>
+  simp[chan_step_def] >> Cases_on `b < LENGTH g.bufs` >> simp[] >>
+  unfold_rep >> simp([chan_download_body_def] @ evs2) >>
+  `LENGTH g.bufs <= gr.max_buffers /\ buf_words g <= gr.max_words` by fs[chan_rep_def] >>
+  `b MOD 18446744073709551616 = b /\ LENGTH g.bufs MOD 18446744073709551616 = LENGTH g.bufs` by fs[]
+  >| [
+   `ly.bt + n2w (16 * b) IN t.memaddrs /\ ly.bt + n2w (16 * b) + 8w IN t.memaddrs` by
+     (qpat_x_assum `!i. i < 2 * gr.max_buffers ==> ix ly.bt i IN _`
+        (fn th => mp_tac (Q.SPEC `2 * b` th) >> mp_tac (Q.SPEC `2 * b + 1` th)) >>
+      simp[ix_def, GSYM word_add_n2w, LEFT_ADD_DISTRIB]) >>
+   `boff g.bufs b + LENGTH (EL b g.bufs) <= buf_words g` by (imp_res_tac boff_le >> fs[buf_words_def]) >>
+   `LENGTH (EL b g.bufs) MOD 18446744073709551616 = LENGTH (EL b g.bufs) /\
+    (len + off) MOD 18446744073709551616 = len + off` by fs[] >>
+   `t.memory (n2w (16 * b) + ly.bt) = Word (ix ly.bw (boff g.bufs b)) /\
+    t.memory (n2w (16 * b) + ly.bt + 8w) = Word (n2w (LENGTH (EL b g.bufs)))` by
+     (rewrite_tac[ix_n2, ix_n3] >> qpat_x_assum `chan_rep _ _ _ _ _` mp_tac >> simp[chan_rep_def]) >>
+   rpt (CHANGED_TAC (fs evs2)) >> Cases_on `len + off <= LENGTH (EL b g.bufs)` >> fs[]
+   >| [
+    rpt (CHANGED_TAC (fs evs2)) >> rewrite_tac[ix_off] >>
+    qmatch_goalsub_abbrev_tac `evaluate (While _ _, st)` >>
+    qspecl_then [`len`, `0`, `st`] mp_tac
+      (Q.INST [`iv` |-> `«i»`, `nv` |-> `«len»`, `yv` |-> `«y»`, `sv` |-> `«s»`, `zv` |-> `«z»`, `y` |-> `pa + n2w a`,
+               `l1` |-> `«(161:8 162:11)»`, `l2` |-> `«(162:4 162:11)»`,
+               `s` |-> `ix ly.bw (boff g.bufs b + off)`, `V` |-> `\c. w2w (EL (off + c) (EL b g.bufs))`] wr_loop) >>
+    impl_tac >- (
+      simp[Abbr `st`, FLOOKUP_UPDATE] >> rpt conj_tac >> TRY (EVAL_TAC >> NO_TAC) >> TRY (fs[] >> NO_TAC) >>
+      FIRST (map (fn t => t >> NO_TAC) [
+        rpt strip_tac >> rewrite_tac[ix_off] >>
+          TRY (qpat_x_assum `!i. i < gr.max_words ==> ix ly.bw i IN _` irule >> fs[] >> NO_TAC) >>
+          `ix ly.bw (off + boff g.bufs b + c) = ix ly.bw (boff g.bufs b + (c + off))` by simp[] >> pop_assum SUBST1_TAC >>
+          qpat_x_assum `chan_rep _ _ _ _ _` mp_tac >> rewrite_tac[chan_rep_def] >> strip_tac >>
+          asm_with ["Word (w2w"] (qspec_then `b` mp_tac) >> simp[],
+        rpt strip_tac >> rewrite_tac[add_assoc_n2w] >> host_tac,
+        rpt strip_tac >> qpat_x_assum `byte_align _ = _` (assume_tac o REWRITE_RULE [add_assoc_n2w, ix_off]) >>
+          `in_gpu gr ly gb (ix ly.bw (off + boff g.bufs b + c'))` by (simp[in_gpu_regs] >> fs[]) >>
+          asm_with ["in_gpu", "h.mem"] (fn th => mp_tac (Q.SPEC `a + (4 * c + q)` th)) >> impl_tac >- fs[] >>
+          rpt strip_tac >> TRY (fs[] >> NO_TAC) >> clash2_tac])) >>
+    disch_then (qx_choose_then `M2` strip_assume_tac) >> qpat_x_assum `evaluate _ = _` SUBST1_TAC >>
+    simp[Abbr `st`] >> rpt (CHANGED_TAC (fs (shl2 :: evs2))) >>
+    qexistsl_tac [`t.clock - 2 * len`, `(gb =+ Word (n2w (4 * len))) M2`] >>
+    simp[reply_word_def, combinTheory.APPLY_UPDATE_THM, state_component_equality] >>
+    `ix gb 0 = gb` by simp[ix_def] >>
+    `in_gpu gr ly gb gb` by (qspec_then `0` mp_tac (CONJUNCT1 in_gpu_regs) >> simp[ix_def]) >>
+    `!j. j < h.size ==> byte_align (pa + n2w j) <> gb` by
+      (rpt strip_tac >> asm_with ["in_gpu", "h.mem"] (qspec_then `j` mp_tac) >> impl_tac >- fs[] >> strip_tac >>
+       qpat_x_assum `~in_gpu _ _ _ (byte_align _)` mp_tac >> asm_rewrite_tac[]) >>
+    rpt conj_tac
+    >- (irule chan_rep_agree >> conj_tac >- (qexists_tac `t.memaddrs` >> fs[]) >> qexists_tac `t.memory` >>
+        simp[combinTheory.APPLY_UPDATE_THM] >> rpt strip_tac >> `x <> gb` by (strip_tac >> fs[]) >> simp[] >>
+        first_x_assum irule >> rpt strip_tac >>
+        qpat_x_assum `x = _` (fn th => qpat_x_assum `in_gpu _ _ _ x` (assume_tac o REWRITE_RULE [th, add_assoc_n2w])) >>
+        asm_with ["in_gpu", "h.mem"] (qspec_then `a + (4 * c + q)` mp_tac) >> impl_tac >- fs[] >> strip_tac >> fs[])
+    >- (rpt strip_tac >>
+        `byte_align (pa + n2w j) <> gb` by (asm_with ["byte_align (pa + n2w j) ≠ gb"] (fn th => irule th) >> first_assum ACCEPT_TAC) >>
+        simp[mlb_upd, put_bytes_def] >> Cases_on `a <= j /\ j < a + 4 * len` >> simp[]
+        >| [`?c q. c < len /\ q < 4 /\ j = a + (4 * c + q)` by (irule split4 >> fs[]) >> fs[] >> rveq >>
+            simp[divmod4, LESS_DIV_EQ_ZERO] >>
+            asm_with ["mem_load_byte M2", "byte (w2w"] (fn th => assume_tac (REWRITE_RULE [add_assoc_n2w] (SPECL [``c:num``, ``q:num``] th))) >>
+            rfs[w2w32, EL_TAKE, EL_DROP, divmod4, LESS_DIV_EQ_ZERO],
+            asm_with ["mem_load_byte M2", "mem_load_byte t.memory"] (qspec_then `pa + n2w j` mp_tac) >>
+            impl_tac >- (rpt strip_tac >> pop_assum mp_tac >> rewrite_tac[add_assoc_n2w] >> irule pa_ne >> fs[]) >>
+            disch_then SUBST1_TAC >> asm_with ["in_gpu", "h.mem"] (qspec_then `j` mp_tac) >> simp[]])
+    >- (rpt strip_tac >> `gb <> x` by (strip_tac >> fs[]) >> simp[] >>
+        asm_with ["M2 a' = t.memory a'"] irule >> rpt strip_tac >>
+        asm_with ["x ≠ byte_align (pa + n2w j)"] (qspec_then `a + (4 * c + q)` mp_tac) >> impl_tac >- fs[] >>
+        rewrite_tac[add_assoc_n2w] >> fs[] >>
+        first_x_assum (qspec_then `a + (4 * c + q)` mp_tac) >> impl_tac >- fs[] >> rewrite_tac[add_assoc_n2w])
+   ,
+    rpt (CHANGED_TAC (fs (tail_refused_codes :: evs2))) >>
+    qexistsl_tac [`t.clock - 1`, `t.memory`] >> simp[state_component_equality, reply_word_def] >> fs[host_rep_def]
+   ],
+    rpt (CHANGED_TAC (fs (tail_refused_codes :: evs2))) >>
+    qexistsl_tac [`t.clock - 1`, `t.memory`] >> simp[state_component_equality, reply_word_def] >> fs[host_rep_def]
+  ]
+QED
+
 (* No cheat and no oracle. *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
