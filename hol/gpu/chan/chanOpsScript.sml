@@ -502,6 +502,112 @@ Proof
   ]
 QED
 
+(* ---- Present ---- *)
+
+Theorem ix0[local]:
+  ix b 0 = b
+Proof
+  simp[ix_def]
+QED
+
+val pr_cell = rpt IF_CASES_TAC >> TRY (fs[buf_words_def] >> clash_tac >> NO_TAC) >> other_tac;
+
+Theorem present_rep:
+  chan_rep gr g M gb ly /\ gpu_geom gr ly gb dm /\ b < LENGTH g.bufs /\ HH * WW <= LENGTH (EL b g.bufs) ==>
+  chan_rep gr (g with frame := SOME (WW, HH, TAKE (HH * WW) (EL b g.bufs)))
+    ((gb + 176w =+ Word (n2w HH)) ((gb + 168w =+ Word (n2w WW)) ((gb + 160w =+ Word 1w)
+         (put_cells ly.fw 0 (GENLIST (\c. w2w (EL c (EL b g.bufs))) (HH * WW)) M)))) gb ly
+Proof
+  strip_tac >> drule geom_regs1 >> strip_tac >> imp_res_tac boff_le >>
+  rewrite_tac[ix_lits] >> `ly.fw = ix ly.fw 0` by simp[ix0] >> pop_assum (fn th => once_rewrite_tac[th]) >>
+  fs[chan_rep_def, combinTheory.APPLY_UPDATE_THM, frame_rep_def] >> rw[] >> TRY (other_tac >> NO_TAC) >>
+  FIRST (map (fn t => t >> NO_TAC) [
+    `kernels_cells (g with frame := SOME (WW, HH, TAKE (HH * WW) (EL b g.bufs))) = kernels_cells g` by simp[kernels_cells_def] >>
+      fs[] >> TRY (other_tac >> NO_TAC),
+    `b' < LENGTH g.bufs` by fs[] >> imp_res_tac boff_le >> pr_cell,
+    irule load_at_frame >> qexists_tac `M` >> reverse conj_tac >- fs[] >> imp_res_tac koff_le >> fs[kernels_cells_def] >>
+      rw[ix_ix, combinTheory.APPLY_UPDATE_THM] >> pr_cell,
+    `ix ly.fw i = ix ly.fw (0 + i)` by simp[] >> pop_assum SUBST1_TAC >>
+      DEP_REWRITE_TAC[Q.INST [`n` |-> `gr.max_words`] put_cells_ix_at] >> fs[buf_words_def, EL_TAKE]])
+QED
+
+(* Present b: the image is buffer b's first w * h words, w and h the two words from host byte a; NoBuffer, or BadShape when the buffer
+   is too short. *)
+Theorem present_correct:
+  chan_rep gr g t.memory gb ly /\ gpu_geom gr ly gb t.memaddrs /\ chan_in t.code /\
+  host_rep gr ly gb t.memory t.memaddrs t.be pa h /\
+  t.locals = FEMPTY |+ («g», ValWord gb) |+ («b», ValWord (n2w b)) |+ («a», ValWord (pa + n2w a)) /\
+  b < 2 ** 24 /\ a + 8 <= h.size /\ w2n (get_word h.mem a) * w2n (get_word h.mem (a + 4)) + 4 <= t.clock ==>
+  ?ck M'. evaluate (chan_present_body, (t : (64, 'ffi) panSem$state)) =
+            (SOME (Return (ValWord (reply_word (FST (chan_step gr (Present b (w2n (get_word h.mem a)) (w2n (get_word h.mem (a + 4)))) (h, g)))))),
+             t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
+          FST (SND (chan_step gr (Present b (w2n (get_word h.mem a)) (w2n (get_word h.mem (a + 4)))) (h, g))) = h /\
+          chan_rep gr (SND (SND (chan_step gr (Present b (w2n (get_word h.mem a)) (w2n (get_word h.mem (a + 4)))) (h, g)))) M' gb ly /\
+          gframe gr ly gb t.memory M'
+Proof
+strip_tac >> drule geom_regs1 >> strip_tac >> fs[host_rep_def] >>
+  `gr.max_words < 2 ** 61 /\ gr.max_buffers < 2 ** 61` by fs[] >>
+  `!i. i < 8 ==> mem_load_byte t.memory t.memaddrs t.be (pa + n2w a + n2w i) = SOME (h.mem (a + i))` by
+    (rpt strip_tac >> rewrite_tac[add_assoc_n2w] >> asm_with ["in_gpu", "h.mem"] (qspec_then `a + i` mp_tac) >> simp[]) >>
+  `!i. i < 4 ==> mem_load_byte t.memory t.memaddrs t.be (pa + n2w a + 4w + n2w i) = SOME (h.mem (a + 4 + i))` by
+    (rpt strip_tac >> `pa + n2w a + 4w + n2w i = pa + n2w a + n2w (4 + i)` by
+       (rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w]) >> simp[] >>
+     first_x_assum (qspec_then `4 + i` mp_tac) >> simp[]) >>
+  simp[chan_step_def] >> unfold_rep >> simp([chan_present_body_def] @ evs2) >>
+  DEP_ONCE_REWRITE_TAC[Q.INST [`f` |-> `(h : host).mem`, `q` |-> `a`, `x` |-> `pa + n2w a`] call_rdw] >>
+  conj_tac >- (simp evs2 >> fs[]) >>
+  simp evs2 >>
+  DEP_ONCE_REWRITE_TAC[Q.INST [`f` |-> `(h : host).mem`, `q` |-> `a + 4`, `x` |-> `pa + n2w a + 4w`] call_rdw] >>
+  conj_tac >- (simp evs2 >> fs[]) >>
+  simp evs2 >>
+qabbrev_tac `WW = w2n (get_word (h : host).mem a)` >> qabbrev_tac `HH = w2n (get_word (h : host).mem (a + 4))` >>
+  `WW < 2 ** 32 /\ HH < 2 ** 32` by (unabbrev_all_tac >> simp[w2n_lt] >> metis_tac[w2n_lt, dimword_32]) >>
+  `WW * HH < 2 ** 64` by (`WW * HH <= (2 ** 32 - 1) * (2 ** 32 - 1)` by (irule LESS_MONO_MULT2 >> fs[]) >> fs[]) >>
+  `(w2w (get_word (h : host).mem a) : word64) = n2w WW /\ (w2w (get_word (h : host).mem (a + 4)) : word64) = n2w HH` by
+    simp[Abbr `WW`, Abbr `HH`, w2w_def] >>
+  `LENGTH g.bufs <= gr.max_buffers /\ buf_words g <= gr.max_words` by fs[chan_rep_def] >>
+  `b MOD 18446744073709551616 = b /\ LENGTH g.bufs MOD 18446744073709551616 = LENGTH g.bufs /\
+   (WW * HH) MOD 18446744073709551616 = WW * HH` by fs[] >>
+  simp[word_mul_n2w] >> Cases_on `b < LENGTH g.bufs` >> simp[] >> rpt (CHANGED_TAC (fs (word_mul_n2w :: evs2)))
+  >| [
+`ly.bt + n2w (16 * b) IN t.memaddrs /\ ly.bt + n2w (16 * b) + 8w IN t.memaddrs` by
+     (qpat_x_assum `!i. i < 2 * gr.max_buffers ==> ix ly.bt i IN _`
+        (fn th => mp_tac (Q.SPEC `2 * b` th) >> mp_tac (Q.SPEC `2 * b + 1` th)) >>
+      simp[ix_def, GSYM word_add_n2w, LEFT_ADD_DISTRIB]) >>
+   `boff g.bufs b + LENGTH (EL b g.bufs) <= buf_words g` by (imp_res_tac boff_le >> fs[buf_words_def]) >>
+   `LENGTH (EL b g.bufs) MOD 18446744073709551616 = LENGTH (EL b g.bufs)` by fs[] >>
+   `t.memory (n2w (16 * b) + ly.bt) = Word (ix ly.bw (boff g.bufs b)) /\
+    t.memory (n2w (16 * b) + ly.bt + 8w) = Word (n2w (LENGTH (EL b g.bufs)))` by
+     (rewrite_tac[ix_n2, ix_n3] >> qpat_x_assum `chan_rep _ _ _ _ _` mp_tac >> simp[chan_rep_def]) >>
+   rpt (CHANGED_TAC (fs (word_mul_n2w :: evs2))) >> Cases_on `WW * HH <= LENGTH (EL b g.bufs)` >> fs[] >>
+   rpt (CHANGED_TAC (fs (word_mul_n2w :: evs2)))
+   >| [
+DEP_ONCE_REWRITE_TAC[Q.INST [`iv` |-> `«i»`, `nv` |-> `«n»`, `frv` |-> `«fr»`, `sv` |-> `«s»`, `fr` |-> `gb + 184w`,
+       `s` |-> `ix ly.bw (boff g.bufs b)`, `D` |-> `ly.fw`, `V` |-> `\c. w2w (EL c (EL b g.bufs))`]
+       (Q.SPECL [`HH * WW`, `0`] cp_loop)] >>
+   rpt conj_tac >> TRY (simp[FLOOKUP_UPDATE] >> NO_TAC) >> TRY (EVAL_TAC >> NO_TAC) >> TRY (fs[] >> NO_TAC)
+    >| [rpt gen_tac >> strip_tac >> rewrite_tac[ix_add] >> rewrite_tac[GSYM ix_def] >> simp[ix_lits] >> rpt conj_tac >>
+       TRY (`c + boff g.bufs b = boff g.bufs b + c` by simp[] >> pop_assum SUBST1_TAC >>
+            qpat_x_assum `chan_rep _ _ _ _ _` mp_tac >> rewrite_tac[chan_rep_def] >> strip_tac >>
+            asm_with ["Word (w2w"] (qspec_then `b` mp_tac) >> fs[] >> NO_TAC) >>
+       strip_tac >> fs[buf_words_def] >> clash_tac,
+     rpt strip_tac >> qpat_x_assum `_ = _` (assume_tac o REWRITE_RULE [GSYM ix_def] o REWRITE_RULE [ix_add]) >>
+       fs[buf_words_def] >> clash_tac,
+     rpt (CHANGED_TAC (fs (word_mul_n2w :: evs2))) >>
+       qexistsl_tac [`t.clock - (HH * WW + 2)`, `(gb + 176w =+ Word (n2w HH)) ((gb + 168w =+ Word (n2w WW)) ((gb + 160w =+ Word 1w)
+         (put_cells ly.fw 0 (GENLIST (\c. w2w (EL c (EL b g.bufs))) (HH * WW)) t.memory)))`] >>
+       simp[reply_word_def, state_component_equality] >>
+       conj_tac >- (irule present_rep >> fs[] >> metis_tac[]) >>
+       rewrite_tac[ix_lits] >> `ly.fw = ix ly.fw 0` by simp[ix0] >> pop_assum (fn th => once_rewrite_tac[th]) >>
+       rpt (FIRST [MATCH_ACCEPT_TAC gframe_refl,
+                   match_mp_tac gframe_upd >> reverse conj_tac >- (simp[in_gpu_regs] >> NO_TAC),
+                   match_mp_tac gframe_put_cells >> simp[gframe_refl] >> rpt strip_tac >> simp[in_gpu_regs] >> fs[] >> NO_TAC])],
+    rpt (CHANGED_TAC (fs (tail_refused_codes :: word_mul_n2w :: evs2))) >>
+     qexistsl_tac [`t.clock - 3`, `t.memory`] >> simp[state_component_equality, reply_word_def, gframe_refl]],
+   rpt (CHANGED_TAC (fs (tail_refused_codes :: word_mul_n2w :: evs2))) >>
+     qexistsl_tac [`t.clock - 3`, `t.memory`] >> simp[state_component_equality, reply_word_def, gframe_refl]]
+QED
+
 (* No cheat and no oracle. *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
