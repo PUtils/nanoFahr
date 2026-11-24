@@ -146,7 +146,7 @@ val while_goal = ``fast_body_ok fo host (:'ffi) ==>
                                        memory := M'; clock := ck |>) /\
       rep k r m c h M' t.memaddrs t.be p (FST (run fo host n p s w)) /\ frame k r m h p M' t.memory /\ tbl pt p M' /\
       (FST (run fo host n p s w)).stat = Running /\ (FST (run fo host n p s w)).pc < p.code_len /\
-      SND (run fo host n p s w) = w /\ ck <= t.clock /\ t.clock <= ck + 4 * (n + 1)``;
+      SND (run fo host n p s w) = w /\ (FST (run fo host n p s w)).fuel + n = f /\ ck <= t.clock /\ t.clock <= ck + 4 * (n + 1)``;
 val fuel1 = prove(``s.stat = Running /\ s.fuel <> 0 ==> (FST (step fo host p s w)).fuel = s.fuel - 1``,
   rw[] >> qspecl_then [`fo`, `host`, `p`, `s`, `w`] mp_tac fuel_decreases >> simp[step_cost_1]);
 val run_step2 = prove(``SND (step fo host p s w) = w ==> run fo host (SUC n) p s w = run fo host n p (FST (step fo host p s w)) w``,
@@ -180,7 +180,7 @@ Theorem fast_loop_correct:
   ?n M' ck. evaluate (fast_loop_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
     rep k r m c h M' t.memaddrs t.be p (FST (run fo host n p s w)) /\ frame k r m h p M' t.memory /\ tbl pt p M' /\
     (FST (run fo host n p s w)).stat = Running /\ (FST (run fo host n p s w)).pc < p.code_len /\
-    SND (run fo host n p s w) = w /\ ck <= t.clock /\ t.clock <= ck + 4 * (n + 1)
+    SND (run fo host n p s w) = w /\ (FST (run fo host n p s w)).fuel + n = s.fuel /\ ck <= t.clock /\ t.clock <= ck + 4 * (n + 1)
 Proof
   rpt strip_tac >>
   `EVERY (\a. a IN t.memaddrs) (ctrl k)` by fs[layout_def] >> fs[ctrl_def] >>
