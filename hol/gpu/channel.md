@@ -144,10 +144,11 @@ In [`chan/`](chan), `chan.pnk` against the definition, so far (each theory ends 
 | `chanLoops` | The copy loops, each a lemma about its `While`: words read into cells (`rd_loop`: upload, the staging, a dispatch's bounds), a buffer's words written out as bytes (`wr_loop`: download), a dispatch's handles checked (`hk_loop`) and its table copied (`tb_loop`), and cells copied (`cp_loop`: present); create's zeros are gpuSwp's `fill_loop` |
 | `chanLoad` | The loader's view of a kernel is `chan_step`'s: `dkernel = dec_kernel` (the loader checks the barriers as it decodes, `dec_kernel` after), and `scells`, `snr`, `sdepth` are `stmt_cells`, `stmt_regs_n`, `frames_n` |
 | `chanRep` | The GPU block's representation (`chan_rep`: the grant, what is used, each buffer's table entry and words, each kernel's table entry and `load_at`, the image) and its regions (`gpu_geom`: eleven regions, each addressable, none wrapping, every two apart, as rewrites in `geom_apart` and `geom_regs`) |
-| `chanOps` | Each operation against `chan_step`: the reply, the GPU state after in `chan_rep`, and nothing outside the GPU's cells changed (`gframe`). So far `create_correct` (a new buffer of zeros, or `NoRoom`) and `upload_correct` (the host's words into a buffer, or `NoBuffer`, `OutOfRange`), the host's bytes in `host_rep` |
+| `chanOps` | Each operation against `chan_step`: the reply, the GPU state after in `chan_rep`, and nothing outside the GPU's cells changed (`gframe`). `create_correct` (a new buffer of zeros, or `NoRoom`), `upload_correct` (the host's words into a buffer, or `NoBuffer`, `OutOfRange`), `download_correct` (a buffer's words to the host's bytes) and `present_correct` (the image), the host's bytes in `host_rep` |
+| `chanKernel` | `loadkernel_correct`: LoadKernel of `4 * n` bytes in range, from the staged words through both `load` calls: the kernel at the end of the kernels' cells with its table entry and counts (`loadk_rep`), or `NoRoom`, or `BadKernel`. It rests on the loader bounding its clock whether it takes the words or refuses them (gpuLoad's `load_correct`) |
 
-Left, in order: Download, Present, LoadKernel and Dispatch against `chan_step` (Dispatch through `loaded_dispatch`, with `dgeom`
-from `gpu_geom`); then `gpu_chan` against `chan_io`, and `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the
+Left, in order: Dispatch against `chan_step` (through `loaded_dispatch`, with `dgeom` from `gpu_geom`; it needs the dispatch's
+spec to say what memory a dispatch leaves alone, which it does not yet); then `gpu_chan` against `chan_io`, and `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the
 VM's theories) and `vm_gpu_sys_run` against `gsys_run`.
 
 The proof assumes of the grant and the block what the program's 64-bit arithmetic needs (`gpu_geom`): `max_work` below 2^31,
