@@ -14,7 +14,7 @@ Then certificates/bridge.sml, run under HOL4's logging kernel, proves the goals,
 the next round, DIR/round-N.art. Nothing written here is
 trusted: HOL4 proves each goal from base's theorems, and the reader checks every step of that proof as it checks the rest.
 
-usage: bridge.py SPEC HOL4INT
+usage: bridge.py SPEC HOL4INT DIR      for the bridge line naming DIR; its goals are the assumptions up to the next bridge line
 """
 import os
 import re
@@ -103,28 +103,35 @@ def mangle(n):
 
 
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) != 4:
         print(__doc__)
         return 2
-    spec_path, hol4int = sys.argv[1:]
+    spec_path, hol4int, bridge_dir = sys.argv[1:]
     items = chain.spec(spec_path)
-    at = next(i for i, it in enumerate(items) if it[2:] == ("bridge",))
+    marks = [i for i, it in enumerate(items) if it[2:] == ("bridge",)]
+    at = next(i for i in marks if os.path.realpath(items[i][0]) == os.path.realpath(bridge_dir))
+    end = next((i for i in marks if i > at), len(items))
     out = items[at][0]
     os.makedirs(out, exist_ok=True)
     c = chain.Chain(lambda s: None)
-    c.pending = chain.definitions_of(items)
+    c.pending, _, c.missing_types = chain.first_reading(items)
     for item in items[:at]:
-        c.article(item[0], item[1])
+        if item[2:] != ("bridge",):
+            c.article(item[0], item[1])
     base = list(c.theorems)
     ndefs = len(c.definitions)
-    for item in items[at + 1:]:
+    nunproved = len(c.unproved)
+    for item in items[at + 1:end]:
         c.article(item[0], item[1])       # the bridge's rounds so far, then what they bridge to
     # The definitions the articles after the bridge make, such as HOL4's LET, are usable by the bridge too: where it cites one,
     # chain.py makes that the constant's definition, and the article's own definition of it later reuses it.
     base += c.definitions[ndefs:]
+    a = ("v", "A")
+    base.append(([], ("A", ("A", ("C", "=", ("o", "->", (("o", "->", (a, a)), ("o", "->", (("o", "->", (a, a)), ("o", "bool", ())))))),
+                               ("C", chain.UNWANTED_ID, ("o", "->", (a, a)))), chain.UNWANTED_ID_BODY)))
     # The three axioms stay assumptions: the reader starts with them.
     goals, seen = [], set()
-    for s, p, hyps, concl in c.unproved:
+    for s, p, hyps, concl in c.unproved[nunproved:]:
         if s not in seen and not os.path.basename(p).startswith("axiom-"):
             seen.add(s)
             goals.append((hyps, concl))

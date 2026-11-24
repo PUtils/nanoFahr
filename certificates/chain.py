@@ -201,6 +201,18 @@ def frees_of(t, bound=()):
     return frees_of(t[2], bound + ((t[1][0], t[1][1]),))
 
 
+def strip_id(t):
+    """t without its numeral markers: each Unwanted.id x as x."""
+    k = t[0]
+    if k == "A":
+        if t[1][0] == "C" and t[1][1] == UNWANTED_ID:
+            return strip_id(t[2])
+        return ("A", strip_id(t[1]), strip_id(t[2]))
+    if k == "L":
+        return ("L", t[1], strip_id(t[2]))
+    return t
+
+
 def consts_of(t):
     k = t[0]
     if k == "C":
@@ -219,10 +231,10 @@ def first_reading(items):
     for item in items:
         if item[2:] != ("bridge",):
             c.article(item[0], item[1], item[2:] == ("report",))
-    out = {}
+    out = {UNWANTED_ID: UNWANTED_ID_BODY}
     for _, concl in c.definitions:
         out.setdefault(concl[1][2][1], concl[2])
-    return out, c.used, {n: a for n, a in c.missing_types.items() if n not in c.defined}
+    return out, c.used, {n: a for n, a in c.missing_types.items() if n not in c.defined or n in c.synthesized}
 
 
 def definitions_of(items):
@@ -230,6 +242,11 @@ def definitions_of(items):
 
 
 PRIMITIVE_TYPES = ("bool", "->", "ind")
+
+# HOL4's logging kernel writes its numeral marker, arithmetic$NUMERAL, as Unwanted.id: the identity, which the opentheory tool
+# removes. Read raw, an article names it, and no article defines it; the chain defines it as the identity before its first use.
+UNWANTED_ID = "Unwanted.id"
+UNWANTED_ID_BODY = ("L", ("x", ("v", "A")), ("V", "x", ("v", "A")))
 
 
 def tyvars_type(ty):
@@ -300,6 +317,7 @@ class Chain:
         self.definitions = []   # (hypotheses, conclusion) of each constant's definition
         self.pending = {}       # constant -> the body of its definition somewhere in the stream, from a first reading
         self.missing_types = {} # type -> its arity, for types used that no article defines
+        self.synthesized = set()  # the types define_type defined
         self.used = set()       # statements of kept theorems a later article uses
         self.needed = None      # from a first reading, the ones to store in the reader's dictionary; None: all
         self.theorems = []      # (hypotheses, conclusion) of each kept theorem, in order
@@ -341,21 +359,88 @@ class Chain:
         out.append("pop\n")
         return "".join(out)
 
+    def unwrapped(self, hyps, concl):
+        """For a statement with numeral markers (Unwanted.id t), as a raw article writes it: commands that push it, derived
+        from a kept theorem stating it without them, by rewriting each Unwanted.id t to t with Unwanted.id's definition; or
+        None."""
+        if hyps or UNWANTED_ID not in consts_of(concl):
+            return None
+        bare = strip_id(concl)
+        bs = article.statement([], bare)
+        if bs in self.kept:
+            self.used.add(bs)
+            push = "%d\nref\n" % self.kept[bs]
+        else:
+            push = self.instance([], bare)
+            if push is None:
+                return None
+        a = ("v", "A")
+        dstmt = article.statement([], ("A", ("A", ("C", "=", ("o", "->", (("o", "->", (a, a)), ("o", "->", (("o", "->", (a, a)), ("o", "bool", ())))))), ("C", UNWANTED_ID, ("o", "->", (a, a)))), UNWANTED_ID_BODY))
+        if dstmt not in self.kept:
+            return None
+        self.used.add(dstmt)
+        dk = self.kept[dstmt]
+
+        def conv(t):
+            """Commands that push |- t = strip_id t."""
+            if UNWANTED_ID not in consts_of(t):
+                return emit_term(t) + "refl\n"
+            k = t[0]
+            if k == "A" and t[1][0] == "C" and t[1][1] == UNWANTED_ID:
+                x = t[2]
+                ty = type_of(x)
+                lemma = ('"A"\n%snil\ncons\ncons\nnil\ncons\nnil\nnil\ncons\ncons\n%d\nref\nsubst\n' % (emit_type(ty), dk)
+                         + emit_term(x) + "refl\nappThm\n"
+                         + emit_term(("A", ("L", ("x", ty), ("V", "x", ty)), x)) + "betaConv\ntrans\n")
+                return lemma + conv(x) + "trans\n"
+            if k == "A":
+                return conv(t[1]) + conv(t[2]) + "appThm\n"
+            return "%s\n%svar\n" % (quote_name(t[1][0]), emit_type(t[1][1])) + conv(t[2]) + "absThm\n"
+
+        return conv(concl) + "sym\n" + push + "eqMp\n"
+
     def define_type(self, n, arity):
         """Commands that define a type n no article defines, as HOL4 defines its type itself: the one-element subset
-        {x | x = @y. T} of a type variable. A type definition, which the reader checks; nothing is assumed about the type."""
+        {x | x = @y. T} of a type variable. A type definition, which the reader checks; nothing is assumed about the type. The
+        type's two bijection theorems are kept, and for HOL4's itself its one value, the_value, is defined, so that a bridge
+        can prove what HOL4's articles assume of them."""
         if arity != 1:
             raise ValueError("type %s is used but no article defines it" % n)
         a, b = ("v", "A"), ("o", "bool", ())
         fun = lambda x, y: ("o", "->", (x, y))
+        eq = lambda ty: ("C", "=", fun(ty, fun(ty, b)))
         t = ("A", ("C", "select", fun(fun(a, b), a)), ("L", ("y", a), ("C", "Data.Bool.T", b)))
-        pred = ("L", ("x", a), ("A", ("A", ("C", "=", fun(a, fun(a, b))), ("V", "x", a)), t))
-        out = "".join(quote_name(x) + "\n" for x in (n, n + "_abs", n + "_rep"))
-        out += '"A"\nnil\ncons\n'
-        out += emit_term(("A", pred, t)) + "betaConv\nsym\n" + emit_term(t) + "refl\neqMp\n"
-        out += "defineTypeOp\n" + "pop\n" * 5
-        self.defined.update((n, n + "_abs", n + "_rep"))
-        return out
+        pred = ("L", ("x", a), ("A", ("A", eq(a), ("V", "x", a)), t))
+        ab, rep = "nanoFahr." + n + ".abs", "nanoFahr." + n + ".rep"
+        ty = ("o", n, (a,))
+        out = [quote_name(x) + "\n" for x in (n, ab, rep)]
+        out.append('"A"\nnil\ncons\n')
+        out.append(emit_term(("A", pred, t)) + "betaConv\nsym\n" + emit_term(t) + "refl\neqMp\n")
+        out.append("defineTypeOp\n")
+        self.defined.update((n, ab, rep))
+        self.synthesized.add(n)
+        # stack: type abs rep abs_rep rep_abs
+        av, rv = ("V", "a", ty), ("V", "r", a)
+        absc, repc = ("C", ab, fun(a, ty)), ("C", rep, fun(ty, a))
+        abs_rep = ("A", ("A", eq(fun(ty, ty)), ("L", ("a", ty), ("A", absc, ("A", repc, av)))), ("L", ("a", ty), av))
+        rep_abs = ("A", ("A", eq(fun(a, b)), ("L", ("r", a), ("A", ("A", eq(a), ("A", repc, ("A", absc, rv))), rv))),
+                   ("L", ("r", a), ("A", pred, rv)))
+        saved, self.emit = self.emit, out.append
+        self.keep([], rep_abs, definition=True)
+        out.append("pop\n")
+        self.keep([], abs_rep, definition=True)
+        out.append("pop\npop\npop\npop\n")
+        self.definitions += [([], rep_abs), ([], abs_rep)]
+        if n == "HOL4.bool.itself":
+            body = ("A", absc, t)
+            out.append('"HOL4.bool.the_value"\n' + emit_term(body) + "defineConst\n")
+            dstmt = ("A", ("A", eq(ty), ("C", "HOL4.bool.the_value", ty)), body)
+            self.keep([], dstmt, definition=True)
+            out.append("pop\npop\n")
+            self.defined.add("HOL4.bool.the_value")
+            self.definitions.append(([], dstmt))
+        self.emit = saved
+        return "".join(out)
 
     def fresh(self):
         k = self.next
@@ -512,11 +597,14 @@ class Chain:
                     s = article.statement(hyps, concl)
                     stack.append(article.THM)
                     inst = None if s in self.kept else self.instance(hyps, concl)
+                    unwrap = None if s in self.kept or inst else self.unwrapped(hyps, concl)
                     if s in self.kept:
                         self.used.add(s)
                         emit("pop\npop\n%d\nref\n" % self.kept[s])
                     elif inst:
                         emit("pop\npop\n" + inst)
+                    elif unwrap:
+                        emit("pop\npop\n" + unwrap)
                     else:
                         refl = not hyps and is_refl(concl)
                         dfn = None if hyps or refl else self.definition(concl)

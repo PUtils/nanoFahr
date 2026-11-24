@@ -69,6 +69,13 @@ list any assumption that is not an axiom.
 - **What the stream needed besides.** HOL4's own type `itself` and a few of boolTheory's constants are defined by no article;
   the chain defines them before their first use, by definitions the reader checks (`itself` as HOL4 defines it, the
   one-element subset of a type variable). `RES_ABSTRACT`, which HOL4 specifies, the bridge defines.
+- **Words, integers and five of `hol/`'s theories, checked.** The stream goes on past HOL4's base library: its words and
+  integer theories, each behind a bridge of its own, then `hol/`'s machine, theorems, encoding, isolation and file theories.
+  The reader checks it all, 734 MB, in 113 seconds and 3.1 GB, from the three axioms alone, and
+  reports 626 theorems. The bridges prove the lemmas those libraries take from code HOL4 runs as it loads: the ring
+  normalizer's semiring lemma, by induction on the exponent, and Omega's two negated division lemmas.
+  Still to come are reals and floating point (`floatSpec`, `floatRound`, `floatWord` and what uses them), which need
+  OpenTheory's real package and a bridge of their own.
 - **What the chain will be:** OpenTheory's standard library from the three axioms, then the bridge, then HOL4's library, then
   this repository's theories, read by the reader as one stream, with the reader's context showing only the three axioms.
 

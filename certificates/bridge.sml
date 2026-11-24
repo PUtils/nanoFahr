@@ -81,11 +81,13 @@ val (goal_thms, goals_skipped) = read_each "goals.art";
 val goals = map concl goal_thms;
 (* HOL4's own definitions of its restricted quantifiers, which no article defines: where a proof cites one, certificates/chain.py
    makes it the constant's definition. *)
-val base = base @ [boolTheory.RES_EXISTS_DEF, boolTheory.RES_FORALL_DEF, boolTheory.RES_EXISTS_UNIQUE_DEF];
+val base = base @ [boolTheory.RES_EXISTS_DEF, boolTheory.RES_FORALL_DEF, boolTheory.RES_EXISTS_UNIQUE_DEF,
+                   boolTheory.BOUNDED_DEF, boolTheory.DATATYPE_TAG_DEF];
 val _ = print (Int.toString base_skipped ^ " theorems of base and " ^ Int.toString goals_skipped ^ " goals not read\n");
 val _ = print (Int.toString (length base) ^ " theorems of base, " ^ Int.toString (length goals) ^ " goals\n");
 
-val net = List.foldl (fn (th, n) => Net.insert (concl th, th) n) Net.empty base;
+(* indexed by each theorem's conclusion with its outer quantifiers removed as well, so that an instance is found *)
+val net = List.foldl (fn (th, n) => Net.insert (concl (SPEC_ALL th), th) (Net.insert (concl th, th) n)) Net.empty base;
 
 (* Base's theorems whose constants, other than the connectives, all occur in the goal. *)
 val connectives = map (fn (thy, n) => prim_mk_const {Thy = thy, Name = n})
@@ -191,7 +193,11 @@ val _ = use "bridge-proofs.sml";
 (* A conjunction, each conjunct by the provers below. *)
 fun by_conj prove g = let val (a, b) = dest_conj g in CONJ (prove a) (prove b) end;
 
-val provers0 = [("match", by_match), ("base-taut", base_taut), ("unfold", by_unfold), ("special", by_special),
+(* Eta: both sides eta-reduced, then the tautology prover. *)
+fun by_eta g =
+  let val eq = QCONV (TOP_DEPTH_CONV ETA_CONV) g in EQ_MP (SYM eq) (base_taut (rhs (concl eq))) end;
+
+val provers0 = [("match", by_match), ("base-taut", base_taut), ("unfold", by_unfold), ("eta", by_eta), ("special", by_special),
                 ("taut", by_taut), ("metis", by_metis)];
 fun prove_any g = tryfind (fn (_, p) => let val th = p g in
                                           if aconv (concl th) g andalso null (hyp th) then th else raise Fail "other" end)

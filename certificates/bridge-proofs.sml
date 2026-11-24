@@ -64,7 +64,76 @@ val F_IMP2 = base_taut ``!A. A ==> ~A ==> F``;
    defined yet. HOL4's specification then follows from it. *)
 val res_abstract_def = mk_thm ([], ``RES_ABSTRACT = \p m x. if (x:'a) IN p then (m x : 'b) else @y. T``);
 
+(* HOL4's itself, as certificates/chain.py defines it: the bijections and the one value. *)
+fun find_concl P = List.find (P o concl) base;
+val itself_rep_abs = valOf (find_concl (fn c => is_eq c andalso can (find_term (fn t => is_const t andalso
+                       String.isSuffix "rep" (fst (dest_const t)) andalso String.isSubstring "itself" (fst (dest_const t)))) c
+                       andalso is_abs (lhs c) andalso is_eq (body (lhs c)))) handle Option => truth;
+val itself_abs_rep = valOf (find_concl (fn c => is_eq c andalso is_abs (lhs c) andalso is_comb (body (lhs c)) andalso
+                       can (find_term (fn t => is_const t andalso String.isSubstring "itself" (fst (dest_const t)) andalso
+                       String.isSuffix "abs" (fst (dest_const t)))) c andalso not (is_eq (body (lhs c))))) handle Option => truth;
+val the_value_def = valOf (find_concl (fn c => is_eq c andalso is_const (lhs c) andalso fst (dest_const (lhs c)) = "the_value"))
+                    handle Option => truth;
+
+(* A theorem of base whose statement, its quantifiers stripped, is an instance of pat. *)
+fun exact pat = case List.find (fn th => can (match_term pat) (concl (SPEC_ALL th))) base of
+                    SOME th => th
+                  | NONE => (print ("base has no theorem " ^ term_to_string pat ^ "\n"); truth);
+
+(* HOL4's Omega library negates int_arith's elim_lt_coeffs1 and elim_lt_coeffs2 as it loads: -n < m * x and m * x < -n.
+   Each follows from the positive lemma at -x, after negating both sides of both comparisons. *)
+val int_lt_coeffs1 = exact ``~(m = Number_Natural_zero) ==>
+  (HOL4_integer_int_5flt (HOL4_integer_int_5fof_5fnum n) (HOL4_integer_int_5fmul (HOL4_integer_int_5fof_5fnum m) x) <=> _)``;
+val int_lt_coeffs2 = exact ``~(m = Number_Natural_zero) ==>
+  (HOL4_integer_int_5flt (HOL4_integer_int_5fmul (HOL4_integer_int_5fof_5fnum m) x) (HOL4_integer_int_5fof_5fnum n) <=> _)``;
+val int_lt_neg = exact ``HOL4_integer_int_5flt (HOL4_integer_int_5fneg x) (HOL4_integer_int_5fneg y) <=> HOL4_integer_int_5flt y x``;
+val int_neg_rmul = exact ``HOL4_integer_int_5fneg (HOL4_integer_int_5fmul x y) = HOL4_integer_int_5fmul x (HOL4_integer_int_5fneg y)``;
+val int_negneg = exact ``HOL4_integer_int_5fneg (HOL4_integer_int_5fneg x) = x``;
+fun int_neg_tac lemma =
+  strip_tac \\ ONCE_REWRITE_TAC [GSYM int_lt_neg] \\ PURE_REWRITE_TAC [int_negneg, int_neg_rmul]
+  \\ MATCH_MP_TAC lemma \\ FIRST_ASSUM ACCEPT_TAC;
+
+(* HOL4's ring normalizer's lemma: from a commutative semiring's axioms (add, mul, r0, r1, and pwr by its recursion), the
+   equations it rewrites with. The laws of powers are by induction on the exponent. *)
+val uid_def = exact ``Unwanted_id = _``;
+val bit2_zero = exact ``HOL4_arithmetic_BIT2 Number_Natural_zero = _``;
+val times_zero = exact ``Number_Natural_times m Number_Natural_zero = Number_Natural_zero``;
+val times_suc = exact ``Number_Natural_times m (Number_Natural_suc n) = Number_Natural_plus m (Number_Natural_times m n)``;
+fun has_var name (_, w) = List.exists (fn v => fst (dest_var v) = name) (free_vars w);
+fun semiring_tac0 (g as (_, w)) =
+ ((if has_var "pwr" g andalso has_var "mul" g andalso is_imp w then ALL_TAC else NO_TAC)
+  \\ strip_tac
+  \\ `!a b c d. mul (mul a b) (mul c d) = mul (mul a c) (mul b d)` by metis_tac []
+  \\ `!p q x. mul (pwr x p) (pwr x q) = pwr x (Number_Natural_plus p q)` by (
+       ho_match_mp_tac num_ind \\ conj_tac >- metis_tac [plus_zero] \\ metis_tac [plus_suc1])
+  \\ `!q x y. pwr (mul x y) q = mul (pwr x q) (pwr y q)` by (ho_match_mp_tac num_ind \\ conj_tac \\ metis_tac [])
+  \\ `!q p x. pwr (pwr x p) q = pwr x (Number_Natural_times p q)` by (
+       ho_match_mp_tac num_ind \\ conj_tac >- metis_tac [times_zero] \\ metis_tac [times_suc])
+  \\ PURE_REWRITE_TAC [uid_def] \\ BETA_TAC
+  \\ PURE_REWRITE_TAC [bit2_zero, bit1_thm, bit0_zero]
+  \\ rpt conj_tac \\ metis_tac []) g;
+(* Metis needs more than the bridge's usual 10 s on some of the conjuncts. *)
+fun semiring_tac g =
+  let val old = !metisTools.limit
+      val _ = metisTools.limit := {time = SOME 60.0, infs = NONE}
+  in (semiring_tac0 g before metisTools.limit := old) handle e => (metisTools.limit := old; raise e) end;
+
 val special_tactics = [
+  int_neg_tac int_lt_coeffs1,
+  int_neg_tac int_lt_coeffs2,
+  semiring_tac,
+
+  (* |- !e. ?f. f (:'a) = e *)
+  rpt gen_tac \\ qexists_tac ‘\x. e’ \\ BETA_TAC \\ REFL_TAC,
+
+  (* |- !P. P (:'a) ==> !ii. P ii, from the bijections: every value is abs (@y. T) *)
+  rpt strip_tac
+  \\ ‘ii = the_value’ suffices_by (disch_then SUBST1_TAC \\ first_assum ACCEPT_TAC)
+  \\ ASSUME_TAC (BETA_RULE (AP_THM itself_abs_rep ``ii:'a itself``))
+  \\ ASSUME_TAC (BETA_RULE (AP_THM itself_rep_abs (mk_comb (rator (rand (body (lhs (concl itself_abs_rep)))), ``ii:'a itself``))))
+  \\ PURE_REWRITE_TAC [the_value_def]
+  \\ metis_tac [],
+
   (* |- (!p m x. x IN p ==> RES_ABSTRACT p m x = m x) /\
         !p m1 m2. (!x. x IN p ==> m1 x = m2 x) ==> RES_ABSTRACT p m1 = RES_ABSTRACT p m2 *)
   PURE_REWRITE_TAC[res_abstract_def]
