@@ -1,6 +1,7 @@
 (* chan.pnk's bytes: rdw reads the little-endian word at a byte address as gpuChannel's get_word does, wrw writes a word's four
    bytes as put_bytes does (byte), and refused gives a refusal's reply word. Against Pancake's byte loads and stores, whatever the
-   memory's byte order, since every byte is read and written one at a time. *)
+   memory's byte order, since every byte is read and written one at a time. And each as its callers meet it: rdw and wrw by a call
+   whose result is named, refused by a tail call, one lemma for each code. *)
 Theory chanBytes
 Ancestors
   panSem panLang gpuChannel gpuSys chanProg misc alignment
@@ -120,6 +121,83 @@ Proof
   >- (gen_tac >> strip_tac >> four `!i. i < 4 ==> x <> _` >> asm_simp_tac std_ss [])
   >- (gen_tac >> strip_tac >> four `!i. i < 4 ==> y <> _` >> imp_res_tac store_byte_other >> asm_simp_tac std_ss [])
   >- (rpt strip_tac >> metis_tac[store_byte_word])
+QED
+
+(* ---- refused ---- *)
+
+Theorem refused_correct:
+  t.locals = FEMPTY |+ («c», ValWord (n2w (refusal_code e))) ==>
+  evaluate (refused_body, (t : (64, 'ffi) panSem$state)) = (SOME (Return (ValWord (reply_word (Refused e)))), t with locals := FEMPTY)
+Proof
+  strip_tac >> simp([refused_body_def, reply_word_def] @ pss) >> Cases_on `e` >> simp[refusal_code_def] >> EVAL_TAC
+QED
+
+Theorem tail_refused:
+  chan_in t.code /\ t.clock <> 0 /\ w = n2w (refusal_code e) ==>
+  evaluate (TailCall «refused» [Const w], (t : (64, 'ffi) panSem$state)) =
+    (SOME (Return (ValWord (reply_word (Refused e)))), t with <|locals := FEMPTY; clock := t.clock - 1|>)
+Proof
+  rpt strip_tac >> drule bytes_lookup >> strip_tac >>
+  simp[Once evaluate_def, lookup_code_def, OPT_MMAP_def, eval_def, FUPDATE_LIST_THM, shape_of_def] >>
+  qspec_then `dec_clock t with locals := FEMPTY |+ («c», ValWord w)` mp_tac (Q.GENL [`t`] refused_correct) >>
+  simp[dec_clock_def] >> strip_tac >> simp[fix_clock_def, shape_of_def, empty_locals_def, state_component_equality]
+QED
+
+Theorem tail_refused_codes =
+  LIST_CONJ (map (fn e => Q.GEN `t` (SIMP_RULE (srw_ss()) [refusal_code_def]
+                    (INST [``e : refusal`` |-> e, ``w : word64`` |-> ``n2w (refusal_code ^e) : word64``] tail_refused)))
+             [``NoBuffer``, ``NoKernel``, ``NoRoom``, ``OutOfRange``, ``BadKernel``, ``TooMuchWork``, ``BadShape``]);
+
+(* ---- Calls ---- *)
+
+(* A call of a function returning one word, whose body ends with locals emptied and the clock at ck. *)
+Theorem fcall_ret:
+  FLOOKUP t.code f = SOME (ps, body, One) /\ OPT_MMAP (eval t) es = SOME args /\
+  ALL_DISTINCT (MAP FST ps) /\ LIST_REL (\p a. SND p = shape_of a) ps args /\ t.clock <> 0 /\
+  evaluate (body, dec_clock t with locals := FEMPTY |++ ZIP (MAP FST ps, args)) =
+    (SOME (Return (ValWord v)), (dec_clock t with locals := FEMPTY |++ ZIP (MAP FST ps, args)) with <|locals := FEMPTY; clock := ck|>) /\
+  ck < t.clock ==>
+  evaluate (DecCall rt One f es p1, (t : (64, 'ffi) panSem$state)) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord v) (t with <|clock := ck|>)))
+Proof
+  rpt strip_tac >> simp[Once evaluate_def, lookup_code_def, shape_of_def] >>
+  fs[fix_clock_def, dec_clock_def, shape_of_def] >>
+  `t with <|locals := t.locals; clock := ck|> = t with <|clock := ck|>` by simp[state_component_equality] >>
+  simp[]
+QED
+
+Theorem call_rdw:
+  chan_in t.code /\ eval t e = SOME (ValWord x) /\ t.clock <> 0 /\
+  (!i. i < 4 ==> mem_load_byte t.memory t.memaddrs t.be (x + n2w i) = SOME (f (q + i))) ==>
+  evaluate (DecCall rt One «rdw» [e] p1, (t : (64, 'ffi) panSem$state)) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord (w2w (get_word f q))) (t with <|clock := t.clock - 1|>)))
+Proof
+  rpt strip_tac >> drule bytes_lookup >> strip_tac >> irule fcall_ret >>
+  simp[OPT_MMAP_def, FUPDATE_LIST_THM, shape_of_def] >>
+  qspecl_then [`dec_clock t with locals := FEMPTY |+ («a», ValWord x)`, `x`, `f`, `q`] mp_tac (Q.GENL [`t`, `a`, `f`, `q`] rdw_correct) >>
+  simp[dec_clock_def] >> strip_tac >> simp[state_component_equality]
+QED
+
+Theorem call_wrw:
+  chan_in t.code /\ eval t e1 = SOME (ValWord x) /\ eval t e2 = SOME (ValWord v) /\ t.clock <> 0 /\
+  words_at t.memory t.memaddrs x 4 ==>
+  ?M'. evaluate (DecCall rt One «wrw» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+    (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+      (evaluate (p1, set_var rt (ValWord 0w) (t with <|clock := t.clock - 1; memory := M'|>))) /\
+       (!i. i < 4 ==> mem_load_byte M' t.memaddrs t.be (x + n2w i) = SOME (byte (w2w v) i)) /\
+       (!y. (!i. i < 4 ==> y <> x + n2w i) ==> mem_load_byte M' t.memaddrs t.be y = mem_load_byte t.memory t.memaddrs t.be y) /\
+       (!y. (!i. i < 4 ==> y <> byte_align (x + n2w i)) ==> M' y = t.memory y) /\
+       words_at M' t.memaddrs x 4
+Proof
+  rpt strip_tac >> drule bytes_lookup >> strip_tac >>
+  qspecl_then [`dec_clock t with locals := FEMPTY |+ («a», ValWord x) |+ («v», ValWord v)`, `x`, `v`] mp_tac (Q.GENL [`t`, `a`, `v`] wrw_correct) >>
+  simp[dec_clock_def] >> strip_tac >> qexists_tac `M'` >> simp[] >>
+  simp[Once evaluate_def, lookup_code_def, OPT_MMAP_def, FUPDATE_LIST_THM, shape_of_def, dec_clock_def, fix_clock_def] >>
+  `t with <|locals := t.locals; memory := M'; clock := t.clock - 1|> = t with <|memory := M'; clock := t.clock - 1|>` by
+    simp[state_component_equality] >>
+  simp[]
 QED
 
 (* No cheat and no oracle. *)

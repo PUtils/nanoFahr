@@ -225,6 +225,21 @@ val prep_load_at = prove(``dgeom dm k L cap ar asz bt bd baddr env /\ scells ker
       (impl_tac >- decide_tac) >> metis_tac[]) >>
   fs[load_at_def] >> irule stmt_at_frame >> qexists_tac `M` >> rw[nodes_def] >> irule prep_mem_other >>
   rpt strip_tac >> qpat_x_assum `!i. i < cap ==> _` (qspec_then `i` mp_tac) >> (impl_tac >- decide_tac) >> metis_tac[]);
+(* A cell outside the working space, the control block and the buffers' words is none a dispatch writes. *)
+val frame_out = prove(``env.gs = gs /\ env.wsize = sh /\ asz < 2 ** 61 /\ gs * nr + gs * d * 5 + gs + sh <= asz /\
+    ~ac ar asz x /\ ~kc k x /\ ~wc baddr env x ==>
+    (!j. j < gs ==> ~tcell (trg ar nr j) nr (tfb (ix ar (gs * nr)) d j) d (tsp (ix ar (gs * nr + gs * d * 5)) j) x) /\
+    (!g a. vloc env g a ==> x <> addr baddr (ix ar (gs * nr + gs * d * 5 + gs)) a) /\ ~vcell k x /\ ~wcell k x``,
+  strip_tac >> rpt conj_tac
+  >- (rpt strip_tac >> pop_assum mp_tac >> rewrite_tac[trg_ix, tfb_ix, tsp_ix, tcell_tix] >> strip_tac >> rveq >>
+      qspecl_then [`j`, `env.gs`, `nr`, `d`, `i`] mp_tac (Q.GENL [`j`, `gn`, `nr`, `d`, `i`] tix_lt) >> asm_rewrite_tac[] >>
+      strip_tac >> qpat_x_assum `~ac _ _ _` mp_tac >> rewrite_tac[ac_def] >> simp[] >> qexists_tac `i` >> simp[])
+  >- (rpt gen_tac >> strip_tac >> qpat_x_assum `vloc _ _ _` (strip_assume_tac o REWRITE_RULE [vloc_def]) >> rveq >>
+      rewrite_tac[addr_def, ix_add] >> strip_tac >> rveq
+      >- (qpat_x_assum `~wc _ _ _` mp_tac >> simp[wc_def] >> metis_tac[])
+      >- (qpat_x_assum `~ac _ _ _` mp_tac >> simp[ac_def] >> qexists_tac `env.gs * nr + env.gs * d * 5 + env.gs + i` >> simp[])) >>
+  strip_tac >> qpat_x_assum `~kc _ _` mp_tac >> rewrite_tac[kc_def] >> fs[vcell_def, wcell_def, ix_lit2] >>
+  FIRST (map (fn n => qexists_tac n >> simp[] >> NO_TAC) [`14`, `15`, `16`, `17`, `18`, `19`, `20`, `21`, `22`]));
 val _ = g `dkernel WS = SOME kern /\ scells kern.body + 8 <= cap /\ load_at t.memory L kern /\
    prep_at t.memory k ar (snr kern.body) (sdepth kern.body) (ix L 8) kern.shared gs ngroups /\
    0 < gs /\ gs < 2 ** 24 /\ 0 < ngroups /\ ngroups < 2 ** 64 /\ snr kern.body < 2 ** 24 /\ sdepth kern.body < 2 ** 24 /\
@@ -232,15 +247,16 @@ val _ = g `dkernel WS = SOME kern /\ scells kern.body + 8 <= cap /\ load_at t.me
    env = denv kern bufs handles bounds ngroups gs /\
    dgeom t.memaddrs k L cap ar asz bt bd baddr env /\ (!c. c < 25 ==> ix k c IN t.memaddrs) /\ (!i. i < cap ==> ix L i IN t.memaddrs) /\
    t.locals = FEMPTY |+ («k», ValWord k) /\
-   mem_at t.memory t.memaddrs k env bt baddr (ix ar (gs * snr kern.body + gs * sdepth kern.body * 5 + gs)) 0 mi /\
+   gmem_at t.memory t.memaddrs k env bt baddr (ix ar (gs * snr kern.body + gs * sdepth kern.body * 5 + gs)) 0 mi /\
    (!h i. mi (G h i) = buf_mem bufs (G h i)) /\ bounds_at t.memory t.memaddrs k env bd /\
    gpu_in t.code /\ ops_in t.code /\
    grclk env (dispatch_fuel env kern + 1) (dispatch_fuel env kern) (snr kern.body) 0 ngroups (init_thread kern) (buf_mem bufs)
      <= (t : (64, 'ffi) panSem$state).clock ==>
    ?ck M'. evaluate (dispatch_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; clock := ck; memory := M'|>) /\
-           !b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
-                 M' (baddr (EL b handles) + n2w (8 * i)) =
-                 Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))`;
+           (!b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
+                  M' (baddr (EL b handles) + n2w (8 * i)) =
+                  Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))) /\
+           !x. ~ac ar asz x /\ ~kc k x /\ ~wc baddr env x ==> M' x = t.memory x`;
 val _ = e (strip_tac >> drule dkernel_ok >> strip_tac >>
   `env.gs = gs /\ env.ngroups = ngroups /\ env.wsize = kern.shared` by simp[denv_def] >>
   mp_tac (Q.INST [`ro` |-> `nodes L 0 (scells kern.body)`, `dm` |-> `(t : (64, 'ffi) panSem$state).memaddrs`, `nr` |-> `snr kern.body`,
@@ -259,6 +275,9 @@ val _ = e (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
   TRY (rw[nodes_def, SUBSET_DEF] >> qpat_x_assum `!i. i < cap ==> _` irule >> decide_tac) >>
   TRY (qpat_x_assum `dlayout _ _ _ _ _ _ _ _ _ _ _ _ _` mp_tac >> qpat_x_assum `env.gs = gs` (fn th => rewrite_tac[th]) >> NO_TAC) >>
   TRY (qpat_x_assum `taddrs _ _ _ _ _ _ _` mp_tac >> qpat_x_assum `env.gs = gs` (fn th => rewrite_tac[th]) >> NO_TAC));
-val _ = e (simp[]);
+val _ = e (strip_tac >> qexistsl_tac [`ck`, `M'`] >> asm_rewrite_tac[] >> rpt strip_tac >>
+  qpat_x_assum `!x. _ ==> M' x = _` irule >>
+  mp_tac (Q.INST [`nr` |-> `snr kern.body`, `d` |-> `sdepth kern.body`, `sh` |-> `kern.shared`] frame_out) >>
+  impl_tac >- fs[dgeom_def] >> simp[] >> rpt strip_tac >> res_tac);
 val loaded_dispatch = save_thm ("loaded_dispatch", top_thm ());
 val _ = drop ();

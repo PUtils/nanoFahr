@@ -29,8 +29,10 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 
 **`interp_dispatch`:** started on memory that holds a dispatch (the control block, the kernel as a tree, every thread's registers,
 frame stack and count, the buffers and the loop bounds, laid out apart: `dlayout`), with clock enough (`grclk`), `dispatch` returns,
-and every word of every buffer the dispatch names holds what FahrGPU's `dispatch` gives for it. The code table holds `gpu.pnk` and
-`gpuops.pnk`; the kernel may use every operation. There is no cheat, oracle or axiom.
+and every word of every buffer the dispatch names holds what FahrGPU's `dispatch` gives for it; every other cell, outside the
+threads' cells, the words a thread can name and the control cells dispatch and a visit write, is as it was. Nothing is asked of what
+the workgroup memory holds beforehand (`gmem_at`: `mem_at` without it), since `start` zeroes it before any thread reads it. The code
+table holds `gpu.pnk` and `gpuops.pnk`; the kernel may use every operation. There is no cheat, oracle or axiom.
 
 It is built up loop by loop, each against a function on one thread or one workgroup:
 
@@ -66,8 +68,9 @@ It is built up loop by loop, each against a function on one thread or one workgr
 - **`prep_layout`:** those cells, in an arena apart from the control block, the loader's block, the buffer table, the bounds and the
   buffers (`dgeom`), give `dlayout` and `taddrs`: every thread's cells apart from each other's, from what a step only reads, and from
   every word a thread can name.
-- **`loaded_dispatch`:** so a loaded and laid-out kernel, with the buffer table and the bounds in place (`mem_at`, `bounds_at`), is run
-  by `dispatch` as FahrGPU's `dispatch` says.
+- **`loaded_dispatch`:** so a loaded and laid-out kernel, with the buffer table and the bounds in place (`gmem_at`, `bounds_at`), is run
+  by `dispatch` as FahrGPU's `dispatch` says, and every cell outside the arena (`ac`), the control block (`kc`) and the named buffers'
+  words (`wc`) is as it was (`frame_out` turns the interpreter's frame into those regions).
 
 **`grclk_dclk`** (`gpuClock`): the clock `interp_dispatch` asks for, `grclk`, a function of the run, is at most `dclk`, one of the
 kernel and the dispatch's shape:
