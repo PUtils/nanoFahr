@@ -25,7 +25,7 @@ cc -O2 -o $T/systest $T/sys.S $T/sys_ffi.c "$CAKE/basis_ffi.c"
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/nfrun.pnk | sed 's/TOPADDR/(@base + 536870912)/' > $T/nfrun_all.pnk
 "$CAKE/cake" --pancake --target=arm8 < $T/nfrun_all.pnk > $T/nfrun.S
 cc -O2 -o $T/nfruntest $T/nfrun.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c"
-cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/api.pnk > $B/api_all.pnk
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api_all.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api_all.pnk > $B/nf_vm_pk.S
 cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -o $B/api_test $B/nf_vm_pk.S hol/vm/rt/nf_vm.c $T/api_test.c
 cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -o $B/api_vectors $B/nf_vm_pk.S hol/vm/rt/nf_vm.c $T/api_harness.c

@@ -1,6 +1,0 @@
-// The benchmark's entry point to fast.pnk: prepare the table at pt, then run from it. Measurement only, not part of the C API.
-export fun nf_pk_fast(1 k, 1 pt) {
-  var 1 z = vm_prep(k, pt);
-  var 1 s = vm_fast(k, pt);
-  return 0;
-}

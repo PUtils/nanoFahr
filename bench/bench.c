@@ -1,4 +1,5 @@
-/* Times the HOL4 runtime on bench/programs, through the C API (hol/vm/rt/nf_vm.h): vm.pnk's vm_run as cake compiles it, best of RUNS,
+/* Times the HOL4 runtime on bench/programs, through the C API (hol/vm/rt/nf_vm.h): nf_run, fast.pnk's vm_prep and vm_fast as cake
+   compiles them, or with -DSLOW nf_run_slow, vm.pnk's vm_run; best of RUNS,
    against the same workloads in C (native.c). The steps come from the fuel used. Measurement only: nothing here is proved.
    Usage: bench DIR [RUNS [PROGRAM]], where DIR holds sieve.nfb, matmul.nfb, fib.nfb and hash.nfb. */
 #include <stdint.h>
@@ -9,11 +10,6 @@
 #include <pthread.h>
 #include "nf_vm.h"
 #include "nf_file.h"
-
-/* With -DFAST, the run is fast.pnk's vm_prep and vm_fast, through an extra entry point, the table in a second instance's memory. */
-#ifdef FAST
-extern void nf_pk_fast(uint64_t k, uint64_t pt);
-#endif
 
 uint64_t native_sieve(void), native_matmul(void), native_fib(void), native_hash(void);
 typedef uint64_t (*native_fn)(void);
@@ -42,7 +38,7 @@ static uint8_t *slurp(const char *path, uint64_t *len) {
 
 #define FUEL 100000000000ULL
 
-/* One run of vm_run from the file's initial state: seconds, steps and the halt value. */
+/* One run from the file's initial state: seconds, steps and the halt value. */
 static double run_once(const uint8_t *file, const nf_image *im, uint64_t *steps, uint64_t *hv, int *st) {
   nf_clear();
   nf_instance *in = nf_new(im->code_len, im->mem_size, NULL, 0, im->io_cap, im->modules);
@@ -51,14 +47,10 @@ static double run_once(const uint8_t *file, const nf_image *im, uint64_t *steps,
   memcpy(nf_mem(in), file + im->data_off, im->data_len);
   nf_state *s = nf_state_of(in);
   s->fuel = FUEL;
-#ifdef FAST
-  nf_instance *tab = nf_new(0, 16 * im->code_len + 8, NULL, 0, 0, 0);
-  if (!tab) { fprintf(stderr, "no room\n"); exit(2); }
-  uint64_t k = (uint64_t)(uintptr_t)s;
   double t0 = now();
-  nf_pk_fast(k, (uint64_t)(uintptr_t)nf_mem(tab));
+#ifdef SLOW
+  if (nf_run_slow(in) != NF_API_OK) { fprintf(stderr, "nf_run_slow refused\n"); exit(2); }
 #else
-  double t0 = now();
   if (nf_run(in) != NF_API_OK) { fprintf(stderr, "nf_run refused\n"); exit(2); }
 #endif
   *st = (int)s->status;
