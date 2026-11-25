@@ -1,0 +1,7 @@
+$HOLOTDIR/src/integer/integer_word.art
+$HOLOTDIR/src/quantHeuristics/ConseqConv.art
+$HOLOTDIR/src/quantHeuristics/quantHeuristics.art
+$HOLOTDIR/src/pattern_matches/patternMatches.art
+$HOLOTDIR/src/num/reduce/src/reduce.ot.art
+$HOLOTDIR/src/num/theories/cv.ot.art
+$HOLOTDIR/src/sort/sorting.art

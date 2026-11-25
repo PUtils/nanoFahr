@@ -1,0 +1,5 @@
+$HOLOTDIR/src/real/real_arith.art
+$HOLOTDIR/src/real/real.art
+$HOLOTDIR/src/real/intreal.art
+$HOLOTDIR/src/n-bit/bitstring.art
+$HOLOTDIR/src/n-bit/blast.art

@@ -123,6 +123,33 @@ Proof
   simp[nfrun_behaviour_def] >> irule (SIMP_RULE (srw_ss()) [] nfrun_semantics_decls) >> simp[] >> metis_tac[]
 QED
 
+(* ---- The two heap facts ---- *)
+
+(* Pancake's memory holds only words: word_lab has the one constructor, Word. *)
+Theorem pan_memory_words:
+  !(m : 'a word -> 'a word_lab) x. ?w. m x = Word w
+Proof
+  rpt gen_tac >> Cases_on `m x` >> simp[]
+QED
+
+(* The heap's base is 8-byte aligned: pan_installed has CakeML's start-up leave the heap register, find_name reg_names 2, which
+   mc_init_ok makes len_reg, byte aligned, and target_state_rel makes that register the machine's len_reg. *)
+Theorem installed_base_aligned:
+  is_arm8_machine_config mc /\
+  pan_installed bytes cbspace bitmaps data_sp ffi_names (heap_regs nfrun_config.stack_conf.reg_names) mc shmem_extra ms
+    p_mem p_dom sdm ==>
+  aligned 3 (mc.target.get_reg ms mc.len_reg)
+Proof
+  strip_tac >> drule nfrun_config_ok >> strip_tac >>
+  gs[backendProofTheory.mc_init_ok_def, backendProofTheory.heap_regs_def] >>
+  qpat_x_assum `find_name _ 2 = _` (fn th => fs[th]) >>
+  gs[pan_installed_def, targetSemTheory.good_init_state_def, asmPropsTheory.target_state_rel_def,
+     alignmentTheory.byte_aligned_def] >>
+  `mc.target.get_reg ms mc.len_reg = t.regs mc.len_reg` by
+    (first_x_assum irule >> fs[is_arm8_machine_config_def, arm8_targetTheory.arm8_target_def, arm8_targetTheory.arm8_config_def]) >>
+  fs[]
+QED
+
 (* ---- The theorem ---- *)
 
 Theorem nfrun_compiled_correct:
@@ -143,7 +170,6 @@ Theorem nfrun_compiled_correct:
     ~s.be /\
     pan_installed nfrun_bytes cbspace nfrun_bitmaps data_sp c'.lab_conf.ffi_names (heap_regs nfrun_config.stack_conf.reg_names)
       mc c'.lab_conf.shmem_extra ms (wlab_wloc o s.memory) s.memaddrs s.sh_memaddrs /\
-    aligned 3 s.base_addr /\ (!x. x IN s.memaddrs ==> ?w. s.memory x = Word w) /\
     (* The C side: its hosts, and what @args, @allow and @file give. *)
     host_ok s.ffi.oracle /\ LENGTH ab = 64 /\
     fills s.ffi.oracle «args» ab /\ fills s.ffi.oracle «allow» allow /\ fills s.ffi.oracle «file» fb /\
@@ -163,6 +189,8 @@ Theorem nfrun_compiled_correct:
 Proof
   strip_tac >> drule nfrun_compile >> strip_tac >> qexists_tac `c'` >> conj_tac >- first_assum ACCEPT_TAC >>
   rpt gen_tac >> strip_tac >> drule nfrun_config_ok >> strip_tac >>
+  `aligned 3 s.base_addr` by (qpat_x_assum `s.base_addr = _` SUBST1_TAC >> irule installed_base_aligned >> metis_tac[]) >>
+  `!x. x IN s.memaddrs ==> ?w. s.memory x = Word w` by simp[pan_memory_words] >>
   `w2n s.base_addr + 8 * nw < 18446744073709551616` by (irule heap_fits >> metis_tac[]) >>
   `8 * nw < 18446744073709551616` by decide_tac >>
   (* main_correct, through nfrun_semantics *)
@@ -197,5 +225,5 @@ val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
               val bad = List.filter (fn t => t <> "DISK_THM") oracles
           in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
-          [("nfrun_compile", nfrun_compile), ("nfrun_semantics", nfrun_semantics),
+          [("nfrun_compile", nfrun_compile), ("nfrun_semantics", nfrun_semantics), ("installed_base_aligned", installed_base_aligned),
            ("nfrun_compiled_correct", nfrun_compiled_correct)];

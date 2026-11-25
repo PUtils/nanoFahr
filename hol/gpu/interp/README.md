@@ -11,7 +11,7 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | [`gpuRepScript.sml`](gpuRepScript.sml) | How memory holds a dispatch, and `ops_ok`, what the proofs need of the operations |
 | [`gpuRoundScript.sml`](gpuRoundScript.sml) | **`rnd_spec_round`:** rounding a value given as an integer, an exponent and whether bits were lost, to nearest even, against `machine_ieee` |
 | [`gpuFloatScript.sml`](gpuFloatScript.sml) | Each float operation as a function on words (`fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w`, `ftoi_w`, `fkey`), proved equal to `machine_ieee`'s |
-| [`gpuFopsScript.sml`](gpuFopsScript.sml) | `gpuops.pnk`'s float functions (`rnd`, `udiv64`, `fadd`, `fmul`, `fdiv`, `fsqrt`, `itof`, `ftoi`, `fkey`, `fcmp`) against those functions |
+| [`gpuFopsScript.sml`](gpuFopsScript.sml) | `gpuops.pnk`'s float functions (`rnd32`, `udiv64`, `fadd32`, `fmul32`, `fdiv32`, `fsqrt32`, `itof`, `ftoi32`, `fkey`, `fcmp32`) against those functions; named apart from the VM's double-precision ones, since the channel puts both in one program |
 | [`gpuOpsScript.sml`](gpuOpsScript.sml) | **`ops_in_ok`:** `gpuops.pnk`'s `un`, `bin` and `atom` meet `ops_ok`, against `unop`, `binop` and `aop` |
 | [`gpuEvScript.sml`](gpuEvScript.sml) | **`ev_correct`:** the expression evaluator computes `eval`, by induction on the expression |
 | [`gpuThrScript.sml`](gpuThrScript.sml) | What stores do to the representation: the kernel and the control block untouched, frames and registers by name, popping a frame |
@@ -29,8 +29,10 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 
 **`interp_dispatch`:** started on memory that holds a dispatch (the control block, the kernel as a tree, every thread's registers,
 frame stack and count, the buffers and the loop bounds, laid out apart: `dlayout`), with clock enough (`grclk`), `dispatch` returns,
-and every word of every buffer the dispatch names holds what FahrGPU's `dispatch` gives for it. The code table holds `gpu.pnk` and
-`gpuops.pnk`; the kernel may use every operation. There is no cheat, oracle or axiom.
+and every word of every buffer the dispatch names holds what FahrGPU's `dispatch` gives for it; every other cell, outside the
+threads' cells, the words a thread can name and the control cells dispatch and a visit write, is as it was. Nothing is asked of what
+the workgroup memory holds beforehand (`gmem_at`: `mem_at` without it), since `start` zeroes it before any thread reads it. The code
+table holds `gpu.pnk` and `gpuops.pnk`; the kernel may use every operation. There is no cheat, oracle or axiom.
 
 It is built up loop by loop, each against a function on one thread or one workgroup:
 
@@ -45,7 +47,7 @@ It is built up loop by loop, each against a function on one thread or one workgr
   divides the magnitudes and fixes the sign, as `word_quot` and `word_rem` are defined. Float negation and absolute value flip or clear
   the sign bit, and a NaN is made canonical by its bits (`nan_bits`).
 - **The floats** (`gpuRound`, `gpuFloat`, `gpuFops`): each rounded operation computes an integer, an exponent and whether bits below the
-  integer were lost, exactly, and `rnd` rounds that to nearest even; `rnd_spec_round` proves the rounding against `machine_ieee`'s
+  integer were lost, exactly, and `rnd32` rounds that to nearest even; `rnd_spec_round` proves the rounding against `machine_ieee`'s
   `float_round`, subnormals and overflow to infinity included. On words, `fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w` and `ftoi_w`
   are proved equal to `fp32_add`, `fp32_mul`, `fp32_div`, `fp32_sqrt`, `int_to_fp32` and `fp32_to_int` with NaNs made canonical, and the
   comparisons to the order of `fkey`. The Pancake functions are then proved to compute those: their loops (normalising a significand,
@@ -66,8 +68,9 @@ It is built up loop by loop, each against a function on one thread or one workgr
 - **`prep_layout`:** those cells, in an arena apart from the control block, the loader's block, the buffer table, the bounds and the
   buffers (`dgeom`), give `dlayout` and `taddrs`: every thread's cells apart from each other's, from what a step only reads, and from
   every word a thread can name.
-- **`loaded_dispatch`:** so a loaded and laid-out kernel, with the buffer table and the bounds in place (`mem_at`, `bounds_at`), is run
-  by `dispatch` as FahrGPU's `dispatch` says.
+- **`loaded_dispatch`:** so a loaded and laid-out kernel, with the buffer table and the bounds in place (`gmem_at`, `bounds_at`), is run
+  by `dispatch` as FahrGPU's `dispatch` says, and every cell outside the arena (`ac`), the control block (`kc`) and the named buffers'
+  words (`wc`) is as it was (`frame_out` turns the interpreter's frame into those regions).
 
 **`grclk_dclk`** (`gpuClock`): the clock `interp_dispatch` asks for, `grclk`, a function of the run, is at most `dclk`, one of the
 kernel and the dispatch's shape:

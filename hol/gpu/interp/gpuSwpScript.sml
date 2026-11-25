@@ -473,6 +473,26 @@ val start_mem = save_thm ("start_mem", top_thm ());
 val _ = drop ();
 
 (* start: workgroup g's memory 0, and its threads at the body with registers 0. Replayed through the goalstack. *)
+(* mem_at without what workgroup memory holds: start zeroes it before any thread reads it. *)
+Definition gmem_at_def:
+  gmem_at (M : word64 -> 64 word_lab) dm k env bt baddr w g (m : aloc -> word32) <=>
+    k + 48w IN dm /\ M (k + 48w) = Word bt /\ k + 56w IN dm /\ M (k + 56w) = Word (n2w (LENGTH env.handles)) /\
+      k + 64w IN dm /\ M (k + 64w) = Word w /\ k + 72w IN dm /\ M (k + 72w) = Word (n2w env.wsize) /\
+      LENGTH env.handles < 2 ** 32 /\ env.wsize < 2 ** 32 /\
+      (!b. b < LENGTH env.handles ==>
+           bt + n2w (16 * b) IN dm /\ M (bt + n2w (16 * b)) = Word (baddr (EL b env.handles)) /\
+           bt + n2w (16 * b + 8) IN dm /\ M (bt + n2w (16 * b + 8)) = Word (n2w (env.sizes (EL b env.handles))) /\
+           env.sizes (EL b env.handles) < 2 ** 32) /\
+      (!a. vloc env g a ==> addr baddr w a IN dm /\ addr baddr w a <> 0w /\
+                            ((?h i. a = G h i) ==> M (addr baddr w a) = Word (w2w (m a))))
+End
+
+Theorem mem_gmem:
+  mem_at M dm k env bt baddr w g m ==> gmem_at M dm k env bt baddr w g m
+Proof
+  simp[mem_at_def, gmem_at_def] >> metis_tac[]
+QED
+
 val _ = g `(!c. c < 25 ==> k + n2w (8 * c) IN (t : (64, 'ffi) panSem$state).memaddrs) /\
   t.memory k = Word RB /\ t.memory (k + 8w) = Word (n2w nr) /\ t.memory (k + 16w) = Word FB /\
   t.memory (k + 24w) = Word SB /\ t.memory (k + 32w) = Word (n2w d) /\ t.memory (k + 40w) = Word ba /\
@@ -482,7 +502,7 @@ val _ = g `(!c. c < 25 ==> k + n2w (8 * c) IN (t : (64, 'ffi) panSem$state).mema
   (!c. c < env.gs * nr ==> RB + n2w (8 * c) IN t.memaddrs) /\ (!j. j < env.gs ==> tsp SB j IN t.memaddrs) /\
   (!j i c. j < env.gs /\ i < d /\ c < 5 ==> tfb FB d j + n2w (40 * i + 8 * c) IN t.memaddrs) /\
   stmt_at t.memory ro ba kern.body /\ sdepth kern.body <= d /\ stmt_ok nr kern.body /\
-  mem_at t.memory t.memaddrs k env bt baddr w g' m0 /\ bounds_at t.memory t.memaddrs k env bd /\
+  gmem_at t.memory t.memaddrs k env bt baddr w g' m0 /\ bounds_at t.memory t.memaddrs k env bd /\
   glayout rd k ro env bt bd baddr w g RB nr FB d SB /\
   (!h i. m (G h i) = m0 (G h i)) /\ (!i. m (S g i) = 0w) /\
   t.locals = FEMPTY |+ («k», ValWord k) /\ env.wsize + env.gs * nr + env.gs <= t.clock ==>
@@ -493,7 +513,7 @@ val _ = g `(!c. c < 25 ==> k + n2w (8 * c) IN (t : (64, 'ffi) panSem$state).mema
        bounds_at M' t.memaddrs k env bd /\
        (!x. (!j. j < env.gs ==> ~tcell (trg RB nr j) nr (tfb FB d j) d (tsp SB j) x) /\
             (!a. vloc env g a ==> x <> addr baddr w a) ==> M' x = t.memory x)`;
-val _ = e (strip_tac >> qpat_assum `mem_at _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [mem_at_def]) >>
+val _ = e (strip_tac >> qpat_assum `gmem_at _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [gmem_at_def]) >>
    `!i. i < env.wsize ==> w + n2w (8 * i) IN t.memaddrs`
      by (rpt strip_tac >> first_x_assum (qspec_then `S g' i` mp_tac) >> simp[vloc_def, addr_def]) >>
    map_every (fn c => qpat_assum `!c. c < 25 ==> _` (assume_tac o SIMP_RULE (srw_ss()) [] o Q.SPEC c))
@@ -591,7 +611,8 @@ val _ = e ((rpt gen_tac >> strip_tac >>
        asm_rewrite_tac[] >> qpat_x_assum `env.sizes _ < _` mp_tac >> simp_tac (srw_ss()) []));
 val _ = e (gen_tac >> rewrite_tac[vloc_def] >> strip_tac >> rpt BasicProvers.VAR_EQ_TAC
    >- (qpat_x_assum `!a. vloc env g' a ==> _` (qspec_then `G h i` mp_tac) >> rewrite_tac[vloc_def] >>
-       (impl_tac >- (disj1_tac >> qexistsl_tac [`h`, `i`] >> asm_rewrite_tac[])) >> strip_tac >> asm_rewrite_tac[] >>
+       (impl_tac >- (disj1_tac >> qexistsl_tac [`h`, `i`] >> asm_rewrite_tac[])) >> strip_tac >>
+       qpat_x_assum `(?h' i'. _) ==> _` (assume_tac o SIMP_RULE (srw_ss()) []) >> asm_rewrite_tac[] >>
        `M3 (addr baddr w (G h i)) = t.memory (addr baddr w (G h i))` suffices_by
          (disch_then SUBST1_TAC >> asm_rewrite_tac[]) >>
        `vloc env g (G h i)` by (rewrite_tac[vloc_def] >> disj1_tac >> qexistsl_tac [`h`, `i`] >> asm_rewrite_tac[]) >>

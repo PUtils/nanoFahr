@@ -17,7 +17,7 @@ Two steps take it most of the way, each proved equal to the machine, so neither 
 ## Results
 
 Seconds, best of 3, on one Apple M1 Pro. Each time is the CPU time of the thread that ran it, asked onto a performance core, because
-other work was running throughout (other sessions' HOL builds, load average 8 to 19). Wall-clock time moved by up to 3 times between
+other work was running throughout (HOL builds, load average 8 to 19). Wall-clock time moved by up to 3 times between
 runs; CPU time moved by a few percent. The workloads are hand-written assembly in `bench/programs/`, and each run is checked against
 the C version's answer.
 
@@ -123,7 +123,7 @@ instead, so running out happens at exactly the same instruction with the same fu
 **`jr` to any instruction: keep.** The interpreter's `jr` is a table lookup like any other. A translator gives fast entry points to
 the program's start and the return of every `jal`, and any other target goes to the interpreter until it reaches one. A `.nfb` file
 could later carry an untrusted list of extra targets; a wrong list would only cost speed, and it would be a format change, so it is
-the user's call.
+left open.
 
 **Bounds checks: keep.** In the interpreter they are one or two comparisons in a step of about 40 instructions. In translated code
 they cost up to half, which is the case for removing them by a proved analysis in the translator, never by guard pages.

@@ -9,7 +9,7 @@ Libs
 
 val ss = [panSemTheory.eval_def, set_var_def, word_add_n2w] @ run_ss; val _ = ();
 fun whiles tm = find_terms (fn t => is_comb t andalso length (snd (strip_comb t)) = 2 andalso (fst (dest_const (fst (strip_comb t))) = "While" handle _ => false)) tm;
-val [w2, w1] = whiles (rhs (concl rnd_body_def));
+val [w2, w1] = whiles (rhs (concl rnd32_body_def));
 val log2_prop = prove(``0 < n ==> 2 ** LOG2 n <= n /\ n < 2 ** SUC (LOG2 n)``,
   rewrite_tac[bitTheory.LOG2_def] >> metis_tac[logrootTheory.LOG2_PROPERTY]);
 val log2_mult = prove(``0 < n ==> LOG2 (n * 2 ** m) = LOG2 n + m``,
@@ -71,7 +71,7 @@ val _ = e (strip_tac >> qexists_tac `L` >> fs[Abbr `ts`, FLOOKUP_UPDATE] >>
 val log2_loop = save_thm ("log2_loop", top_thm ());
 val _ = drop ();
 val decp = find_term (fn t => (let val (f, args) = strip_comb t in fst (dest_const f) = "Dec" andalso length args = 4 andalso
-                                   Term.compare (hd args, ``«p»``) = EQUAL end) handle _ => false) (rhs (concl rnd_body_def));
+                                   Term.compare (hd args, ``«p»``) = EQUAL end) handle _ => false) (rhs (concl rnd32_body_def));
 val rnd_fin_def = Define `rnd_fin q1 sk e1 =
     let u = MAX (e1 + LOG2 q1 - 23) 363 in
     let sh = u - e1 in
@@ -200,12 +200,12 @@ val _ = g `t.locals = FEMPTY |+ («sg», ValWord (w2w (sg : word32))) |+ («zs»
                («sk», ValWord skw) |+ («e», ValWord (n2w e)) /\
    0 < q /\ q < 2 ** 63 /\ (skw <> 0w ==> 2 ** 25 <= q) /\ 62 <= e /\ e < 2 ** 32 /\ 130 <= t.clock ==>
    ?L ck. t.clock - 130 <= ck /\ ck <= t.clock /\
-     evaluate (rnd_body, (t : (64, 'ffi) panSem$state)) =
+     evaluate (rnd32_body, (t : (64, 'ffi) panSem$state)) =
        (SOME (Return (ValWord (w2w (rnd_w sg zs q (skw <> 0w) e)))), t with <|locals := L; clock := ck|>)`;
 val _ = e (strip_tac >> qspecl_then [`q`, `skw <> 0w`, `e`] mp_tac (Q.GENL [`q`, `sk`, `e`] norm_ok) >>
    impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> simp_tac std_ss [LET_THM] >> strip_tac >>
    rewrite_tac[rnd_w_def, rnd_spec_fin] >> simp_tac std_ss [LET_THM] >>
-   rewrite_tac[rnd_body_def] >> Q.ABBREV_TAC `D = ^decp` >> simp (gpuTacsLib.flag :: ss) >> Cases_on `skw = 0w` >> asm_rewrite_tac[] >> simp ss);
+   rewrite_tac[rnd32_body_def] >> Q.ABBREV_TAC `D = ^decp` >> simp (gpuTacsLib.flag :: ss) >> Cases_on `skw = 0w` >> asm_rewrite_tac[] >> simp ss);
 val _ = e (`2 ** LOG2 q <= q /\ q < 2 ** SUC (LOG2 q)` by (irule log2_prop >> first_assum ACCEPT_TAC) >>
    `LOG2 q < 63` by (`2n ** LOG2 q < 2 ** 63` by (irule LESS_EQ_LESS_TRANS >> qexists_tac `q` >> conj_tac >> first_assum ACCEPT_TAC) >>
                      fs[EXP_BASE_LT_MONO]) >>
@@ -359,16 +359,16 @@ QED
 
 Theorem fops_lookup:
   ops_in c ==>
-  FLOOKUP c «rnd» = SOME ([(«sg», One); («zs», One); («q», One); («sk», One); («e», One)], rnd_body, One) /\
+  FLOOKUP c «rnd32» = SOME ([(«sg», One); («zs», One); («q», One); («sk», One); («e», One)], rnd32_body, One) /\
   FLOOKUP c «udiv64» = SOME ([(«x», One); («y», One)], udiv64_body, One) /\
-  FLOOKUP c «fmul» = SOME ([(«x», One); («y», One)], fmul_body, One) /\
-  FLOOKUP c «fdiv» = SOME ([(«x», One); («y», One)], fdiv_body, One) /\
-  FLOOKUP c «fadd» = SOME ([(«x», One); («y», One)], fadd_body, One) /\
-  FLOOKUP c «fsqrt» = SOME ([(«x», One)], fsqrt_body, One) /\
+  FLOOKUP c «fmul32» = SOME ([(«x», One); («y», One)], fmul32_body, One) /\
+  FLOOKUP c «fdiv32» = SOME ([(«x», One); («y», One)], fdiv32_body, One) /\
+  FLOOKUP c «fadd32» = SOME ([(«x», One); («y», One)], fadd32_body, One) /\
+  FLOOKUP c «fsqrt32» = SOME ([(«x», One)], fsqrt32_body, One) /\
   FLOOKUP c «itof» = SOME ([(«x», One); («uns», One)], itof_body, One) /\
-  FLOOKUP c «ftoi» = SOME ([(«x», One); («uns», One)], ftoi_body, One) /\
+  FLOOKUP c «ftoi32» = SOME ([(«x», One); («uns», One)], ftoi32_body, One) /\
   FLOOKUP c «fkey» = SOME ([(«x», One)], fkey_body, One) /\
-  FLOOKUP c «fcmp» = SOME ([(«op», One); («x», One); («y», One)], fcmp_body, One)
+  FLOOKUP c «fcmp32» = SOME ([(«op», One); («x», One); («y», One)], fcmp32_body, One)
 Proof
   rw[ops_in_def] >> first_x_assum irule >> simp[ops_code_def]
 QED
@@ -394,7 +394,7 @@ Theorem call_rnd:
   eval t e3 = SOME (ValWord (n2w q)) /\ eval t e4 = SOME (ValWord skw) /\ eval t e5 = SOME (ValWord (n2w e)) /\
   0 < q /\ q < 2 ** 63 /\ (skw <> 0w ==> 2 ** 25 <= q) /\ 62 <= e /\ e < 2 ** 32 /\ 131 <= t.clock ==>
   ?ck. t.clock - 131 <= ck /\ ck < t.clock /\
-    evaluate (DecCall rt One «rnd» [e1; e2; e3; e4; e5] p1, (t : (64, 'ffi) panSem$state)) =
+    evaluate (DecCall rt One «rnd32» [e1; e2; e3; e4; e5] p1, (t : (64, 'ffi) panSem$state)) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord (w2w (rnd_w sg zs q (skw <> 0w) e))) (t with clock := ck)))
 Proof
@@ -455,9 +455,9 @@ val fin_facts = prove(``~(0x7F800000w <+ 0x7FFFFFFFw && x) /\ ~(0x7FFFFFFFw && x
 val ss = [panSemTheory.eval_def, set_var_def, word_add_n2w] @ run_ss;
 val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\ ops_in t.code /\ 140 <= t.clock ==>
    ?L ck. t.clock - 140 <= ck /\ ck <= t.clock /\
-     evaluate (fmul_body, (t : (64, 'ffi) panSem$state)) =
+     evaluate (fmul32_body, (t : (64, 'ffi) panSem$state)) =
        (SOME (Return (ValWord (w2w (fmul_w x y)))), t with <|locals := L; clock := ck|>)`;
-val _ = e (strip_tac >> simp_tac std_ss [fmul_w_def, LET_THM] >> rewrite_tac[fmul_body_def] >>
+val _ = e (strip_tac >> simp_tac std_ss [fmul_w_def, LET_THM] >> rewrite_tac[fmul32_body_def] >>
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC));
 val triv_tac = qexists_tac `FEMPTY` >> qexists_tac `t.clock` >> simp[state_component_equality] >> NO_TAC;
 fun fin_of v = qspec_then v mp_tac (Q.GEN `x` fin_facts) >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac;
@@ -604,7 +604,7 @@ val fdiv_leaf_tac =
   `NX < 2 ** 64 /\ 0 < B` by fs[Abbr `NX`] >> drule_all rem_ne >> disch_then (fn th => rewrite_tac[th, gpuTacsLib.flag]) >>
   Cases_on `NX MOD B <> 0` >> asm_rewrite_tac[] >> simp ss >>
   dp_tac >>
-  qmatch_goalsub_abbrev_tac `evaluate (DecCall «res» One «rnd» _ pp, ts)` >>
+  qmatch_goalsub_abbrev_tac `evaluate (DecCall «res» One «rnd32» _ pp, ts)` >>
   qspecl_then [`ts`, `Var Local «sg»`, `Var Local «sg»`, `Var Local «qd»`, `Var Local «sk»`,
                `Op Sub [Op Add [Var Local «ka»; Const 473w]; Var Local «kb»]`,
                `0x80000000w && (x ?? y)`, `0x80000000w && (x ?? y)`, `q`, `if NX MOD B <> 0 then 1w else 0w`, `e`, `«res»`, `pp`]
@@ -616,9 +616,9 @@ val fdiv_leaf_tac =
 
 val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\ ops_in t.code /\ 300 <= t.clock ==>
    ?L ck. t.clock - 300 <= ck /\ ck <= t.clock /\
-     evaluate (fdiv_body, (t : (64, 'ffi) panSem$state)) =
+     evaluate (fdiv32_body, (t : (64, 'ffi) panSem$state)) =
        (SOME (Return (ValWord (w2w (fdiv_w x y)))), t with <|locals := L; clock := ck|>)`;
-val _ = e (strip_tac >> simp_tac std_ss [fdiv_w_def, LET_THM] >> rewrite_tac[fdiv_body_def] >>
+val _ = e (strip_tac >> simp_tac std_ss [fdiv_w_def, LET_THM] >> rewrite_tac[fdiv32_body_def] >>
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >> TRY triv_tac >> fdiv_leaf_tac);
 val fdiv_correct = save_thm ("fdiv_correct", top_thm ());
 val _ = drop ();
@@ -626,7 +626,7 @@ val _ = drop ();
 (* ---- fadd: the tail from aa on proved once over numbers, then the eight cases of which operand is larger and which are subnormal ---- *)
 
 val deca = find_term (fn t => (let val (f, args) = strip_comb t in fst (dest_const f) = "Dec" andalso length args = 4 andalso
-                                   Term.compare (hd args, ``«aa»``) = EQUAL end) handle _ => false) (rhs (concl fadd_body_def));
+                                   Term.compare (hd args, ``«aa»``) = EQUAL end) handle _ => false) (rhs (concl fadd32_body_def));
 val zx2 = prove(``((w2w (a:word32) ?? w2w (b:word32) : word64) && 0x80000000w = 0w <=> (word_msb a <=> word_msb b)) /\
    ((w2w (a:word32) : word64) && 0x80000000w = w2w (a && 0x80000000w)) /\
    ((w2w (x:word32) : word64) && w2w (y:word32) && 0x80000000w = w2w (x && y && 0x80000000w))``, rpt conj_tac >> BBLAST_TAC);
@@ -718,9 +718,9 @@ val fadd_leaf_tac =
   fin2 `x` >> fin2 `y` >> FIRST [ord_try ``y:word32`` ``x:word32``, ord_try ``x:word32`` ``y:word32``];
 val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\ ops_in t.code /\ 140 <= t.clock ==>
    ?L ck. t.clock - 140 <= ck /\ ck <= t.clock /\
-     evaluate (fadd_body, (t : (64, 'ffi) panSem$state)) =
+     evaluate (fadd32_body, (t : (64, 'ffi) panSem$state)) =
        (SOME (Return (ValWord (w2w (fadd_w x y)))), t with <|locals := L; clock := ck|>)`;
-val _ = e (strip_tac >> simp_tac std_ss [fadd_w_def, LET_THM] >> rewrite_tac[fadd_body_def] >> Q.ABBREV_TAC `D = ^deca` >>
+val _ = e (strip_tac >> simp_tac std_ss [fadd_w_def, LET_THM] >> rewrite_tac[fadd32_body_def] >> Q.ABBREV_TAC `D = ^deca` >>
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, zx4, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >>
    TRY triv_tac >> fadd_leaf_tac);
 val fadd_correct = save_thm ("fadd_correct", top_thm ());
@@ -770,7 +770,7 @@ val rbound = prove(``MM < 2 ** 56 /\ i < 28 ==> ROOT 2 (MM DIV 4 ** SUC i) * 2 *
   rpt (pop_assum kall_tac) >> rewrite_tac[EVAL ``2n ** 27``, EVAL ``2n ** 28``, EVAL ``2n ** 29``] >>
   qabbrev_tac `A = ROOT 2 MM DIV 2 ** SUC i * 2 ** SUC i` >> qabbrev_tac `Z = 2n ** i` >> qabbrev_tac `SQ = ROOT 2 MM` >> decide_tac);
 val ss = [panSemTheory.eval_def, set_var_def, word_add_n2w] @ run_ss;
-val [rw_, _] = find_terms (fn t => is_comb t andalso length (snd (strip_comb t)) = 2 andalso (fst (dest_const (fst (strip_comb t))) = "While" handle _ => false)) (rhs (concl fsqrt_body_def));
+val [rw_, _] = find_terms (fn t => is_comb t andalso length (snd (strip_comb t)) = 2 andalso (fst (dest_const (fst (strip_comb t))) = "While" handle _ => false)) (rhs (concl fsqrt32_body_def));
 val _ = g `!i (t : (64, 'ffi) panSem$state). i <= 28 /\ MM < 2 ** 56 /\
     FLOOKUP t.locals «i» = SOME (ValWord (n2w i)) /\ FLOOKUP t.locals «mm» = SOME (ValWord (n2w MM)) /\
     (?w. FLOOKUP t.locals «tr» = SOME (ValWord w)) /\
@@ -801,7 +801,7 @@ val _ = e root_close;
 val root_loop = save_thm ("root_loop", top_thm ());
 val _ = drop ();
 val deck = find_term (fn t => (let val (f, args) = strip_comb t in fst (dest_const f) = "Dec" andalso length args = 4 andalso
-                                   Term.compare (hd args, ``«k»``) = EQUAL end) handle _ => false) (rhs (concl fsqrt_body_def));
+                                   Term.compare (hd args, ``«k»``) = EQUAL end) handle _ => false) (rhs (concl fsqrt32_body_def));
 val root0 = prove(``MM < 2 ** 56 ==> ROOT 2 (MM DIV 4 ** 28) * 2 ** 28 = 0``,
   strip_tac >> `MM DIV 4 ** 28 = 0` by (irule LESS_DIV_EQ_ZERO >> fs[]) >> simp[] >> EVAL_TAC);
 val _ = g `FLOOKUP t.locals «m» = SOME (ValWord (n2w M)) /\ FLOOKUP t.locals «ex» = SOME (ValWord (n2w EX)) /\
@@ -865,9 +865,9 @@ val sqrt_leaf_tac =
   strip_tac >> asm_rewrite_tac[] >> simp ss >> simp[state_component_equality] >> qunabbrev_tac `ts` >> fs[];
 val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) /\ ops_in t.code /\ 210 <= t.clock ==>
    ?L ck. t.clock - 210 <= ck /\ ck <= t.clock /\
-     evaluate (fsqrt_body, (t : (64, 'ffi) panSem$state)) =
+     evaluate (fsqrt32_body, (t : (64, 'ffi) panSem$state)) =
        (SOME (Return (ValWord (w2w (fsqrt_w x)))), t with <|locals := L; clock := ck|>)`;
-val _ = e (strip_tac >> simp_tac std_ss [fsqrt_w_def, LET_THM] >> rewrite_tac[fsqrt_body_def] >> Q.ABBREV_TAC `D = ^deck` >>
+val _ = e (strip_tac >> simp_tac std_ss [fsqrt_w_def, LET_THM] >> rewrite_tac[fsqrt32_body_def] >> Q.ABBREV_TAC `D = ^deck` >>
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, zx5, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >>
    TRY triv_tac >> sqrt_leaf_tac);
 val fsqrt_pan = save_thm ("fsqrt_pan", top_thm ());
@@ -940,10 +940,10 @@ val call_fkey = prove(``ops_in t.code /\ eval t e = SOME (ValWord (w2w (x : word
 val _ = g `t.locals = FEMPTY |+ («op», ValWord opw) |+ («x», ValWord (w2w (x : word32))) |+ («y», ValWord (w2w (y : word32))) /\
    ops_in t.code /\ 3 <= t.clock ==>
    ?L ck. t.clock - 3 <= ck /\ ck <= t.clock /\
-     evaluate (fcmp_body, (t : (64, 'ffi) panSem$state)) =
+     evaluate (fcmp32_body, (t : (64, 'ffi) panSem$state)) =
        (SOME (Return (ValWord (w2w (b2w (if opw = 0w then fp32_equal x y else if opw = 1w then fp32_lessThan x y
                                          else fp32_lessEqual x y))))), t with <|locals := L; clock := ck|>)`;
-val _ = e (strip_tac >> rewrite_tac[fcmp_body_def] >> assume_tac (Q.INST [`x` |-> `x`] fkey_bound) >>
+val _ = e (strip_tac >> rewrite_tac[fcmp32_body_def] >> assume_tac (Q.INST [`x` |-> `x`] fkey_bound) >>
    assume_tac (Q.INST [`x` |-> `y`] fkey_bound) >>
    simp ([gpuTacsLib.flag, flag_ops, zx_bits, nanw] @ ss) >> IF_CASES_TAC);
 val _ = e (simp ([empty_locals_def] @ ss) >> qexists_tac `FEMPTY` >> simp[state_component_equality]);
@@ -968,7 +968,7 @@ val _ = e (`~fp32_isNan x /\ ~fp32_isNan y` by fs[] >> qspecl_then [`x`, `y`] mp
 val fcmp_pan = save_thm ("fcmp_pan", top_thm ());
 val _ = drop ();
 val decmag = find_term (fn t => (let val (f, args) = strip_comb t in fst (dest_const f) = "Dec" andalso length args = 4 andalso
-                                   Term.compare (hd args, ``«mag»``) = EQUAL end) handle _ => false) (rhs (concl ftoi_body_def));
+                                   Term.compare (hd args, ``«mag»``) = EQUAL end) handle _ => false) (rhs (concl ftoi32_body_def));
 fun has_ev t = can (find_term (fn x => (fst (dest_const (fst (strip_comb x))) = "evaluate") handle _ => false)) t;
 fun asms_simp extra = ASSUM_LIST (fn ths => simp (filter (fn th => not (is_forall (concl th)) andalso not (has_ev (concl th)) andalso
                                                          not (markerSyntax.is_abbrev (concl th))) ths @ extra));
@@ -1022,9 +1022,9 @@ val ftoi_leaf_tac =
   strip_tac >> asm_rewrite_tac[] >> simp (zx7 :: ss) >> simp[state_component_equality] >> qunabbrev_tac `ts` >> fs[zx7] >>
   TRY (EVAL_TAC >> NO_TAC) >> TRY (AP_TERM_TAC >> rewrite_tac[word_2comp_n2w] >> fs[] >> Cases_on `tval (mant x) (eexp x) = 0` >> fs[]);
 val _ = g `t.locals = FEMPTY |+ («x», ValWord (w2w (x : word32))) |+ («uns», ValWord uw) ==>
-   ?L. evaluate (ftoi_body, (t : (64, 'ffi) panSem$state)) =
+   ?L. evaluate (ftoi32_body, (t : (64, 'ffi) panSem$state)) =
        (SOME (Return (ValWord (w2w (ftoi_w x (uw <> 0w) : word32)))), t with locals := L)`;
-val _ = e (strip_tac >> simp_tac std_ss [ftoi_w_def, LET_THM] >> rewrite_tac[ftoi_body_def] >> Q.ABBREV_TAC `D = ^decmag` >>
+val _ = e (strip_tac >> simp_tac std_ss [ftoi_w_def, LET_THM] >> rewrite_tac[ftoi32_body_def] >> Q.ABBREV_TAC `D = ^decmag` >>
    rpt (CHANGED_TAC (simp ([gpuTacsLib.flag, flag_ops, zx_bits, nanw, fields64, fexp_w0, or_ffrac] @ ss)) ORELSE IF_CASES_TAC) >>
    TRY (qexists_tac `FEMPTY` >> simp[state_component_equality] >> NO_TAC) >> ftoi_leaf_tac);
 val ftoi_pan = save_thm ("ftoi_pan", top_thm ());
@@ -1042,7 +1042,7 @@ fun bin_locs () = ``FEMPTY |+ («x», ValWord (w2w (x:word32) : word64)) |+ («y
 Theorem call_fmul:
   ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord (w2w (y : word32))) /\ 141 <= t.clock ==>
   ?ck. t.clock - 141 <= ck /\ ck < t.clock /\
-    evaluate (DecCall rt One «fmul» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+    evaluate (DecCall rt One «fmul32» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord (w2w (fmul_w x y))) (t with clock := ck)))
 Proof
@@ -1052,7 +1052,7 @@ QED
 Theorem call_fdiv:
   ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord (w2w (y : word32))) /\ 301 <= t.clock ==>
   ?ck. t.clock - 301 <= ck /\ ck < t.clock /\
-    evaluate (DecCall rt One «fdiv» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+    evaluate (DecCall rt One «fdiv32» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord (w2w (fdiv_w x y))) (t with clock := ck)))
 Proof
@@ -1062,7 +1062,7 @@ QED
 Theorem call_fadd:
   ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord (w2w (y : word32))) /\ 141 <= t.clock ==>
   ?ck. t.clock - 141 <= ck /\ ck < t.clock /\
-    evaluate (DecCall rt One «fadd» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+    evaluate (DecCall rt One «fadd32» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord (w2w (fadd_w x y))) (t with clock := ck)))
 Proof
@@ -1072,7 +1072,7 @@ QED
 Theorem call_fsqrt:
   ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ 211 <= t.clock ==>
   ?ck. t.clock - 211 <= ck /\ ck < t.clock /\
-    evaluate (DecCall rt One «fsqrt» [e1] p1, (t : (64, 'ffi) panSem$state)) =
+    evaluate (DecCall rt One «fsqrt32» [e1] p1, (t : (64, 'ffi) panSem$state)) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord (w2w (fsqrt_w x))) (t with clock := ck)))
 Proof
@@ -1092,7 +1092,7 @@ QED
 Theorem call_ftoi:
   ops_in t.code /\ eval t e1 = SOME (ValWord (w2w (x : word32))) /\ eval t e2 = SOME (ValWord uw) /\ 1 <= t.clock ==>
   ?ck. t.clock - 1 <= ck /\ ck < t.clock /\
-    evaluate (DecCall rt One «ftoi» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+    evaluate (DecCall rt One «ftoi32» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord (w2w (ftoi_w x (uw <> 0w) : word32))) (t with clock := ck)))
 Proof
@@ -1106,7 +1106,7 @@ Theorem call_fcmp:
   ops_in t.code /\ eval t e1 = SOME (ValWord opw) /\ eval t e2 = SOME (ValWord (w2w (x : word32))) /\
   eval t e3 = SOME (ValWord (w2w (y : word32))) /\ 4 <= t.clock ==>
   ?ck. t.clock - 4 <= ck /\ ck < t.clock /\
-    evaluate (DecCall rt One «fcmp» [e1; e2; e3] p1, (t : (64, 'ffi) panSem$state)) =
+    evaluate (DecCall rt One «fcmp32» [e1; e2; e3] p1, (t : (64, 'ffi) panSem$state)) =
       (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
         (evaluate (p1, set_var rt (ValWord (w2w (b2w (if opw = 0w then fp32_equal x y else if opw = 1w then fp32_lessThan x y
                                                       else fp32_lessEqual x y)))) (t with clock := ck)))

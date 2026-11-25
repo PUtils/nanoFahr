@@ -297,7 +297,7 @@ val grab_correct = prove(``lgeom t.memaddrs L wa WS cap /\ lst t.memory L wa WS 
 
 val load_lookup = prove(``load_in c ==>
   FLOOKUP c «grab» = SOME ([(«L», One); («ni», One); («no», One)], grab_body, One) /\
-  FLOOKUP c «reg» = SOME ([(«L», One); («r», One)], reg_body, One) /\
+  FLOOKUP c «lreg» = SOME ([(«L», One); («r», One)], lreg_body, One) /\
   FLOOKUP c «dexp» = SOME ([(«L», One)], dexp_body, One) /\
   FLOOKUP c «dstmt» = SOME ([(«L», One); («f», One)], dstmt_body, One) /\
   FLOOKUP c «load» = SOME ([(«L», One); («kw», One); («n», One); («cap», One)], load_body, One) /\
@@ -317,13 +317,13 @@ val fcall_mem = prove(``FLOOKUP t.code f = SOME (ps, body, One) /\ OPT_MMAP (eva
   simp[]);
 val reg_correct = prove(``lgeom t.memaddrs L wa WS cap /\ lst t.memory L wa WS cap q p nr /\
   t.locals = FEMPTY |+ («L», ValWord L) |+ («r», ValWord (n2w x)) /\ x < 2 ** 32 ==>
-  ?M'. evaluate (reg_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; memory := M'|>) /\
+  ?M'. evaluate (lreg_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; memory := M'|>) /\
        lst M' L wa WS cap q p (MAX nr (x + 1)) /\ !y. y <> ix L 4 ==> M' y = t.memory y``,
   strip_tac >> fs[lst_def, lgeom_def] >>
   `ix L 4 IN t.memaddrs` by fs[] >>
   `!i. i < LENGTH WS ==> ix L 4 <> ix wa i` by fs[] >>
   `nr < 2 ** 64 /\ x < 2 ** 64 /\ x + 1 < 2 ** 64` by fs[] >>
-  simp[reg_body_def] >> rpt (CHANGED_TAC (fs pss) ORELSE IF_CASES_TAC) >>
+  simp[lreg_body_def] >> rpt (CHANGED_TAC (fs pss) ORELSE IF_CASES_TAC) >>
   fs ([state_component_equality, word_add_n2w, MAX_DEF] @ lss) >> rw[] >> fs[]);
 val call_grab = prove(``load_in t.code /\ lgeom t.memaddrs L wa WS cap /\ lst t.memory L wa WS cap q p nr /\
   eval t e1 = SOME (ValWord L) /\ eval t e2 = SOME (ValWord (n2w ni)) /\ eval t e3 = SOME (ValWord (n2w no)) /\
@@ -344,7 +344,7 @@ val call_grab = prove(``load_in t.code /\ lgeom t.memaddrs L wa WS cap /\ lst t.
 val call_reg = prove(``load_in t.code /\ lgeom t.memaddrs L wa WS cap /\ lst t.memory L wa WS cap q p nr /\
   eval t e1 = SOME (ValWord L) /\ eval t e2 = SOME (ValWord (n2w x)) /\ x < 2 ** 32 /\ t.clock <> 0 ==>
   ?M'. lst M' L wa WS cap q p (MAX nr (x + 1)) /\ (!y. y <> ix L 4 ==> M' y = t.memory y) /\
-   evaluate (DecCall rt One «reg» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+   evaluate (DecCall rt One «lreg» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
        (evaluate (p1, set_var rt (ValWord 0w) (t with <|clock := t.clock - 1; memory := M'|>)))``,
   strip_tac >> drule load_lookup >> strip_tac >>
@@ -379,7 +379,7 @@ End
    from p; 0 otherwise. *)
 Definition dexp_post_def:
   dexp_post n L wa WS cap q p nr M M' (rv : word64) (c0 : num) (ck : num) <=>
-    ck <= c0 /\ lframe L cap p M M' /\
+    ck <= c0 /\ c0 <= ck + 4 * (LENGTH WS - q) /\ lframe L cap p M M' /\
     case dexp n (DROP q WS) of
       NONE => rv = 0w
     | SOME (e, r) =>
@@ -510,7 +510,7 @@ val call_grab_no = prove(``load_in t.code /\ lgeom t.memaddrs L wa WS cap /\ lst
 val call_reg_ok = prove(``load_in t.code /\ lgeom t.memaddrs L wa WS cap /\ lst t.memory L wa WS cap q p nr /\
   eval t e1 = SOME (ValWord L) /\ eval t e2 = SOME (ValWord (n2w x)) /\ x < 2 ** 32 /\ t.clock <> 0 ==>
   ?M'. lst M' L wa WS cap q p (MAX nr (x + 1)) /\ lframe L cap p t.memory M' /\
-   evaluate (DecCall rt One «reg» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
+   evaluate (DecCall rt One «lreg» [e1; e2] p1, (t : (64, 'ffi) panSem$state)) =
      (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
        (evaluate (p1, set_var rt (ValWord 0w) (t with <|clock := t.clock - 1; memory := M'|>)))``,
   strip_tac >> mp_tac call_reg >> (impl_tac >- fs[]) >> disch_then (qx_choose_then `M'` strip_assume_tac) >>
@@ -705,7 +705,7 @@ End
    and its nodes fit from p; 0 otherwise. *)
 Definition dstmt_post_def:
   dstmt_post n fw L wa WS cap q p nr M M' (rv : word64) (c0 : num) (ck : num) <=>
-    ck <= c0 /\ lframe L cap p M M' /\
+    ck <= c0 /\ c0 <= ck + 4 * (LENGTH WS - q) /\ lframe L cap p M M' /\
     case dstmt n (fw <> 0w) (DROP q WS) of
       NONE => rv = 0w
     | SOME (s, r) =>
@@ -1098,7 +1098,7 @@ val _ = g `lgeom t.memaddrs L wa WS cap /\ (!i. i < LENGTH WS ==> t.memory (ix w
   t.locals = FEMPTY |+ («L», ValWord L) |+ («kw», ValWord wa) |+ («n», ValWord (n2w (LENGTH WS))) |+ («cap», ValWord (n2w cap)) /\
   4 * LENGTH WS + 2 <= t.clock ==>
   ?ck M' rv. evaluate (load_body, (t : (64, 'ffi) panSem$state)) = (SOME (Return (ValWord rv)), t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
-    ck <= t.clock /\
+    ck <= t.clock /\ t.clock <= ck + 4 * LENGTH WS + 2 /\
     (!x. (!i. i < cap ==> x <> ix L i) ==> M' x = t.memory x) /\
     case dkernel WS of NONE => rv = 0w | SOME k => if scells k.body + 8 <= cap then rv = 1w /\ load_at M' L k /\ t.clock <= ck + 4 * LENGTH WS + 2 else rv = 0w`;
 val _ = e (strip_tac >> `LENGTH WS < 2 ** 61 /\ cap < 2 ** 61` by fs[lgeom_def] >>
