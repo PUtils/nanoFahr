@@ -43,7 +43,7 @@ frames need more memory than there is. The grant now has a limit for each, each 
 | `max_scratch` | The cells of one dispatch's working space (`scratch_cells`: every thread's registers, five cells per frame, its count, and the workgroup memory), freed when the dispatch returns |
 | `max_work` | The thread steps of one dispatch, as before (`TooMuchWork`) |
 
-**Two budgets of cells** (the user's choice, as are the names and the refusals). Going over `max_kernel_cells` or `max_scratch` is
+**Two budgets of cells**, with these names and refusals. Going over `max_kernel_cells` or `max_scratch` is
 `NoRoom`, like the other room limits. `LoadKernel` refuses `OutOfRange`, then `BadKernel`, then `NoRoom` (too many kernels, or their
 cells over `max_kernel_cells`). `Dispatch` refuses `NoKernel`, then `NoBuffer`, then `TooMuchWork`, then `NoRoom` (its working space
 over `max_scratch`); whether a dispatch fits does not depend on the kernels loaded. The host reserves both, in separate regions.

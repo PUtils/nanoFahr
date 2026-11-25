@@ -202,7 +202,7 @@ names (`shift_left`, `power`, `uncurry`, `arbitrary`, `map_update`, ...) and lib
 [`vm/vmStepFpScript.sml`](vm/vmStepFpScript.sml) adds `run_vm`, which is [`hol/vm/vmTacsLib.sml`](../hol/vm/vmTacsLib.sml)'s
 `run_tac`, the automation the original uses, with `funs`' call lemmas; and it adds two CakeML lemmas on bytes at 64 bits.
 
-**What it cost.** One long session, most of it on three things. Plain rewriting, which `substitute` is, cannot use a negated
+**What it cost.** Most of the work went into three things. Plain rewriting, which `substitute` is, cannot use a negated
 `exists`: HOL turns `not (exists i where P)` into a rule about `P`, which never matches the `exists` in an `if`. Stating the
 condition as `(exists i where P) == true` does. The simplifier reorders sums, `mb + ea + k` into `ea + mb + k`, so a lemma about
 the first stops applying; `use`, which does not reorder, does. And HOL proves the last case of a split first and builds each
@@ -226,7 +226,7 @@ The call lemmas it applies are fixed in the method, not named in the `by`. The h
 [`vm/vmHostFpCheckScript.sml`](vm/vmHostFpCheckScript.sml) checks all 20 of the original's theorems the same way, with `vmStepFp`
 renamed to `vmStep`. The port proves 16 more: ten the original keeps local, `add_offset` in place of its `off_add`,
 `write_bytearray_cons`, and an `_n` lemma under each of the four `write_bytearray` theorems. The language and the elaborator
-are as they were for vmStep, except for one fix the user approved: a number used as a word whose size is a type variable is
+are as they were for vmStep, except for one fix: a number used as a word whose size is a type variable is
 `n2w` of it.
 
 `host_word_bytes` says a byte outside the scratch words reads the same after the word call. This was the proof:
@@ -255,8 +255,8 @@ Each store and the answer is one lemma call, peeled from the outside in, and eac
 
 **What it does not show.** The four `write_bytearray` theorems are by induction on a list, and `decreases` takes only a `num`.
 So each is proved as an `_n` lemma, by induction on the length, followed by a one-line theorem. Induction on a list
-(`decreases bs`, with arms `NIL` and `CONS(b, rest)`) would read better. It would be new syntax, so it is left for the user to
-decide. `simplify` with a definition did not rewrite the `SUC n` that `cases(n)` leaves, so `rb_num` and `stores_n` use a
+(`decreases bs`, with arms `NIL` and `CONS(b, rest)`) would read better. It would be new syntax, so it is left
+open. `simplify` with a definition did not rewrite the `SUC n` that `cases(n)` leaves, so `rb_num` and `stores_n` use a
 `match` with a `k + 1` arm. The reason, found while porting vmHostIo: the elaborator states every fact with `n + 1` for `SUC n`, so
 that facts read like the surface, and `cases(n)` leaves `SUC n` in the goal, so the two never meet.
 
@@ -273,7 +273,7 @@ theorems and its definition of `hostio_seg` are checked the same way, by [`vm/vm
 - `hostio_seg_run`, which is `hostio_seg_correct` with the memory as the first witness;
 - four lemmas each stated twice, for one byte and for all of them: `copy_in`, `in_apart`, `out_apart` and `chain_mem`.
 
-The language is unchanged. Two things are added in [`vm/vmHostIoFpScript.sml`](vm/vmHostIoFpScript.sml), as the user chose:
+The language is unchanged. Two things are added in [`vm/vmHostIoFpScript.sml`](vm/vmHostIoFpScript.sml), by design:
 - `hostio_seg`, the piece of `vm_step`'s body the proof is about, is defined there as the original defines it, found by the
   call that opens it.
 - One method, `run_hostio`, which is `run_vm` with this file's call lemmas: `store_le`, `goto`, the zeroing, the two copies and

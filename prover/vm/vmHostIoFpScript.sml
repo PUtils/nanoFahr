@@ -2,7 +2,7 @@
    elaborator, then renders it as ../../build/prover/vmHostIo.html. It builds on the ports of vmStep and vmHost, as the original
    builds on vmStep and vmHost. vmHostIoFpCheckScript.sml compares what it proves with the original.
 
-   Two things are added here, as the user chose. hostio_seg, the piece of vm_step's body from the byte call's first store to its
+   Two things are added here. hostio_seg, the piece of vm_step's body from the byte call's first store to its
    return, is defined as the original defines it: found in vm_step_body by the call that opens it. And one method, run_hostio,
    which runs that code symbolically: it is vmStep's run_vm, with this file's call lemmas for the calls the byte call makes
    (store_le and goto from funs; zero, the two copies and the loads of the answer from this file, looked up by name when the

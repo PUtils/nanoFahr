@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator</h1>
 
-**Status: proposal, 2026-11-25. Nothing here is built. The decisions at the end are the user's.**
+**Status: proposal, 2026-11-25. Nothing here is built. The decisions at the end are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -150,7 +150,7 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 Steps 1 to 4 give a proved translator at the hand translation's speed before any optimisation, because the per-instruction blocks
 already lose the interpreter's dispatch, which is most of its cost.
 
-## Decisions for the user
+## Open decisions
 
 1. **NTL itself**: its name, its instructions, and whether it stays this close to the machine.
 2. **What runs translated**: only files given to `nftr`, or also instances created through the C API, translated when `nf_run` is
