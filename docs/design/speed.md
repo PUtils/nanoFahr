@@ -1,14 +1,16 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Speed</h1>
 
-Fahr compiles to nanoFahr bytecode, so the runtime's speed is Fahr's speed. Today that runtime is `vm.pnk`'s `vm_run`, proved in HOL4
-and compiled by CakeML, and it is slow: about 50 ns a step, 400 to 1,400 times slower than C on the four workloads below. Almost none of
+Fahr compiles to nanoFahr bytecode, so the runtime's speed is Fahr's speed. That runtime was `vm.pnk`'s `vm_run`, proved in HOL4
+and compiled by CakeML, and it was slow: about 50 ns a step, 400 to 1,400 times slower than C on the four workloads below. The runner
+and the C API now run the prepared interpreter instead, about 20 times faster, with the same theorems. Almost none of
 that is the machine's fault. Fuel on every instruction, `jr` to any instruction and a bounds check on every access all stay. The cost
 is in how the step is written, and how CakeML compiles it.
 
 Two steps take it most of the way, each proved equal to the machine, so neither can weaken a theorem:
 
 1. **A prepared interpreter**, `hol/vm/fast.pnk`: decode the code once, then run from the table. Measured at **about 20 times
-   faster** than `vm_run`, 2.0 to 2.9 ns a step; written, tested; its proof is in progress.
+   faster** than `vm_run`, 2.0 to 2.9 ns a step. Proved (`vm_prep_correct`, `vm_fast_correct`), and what `nfrun` and `nf_run` run:
+   `nfrun_compiled_correct` covers it.
 2. **A translator** from `.nfb` to Pancake, carried to machine code by CakeML's compiler theorem. Measured by hand-translating two
    workloads: **about 100 to 200 times faster** than `vm_run`, 1.2 to 5 times from native C.
 
@@ -143,8 +145,8 @@ non-interference included, carries over.
    relates to the machine, with the table `vm_prep` wrote, `vm_fast` returns the status of the state `run` stops in, and leaves memory
    representing it, exactly as `vm_run_implements_run` says of `vm_run`. Slow cases call `vm_step`, so they reuse its proof, and an
    instruction can start slow and gain a fast case later. Measured about 20 times faster; fusion and the aligned path would take it
-   to about 30. Then into the runner (`nfrun.pnk`, and
-   `nfrun_compiled_correct` redone) and the C API. Several instances need a version that stops after N steps.
+   to about 30. Done: proved, in the runner (`nfrun.pnk`, with `nfrun_compiled_correct` redone) and in the C API's `nf_run`. Several
+   instances need a version that stops after N steps.
 3. **Translator:** `.nfb` to Pancake, written in HOL4, proved to simulate the machine, and joined to CakeML's compiler theorem, as
    `nfrun_compiled_correct` is today. A bug in unproved translator output is a sandbox escape, so it ships only proved. Measured by
    hand at 100 to 200 times faster than `vm_run`. Translating to a lower CakeML language than Pancake might do better, at more proof

@@ -51,7 +51,7 @@ times slower than C on the four benchmarks.
 - [x] Prove `vm_fast` from `vm_prep`'s table equal to `run`, as `vm_run_implements_run` says of `vm_run`: `vm_prep_correct`,
       `vm_fast_correct`
 - [x] `vm_prep` and `vm_fast` in the C API's `nf_run`: about 20x faster than `vm_run`
-- [ ] Then in the runner, with `nfrun_compiled_correct` redone: in progress
+- [x] Then in the runner, with `nfrun_compiled_correct` redone
 - [ ] Fuse common pairs in the prepared interpreter: 30% in the retired C one
 - [ ] Translator from `.nfb` to Pancake, proved to simulate the machine, joined to CakeML's compiler theorem: about 100
       to 200x faster than `vm_run`, measured on code translated by hand
