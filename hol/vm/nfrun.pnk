@@ -10,8 +10,9 @@
 // and @host and @hostio while the program runs.
 //
 // Memory, from @base: the control block at +0, the registers at +128, the @args words at +256, then from +320, each region
-// rounded up to whole words, the allow table, the file, the capability table, the two host scratch buffers, and the instance's
-// memory. TOPADDR is the end of memory: vmParseLib reads it as Pancake's TopAddr, which v3479's parser cannot spell.
+// rounded up to whole words, the allow table, the file, the capability table, the two host scratch buffers, the instance's
+// memory, and the table vm_prep writes for vm_fast, 16 bytes an instruction. TOPADDR is the end of memory: vmParseLib reads it as
+// Pancake's TopAddr, which v3479's parser cannot spell.
 
 // 1 if the c capabilities from a, four bytes each, are strictly increasing.
 fun sorted(1 a, 1 c) {
@@ -114,13 +115,15 @@ fun main() {
   if ((io >=+ 4294967296) || (m >=+ 72057594037927936)) { var 1 r4 = report(a, 2, 0, 0, 0); return 0; }
   var rs = ((io + 31) >>> 3) << 3;
   var ro = ((io + 23) >>> 3) << 3;
+  var rm = ((m + 7) >>> 3) << 3;
   var tb = f + rl;
-  if ((avail - (ra + rl)) <+ ((c << 3) + rs + ro + m)) { var 1 r5 = report(a, 2, 0, 0, 0); return 0; }
+  if ((avail - (ra + rl)) <+ ((c << 3) + rs + ro + rm + (n << 4))) { var 1 r5 = report(a, 2, 0, 0, 0); return 0; }
   var 1 g = grant(f + 56, c, al, alen, tb);
   if (g == 0) { var 1 r6 = report(a, 1, 8, 0, 0); return 0; }
   var sb = tb + (c << 3);
   var ob = sb + rs;
   var mm = ob + ro;
+  var pt = mm + rm;
   var code = f + 56 + (c << 2);
   var 1 z0 = copy(mm, code + (n << 3), d);
   var 1 z1 = zero(mm + d, m - d);
@@ -141,11 +144,13 @@ fun main() {
   st (k + 112), ob;
   var i = 0;
   while (i <+ 16) { st (@base + 128 + (i << 3)), 0; i = i + 1; }
-  var 1 s = vm_run(k);
+  // fast.pnk: vm_prep writes the table at pt, 16 bytes an instruction, then vm_fast runs from it, ending as vm_run would.
+  var 1 z = vm_prep(k, pt);
+  var 1 s = vm_fast(k, pt);
   var hv = 0;
   if (s == 1) { hv = lds 1 (k + 24); }
   var pcv = lds 1 k;
-  // From k + 32: four words vm_run leaves readable, which the @args words after its run may not be.
+  // From k + 32: four words vm_fast leaves readable, which the @args words after its run may not be.
   var 1 r7 = report(k + 32, 0, s, hv, pcv);
   return 0;
 }
