@@ -30,9 +30,15 @@ These are hypotheses of `nfrun_compiled_correct`. [hol4-compiled-code.md](docs/d
 
 ## What the C API has, and does not have
 
-`build/libnfvm.a` is `vm.pnk`, `float.pnk` and `sys.pnk` with the entry points in `hol/vm/api.pnk`, and `hol/vm/rt/nf_vm.c`.
+`build/libnfvm.a` is `vm.pnk`, `float.pnk`, `sys.pnk` and `fast.pnk` with the entry points in `hol/vm/api.pnk`, and
+`hol/vm/rt/nf_vm.c`. `nf_run` calls `fast.pnk`'s `vm_prep` then `vm_fast`; `nf_run_slow` calls `vm_run`.
 
-- **Proved:** what `vm_step`, `vm_run` and `vm_sys_run` do under Pancake's semantics, as above.
+- **Proved:** what `vm_step`, `vm_run` and `vm_sys_run` do under Pancake's semantics, as above. For `nf_run`: `vm_prep_correct`
+  (`hol/vm/fastPrepRunScript.sml`), that `vm_prep` writes the table and keeps `rep`, and `vm_fast_correct` (`fastVmScript.sml`), that
+  from that table `vm_fast` ends as `vm_run` does; `call_vm_prep` and `call_vm_fast` (`fastGoScript.sml`) are the two as calls, one
+  after the other. They need the table apart from every word the VM reads (`tbl_ok`).
+- **Not proved:** that `nf_vm.c` puts the table where `tbl_ok` asks. It does so by construction, after the instance's memory, and the
+  tests run every conformance vector through `nf_run`.
 - **Not proved:** that they keep doing it when C calls them. CakeML v3479 proves its compiler correct for a program run from `main`,
   and has no theorem for calling an exported function from C. The library is compiled by the `cake` binary, not in the logic.
 - **Not proved:** that `nf_vm.c` lays instances out as `rep` and `sys_layout` ask. It does so by construction, one block per instance

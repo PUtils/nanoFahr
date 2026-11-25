@@ -96,6 +96,9 @@ int nf_step(nf_instance *inst);
 /* Steps until the status is not NF_RUNNING, as run. Returns an NF_API_ value. */
 int nf_run(nf_instance *inst);
 
+/* The same as nf_run, by vm.pnk's vm_run instead of the prepared interpreter: for comparing against. */
+int nf_run_slow(nf_instance *inst);
+
 /* Runs a whole schedule, one step of the instance each entry names, as sys_run. Returns an NF_API_ value. */
 int nf_sys_run(nf_instance *const *insts, uint64_t count, const uint64_t *sched, uint64_t sched_len);
 

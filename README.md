@@ -86,8 +86,9 @@ make lib CAKE=path/to/cake-arm8-64
 
 This builds `build/libnfvm.a`, with [nf_vm.h](hol/vm/rt/nf_vm.h). The VM can only reach its own memory, so instances live there:
 `nf_new` lays one out apart from every other, and hands back pointers to its code, memory, registers and state to fill in. The caller
-never gives the VM a pointer, so the overlap rules the C VM needed are gone. `nf_step`, `nf_run` and `nf_sys_run` call `vm_step`,
-`vm_run` and `vm_sys_run`. TRUST.md says what is proved about calling them from C, which is less than for the runner.
+never gives the VM a pointer, so the overlap rules the C VM needed are gone. `nf_step` and `nf_sys_run` call `vm_step` and
+`vm_sys_run`; `nf_run` calls `fast.pnk`'s `vm_prep` then `vm_fast`, the prepared interpreter, about 20 times faster than `vm_run`, which
+`nf_run_slow` still calls. TRUST.md says what is proved about calling them from C, which is less than for the runner.
 
 ## Building
 
