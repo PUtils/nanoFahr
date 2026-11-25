@@ -1,0 +1,90 @@
+<!-- The source of TRUST.md. tools/trust.py writes TRUST.md from it and docs/trust/theorems.txt: each {{thm T.n}}, {{theory T}} and
+     {{checked}} becomes what the built theories say, so a claim cannot cite a theorem that is not proved and checked. -->
+<h1><img src="docs/logo/nanofahr-mark.svg" alt="" height="32"> What you are trusting</h1>
+
+Read this before relying on nanoFahr. A proof is only as strong as the gap between what it talks about and what actually runs.
+
+## Established
+
+Every theorem below is checked by HOL4, with no cheat, oracle or axiom: `hol/checksScript.sml`, `hol/vm/vmSysScript.sml` and
+`hol/vm/compiled/nfrunCompiledScript.sml` each fail the build if one appears. {{checked}}
+
+| Claim | Evidence |
+|---|---|
+| The theorems in the README hold of the machine defined in `hol/machineScript.sml`, for any host and any float functions | {{theory theorems}}, {{theory isolation}}, {{theory encoding}}. A wrong float result is a wrong number in a register, never an escape |
+| The machine's float functions are IEEE 754, with one canonical NaN | {{theory floatSpec}}, from HOL4's `binary_ieee`, which has no axioms |
+| A file the loader accepts runs safely: only allowed capabilities, no write outside its block, and it stops within its fuel | {{thm endToEnd.file_safety}} |
+| `vm_step` and `vm_run` in `hol/vm/vm.pnk` implement `step` and `run` under Pancake's semantics, floats included, and write only the instance's own words | {{thm vmStepAll.vm_step_correct}}, {{thm vmStepAll.vm_run_implements_run}}. The floats are integer code in `float.pnk`, proved against `ieee_ops` |
+| `vm_sys_run` implements `sys_run`, and `non_interference` holds of it | {{thm vmSys.vm_sys_run_correct}}, {{thm vmSys.vm_sys_non_interference}}, for instances laid out as `sys_layout` says |
+| The runner, `hol/vm/nfrun.pnk`, loads a file as `fileScript.sml` says and runs it on the VM | {{thm nfrunMain.main_correct}} and {{thm nfrunSafe.main_safe}} |
+| The runner's Arm64 machine code behaves as its `main`, or stops early for lack of stack or heap | {{thm nfrunCompiled.nfrun_compiled_correct}}. The bytes are computed in the logic by CakeML's backend, and CakeML's compiler correctness carries the Pancake semantics to them. The register allocation is found outside the logic and checked inside it, so it is not trusted |
+
+## What the runner's theorem assumes
+
+These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-compiled-code.md](docs/design/hol4-compiled-code.md) gives them in full.
+
+- **The machine layout** that the loader and CakeML's start-up code set up: the registers bounding the heap, the stack limits, and the
+  code installed where the theorem says. Every CakeML end-to-end theorem keeps these.
+- **Two facts about the heap:** its base is 8-byte aligned, and every heap address holds a word. Both probably follow from CakeML's own
+  start-state conditions. Neither is proved yet.
+- **The C side's contract.** `hol/vm/rt/nfrt.c` must fill the buffers of @args, @allow and @file as their lengths say, and the hosts
+  must answer as `host_ok` says. It is about 180 lines that move bytes and decide nothing, and it is not proved.
+- **That the file fits in the heap.** `main` checks this and refuses with status 2 when it does not, but the theorem assumes it.
+
+## What the C API has, and does not have
+
+`build/libnfvm.a` is `vm.pnk`, `float.pnk` and `sys.pnk` with the entry points in `hol/vm/api.pnk`, and `hol/vm/rt/nf_vm.c`.
+
+- **Proved:** what `vm_step`, `vm_run` and `vm_sys_run` do under Pancake's semantics, as above.
+- **Not proved:** that they keep doing it when C calls them. CakeML v3479 proves its compiler correct for a program run from `main`,
+  and has no theorem for calling an exported function from C. The library is compiled by the `cake` binary, not in the logic.
+- **Not proved:** that `nf_vm.c` lays instances out as `rep` and `sys_layout` ask. It does so by construction, one block per instance
+  allocated in the VM's own memory, and the tests run every conformance vector and `tests/system.py` through it.
+- **Assumed:** that a host function does not call the API (it is refused if it does), keeps no pointer to its buffers, and writes no
+  more than its output limit.
+
+## Trusted without evidence
+
+| Component | Why it matters |
+|---|---|
+| HOL4's kernel | It checks every proof here |
+| CakeML's semantics of Pancake and its model of Arm64 | The compiler's theorem, and so the runner's, is relative to them |
+| CakeML's assembly printer and start-up code (`export_arm8`) | They turn the bytes into `nfrun_compiled.S`, as in all of CakeML |
+| The system assembler and linker | They turn the assembly into a binary |
+| `hol/vm/rt/nfrt.c`, `nf_vm.c` and your host functions | The C side, as above |
+| The CPU and OS | Below the line this project draws |
+
+## Evidence, not proof
+
+| Claim | Evidence | Gap |
+|---|---|---|
+| The compiled VM, runner and API agree with the retired Rocq specification and C loader | `hol/vm/test/run.sh`: 20,571 conformance vectors, 12,037 whole files, 400 systems, through the test harnesses and through the C API | Only the inputs tried. The oracle is the HOL4 reference in `hol/ref`, the specification translated to CakeML by a proof-producing translator; the harness around it is not proved. Its answers are checked against the Rocq and C ones, recorded once (`tests/golden.py`) |
+| The tests notice bugs | Bugs planted in the VM, the loader and the multi-instance layer were caught, as `hol/vm/README.md` lists | Only those bugs |
+| The proofs use the rules they claim | Bugs planted in `machineScript.sml` and `fileScript.sml` each broke a theorem, as `hol/README.md` lists | Only those rules |
+| The assembler encodes what it should | `tests/asm.py`, against an encoder written apart from it, with what it writes run by the compiled runner | It is not proved and does not need to be: a bug makes a wrong program, not an escape |
+
+## Not established
+
+- **Timing and speculation.** The theorems describe what instructions do, not how long they take or what the CPU does speculatively.
+  Spectre-style attacks and timing channels are outside them, so two instances in one process could still leak secrets to each other.
+  Separate processes are the mitigation today.
+- **Host functions.** A capability is exactly as safe as the function behind it, and this is the likeliest place for a future CVE: a
+  byte call can carry anything a plugin wants into a parser or a file path. The theorems show a program reaches only what it was
+  granted, not that what you granted is safe. Instances sharing capabilities can communicate through the host, and `non_interference`
+  does not apply to them. It also fixes the schedule, so a scheduler that reacts to one instance while running another is outside it.
+- **Whether the specification says what was meant.** Nothing proves the rules are the right rules. Agreement with the independent Rocq
+  specification and C VM, while they existed, is a check on this, not a proof of it.
+- **Resource use by the VM itself.** Fuel charges every instruction 1, so it bounds steps, not wall-clock time, and instructions that
+  do very different amounts of work cost the same, including `fsqrt` and `fdiv` against `add`. Host calls are not bounded by it.
+  `hostio` costs one unit of fuel for up to `2 * io_cap` bytes of copying, so keep `io_cap` small until
+  [instruction costs](docs/design/instructions.md#fuel-costs) arrive. Running out of CakeML's stack or heap stops the runner early,
+  which the theorem allows: it is a stop, not an escape.
+- **Other targets.** The compiled code and its theorem are for Arm64. CakeML has backends for x86-64, RISC-V, MIPS and Silver, but
+  nothing here is compiled or proved for them, and there is none for WebAssembly or 32-bit Arm.
+- **GPU results.** FahrGPU has no GPU backend yet, but when it does, nothing here will prove that a vendor's driver, shader compiler
+  and GPU compute FahrGPU's definition, and testing only samples it. So the design grants FahrGPU at one of three levels
+  ([graphics.md](docs/design/graphics.md#how-much-a-program-trusts-the-gpu)). At the proved level nothing runs on a GPU. At the
+  display level a GPU only fills buffers that are shown and never come back to the program. At the compute level a program's
+  results rest on the vendor, and its trust report says so. Isolation holds at every level.
+
+{{statements}}

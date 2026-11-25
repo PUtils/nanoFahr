@@ -1,4 +1,4 @@
-# The second sheet: what the proof words mean
+<h1><img src="../../docs/logo/fahr-prover-mark.svg" alt="" height="32"> The second sheet: what the proof words mean</h1>
 
 Hand this over only after Part 2. Before then, the test is whether the proofs can be read without it.
 

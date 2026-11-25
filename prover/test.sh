@@ -25,6 +25,12 @@ theorems=$(grep -c '^theorem ' isolation.fp)
 grep -q 'class="goal"' "$page" || { echo "FAIL: $page shows no goal"; exit 1; }
 grep -q 'none resting on an oracle or an axiom' "$page" || { echo "FAIL: $page does not say what the theorems rest on"; exit 1; }
 echo "$page: $proofs proofs, $(grep -o 'class="goal"' "$page" | wc -l | tr -d ' ') goals"
+echo "== isolationScript.sml as HOL4 wrote it, replayed step by step and rendered goal by goal"
+"$HOLDIR/bin/Holmake" $J isolationPageTheory 2>&1 | quiet
+spage=../build/prover/isolationScript.html
+grep -q 'class="goal"' "$spage" || { echo "FAIL: $spage shows no goal"; exit 1; }
+! grep -q 'The goals stop at line' "$spage" || { echo "FAIL: $spage has a proof whose replay stops early"; exit 1; }
+echo "$spage: $(grep -o '<details class="proof">' "$spage" | wc -l | tr -d ' ') proofs, $(grep -o 'class="goal"' "$spage" | wc -l | tr -d ' ') goals, every proof replayed to the end"
 echo "== the port states exactly what isolationScript.sml states"
 "$HOLDIR/bin/Holmake" $J isolationFpCheckTheory 2>&1 | quiet
 echo "== the VM port: vmStep.fp, elaborated and checked by HOL4's kernel (needs CAKEMLDIR and hol/vm's theories built)"

@@ -310,9 +310,14 @@ real theory from `hol/`, say `isolationScript.sml`, in the new style, and show i
 2. **The elaborator to HOL4,** checked by HOL4's kernel. Port `isolationScript.sml` and test it on programmers. Done: ported, and the readability test passed, 2026-11-21.
 3. **Rendering:** folded views, goal-by-goal HTML, and the generated trust report, replacing TRUST.md's hand-kept parts. Begun
    2026-11-21: [`fpRender.sml`](../../prover/fpRender.sml) renders a proof file as one page, with the proofs folded, the goal of
-   each step, and each theorem's oracles, axioms and definitions. TRUST.md is not generated yet.
+   each step, and each theorem's oracles, axioms and definitions. TRUST.md is generated (`make trust`, from `TRUST.in.md` and
+   the built theories): each theorem it cites is linked where it is, checked to be proved and to rest on no oracle or axiom, and
+   printed in full at its end with the definitions its statement uses, linked; `make test` fails if it is out of date. Its claims and its gaps are still written by hand. A HOL4 script
+   renders goal by goal too ([`fpScript.sml`](../../prover/fpScript.sml)): its proofs split into steps by HOL4's `TacticParse`, replayed
+   with `goalFrag`, and each step shown with its goals in the surface syntax; all 24 of `isolationScript.sml`'s replay to the end.
 4. **Leaf automation** that states what it closes, and error messages in the source syntax. Port the VM proofs.
-5. **Certificates** and a separate checker.
+5. **Certificates** and a separate checker: [certificates.md](certificates.md), OpenTheory articles written by HOL4's logging kernel and
+   checked by CakeML's proved article reader.
 6. **The verified kernel,** option B, if step 2's limits are reached.
 7. **Proofs about Fahr programs,** with Fahr's semantics as definitions in the same language.
 8. **Rocq proofs,** for the fragment that translates exactly, checked by Rocq's kernel and named in the trust report. HOL4 needs no

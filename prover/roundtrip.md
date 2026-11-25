@@ -1,4 +1,4 @@
-# The round trip, proved
+<h1><img src="../docs/logo/fahr-prover-mark.svg" alt="" height="32"> The round trip, proved</h1>
 
 **Proved by HOL4's kernel,** in [`proof/fpPrintOkScript.sml`](proof/fpPrintOkScript.sml), with no `cheat`, oracle or axiom:
 

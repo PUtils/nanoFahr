@@ -1,0 +1,14 @@
+$HOLOTDIR/src/pred_set/src/permutes.ot.art
+$HOLOTDIR/src/pred_set/src/iterate.ot.art
+$HOLOTDIR/src/integer/integer.art
+$HOLOTDIR/src/integer/int_arith.art
+$HOLOTDIR/src/integer/cooper.art
+$HOLOTDIR/src/num/reduce/src/normalizer.ot.art
+$HOLOTDIR/src/integer/intReduce.art
+$HOLOTDIR/src/integer/Omega.art
+$HOLOTDIR/src/n-bit/fcp.art
+$HOLOTDIR/src/n-bit/sum_num.art
+$HOLOTDIR/src/sort/ternaryComparisons.art
+$HOLOTDIR/src/string/string.art
+$HOLOTDIR/src/string/ASCIInumbers.art
+$HOLOTDIR/src/n-bit/words.art
