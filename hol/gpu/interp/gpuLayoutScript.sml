@@ -247,7 +247,7 @@ val _ = g `dkernel WS = SOME kern /\ scells kern.body + 8 <= cap /\ load_at t.me
    env = denv kern bufs handles bounds ngroups gs /\
    dgeom t.memaddrs k L cap ar asz bt bd baddr env /\ (!c. c < 25 ==> ix k c IN t.memaddrs) /\ (!i. i < cap ==> ix L i IN t.memaddrs) /\
    t.locals = FEMPTY |+ («k», ValWord k) /\
-   mem_at t.memory t.memaddrs k env bt baddr (ix ar (gs * snr kern.body + gs * sdepth kern.body * 5 + gs)) 0 mi /\
+   gmem_at t.memory t.memaddrs k env bt baddr (ix ar (gs * snr kern.body + gs * sdepth kern.body * 5 + gs)) 0 mi /\
    (!h i. mi (G h i) = buf_mem bufs (G h i)) /\ bounds_at t.memory t.memaddrs k env bd /\
    gpu_in t.code /\ ops_in t.code /\
    grclk env (dispatch_fuel env kern + 1) (dispatch_fuel env kern) (snr kern.body) 0 ngroups (init_thread kern) (buf_mem bufs)
