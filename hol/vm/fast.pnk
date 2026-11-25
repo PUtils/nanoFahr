@@ -1,0 +1,457 @@
+// The prepared interpreter: the same machine as vm.pnk's vm_run, faster. vm_prep decodes the code once into a table, and vm_fast runs
+// from it, doing the common instructions itself and handing every other step to vm_step unchanged.
+//
+// The table at pt holds two words for each of the code's instructions, at pt + 16 * i:
+//   word 0: a kind, and for a kind other than 0 the register fields times 8, at bits 8, 16 and 24
+//   word 1: the immediate sign-extended for li and the memory instructions, the target for jmp, bnz and jal, and 0 otherwise
+// Kind 0 is every instruction vm_fast leaves to vm_step, with both words 0. The other kinds, and what makes an instruction one:
+//    1 li     a < 16, b = c = 0
+//    2 mov    a, b < 16, c = 0, imm = 0
+//    3 to 14  add sub mul and or xor shl shr ltu eq slt sra: a, b, c < 16, imm = 0
+//   15 to 18  load8 load16 load32 load64: a, b < 16, c = 0
+//   19 to 22  store8 store16 store32 store64: a, b < 16, c = 0
+//   23 jmp    a = b = c = 0 and a target inside the code
+//   24 bnz    a < 16, b = c = 0 and a target inside the code
+//   25 jal    the same
+//   26 jr     a < 16, b = c = 0, imm = 0
+// Each is exactly the condition under which the machine's decode gives that instruction, with the target check added for the three
+// that jump to a constant. The last instruction is kind 0 unless it is jmp, jal or jr: any other moves to the pc after it, outside the
+// code, and the machine traps there. So a step vm_fast takes always leaves the pc inside the code. Opcodes 96 and up, the f64 module's, are all kind 0, so the modules need no check here.
+//
+// vm_fast takes a step itself only when the step will run, which means fuel left, the pc inside the code, a kind other than 0, and for a
+// memory instruction the access inside memory and for jr the target inside the code. Otherwise it calls vm_step, which takes that
+// step from exactly the state the machine is in. So the instructions vm_fast does itself never trap,
+// and everything else is vm_step's.
+
+// The table entry for instruction i, at ia, written at e.
+fun prep_one(1 ia, 1 i, 1 clen, 1 e) {
+  var op = ld8 ia;
+  var a = ld8 (ia + 1);
+  var b = ld8 (ia + 2);
+  var cc = ld8 (ia + 3);
+  var imm = (ld8 (ia + 4)) | ((ld8 (ia + 5)) << 8) | ((ld8 (ia + 6)) << 16) | ((ld8 (ia + 7)) << 24);
+  var 1 sx = sext32(imm);
+  // The kind the opcode would have, then the fields it needs: decode's conditions, the target inside the code for jmp, bnz and jal.
+  // Any other opcode stays kind 0 and its fields are not looked at.
+  var kd = 0;
+  if (op == 2) { kd = 1; }
+  if (op == 3) { kd = 2; }
+  if (op == 16) { kd = 3; }
+  if (op == 17) { kd = 4; }
+  if (op == 18) { kd = 5; }
+  if (op == 19) { kd = 6; }
+  if (op == 20) { kd = 7; }
+  if (op == 21) { kd = 8; }
+  if (op == 22) { kd = 9; }
+  if (op == 23) { kd = 10; }
+  if (op == 24) { kd = 11; }
+  if (op == 25) { kd = 12; }
+  if (op == 28) { kd = 13; }
+  if (op == 29) { kd = 14; }
+  if (op == 32) { kd = 15; }
+  if (op == 36) { kd = 16; }
+  if (op == 37) { kd = 17; }
+  if (op == 33) { kd = 18; }
+  if (op == 34) { kd = 19; }
+  if (op == 38) { kd = 20; }
+  if (op == 39) { kd = 21; }
+  if (op == 35) { kd = 22; }
+  if (op == 48) { kd = 23; }
+  if (op == 49) { kd = 24; }
+  if (op == 50) { kd = 25; }
+  if (op == 51) { kd = 26; }
+  var x = 0;
+  if (kd != 0) {
+    var ok = 0;
+    if (kd == 1) { if (a <+ 16) { if (b == 0) { if (cc == 0) { ok = 1; x = sx; } } } }
+    if (kd == 2) { if (a <+ 16) { if (b <+ 16) { if (cc == 0) { if (imm == 0) { ok = 1; } } } } }
+    if ((kd >=+ 3) && (kd <=+ 14)) { if (a <+ 16) { if (b <+ 16) { if (cc <+ 16) { if (imm == 0) { ok = 1; } } } } }
+    if ((kd >=+ 15) && (kd <=+ 22)) { if (a <+ 16) { if (b <+ 16) { if (cc == 0) { ok = 1; x = sx; } } } }
+    if (kd == 23) { if (a == 0) { if (b == 0) { if (cc == 0) { if (imm <+ clen) { ok = 1; x = imm; } } } } }
+    if ((kd == 24) || (kd == 25)) { if (a <+ 16) { if (b == 0) { if (cc == 0) { if (imm <+ clen) { ok = 1; x = imm; } } } } }
+    if (kd == 26) { if (a <+ 16) { if (b == 0) { if (cc == 0) { if (imm == 0) { ok = 1; } } } } }
+    if (ok == 0) { kd = 0; x = 0; }
+  }
+  if ((i + 1) == clen) {
+    if ((kd != 23) && (kd != 25) && (kd != 26)) { kd = 0; x = 0; }
+  }
+  var w = 0;
+  if (kd != 0) { w = kd | (a << 11) | (b << 19) | (cc << 27); }
+  st e, w;
+  st (e + 8), x;
+  return 0;
+}
+
+// Fills the table at pt for the code of the control block at k.
+fun vm_prep(1 k, 1 pt) {
+  var c = lds 1 (k + 56);
+  var clen = lds 1 (k + 64);
+  var i = 0;
+  while (i <+ clen) {
+    var 1 z = prep_one(c + (i << 3), i, clen, pt + (i << 4));
+    i = i + 1;
+  }
+  return 0;
+}
+
+// The loop vm_fast runs between calls to vm_step, with no call of its own: it takes steps from the table until one it does not
+// take itself. The kind is found by a tree of unsigned comparisons, its pivots chosen by how often each kind runs on bench/programs,
+// and each kind ends in continue, so a step makes about three tests and no jumps to jumps. The pc and the fuel live in locals, and each step writes them to the control block too, which costs nothing
+// measurable and keeps the control block the machine's state after every step. The pc is inside the code when it starts, and every
+// step it takes leaves it so.
+fun fast_loop(1 k, 1 pt) {
+  var r = lds 1 (k + 32);
+  var m = lds 1 (k + 40);
+  var msz = lds 1 (k + 48);
+  var clen = lds 1 (k + 64);
+  var pc = lds 1 k;
+  var fuel = lds 1 (k + 8);
+  while (fuel != 0) {
+    var e = pt + (pc << 4);
+    var w = lds 1 e;
+    var kd = w & 255;
+    if (kd <+ 12) {
+      if (kd <+ 5) {
+        if (kd <+ 4) {
+          if (kd <+ 3) {
+            if (kd <+ 2) {
+              if (kd == 1) {
+                var ra = r + ((w >>> 8) & 255);
+                var x = lds 1 (e + 8);
+                st ra, x;
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              }
+              break;
+            } else {
+              var ra = r + ((w >>> 8) & 255);
+              var rb = r + ((w >>> 16) & 255);
+              st ra, (lds 1 rb);
+              pc = pc + 1;
+              fuel = fuel - 1;
+              st k, pc;
+              st (k + 8), fuel;
+              continue;
+            }
+          } else {
+            var ra = r + ((w >>> 8) & 255);
+            var rb = r + ((w >>> 16) & 255);
+            var rc = r + (w >>> 24);
+            st ra, (lds 1 rb) + (lds 1 rc);
+            pc = pc + 1;
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          }
+        } else {
+          var ra = r + ((w >>> 8) & 255);
+          var rb = r + ((w >>> 16) & 255);
+          var rc = r + (w >>> 24);
+          st ra, (lds 1 rb) - (lds 1 rc);
+          pc = pc + 1;
+          fuel = fuel - 1;
+          st k, pc;
+          st (k + 8), fuel;
+          continue;
+        }
+      } else {
+        if (kd <+ 11) {
+          if (kd <+ 6) {
+            var ra = r + ((w >>> 8) & 255);
+            var rb = r + ((w >>> 16) & 255);
+            var rc = r + (w >>> 24);
+            st ra, (lds 1 rb) * (lds 1 rc);
+            pc = pc + 1;
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          } else {
+            if (kd <+ 8) {
+              if (kd <+ 7) {
+                var ra = r + ((w >>> 8) & 255);
+                var rb = r + ((w >>> 16) & 255);
+                var rc = r + (w >>> 24);
+                st ra, (lds 1 rb) & (lds 1 rc);
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              } else {
+                var ra = r + ((w >>> 8) & 255);
+                var rb = r + ((w >>> 16) & 255);
+                var rc = r + (w >>> 24);
+                st ra, (lds 1 rb) | (lds 1 rc);
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              }
+            } else {
+              if (kd <+ 9) {
+                var ra = r + ((w >>> 8) & 255);
+                var rb = r + ((w >>> 16) & 255);
+                var rc = r + (w >>> 24);
+                st ra, (lds 1 rb) ^ (lds 1 rc);
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              } else {
+                if (kd <+ 10) {
+                  var ra = r + ((w >>> 8) & 255);
+                  var rb = r + ((w >>> 16) & 255);
+                  var rc = r + (w >>> 24);
+                  st ra, (lds 1 rb) << ((lds 1 rc) & 63);
+                  pc = pc + 1;
+                  fuel = fuel - 1;
+                  st k, pc;
+                  st (k + 8), fuel;
+                  continue;
+                } else {
+                  var ra = r + ((w >>> 8) & 255);
+                  var rb = r + ((w >>> 16) & 255);
+                  var rc = r + (w >>> 24);
+                  st ra, (lds 1 rb) >>> ((lds 1 rc) & 63);
+                  pc = pc + 1;
+                  fuel = fuel - 1;
+                  st k, pc;
+                  st (k + 8), fuel;
+                  continue;
+                }
+              }
+            }
+          }
+        } else {
+          var ra = r + ((w >>> 8) & 255);
+          var rb = r + ((w >>> 16) & 255);
+          var rc = r + (w >>> 24);
+          if ((lds 1 rb) <+ (lds 1 rc)) { st ra, 1; } else { st ra, 0; }
+          pc = pc + 1;
+          fuel = fuel - 1;
+          st k, pc;
+          st (k + 8), fuel;
+          continue;
+        }
+      }
+    } else {
+      if (kd <+ 23) {
+        if (kd <+ 19) {
+          if (kd <+ 18) {
+            if (kd <+ 15) {
+              if (kd <+ 13) {
+                var ra = r + ((w >>> 8) & 255);
+                var rb = r + ((w >>> 16) & 255);
+                var rc = r + (w >>> 24);
+                if ((lds 1 rb) == (lds 1 rc)) { st ra, 1; } else { st ra, 0; }
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              } else {
+                if (kd <+ 14) {
+                  var ra = r + ((w >>> 8) & 255);
+                  var rb = r + ((w >>> 16) & 255);
+                  var rc = r + (w >>> 24);
+                  if ((lds 1 rb) < (lds 1 rc)) { st ra, 1; } else { st ra, 0; }
+                  pc = pc + 1;
+                  fuel = fuel - 1;
+                  st k, pc;
+                  st (k + 8), fuel;
+                  continue;
+                } else {
+                  var ra = r + ((w >>> 8) & 255);
+                  var rb = r + ((w >>> 16) & 255);
+                  var rc = r + (w >>> 24);
+                  st ra, (lds 1 rb) >> ((lds 1 rc) & 63);
+                  pc = pc + 1;
+                  fuel = fuel - 1;
+                  st k, pc;
+                  st (k + 8), fuel;
+                  continue;
+                }
+              }
+            } else {
+              if (kd <+ 16) {
+                var ra = r + ((w >>> 8) & 255);
+                var rb = r + ((w >>> 16) & 255);
+                var x = lds 1 (e + 8);
+                var ea = (lds 1 rb) + x;
+                var 1 ok = fits(ea, 1, msz);
+                if (ok == 0) { break; }
+                var 1 v = load_le(m + ea, 1);
+                st ra, v;
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              } else {
+                if (kd <+ 17) {
+                  var ra = r + ((w >>> 8) & 255);
+                  var rb = r + ((w >>> 16) & 255);
+                  var x = lds 1 (e + 8);
+                  var ea = (lds 1 rb) + x;
+                  var 1 ok = fits(ea, 2, msz);
+                  if (ok == 0) { break; }
+                  var 1 v = load_le(m + ea, 2);
+                  st ra, v;
+                  pc = pc + 1;
+                  fuel = fuel - 1;
+                  st k, pc;
+                  st (k + 8), fuel;
+                  continue;
+                } else {
+                  var ra = r + ((w >>> 8) & 255);
+                  var rb = r + ((w >>> 16) & 255);
+                  var x = lds 1 (e + 8);
+                  var ea = (lds 1 rb) + x;
+                  var 1 ok = fits(ea, 4, msz);
+                  if (ok == 0) { break; }
+                  var 1 v = load_le(m + ea, 4);
+                  st ra, v;
+                  pc = pc + 1;
+                  fuel = fuel - 1;
+                  st k, pc;
+                  st (k + 8), fuel;
+                  continue;
+                }
+              }
+            }
+          } else {
+            var ra = r + ((w >>> 8) & 255);
+            var rb = r + ((w >>> 16) & 255);
+            var x = lds 1 (e + 8);
+            var ea = (lds 1 rb) + x;
+            var 1 ok = fits(ea, 8, msz);
+            if (ok == 0) { break; }
+            var 1 v = load_le(m + ea, 8);
+            st ra, v;
+            pc = pc + 1;
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          }
+        } else {
+          if (kd <+ 22) {
+            if (kd <+ 20) {
+              var ra = r + ((w >>> 8) & 255);
+              var rb = r + ((w >>> 16) & 255);
+              var x = lds 1 (e + 8);
+              var ea = (lds 1 rb) + x;
+              var 1 ok = fits(ea, 1, msz);
+              if (ok == 0) { break; }
+              var 1 z = store_le(m + ea, 1, lds 1 ra);
+              pc = pc + 1;
+              fuel = fuel - 1;
+              st k, pc;
+              st (k + 8), fuel;
+              continue;
+            } else {
+              if (kd <+ 21) {
+                var ra = r + ((w >>> 8) & 255);
+                var rb = r + ((w >>> 16) & 255);
+                var x = lds 1 (e + 8);
+                var ea = (lds 1 rb) + x;
+                var 1 ok = fits(ea, 2, msz);
+                if (ok == 0) { break; }
+                var 1 z = store_le(m + ea, 2, lds 1 ra);
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              } else {
+                var ra = r + ((w >>> 8) & 255);
+                var rb = r + ((w >>> 16) & 255);
+                var x = lds 1 (e + 8);
+                var ea = (lds 1 rb) + x;
+                var 1 ok = fits(ea, 4, msz);
+                if (ok == 0) { break; }
+                var 1 z = store_le(m + ea, 4, lds 1 ra);
+                pc = pc + 1;
+                fuel = fuel - 1;
+                st k, pc;
+                st (k + 8), fuel;
+                continue;
+              }
+            }
+          } else {
+            var ra = r + ((w >>> 8) & 255);
+            var rb = r + ((w >>> 16) & 255);
+            var x = lds 1 (e + 8);
+            var ea = (lds 1 rb) + x;
+            var 1 ok = fits(ea, 8, msz);
+            if (ok == 0) { break; }
+            var 1 z = store_le(m + ea, 8, lds 1 ra);
+            pc = pc + 1;
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          }
+        }
+      } else {
+        if (kd <+ 25) {
+          if (kd <+ 24) {
+            pc = lds 1 (e + 8);
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          } else {
+            var ra = r + ((w >>> 8) & 255);
+            if ((lds 1 ra) == 0) { pc = pc + 1; } else { pc = lds 1 (e + 8); }
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          }
+        } else {
+          if (kd <+ 26) {
+            var ra = r + ((w >>> 8) & 255);
+            st ra, pc + 1;
+            pc = lds 1 (e + 8);
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          } else {
+            var ra = r + ((w >>> 8) & 255);
+            var t = lds 1 ra;
+            if (clen <=+ t) { break; }
+            pc = t;
+            fuel = fuel - 1;
+            st k, pc;
+            st (k + 8), fuel;
+            continue;
+          }
+        }
+      }
+    }
+    break;
+  }
+  return 0;
+}
+
+// vm_run, from the table at pt: steps until the status is no longer 0, and returns it.
+fun vm_fast(1 k, 1 pt) {
+  var s = lds 1 (k + 16);
+  while (s == 0) {
+    if ((lds 1 k) <+ (lds 1 (k + 64))) {
+      var 1 y = fast_loop(k, pt);
+    }
+    var 1 z = vm_step(k);
+    s = lds 1 (k + 16);
+  }
+  return s;
+}

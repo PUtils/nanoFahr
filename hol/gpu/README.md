@@ -57,6 +57,7 @@ which words a thread touches can depend on the data.
 | Theorem | What it says |
 |---|---|
 | `chan_step_frame` | No operation changes the instance's memory size or a buffer's size, or removes a buffer or kernel, or takes buffers past the grant; only Download writes the instance's memory, and only inside its range |
+| `chan_step_limits` | Nor past the grant's other limits: how many buffers, how many kernels, and the kernels' cells |
 | `dec_enc_kernel`, `load_kernel_bytes` | A kernel the loader accepts reads back from its encoding, and LoadKernel of its bytes loads exactly it |
 
 `gpuSweepScript.sml`, the schedule FahrGPU's interpreter will run:
@@ -79,8 +80,8 @@ which kernels do, since all threads start at the body.
 - **Checking the rules.** `dispatch_ok` is semantic. Nothing yet decides it from a kernel; a checker or the translator has to prove it.
 - **The dispatch frame theorem**, that a dispatch changes only the buffers it names, which the two-machine proof needs.
 - **Testing.** The arithmetic has been evaluated on a few values, not run against a conformance suite.
-- **The interpreter** (step 2) is in [`interp`](interp/README.md), proved against `dispatch` but for the float operations and the
-  loader.
+- **The interpreter** (step 2) is in [`interp`](interp/README.md), proved against `dispatch`, floats and the loader included; what
+  writes the buffer table, the bounds and the buffers is the channel's, step 3.
 
 ## Building
 

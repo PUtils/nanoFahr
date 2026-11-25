@@ -39,7 +39,7 @@ $(BUILD)/nfrun: hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
 
 lib: $(BUILD)/libnfvm.a
 
-$(BUILD)/nf_vm_pk.S: hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/api.pnk
+$(BUILD)/nf_vm_pk.S: hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk
 	mkdir -p $(BUILD)
 	cat $^ > $(BUILD)/api_all.pnk
 	"$(CAKE)/cake" --pancake --target=arm8 --main_return=true < $(BUILD)/api_all.pnk > $@

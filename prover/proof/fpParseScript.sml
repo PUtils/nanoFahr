@@ -90,6 +90,7 @@ Definition parse_def:
        | t :: r =>
            (case t of
               TYV v => parse (GArrays (TVar v)) r
+            | NUMT n => parse (GArrays (TCon n [])) r
             | SYM s =>
                 if s = "(" then
                   (case parse (GTys ")") r of
@@ -249,6 +250,7 @@ Definition parse_def:
          | t :: r =>
              (case t of
                 NUMT n => SOME (RE (Num n), r)
+              | STR x => SOME (RE (Str x), r)
               | ID k =>
                   if k = "true" then SOME (RE (Bool T), r)
                   else if k = "false" then SOME (RE (Bool F), r)

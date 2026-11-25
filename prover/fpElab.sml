@@ -13,6 +13,10 @@ structure S = fpSyntax
 val _ = fpSyntax.keywords   (* so that Holmake sees the dependency *)
 
 exception Elab of string * int          (* message, line *)
+
+(* For finding a slow step: each step's line, as it starts, and each rerun without a fact. *)
+val verbose = ref false
+fun say msg = if !verbose then (print msg; TextIO.flushOut TextIO.stdOut) else ()
 fun err line msg = raise Elab (msg, line)
 
 (* ---- What a file can see ---- *)
@@ -30,7 +34,14 @@ val aliases =
    ("signed_less", ("words", "word_lt")), ("signed_less_eq", ("words", "word_le")),
    ("sign_extend", ("words", "sw2sw")), ("resize", ("words", "w2w")), ("unsigned_div", ("words", "word_div")),
    ("unsigned_mod", ("words", "word_mod")),
-   ("update", ("combin", "UPDATE")), ("to_int", ("integer", "int_of_num"))]
+   ("update", ("combin", "UPDATE")), ("to_int", ("integer", "int_of_num")),
+   ("unsigned_greater", ("words", "word_hi")), ("unsigned_greater_eq", ("words", "word_hs")),
+   ("shift_left", ("words", "word_lsl")), ("bit_and", ("words", "word_and")), ("bit_or", ("words", "word_or")),
+   ("power", ("arithmetic", "EXP")), ("append", ("list", "APPEND")), ("replicate", ("rich_list", "REPLICATE")),
+   ("genlist", ("list", "GENLIST")), ("every", ("list", "EVERY")), ("unwrap", ("option", "THE")),
+   ("uncurry", ("pair", "UNCURRY")), ("arbitrary", ("bool", "ARB")),
+   ("empty_map", ("finite_map", "FEMPTY")), ("map_update", ("finite_map", "FUPDATE")),
+   ("map_lookup", ("finite_map", "FLOOKUP"))]
 
 fun alias_of c =
   let val {Name, Thy, ...} = dest_thy_const c in
@@ -41,6 +52,8 @@ fun assoc x [] = NONE
   | assoc x ((k, v) :: rest) = if x = k then SOME v else assoc x rest
 
 fun in_scope thy = thy = current_theory () orelse mem thy (!imports) orelse mem thy prelude
+
+fun is_digits n = size n > 0 andalso CharVector.all Char.isDigit n
 
 fun find_const_opt line x =
   case assoc x aliases of
@@ -57,6 +70,17 @@ fun find_const_opt line x =
                  | [] => (case from prelude of c :: _ => SOME c | [] => NONE))
       end
 
+(* to_word64(n) and resize_to_word64(w): a conversion to a word of a named size, for where nothing else fixes the size. *)
+fun sized prefix x =
+  if String.isPrefix prefix x andalso is_digits (String.extract (x, size prefix, NONE))
+  then SOME (valOf (Int.fromString (String.extract (x, size prefix, NONE)))) else NONE
+fun sized_const x =
+  case sized "to_word" x of
+    SOME k => SOME (inst [alpha |-> fcpSyntax.mk_int_numeric_type k] (prim_mk_const {Thy = "words", Name = "n2w"}))
+  | NONE => (case sized "resize_to_word" x of
+               SOME k => SOME (inst [beta |-> fcpSyntax.mk_int_numeric_type k] (prim_mk_const {Thy = "words", Name = "w2w"}))
+             | NONE => NONE)
+
 fun find_const line x =
   case find_const_opt line x of
     SOME c => c
@@ -67,7 +91,31 @@ fun find_const line x =
 val num_ty = numSyntax.num
 fun word_ty k = wordsSyntax.mk_word_type (fcpSyntax.mk_int_numeric_type k)
 
+(* A type name, among those in scope with as many arguments as it is given: this file's, then the imports', then the library's. *)
+fun find_type line n nargs =
+  let val cands = List.filter (fn {Thy, Tyop} => in_scope Thy andalso Type.op_arity {Thy = Thy, Tyop = Tyop} = SOME nargs)
+                              (Type.decls n)
+      fun from p = List.filter (fn {Thy, ...} => p Thy) cands
+  in case from (fn t => t = current_theory ()) of
+       [c] => c
+     | _ => (case from (fn t => mem t (!imports)) of
+               [c] => c
+             | c :: _ :: _ => err line ("the type " ^ n ^ " is defined in more than one imported theory: " ^
+                                        String.concatWith ", " (map #Thy (from (fn t => mem t (!imports)))))
+             | [] => (case cands of
+                        c :: _ => c
+                      | [] => if List.exists (fn {Thy, ...} => in_scope Thy) (Type.decls n)
+                              then err line ("the type " ^ n ^ " does not take " ^ Int.toString nargs ^ " arguments")
+                              else err line ("unknown type " ^ n)))
+  end
+
 fun hol_ty line (t : S.ty) : hol_type =
+  case t of
+    S.TCon (n, []) =>
+      if is_digits n then fcpSyntax.mk_numeric_type (Arbnum.fromString n)
+      else if n = "num" then num_ty else hol_ty' line t
+  | _ => hol_ty' line t
+and hol_ty' line (t : S.ty) : hol_type =
   case t of
     S.TCon ("num", []) => num_ty
   | S.TCon ("bool", []) => bool
@@ -81,13 +129,9 @@ fun hol_ty line (t : S.ty) : hol_type =
          List.all Char.isDigit (explode (String.extract (n, 4, NONE)))
       then word_ty (valOf (Int.fromString (String.extract (n, 4, NONE))))
       else
-        (case List.filter (fn {Thy, ...} => in_scope Thy) (Type.decls n) of
-           [] => err line ("unknown type " ^ n)
-         | {Thy, Tyop} :: _ =>
-             let val arity = valOf (Type.op_arity {Thy = Thy, Tyop = Tyop}) in
-               if arity <> length args then err line ("the type " ^ n ^ " takes " ^ Int.toString arity ^ " arguments")
-               else mk_thy_type {Thy = Thy, Tyop = Tyop, Args = map (hol_ty line) args}
-             end)
+        let val {Thy, Tyop} = find_type line n (length args) in
+          mk_thy_type {Thy = Thy, Tyop = Tyop, Args = map (hol_ty line) args}
+        end
   | S.TVar v => mk_vartype v
   | S.TFun (args, r) => List.foldr (op -->) (hol_ty line r) (map (hol_ty line) args)
   | S.TTuple ts => pairSyntax.list_mk_prod (map (hol_ty line) ts)
@@ -107,6 +151,7 @@ fun surface_ty ty : S.ty =
   else if ty = num_ty then S.TCon ("num", [])
   else if ty = bool then S.TCon ("bool", [])
   else if ty = intSyntax.int_ty then S.TCon ("int", [])
+  else if fcpSyntax.is_numeric_type ty then S.TCon (Arbnum.toString (fcpSyntax.dest_numeric_type ty), [])
   else if wordsSyntax.is_word_type ty then
     (S.TCon ("word" ^ Int.toString (fcpSyntax.dest_int_numeric_type (wordsSyntax.dest_word_type ty)), [])
      handle HOL_ERR _ => S.TCon ("word", [surface_ty (wordsSyntax.dest_word_type ty)]))
@@ -162,10 +207,21 @@ val binops =
    (intSyntax.is_leq, intSyntax.dest_leq, "<="), (intSyntax.is_greater, intSyntax.dest_greater, ">"),
    (intSyntax.is_geq, intSyntax.dest_geq, ">=")]
 
+(* An mlstring literal, implode "host", as CakeML's «host» is. *)
+fun is_strlit tm =
+  is_comb tm andalso is_const (rator tm) andalso
+  (let val {Name, Thy, ...} = dest_thy_const (rator tm) in Name = "implode" andalso Thy = "mlstring" end) andalso
+  stringSyntax.is_string_literal (rand tm)
+
 fun delab tm : S.expr =
   if is_var tm then S.Id (fst (dest_var tm))
   else if numSyntax.is_numeral tm then S.Num (Arbnum.toString (numSyntax.dest_numeral tm))
   else if wordsSyntax.is_word_literal tm then S.Num (Arbnum.toString (wordsSyntax.dest_word_literal tm))
+  else if is_strlit tm then S.Str (stringSyntax.fromHOLstring (rand tm))
+  else if stringSyntax.is_string_literal tm andalso not (listSyntax.is_nil tm) then S.Str (stringSyntax.fromHOLstring tm)
+  else if listSyntax.is_mem tm then S.Bin ("in", delab (fst (listSyntax.dest_mem tm)), delab (snd (listSyntax.dest_mem tm)))
+  else if pred_setSyntax.is_in tm then S.Bin ("in", delab (fst (pred_setSyntax.dest_in tm)), delab (snd (pred_setSyntax.dest_in tm)))
+  else if wordsSyntax.is_word_2comp tm then S.Neg (delab (wordsSyntax.dest_word_2comp tm))
   else if intSyntax.is_int_literal tm andalso not (intSyntax.is_negated tm) then
     S.Num (Arbnum.toString (Arbint.toNat (intSyntax.int_of_term tm)))
   else if intSyntax.is_negated tm then S.Neg (delab (intSyntax.dest_negated tm))
@@ -231,6 +287,7 @@ fun fresh () = (counter := !counter + 1; mk_vartype ("'fpu" ^ Int.toString (!cou
 
 val tsubst : (hol_type * hol_type) list ref = ref []
 val literals : hol_type list ref = ref []
+val negations : hol_type list ref = ref []   (* -x is on int, unless what it is used as says a word *)
 
 fun walk t = if is_uvar t then (case assoc t (!tsubst) of SOME r => walk r | NONE => t) else t
 fun resolve t =
@@ -295,12 +352,24 @@ fun compare line oper t (l, r) =
     else err line (oper ^ " is not defined on " ^ show_ty t)
   end
 
+(* A string literal: a HOL string, or an mlstring, by where it is used. *)
+fun string_literal line str t =
+  let val t = resolve t in
+    if t = stringSyntax.string_ty then stringSyntax.fromMLstring str
+    else if (let val {Thy, Tyop, ...} = dest_thy_type t in Thy = "mlstring" andalso Tyop = "mlstring" end handle HOL_ERR _ => false)
+    then mk_comb (prim_mk_const {Thy = "mlstring", Name = "implode"}, stringSyntax.fromMLstring str)
+    else err line ("the string \"" ^ str ^ "\" cannot be a " ^ show_ty t)
+  end
+
 fun literal line n t =
   let val t = resolve t in
     if t = num_ty then numSyntax.mk_numeral (Arbnum.fromString n)
     else if t = intSyntax.int_ty then intSyntax.term_of_int (Arbint.fromString n)
     else if wordsSyntax.is_word_type t then
-      wordsSyntax.mk_wordi (Arbnum.fromString n, fcpSyntax.dest_int_numeric_type (wordsSyntax.dest_word_type t))
+      (* A word of a size the type leaves open, 'a word, is n2w of the number, as HOL reads 1w there. *)
+      if fcpSyntax.is_numeric_type (wordsSyntax.dest_word_type t)
+      then wordsSyntax.mk_wordi (Arbnum.fromString n, fcpSyntax.dest_int_numeric_type (wordsSyntax.dest_word_type t))
+      else wordsSyntax.mk_n2w (numSyntax.mk_numeral (Arbnum.fromString n), wordsSyntax.dest_word_type t)
     else err line ("the number " ^ n ^ " cannot be a " ^ show_ty t)
   end
 
@@ -375,8 +444,12 @@ fun infer env line (e : S.expr) : hol_type * (unit -> term) =
       (case assoc x env of
          SOME (V ty) => (ty, fn () => mk_var (x, resolve ty))
        | SOME (M e') => infer (List.filter (fn (k, _) => k <> x) env) line e'
-       | NONE => let val c = generic (find_const line x) val ty = flex (type_of c) in (ty, fn () => const_at c ty) end)
+       | NONE =>
+           case sized_const x of
+             SOME c => let val ty = flex (type_of c) in (ty, fn () => const_at c ty) end
+           | NONE => let val c = generic (find_const line x) val ty = flex (type_of c) in (ty, fn () => const_at c ty) end)
   | S.Num n => let val u = fresh () in literals := u :: !literals; (u, fn () => literal line n u) end
+  | S.Str str => let val u = fresh () in (u, fn () => string_literal line str u) end
   | S.Bool b => (bool, fn () => if b then T else F)
   | S.Call (f, args) =>
       let
@@ -394,7 +467,24 @@ fun infer env line (e : S.expr) : hol_type * (unit -> term) =
               end
         val rt = go tf abs 1
       in (rt, fn () => list_mk_comb (bf (), map (fn (_, b) => b ()) abs)) end
-  | S.Field (r, f) =>
+  | S.Field (S.Id thy, x) =>
+      if not (Option.isSome (assoc thy env)) andalso mem thy (!imports) then
+        (* thy.x: the constant x of the imported theory thy, where x alone would name more than one. *)
+        let val c = prim_mk_const {Thy = thy, Name = x}
+                      handle HOL_ERR _ => err line ("the theory " ^ thy ^ " defines no " ^ x)
+            val ty = flex (type_of c)
+        in (ty, fn () => const_at c ty) end
+      else infer_field env line (S.Id thy) x
+  | S.Field (r, f) => infer_field env line r f
+  | S.With (r, fs) => infer_with env line r fs
+  | S.Not a =>
+      let val (ta, ba) = infer env line a in
+        unify_or line (fn _ => "not needs a bool, and " ^ pr a ^ " is not one") bool ta;
+        (bool, fn () => mk_neg (ba ()))
+      end
+  | _ => infer2 env line e
+
+and infer_field env line r f =
       let
         val (tr, br) = infer env line r
         val t = resolve tr
@@ -407,9 +497,18 @@ fun infer env line (e : S.expr) : hol_type * (unit -> term) =
         val rt = fresh ()
         val _ = unify at (t --> rt) handle Mismatch => err line ("the field " ^ f ^ " does not fit " ^ show_ty t)
       in (rt, fn () => mk_comb (const_at acc at, br ())) end
-  | S.With (r, fs) =>
+
+and infer_with env line r fs =
       let
         val (tr, br) = infer env line r
+        (* A base whose type nothing says, as arbitrary is, is of the one record type in scope with all these fields. *)
+        val _ = if not (is_uvar (resolve tr)) then ()
+                else case List.filter (fn ti => let val names = map #1 (TypeBasePure.fields_of ti)
+                                                    val {Thy, ...} = dest_thy_type (TypeBasePure.ty_of ti)
+                                                in in_scope Thy andalso List.all (fn (f, _) => mem f names) fs end
+                                                handle HOL_ERR _ => false) (TypeBase.elts ()) of
+                       [ti] => unify tr (flex (TypeBasePure.ty_of ti))
+                     | _ => ()
         val t = resolve tr
         val _ = if is_uvar t then err line ("cannot tell the type of " ^ pr r ^ ", so not what its fields are") else ()
         val fields = TypeBase.fields_of t handle HOL_ERR _ => []
@@ -430,14 +529,17 @@ fun infer env line (e : S.expr) : hol_type * (unit -> term) =
                                     mk_comb (mk_comb (const_at c ft, combinSyntax.mk_K_1 (bv (), resolve fieldty)), acc))
                                 (br ()) ups)
       end
-  | S.Not a =>
+
+and infer2 env line (e : S.expr) : hol_type * (unit -> term) =
+  case e of
+    S.Neg a =>
       let val (ta, ba) = infer env line a in
-        unify_or line (fn _ => "not needs a bool, and " ^ pr a ^ " is not one") bool ta;
-        (bool, fn () => mk_neg (ba ()))
-      end
-  | S.Neg a =>
-      let val (ta, ba) = infer env line a in
-        unify_or line (fn _ => "unary - is on int only") intSyntax.int_ty ta; (ta, fn () => intSyntax.mk_negated (ba ()))
+        negations := ta :: !negations;
+        (ta, fn () => let val t = resolve ta in
+                        if t = intSyntax.int_ty then intSyntax.mk_negated (ba ())
+                        else if wordsSyntax.is_word_type t then wordsSyntax.mk_word_2comp (ba ())
+                        else err line ("unary - is on int and on words, and " ^ pr a ^ " is a " ^ show_ty t)
+                      end)
       end
   | S.Bin (oper, l, r) =>
       let
@@ -456,7 +558,14 @@ fun infer env line (e : S.expr) : hol_type * (unit -> term) =
         | "implies" => both_bool mk_imp
         | "==" => (same (); (bool, fn () => mk_eq (bl (), br ())))
         | "!=" => (same (); (bool, fn () => mk_neg (mk_eq (bl (), br ()))))
-        | "in" => err line "in is not elaborated yet"
+        | "in" =>
+            (* x in l, of a list, is that x is one of its items; x in s, of a set, that x is a member. *)
+            (case total listSyntax.dest_list_type (resolve tr) of
+               SOME el => (unify_or line (fn (a, b) => "the left of in is a " ^ show_ty b ^ ", and the list holds " ^ show_ty a) el tl;
+                           (bool, fn () => listSyntax.mk_mem (bl (), br ())))
+             | NONE => (unify_or line (fn (a, b) => "the right of in is a list or a set of " ^ show_ty (resolve tl) ^
+                                                   ", and is a " ^ show_ty b) (tl --> bool) tr;
+                        (bool, fn () => pred_setSyntax.mk_in (bl (), br ()))))
         | "subset" => err line "subset is not elaborated yet"
         | _ =>
             if mem oper ["+", "-", "*", "/", "%"] then (same (); (tl, fn () => arith line oper tl (bl (), br ())))
@@ -517,17 +626,20 @@ fun infer env line (e : S.expr) : hol_type * (unit -> term) =
       in (List.foldr (op -->) tb (map #2 vs), fn () => list_mk_abs (map mk_var vs, bb ())) end
   | S.Index _ => err line "indexing is not elaborated yet"
   | S.SetOf _ => err line "set comprehensions are not elaborated yet"
+  | _ => raise Fail "infer2: handled by infer"
 
 (* One expression, to one closed-off HOL term: inference, then literals default to num, then the term is built. *)
 fun elab_expr env line (expected : hol_type option) e =
   let
     val _ = tsubst := []
     val _ = literals := []
+    val _ = negations := []
     val (t, b) = infer env line e
     val _ = case expected of
               SOME x => unify_or line (fn (want, got) => pr e ^ " is a " ^ show_ty got ^ ", but a " ^ show_ty want ^
                                                          " is needed here") (flex x) t
             | NONE => ()
+    val _ = List.app (fn u => if is_uvar (walk u) then unify u intSyntax.int_ty else ()) (!negations)
     val _ = List.app (fn u => if is_uvar (walk u) then unify u num_ty else ()) (!literals)
     val tm = b ()
   in
@@ -545,6 +657,31 @@ val metas : (string * meta) list ref = ref []
 (* Facts read like the surface: n + 1, never SUC n. *)
 fun surface_fact th = PURE_REWRITE_RULE [arithmeticTheory.ADD1] th handle HOL_ERR _ => th
 
+(* Facts a theory adds under names that are words, as it adds methods: a HOL theorem, proved by the kernel, and named here. *)
+val added_facts : (string * thm) list ref = ref []
+fun add_fact name th = added_facts := (name, th) :: List.filter (fn (n, _) => n <> name) (!added_facts)
+
+(* The library's facts, by names that are words. *)
+fun library_facts () = !added_facts @
+  [("add_one", arithmeticTheory.ADD1), ("update", combinTheory.APPLY_UPDATE_THM),
+   ("element", surface_fact listTheory.EL), ("length", surface_fact listTheory.LENGTH),
+   ("to_num_less", wordsTheory.w2n_lt),                          (* to_num(w) < dimword *)
+   ("to_word_of_to_num", wordsTheory.n2w_w2n),                   (* to_word(to_num(w)) == w *)
+   ("to_word_plus", wordsTheory.word_add_n2w),                   (* to_word(a) + to_word(b) == to_word(a + b) *)
+   ("to_word_times", wordsTheory.word_mul_n2w),                  (* to_word(a) * to_word(b) == to_word(a * b) *)
+   ("to_word_equal", wordsTheory.n2w_11),                        (* to_word(a) == to_word(b), mod the word size *)
+   ("shift_left_is_times", wordsTheory.WORD_MUL_LSL),            (* shift_left(w, n) == to_word(power(2, n)) * w *)
+   ("word_plus_assoc", GSYM wordsTheory.WORD_ADD_ASSOC),         (* a + b + c == a + (b + c) *)
+   ("word_size", wordsTheory.dimword_def),
+   ("some_not_none", optionTheory.NOT_SOME_NONE),                (* Some(x) != None *)
+   ("unwrap_some", optionTheory.THE_DEF),                        (* unwrap(Some(x)) == x *)
+   ("zero_plus", CONJUNCT1 arithmeticTheory.ADD),                (* 0 + n == n *)
+   ("to_word_successor", wordsTheory.n2w_SUC),                   (* to_word(n + 1) == to_word(n) + 1 *)
+   ("to_word_unsigned_less", wordsTheory.word_lo_n2w),           (* unsigned_less(to_word(a), to_word(b)), mod the word size *)
+   ("to_word_unsigned_greater_eq", wordsTheory.word_hs_n2w),
+   ("if_true", prove (Term [QUOTE "!c (a:'a) b. c ==> ((if c then a else b) = a)"], rw [])),
+   ("if_false", prove (Term [QUOTE "!c (a:'a) b. ~c ==> ((if c then a else b) = b)"], rw []))]
+
 fun find_fact line n =
   let
     val thys = current_theory () :: !imports
@@ -552,9 +689,11 @@ fun find_fact line n =
       | try (thy :: rest) = (SOME (DB.fetch thy n) handle HOL_ERR _ => try rest)
     fun try_def [] = NONE
       | try_def (thy :: rest) = (SOME (DB.fetch thy (n ^ "_def")) handle HOL_ERR _ => try_def rest)
-    val lib = [("add_one", arithmeticTheory.ADD1), ("update", combinTheory.APPLY_UPDATE_THM),
-               ("element", surface_fact listTheory.EL),
-               ("length", surface_fact listTheory.LENGTH)]
+    val lib = library_facts ()
+    (* A library name's definition, by the library name: resize is w2w's. *)
+    fun alias_def () = case assoc n aliases of
+                         SOME (thy, c) => (SOME (DB.fetch thy (c ^ "_def")) handle HOL_ERR _ => NONE)
+                       | NONE => NONE
   in
     case try thys of
       SOME th => surface_fact th
@@ -562,7 +701,9 @@ fun find_fact line n =
                  SOME th => surface_fact th
                | NONE => (case assoc n lib of
                             SOME th => th
-                          | NONE => err line ("no theorem or definition named " ^ n ^ " in this file or its imports")))
+                          | NONE => (case alias_def () of
+                                       SOME th => surface_fact th
+                                     | NONE => err line ("no theorem or definition named " ^ n ^ " in this file or its imports"))))
   end
 
 fun fact_name line (S.Id n) = n
@@ -586,10 +727,26 @@ fun hol_msg e = Feedback.exn_to_string e
 fun closing line what (tac : tactic) : tactic = fn g =>
   let val (gs, v) = tac g handle e as Elab _ => raise e
                                | e => err line (what ^ " failed (" ^ hol_msg e ^ ").\n    The goal was:\n" ^ show_goal g)
-  in if null gs then (gs, v) else err line (what ^ " did not finish. What is left:\n" ^ show_goal (hd gs)) end
+  in if null gs then (say ("      closed at line " ^ Int.toString line ^ "\n");
+                      (gs, fn ths => let val th = v ths in say ("      built line " ^ Int.toString line ^ "\n"); th end))
+     else err line (what ^ " did not finish. What is left:\n" ^ show_goal (hd gs)) end
 
-val methods = ["simplify", "rewrite", "use", "apply", "forward", "cases", "split_case", "split_ifs", "split_pairs", "strip", "arith",
-               "algebra", "by_contradiction"]
+val builtin_methods = ["simplify", "rewrite", "use", "apply", "forward", "cases", "split_case", "split_ifs", "split_pairs", "strip",
+                       "arith", "algebra", "by_contradiction", "bits", "compute", "at", "substitute", "split_cases", "opposites"]
+
+(* Methods a theory adds for its own kind of goal, such as running a VM's code: a name, and a tactic given the facts of the by.
+   They are automation at the leaves like the others, and their facts must be needed like the others'. *)
+val library_methods : (string * (thm list -> tactic)) list ref = ref []
+(* True while a step is run again without one of its facts, so that a theory's method can bound its work there: a rerun that
+   stops short only keeps the fact, so a bound never refuses a theorem, and a bound in steps, not time, gives the same answer on
+   every machine. *)
+val rerunning = ref false
+
+fun add_method name f =
+  library_methods := (name, f) :: List.filter (fn (n, _) => n <> name) (!library_methods)
+
+fun all_methods () = builtin_methods @ map #1 (!library_methods)
+fun is_method n = mem n (all_methods ())
 
 fun method ctx line shared (name, args) : tactic =
   let fun facts () = map (find_fact line o fact_name line) args @ shared
@@ -609,18 +766,44 @@ fun method ctx line shared (name, args) : tactic =
     | "arith" => (fn g => (gvs (SF numSimps.ARITH_ss :: SF intSimps.INT_ARITH_ss :: facts ())
                            THEN TRY (DECIDE_TAC ORELSE intLib.ARITH_TAC)) g)
     | "by_contradiction" => CCONTR_TAC
+ | "at" => (fn (g as (asl, _)) =>
+                 let val tms = map (fn a => elab_in ctx g line NONE a) args
+                     val _ = if null tms then err line "at takes the values to use a fact for all at" else ()
+                     fun inst a =
+                       let val (vs, _) = strip_forall a in
+                         if length vs >= length tms andalso
+                            ListPair.all (fn (v, t) => type_of v = type_of t) (List.take (vs, length tms), tms)
+                         then SOME (ISPECL tms (ASSUME a)) else NONE
+                       end
+                     val ths = List.mapPartial inst asl
+                 in if null ths then err line ("at: no fact here holds for all values like " ^
+                                               String.concatWith ", " (map show_term tms))
+                    (* Simplified on its own first: with the fact it came from, the simplifier would rewrite it away. *)
+                    else MAP_EVERY (fn th => ASSUME_TAC (SIMP_RULE (srw_ss ()) [SF numSimps.ARITH_ss] (BETA_RULE th))) ths g end)
+ | "substitute" => (fn g => ASM_REWRITE_TAC (facts ()) g)
+    | "opposites" => (fn (g as (asl, w)) =>
+                        (* A goal where one fact is the negation of another, word for word, is closed; others are left. *)
+                        if not (null args) then err line "opposites takes no arguments"
+                        else case List.find (fn a => List.exists (fn b => aconv b (mk_neg a)) asl) asl of
+                               SOME a => ACCEPT_TAC (CONTR w (MP (NOT_ELIM (ASSUME (mk_neg a))) (ASSUME a))) g
+                             | NONE => ALL_TAC g)
+    | "split_cases" => (fn g => (if null args then BasicProvers.EVERY_CASE_TAC else err line "split_cases takes no arguments") g)
+    | "bits" => (fn g => (if null args then blastLib.BBLAST_TAC else err line "bits takes no arguments") g)
+    | "compute" => (fn g => (if null args then EVAL_TAC else err line "compute takes no arguments") g)
     | "algebra" => (fn (g as (_, w)) =>
                       if not (null args) then err line "algebra takes no arguments"
                       else if is_eq w andalso type_of (lhs w) = intSyntax.int_ty then
                         (rpt (qpat_x_assum [QUOTE "(_ : int) = _"] mp_tac) THEN intLib.INT_RING_TAC) g
                       else ALL_TAC g)
-    | _ => err line ("no method named " ^ name ^ "; the methods are " ^ String.concatWith ", " methods)
+    | _ => (case assoc name (!library_methods) of
+              SOME f => (fn g => f (facts ()) g)
+            | NONE => err line ("no method named " ^ name ^ "; the methods are " ^ String.concatWith ", " (all_methods ())))
   end
 
 fun reasons_tac ctx line (rs : S.reason list) : tactic =
   let
     (* A bare method name is that method with no arguments. *)
-    val rs = map (fn S.RName n => if mem n methods then S.RCall (n, []) else S.RName n | r => r) rs
+    val rs = map (fn S.RName n => if is_method n then S.RCall (n, []) else S.RName n | r => r) rs
     val shared = List.mapPartial (fn S.RName n => SOME (find_fact line n) | _ => NONE) rs
     val steps = List.mapPartial (fn S.RName _ => NONE | r => SOME r) rs
     fun step (S.RCall c) = method ctx line shared c
@@ -635,14 +818,15 @@ fun reasons_tac ctx line (rs : S.reason list) : tactic =
 (* Each fact a by names must be needed: the step, run again without it, must fail. A fact named at one place may be needed for
    only some of the goals it closes there, as in an arm for several cases, so a fact is needed if it is needed once, and the
    theorem is refused at its end if a fact is never needed. *)
-val fact_methods = ["simplify", "rewrite", "use", "arith", "split_pairs"]
+val builtin_fact_methods = ["simplify", "rewrite", "use", "arith", "split_pairs", "substitute"]
+fun is_fact_method m = mem m builtin_fact_methods orelse Option.isSome (assoc m (!library_methods))
 
-fun bare rs = map (fn S.RName n => if mem n methods then S.RCall (n, []) else S.RName n | r => r) rs
+fun bare rs = map (fn S.RName n => if is_method n then S.RCall (n, []) else S.RName n | r => r) rs
 
 (* The facts of a by, in order, as the place each is written and the name it is written as. *)
 fun fact_slots rs =
   List.concat (map (fn S.RName n => [S.print_reason (S.RName n)]
-                     | S.RCall (m, args) => if mem m fact_methods then map (fn a => S.print_expr 0 a) args else []
+                     | S.RCall (m, args) => if is_fact_method m then map (fn a => S.print_expr 0 a) args else []
                      | _ => []) (bare rs))
 
 (* The same by, without its k-th fact. *)
@@ -652,7 +836,7 @@ fun without k rs =
     fun keep () = (i := !i + 1; !i - 1 <> k)
   in
     List.mapPartial (fn S.RName n => if keep () then SOME (S.RName n) else NONE
-                      | S.RCall (m, args) => if mem m fact_methods then SOME (S.RCall (m, List.filter (fn _ => keep ()) args))
+                      | S.RCall (m, args) => if is_fact_method m then SOME (S.RCall (m, List.filter (fn _ => keep ()) args))
                                              else SOME (S.RCall (m, args))
                       | r => SOME r) (bare rs)
   end
@@ -668,15 +852,28 @@ fun closes (tac : tactic) g = (null (fst (tac g)) handle Interrupt => raise Inte
 
 fun check_needed ctx line rs (tac_of : S.reason list -> tactic) : tactic = fn g =>
   let val result = tac_of rs g
-      val _ = List.foldl (fn (name, k) => (note line k name (not (closes (tac_of (without k rs)) g)); k + 1)) 0 (fact_slots rs)
+      fun rerun0 k = (rerunning := true; let val b = closes (tac_of (without k rs)) g in rerunning := false; b end)
+                     handle e => (rerunning := false; raise e)
+      fun rerun k name =
+        if not (!verbose) then rerun0 k
+        else let val _ = say ("    line " ^ Int.toString line ^ " without " ^ name ^ "\n")
+                 val t0 = Time.now ()
+                 val b = rerun0 k
+             in say ("      " ^ (if b then "closes" else "fails") ^ " without it, in " ^
+                     Time.toString (Time.- (Time.now (), t0)) ^ " s\n"); b end
+      (* A step that does not close is reported as that, so its facts are not tried. *)
+      val _ = if null (fst result) then List.foldl (fn (name, k) => (note line k name (not (rerun k name)); k + 1)) 0 (fact_slots rs)
+              else 0
   in result end
 
 fun unneeded_facts () =
   case List.filter (fn (_, (_, b)) => not b) (!needed) of
     [] => ()
-  | bad => let val ((line, _), (name, _)) = List.last (Listsort.sort (fn (((a, i), _), ((b, j), _)) =>
-                                                                         case Int.compare (b, a) of EQUAL => Int.compare (j, i) | c => c) bad)
-           in err line (name ^ " is not needed here: the step closes without it. A by names the facts it uses, so leave it out") end
+  | bad => let val sorted = Listsort.sort (fn (((a, i), _), ((b, j), _)) => case Int.compare (a, b) of EQUAL => Int.compare (i, j) | c => c) bad
+               val ((line, _), (name, _)) = hd sorted
+               val others = map (fn ((l, _), (n, _)) => n ^ " at line " ^ Int.toString l) (tl sorted)
+           in err line (name ^ " is not needed here: the step closes without it. A by names the facts it uses, so leave it out" ^
+                        (if null others then "" else ". Nor are " ^ String.concatWith ", " others)) end
 
 val default_tac : tactic = fn g => ((gvs [] THEN NO_TAC) ORELSE metis_tac []) g
 
@@ -721,7 +918,9 @@ fun call_tac (ctx : pctx) line f args rs : tactic = fn g =>
         | NONE =>
             (* A theorem of an imported theory takes its arguments in the order of its outer forall, and an implication
                under it is its requires. *)
-            let fun try [] = err line (f ^ " is not a theorem of this file or its imports, so it cannot be called; name a fact in a by instead")
+            let fun try [] = (case assoc f (library_facts ()) of
+                                SOME th => th
+                              | NONE => err line (f ^ " is not a theorem of this file or its imports, so it cannot be called; name a fact in a by instead"))
                   | try (thy :: rest) = (DB.fetch thy f handle HOL_ERR _ => try rest)
                 val th = try (!imports)
                 val (vs, body) = strip_forall (concl th)
@@ -844,6 +1043,7 @@ fun block (ctx : pctx) (ss : S.stmt list) : tactic =
   case ss of
     S.St (line, _) :: _ =>
       (fn g => (trace := (line, (g, Option.map (fn (ih, _, k) => (fst (dest_var k), concl ih)) (#ih ctx))) :: !trace;
+                say ("    step at line " ^ Int.toString line ^ "\n");
                 block' ctx ss g))
   | _ => block' ctx ss
 
@@ -948,9 +1148,16 @@ fun theorem_item line {name, params, requires, decreases, ensures, body, lines} 
           end
       | SOME _ => err line "decreases names a parameter"
     val _ = needed := []
-    val th = TAC_PROOF (([], goal), tac)
-               handle e as Elab _ => raise e
-                    | e => err line ("the proof of " ^ name ^ " did not go through: " ^ hol_msg e)
+    fun stage what = say ("    " ^ name ^ ": " ^ what ^ "\n")
+    val (gs, v) = tac ([], goal)
+                    handle e as Elab _ => raise e
+                         | e => err line ("the proof of " ^ name ^ " did not go through: " ^ hol_msg e)
+    val _ = if null gs then () else err line ("the proof of " ^ name ^ " did not go through: goals are left")
+    val _ = stage "every step ran; building the theorem"
+    val th = v [] handle e => err line ("the proof of " ^ name ^ " did not go through: " ^ hol_msg e)
+    val _ = if aconv (concl th) goal andalso null (hyp th) then ()
+            else err line ("the proof of " ^ name ^ " proved something else: " ^ thm_to_string th)
+    val _ = stage "built"
     val _ = unneeded_facts ()
     val _ = save_thm (name, th)
   in metas := (name, {params = ps, nreq = nreq}) :: !metas; th end
@@ -1011,7 +1218,18 @@ fun example_item line ss =
                end
              | S.St (l, _) => err l "an example holds asserts only") ss
 
-datatype result = Defined of string * thm | Proved of string * thm | Checked of int
+(* A struct: a HOL record type, by Datatype, with its fields in order. *)
+fun struct_item line {name, fields} =
+  let
+    val _ = if null fields then err line ("the struct " ^ name ^ " has no fields") else ()
+    val _ = if List.exists (fn {Thy, ...} => Thy = current_theory ()) (Type.decls name)
+            then err line ("the type " ^ name ^ " is already defined in this file") else ()
+    val fs = map (fn (t, f) => (f, ParseDatatype.dAQ (hol_ty line t))) fields
+    val _ = Datatype.astHol_datatype [(name, ParseDatatype.Record fs)]
+              handle e => err line ("HOL did not accept the struct " ^ name ^ ": " ^ hol_msg e)
+  in () end
+
+datatype result = Defined of string * thm | Proved of string * thm | Checked of int | Declared of string
 
 fun item (S.Item (line, _, i)) : result list =
   case i of
@@ -1022,6 +1240,7 @@ fun item (S.Item (line, _, i)) : result list =
   | S.Spec r => [Defined (#name r, spec_item line r)]
   | S.Theorem r => [Proved (#name r, theorem_item line r)]
   | S.Example ss => (example_item line ss; [Checked line])
+  | S.Struct r => (struct_item line r; [Declared (#name r)])
   | S.Func r => err line ("the function " ^ #name r ^ " is a program: proofs about programs are not elaborated yet")
 
 (* Elaborate a whole file, in order. Any error stops it, with the file and line. *)
@@ -1038,7 +1257,8 @@ fun load_source name src : result list =
           let val rs = item it handle Elab (msg, line) => raise Failed (name, line, msg)
               val _ = List.app (fn Defined (n, _) => print ("  spec     " ^ n ^ "\n")
                                  | Proved (n, _) => print ("  theorem  " ^ n ^ "\n")
-                                 | Checked l => print ("  example  at line " ^ Int.toString l ^ "\n")) rs
+                                 | Checked l => print ("  example  at line " ^ Int.toString l ^ "\n")
+                                 | Declared n => print ("  struct   " ^ n ^ "\n")) rs
           in go rest (List.revAppend (rs, acc)) end
   in go items [] end
 

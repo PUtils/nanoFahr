@@ -37,7 +37,7 @@ The probes are what the backend chooser runs at start. The rest is what a device
 
 Apple's GPU through three backends, and a second Vulkan that is not Apple's:
 
-| Backend | How | What you need to do |
+| Backend | How | What it needs |
 |---|---|---|
 | Metal | Directly | Nothing: Xcode's command-line tools have it |
 | Vulkan on Metal | MoltenVK, from LunarG's Vulkan SDK | Install the Vulkan SDK for macOS from vulkan.lunarg.com: free, no account |
@@ -60,7 +60,7 @@ $0.010. Either way the standard runners have no GPU, so CI runs the software GPU
 Public, that is free on every push. While private, once a week is under $1 a month, and on every push it would use up the $12
 quickly.
 
-**What you need to do:** nothing until there is a backend to test. Then add one workflow file. GitHub Actions is already on for the
+**What it needs:** nothing until there is a backend to test. Then add one workflow file. GitHub Actions is already on for the
 repository, and with no payment method on file it stops at the $12 rather than charging.
 
 ### 3. Real phones, a few times a day
@@ -72,8 +72,8 @@ suite through Vulkan, then through OpenGL ES 3.1, the fallback on older Android,
 Firebase Test Lab is being shut down on 2027-09-30, and Google points to its Developer Device Platform instead. So this tier is
 short-lived, and its successor's free quota is not known yet.
 
-**What you need to do:** create a Firebase project on the Spark plan, which needs a Google account and no payment method, then
-install the `gcloud` command-line tool and sign in. Each run is then one `gcloud firebase test android run` command.
+**What it needs:** a Firebase project on the Spark plan, which needs a Google account and no payment method, and
+the `gcloud` command-line tool, signed in. Each run is then one `gcloud firebase test android run` command.
 
 ### 4. Every device, in the field
 
@@ -91,8 +91,7 @@ This is the tier that reaches cards nobody here owns, and the only one that grow
 
 Reports from the page and from audit mode build the deny list: which backend not to use on which GPU and driver.
 
-**What you need to do:** host the page. A Claude artifact can hold it and collect the reports in its own database, privately,
-shared by link. GitHub Pages also works, and is free once the repository is public. Then share
+**What it needs:** a host for the page and a place to collect the reports. GitHub Pages works, and is free once the repository is public. Then share
 the link with anyone willing to open it, and later make reporting part of programs that use FahrGPU, off unless the user agrees.
 
 ### 5. Platforms without a GPU, in emulators
@@ -111,7 +110,7 @@ anyway, not a vendor's closed driver.
 Each runs the frame tests and compares hashes with the interpreter on this Mac. All are free, run locally, and run headless in CI's
 Linux runner.
 
-**What you need to do:** nothing until the ports exist. Then install QEMU and DOSBox-X with Homebrew.
+**What it needs:** nothing until the ports exist. Then install QEMU and DOSBox-X with Homebrew.
 
 ## Which backend a device may use
 

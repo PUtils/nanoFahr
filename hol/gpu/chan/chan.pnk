@@ -1,0 +1,330 @@
+// The channel between a nanoFahr instance and its FahrGPU instance (hol/gpu/channel.md), in Pancake: gpu_chan does one operation of
+// gpuChannelScript.sml's chan_step, as gpuSysScript.sml's chan_io reads it from a hostio call, on the GPU block at g and the instance's
+// memory. It runs inside the VM, called by vm_gpu_step (hol/vm/gpurun.pnk); a dispatch is FahrGPU's interpreter (gpu.pnk) on a kernel
+// the loader (gpuload.pnk) built.
+//
+// The GPU block at g, one cell each:
+//   g+0 how many bytes the last call answered
+//   g+8 max_words, g+16 max_work, g+24 max_buffers, g+32 max_kernels, g+40 max_kernel_cells, g+192 max_scratch: the grant
+//   g+48 the buffers' words, g+56 how many buffers, g+64 how many kernels, g+72 the kernels' cells: what is used of it
+//   g+80 the buffer table, two cells per buffer: its first word's address and its size
+//   g+88 the buffer words, max_words cells
+//   g+96 the kernel table, one cell per kernel: its loader block
+//   g+104 the kernels' region: their blocks from the bottom, max_kernel_cells cells and the slack after
+//   g+112 the slack, in cells: enough that a kernel from the most words a call can bring always fits, so the loader can tell a
+//         kernel it refuses from one that does not fit
+//   g+120 the staging words, g+128 how many: a call's input as words, one a cell
+//   g+136 a dispatch's control block, 25 cells; g+144 its buffer table, two cells per buffer named; g+152 its loop bounds
+//   g+160 1 once an image is presented, g+168 its width, g+176 its height, g+184 its words, max_words cells
+//   g+200 a dispatch's working space, max_scratch cells
+//
+// Buffer words are 32-bit values held zero-extended, one a cell, as the interpreter holds them.
+
+// The little-endian 32-bit word at byte a, and the four bytes of v's low word written from a.
+fun rdw(1 a) {
+  return (ld8 a) | ((ld8 (a + 1)) << 8) | ((ld8 (a + 2)) << 16) | ((ld8 (a + 3)) << 24);
+}
+
+fun wrw(1 a, 1 v) {
+  st8 a, v;
+  st8 (a + 1), (v >>> 8);
+  st8 (a + 2), (v >>> 16);
+  st8 (a + 3), (v >>> 24);
+  return 0;
+}
+
+// The refusal with code c: the code with the top bit set.
+fun refused(1 c) {
+  return (1 << 63) | c;
+}
+
+// The cells an expression's node and its children take, and a statement's: gpuChannel's exp_cells and stmt_cells, from the tree.
+fun ecells(1 a) {
+  var t = lds 1 a;
+  if ((t == 0) || (t == 1)) { return 2; }
+  if (t == 7) {
+    var 1 x = ecells(lds 1 (a + 16));
+    return x + 3;
+  }
+  if (t == 8) {
+    var 1 x = ecells(lds 1 (a + 16));
+    var 1 y = ecells(lds 1 (a + 24));
+    return (x + y) + 4;
+  }
+  return 1;
+}
+
+fun scells(1 a) {
+  var t = lds 1 a;
+  if (t == 1) {
+    var 1 x = ecells(lds 1 (a + 16));
+    return x + 3;
+  }
+  if (t == 2) {
+    var 1 x = ecells(lds 1 (a + 24));
+    return x + 4;
+  }
+  if (t == 3) {
+    var 1 x = ecells(lds 1 (a + 16));
+    var 1 y = ecells(lds 1 (a + 24));
+    return (x + y) + 4;
+  }
+  if (t == 4) {
+    var 1 x = ecells(lds 1 (a + 24));
+    var 1 y = ecells(lds 1 (a + 32));
+    return (x + y) + 5;
+  }
+  if (t == 6) {
+    var 1 x = scells(lds 1 (a + 8));
+    var 1 y = scells(lds 1 (a + 16));
+    return (x + y) + 3;
+  }
+  if (t == 7) {
+    var 1 x = ecells(lds 1 (a + 8));
+    var 1 y = scells(lds 1 (a + 16));
+    var 1 z = scells(lds 1 (a + 24));
+    return ((x + y) + z) + 4;
+  }
+  if (t == 8) {
+    var 1 x = scells(lds 1 (a + 24));
+    return x + 4;
+  }
+  return 1;
+}
+
+// A statement's rank (gpuMachine's srank) under the nb bounds from bd, or c if it is c or more; c is at most 2^31.
+fun srank(1 a, 1 bd, 1 nb, 1 c) {
+  var t = lds 1 a;
+  var r = 1;
+  if ((t == 6) || (t == 7)) {
+    var o = 8;
+    if (t == 7) { o = 16; }
+    var 1 x = srank(lds 1 (a + o), bd, nb, c);
+    var 1 y = srank(lds 1 (a + (o + 8)), bd, nb, c);
+    r = (x + y) + 1;
+  }
+  if (t == 8) {
+    var b = lds 1 (a + 16);
+    var bv = 0;
+    if (b <+ nb) { bv = lds 1 (bd + (b << 3)); }
+    if (c <+ bv) { bv = c; }
+    var 1 x = srank(lds 1 (a + 24), bd, nb, c);
+    r = (bv * (x + 2)) + 2;
+  }
+  if (c <+ r) { r = c; }
+  return r;
+}
+
+// Create n: a buffer of n words, all 0.
+fun chan_create(1 g, 1 n) {
+  var wu = lds 1 (g + 48);
+  var nb = lds 1 (g + 56);
+  if ((lds 1 (g + 8)) <+ (wu + n)) { return refused(3); }
+  if ((lds 1 (g + 24)) <=+ nb) { return refused(3); }
+  var a = (lds 1 (g + 88)) + (wu << 3);
+  var e = (lds 1 (g + 80)) + (nb << 4);
+  st e, a;
+  st (e + 8), n;
+  var i = 0;
+  while (i <+ n) {
+    st (a + (i << 3)), 0;
+    i = i + 1;
+  }
+  st (g + 48), (wu + n);
+  st (g + 56), (nb + 1);
+  return nb;
+}
+
+// Upload b, off: the len words from byte a into buffer b from word off.
+fun chan_upload(1 g, 1 b, 1 off, 1 a, 1 len) {
+  if ((lds 1 (g + 56)) <=+ b) { return refused(1); }
+  var e = (lds 1 (g + 80)) + (b << 4);
+  if ((lds 1 (e + 8)) <+ (off + len)) { return refused(4); }
+  var d = (lds 1 e) + (off << 3);
+  var i = 0;
+  while (i <+ len) {
+    var 1 w = rdw(a + (i << 2));
+    st (d + (i << 3)), w;
+    i = i + 1;
+  }
+  return 0;
+}
+
+// Download b, off: the len words of buffer b from word off, as bytes from byte y.
+fun chan_download(1 g, 1 b, 1 off, 1 y, 1 len) {
+  if ((lds 1 (g + 56)) <=+ b) { return refused(1); }
+  var e = (lds 1 (g + 80)) + (b << 4);
+  if ((lds 1 (e + 8)) <+ (off + len)) { return refused(4); }
+  var s = (lds 1 e) + (off << 3);
+  var i = 0;
+  while (i <+ len) {
+    var 1 z = wrw(y + (i << 2), lds 1 (s + (i << 3)));
+    i = i + 1;
+  }
+  st g, (len << 2);
+  return 0;
+}
+
+// The n words from byte a into the staging cells.
+fun stage(1 g, 1 a, 1 n) {
+  var sw = lds 1 (g + 120);
+  var i = 0;
+  while (i <+ n) {
+    var 1 w = rdw(a + (i << 2));
+    st (sw + (i << 3)), w;
+    i = i + 1;
+  }
+  return 0;
+}
+
+// LoadKernel: the kernel in the n words from byte a. The block goes where the kernels' cells end; load given the cells left takes
+// the kernel exactly if there is room for it, and given the slack too, exactly if it is a kernel.
+fun chan_load(1 g, 1 a, 1 n) {
+  var 1 z = stage(g, a, n);
+  var sw = lds 1 (g + 120);
+  var nk = lds 1 (g + 64);
+  var cu = lds 1 (g + 72);
+  var rem = (lds 1 (g + 40)) - cu;
+  var L = (lds 1 (g + 104)) + (cu << 3);
+  var r = 0;
+  if (nk <+ (lds 1 (g + 32))) {
+    var 1 q = load(L, sw, n, rem);
+    r = q;
+  }
+  if (r == 1) {
+    var 1 c = scells(L + 64);
+    st ((lds 1 (g + 96)) + (nk << 3)), L;
+    st (g + 64), (nk + 1);
+    st (g + 72), ((cu + c) + 8);
+    return nk;
+  }
+  var 1 q2 = load(L, sw, n, rem + (lds 1 (g + 112)));
+  if (q2 == 1) { return refused(3); }
+  return refused(5);
+}
+
+// Dispatch, from the n words from byte a: kernel, workgroups, threads per workgroup, how many buffers, the buffers, the bounds.
+fun chan_dispatch(1 g, 1 a, 1 n) {
+  if (n <+ 4) { return refused(7); }
+  var 1 kh = rdw(a);
+  var 1 ng = rdw(a + 4);
+  var 1 gs = rdw(a + 8);
+  var 1 nh = rdw(a + 12);
+  if ((n - 4) <+ nh) { return refused(7); }
+  if ((lds 1 (g + 64)) <=+ kh) { return refused(2); }
+  var nb = lds 1 (g + 56);
+  var j = 0;
+  while (j <+ nh) {
+    var 1 h = rdw(a + ((4 + j) << 2));
+    if (nb <=+ h) { return refused(1); }
+    j = j + 1;
+  }
+  var L = lds 1 ((lds 1 (g + 96)) + (kh << 3));
+  var nbd = (n - 4) - nh;
+  var bd = lds 1 (g + 152);
+  j = 0;
+  while (j <+ nbd) {
+    var 1 v = rdw(a + ((4 + nh + j) << 2));
+    st (bd + (j << 3)), v;
+    j = j + 1;
+  }
+  var c = (lds 1 (g + 16)) + 1;
+  var 1 sr = srank(L + 64, bd, nbd, c);
+  var x = ng;
+  if (c <+ x) { x = c; }
+  var y = gs;
+  if (c <+ y) { y = c; }
+  var f = x * y;
+  if (c <+ f) { f = c; }
+  f = f * sr;
+  if (c <+ f) { f = c; }
+  if (f == c) { return refused(6); }
+  var nr = lds 1 (L + 32);
+  var d = lds 1 (L + 48);
+  var sh = lds 1 (L + 56);
+  var rem = lds 1 (g + 192);
+  var sc = sh;
+  if (gs != 0) {
+    if ((16777216 <=+ gs) || (16777216 <=+ nr) || (16777216 <=+ d)) { return refused(3); }
+    sc = (((gs * nr) + ((gs * d) * 5)) + gs) + sh;
+  }
+  if (rem <+ sc) { return refused(3); }
+  if ((ng == 0) || (gs == 0)) { return 0; }
+  var k = lds 1 (g + 136);
+  var bt = lds 1 (g + 144);
+  var tb = lds 1 (g + 80);
+  j = 0;
+  while (j <+ nh) {
+    var 1 h = rdw(a + ((4 + j) << 2));
+    st (bt + (j << 4)), (lds 1 (tb + (h << 4)));
+    st (bt + ((j << 4) + 8)), (lds 1 (tb + ((h << 4) + 8)));
+    j = j + 1;
+  }
+  st (k + 48), bt;
+  st (k + 56), nh;
+  st (k + 80), bd;
+  st (k + 88), nbd;
+  var 1 p = prep(k, L, lds 1 (g + 200), rem, gs, ng);
+  var 1 z = dispatch(k);
+  return 0;
+}
+
+// Present b, from the two words from byte a: width and height; the image is a copy of the buffer's first width * height words.
+fun chan_present(1 g, 1 b, 1 a) {
+  var 1 w = rdw(a);
+  var 1 h = rdw(a + 4);
+  if ((lds 1 (g + 56)) <=+ b) { return refused(1); }
+  var e = (lds 1 (g + 80)) + (b << 4);
+  var n = w * h;
+  if ((lds 1 (e + 8)) <+ n) { return refused(7); }
+  var s = lds 1 e;
+  var fr = g + 184;
+  var i = 0;
+  while (i <+ n) {
+    st ((lds 1 fr) + (i << 3)), (lds 1 (s + (i << 3)));
+    i = i + 1;
+  }
+  st (g + 160), 1;
+  st (g + 168), w;
+  st (g + 176), h;
+  return 0;
+}
+
+// One call: x5 says which operation (call_fields), the input is the xl bytes from instance byte xa, the output the yl bytes from ya;
+// m is the instance's memory. Returns the reply word and leaves at g how many bytes were answered, written from ya.
+fun gpu_chan(1 g, 1 x5, 1 m, 1 xa, 1 xl, 1 ya, 1 yl) {
+  st g, 0;
+  var c = x5 & 255;
+  var b = (x5 >>> 8) & 16777215;
+  var off = x5 >>> 32;
+  var a = m + xa;
+  if (c == 1) {
+    var 1 r = chan_create(g, x5 >>> 8);
+    return r;
+  }
+  if (c == 2) {
+    if ((xl & 3) != 0) { return refused(7); }
+    var 1 r = chan_upload(g, b, off, a, xl >>> 2);
+    return r;
+  }
+  if (c == 3) {
+    if ((xl & 3) != 0) { return refused(4); }
+    var 1 r = chan_load(g, a, xl >>> 2);
+    return r;
+  }
+  if (c == 4) {
+    if ((xl & 3) != 0) { return refused(7); }
+    var 1 r = chan_dispatch(g, a, xl >>> 2);
+    return r;
+  }
+  if (c == 5) {
+    var 1 r = chan_download(g, b, off, m + ya, yl >>> 2);
+    return r;
+  }
+  if (c == 6) {
+    if (xl != 8) { return refused(7); }
+    var 1 r = chan_present(g, b, a);
+    return r;
+  }
+  return refused(7);
+}

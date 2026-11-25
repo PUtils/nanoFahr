@@ -1,137 +1,181 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Speed</h1>
 
-The question was whether the machine has to change to get close to C: fuel on every
-instruction, `jr` to any instruction, and a bounds check on every access. The measurements
-say none of the three has to. The cost was in how the interpreter is built, and a translator
-removes most of what is left. What the machine does need is more instructions.
+Fahr compiles to nanoFahr bytecode, so the runtime's speed is Fahr's speed. Today that runtime is `vm.pnk`'s `vm_run`, proved in HOL4
+and compiled by CakeML, and it is slow: about 50 ns a step, 400 to 1,400 times slower than C on the four workloads below. Almost none of
+that is the machine's fault. Fuel on every instruction, `jr` to any instruction and a bounds check on every access all stay. The cost
+is in how the step is written, and how CakeML compiles it.
 
-Nothing here is proved or in `src/` yet. `bench/` is the experiment, and `bench/run.sh`
-reproduces all of it.
+Two steps take it most of the way, each proved equal to the machine, so neither can weaken a theorem:
+
+1. **A prepared interpreter**, `hol/vm/fast.pnk`: decode the code once, then run from the table. Measured at **about 20 times
+   faster** than `vm_run`, 2.0 to 2.9 ns a step; written, tested; its proof is in progress.
+2. **A translator** from `.nfb` to Pancake, carried to machine code by CakeML's compiler theorem. Measured by hand-translating two
+   workloads: **about 100 to 200 times faster** than `vm_run`, 1.2 to 5 times from native C.
+
+`bench/run.sh` reproduces the first table, `bench/bench_tr.c` the translated column.
 
 ## Results
 
-Seconds, best of 3, on one Apple M1 Pro. The workloads are hand-written assembly, so real
-compiler output may do worse. Each one is in `bench/programs/`.
+Seconds, best of 3, on one Apple M1 Pro. Each time is the CPU time of the thread that ran it, asked onto a performance core, because
+other work was running throughout (HOL builds, load average 8 to 19). Wall-clock time moved by up to 3 times between
+runs; CPU time moved by a few percent. The workloads are hand-written assembly in `bench/programs/`, and each run is checked against
+the C version's answer.
 
-| Workload | Now: `nf_step` | Prepared interpreter | Translated to C | Native C |
-|---|---|---|---|---|
-| sieve, byte memory and branches | 2.674 | 0.448 | 0.089 | 0.029 |
-| matmul, 64-bit memory | 2.835 | 0.434 | 0.042 | 0.024 |
-| fib, calls and returns | 3.709 | 0.718 | 0.119 | 0.036 |
-| hash, string-like work | 2.479 | 0.376 | 0.049 | 0.051 |
+| Workload | Steps | `vm_run` | Prepared, `fast.pnk` | Translated by hand | Native C (clang -O2) |
+|---|---|---|---|---|---|
+| sieve, byte memory and branches | 261.6 M | 13.26 | 0.512 | 0.132 | 0.026 |
+| matmul, 64-bit memory | 255.3 M | — | 0.582 | — | 0.009 |
+| fib, calls and returns | 298.6 M | — | 0.860 | — | 0.029 |
+| hash, string-like work | 236.3 M | — | 0.532 | 0.061 | 0.052 |
 
-These figures predate the integer additions, the cost table and the module gate. One later run, on the same
-machine with native C at the same speed, had `nf_step` at 3.110, 3.589, 4.242 and 2.935, which is 14 to 27% slower.
-Translated code had not moved, at 0.091, 0.042, 0.118 and 0.051. The causes have not been separated.
+Per step: `vm_run` about 51 ns (sieve); the prepared interpreter 2.0 to 2.9 ns. Fuel and bounds checks are on in every column but the
+last. TODO: rerun all four on a quiet machine, `vm_run` included.
 
-All four are built with CompCert. Fuel and bounds checks stay on in every column but the last.
+### Where `vm_run`'s time goes
 
-- **Prepared interpreter:** 5.2 to 6.6x faster than today, and it stays in the C subset VST can
-  reason about. It has the same instruction semantics as `nf_step`, so no theorem about the
-  machine has to change.
-- **Translated:** 30 to 67x faster than today, and 1.0 to 3.4x from native C built with the same
-  compiler. Built with clang -O2, it is 1.0 to 2.2x from clang's native C.
-- **Against clang's native C**, the best C available here, CompCert's translated code is 1.0 to
-  4.7x slower, its prepared interpreter 8 to 48x and `nf_step` 51 to 315x.
+A sampling profile of sieve, by function: `vm_step`'s own code 53%, `is_op` 12%, `is_alu` 7.5%, and the rest in `vm_run`, `next`,
+`goto`, `reg` and `alu`. Reading the machine code CakeML produces:
 
-**Once the interpreter is built this way, the compiler matters much less.** `nf_step` is about
-2.2x slower under CompCert than clang. The prepared interpreter is about 1.4x slower.
+- **Decoding every step.** Eight byte loads, then is_op, the module check and four field tests before any instruction runs.
+- **Conditions as values.** `(op == 1) && (a <+ 16) && (b == 0)` becomes three comparisons, each turned into a 0 or 1 by a branch,
+  then combined, then compared again. vm_step tests opcodes in a chain, so `bnz` runs most of the chain first.
+- **Calls.** Every CakeML call checks the stack, allocates a frame, saves each live variable to the stack and sets up a handler: 20 to
+  30 instructions before the callee starts. `reg`, `next` and `goto` are calls, so an `add` makes five.
 
-### Where the interpreter's time went
+Marking the small functions `inline`, which CakeML's Pancake compiler supports and the proofs would not notice, gains only 20%: 51 to
+41 ns. The decode and the chain are most of it.
 
-| Change (each adds to the last), sieve under CompCert | ns per step |
+### What the prepared interpreter does instead
+
+`vm_prep` decodes each instruction once into two words: a kind, the register fields already times 8, and the immediate already
+sign-extended or the jump target. `vm_fast` keeps the pc and the fuel in locals, loads the two words, branches on the kind through a
+tree of `else` chains, and does the instruction. It handles 26 instructions itself: `li`, `mov`, the twelve plain ALU operations, the
+eight loads and stores, `jmp`, `bnz`, `jal` and `jr`. It takes a step only when the step cannot trap: fuel left, the access inside
+memory, the target inside the code, and the pc after it inside the code, which `vm_prep` settles for constant targets and for the last
+instruction. Every other step, a trap among them, goes to `vm_step`, unchanged and from exactly the machine's state.
+
+Measured along the way, sieve, ns per step:
+
+| Change | ns per step |
 |---|---|
-| `nf_step` | 10.22 |
-| Prepare the code once: no decoding, canonical check or calls per step | 2.06 |
-| Settle jump targets and falling off the end while preparing | 1.92 |
-| One comparison per bounds check | 1.91 |
-| Charge fuel per block | 1.73 |
-| Fuse `ltu`+`bnz`, `eq`+`bnz`, `add`+`jmp` | 1.18 |
+| `vm_run` | 50.7 |
+| Prepared table, one loop with the `vm_step` call in it, matched kinds still testing every later kind | 5.2 |
+| The loop in its own function, with no call, so nothing is spilled; `else` chains; one branch per memory width | 3.2 |
+| Writing the pc and the fuel to the control block on every step as well | 3.1 (no change) |
+| Kinds found by a balanced tree, each case ending in `continue` | 2.0 |
 
-The other workloads have a similar shape, and the first line is most of the gain. The
-"fused" tier uses `goto`, which VST has no rule for. Rewritten without it, in `bench/plain.c`,
-it takes 1.59 to 2.40 ns under CompCert and is the figure in the results table.
+The last row is there for the proof: with the control block current after every step, the interpreter's state is the machine's at
+every step, and the invariant is `rep`, the relation the rest of the proofs already use.
+
+The retired C prepared interpreter was 1.6 to 2.4 ns a step under CompCert, so Pancake through CakeML now comes within about 1.2 times
+of it for the same design.
+
+### Further gains measured on the prepared interpreter
+
+Variants of `fast.pnk`, each checked by both test suites (`compare.py` and `fast_diff.py`) and by a fuzzer seeded with fusable pairs
+and aligned accesses. ns per step, CPU time, best of 5, interleaved with the baseline in the same round, load 7 to 13:
+
+| Variant | sieve | matmul | fib | hash | Proof cost |
+|---|---|---|---|---|---|
+| Chain of kind tests (the first version) | 3.01 | 3.48 | 4.29 | 2.94 | — |
+| **Balanced tree, each kind ending in `continue`** (adopted) | 1.95 | 2.26 | 2.85 | 2.17 | none |
+| Tree, plus `ltu`+`bnz`, `eq`+`bnz` and `add`+`jmp` fused, plus one aligned 64-bit access | 1.53 | 2.10 | 2.46 | 1.80 | a two-step lemma; little endian assumed |
+| The same with 64-byte entries holding absolute addresses | 1.49 | 1.69 | 2.17 | 1.58 | the table depends on where the registers are |
+| That, with fuel checked once per straight-line run | 1.65 | 1.87 | 2.38 | 1.62 | (slower: dropped) |
+
+- **The tree is most of it.** A chain tests up to eight kinds before the common ones; a tree with pivots chosen by how often each kind
+  runs takes about three. Reordering the old chain by frequency helped matmul and hurt fib.
+- **Fusion only pays once dispatch is cheap.** In the chain it made fib, matmul and hash slower. A fused entry runs only its first
+  instruction when the fuel is 1, so fuel stays exact, and the second instruction keeps its own entry, so a jump can still land on it.
+- **The aligned path** loads a 64-bit value with one word access when the address is aligned, instead of eight byte loads. Alone it is
+  within noise. It needs the proof to assume a little-endian target: Pancake's byte order is a parameter, and today's proofs hold for
+  either.
+- **Fuel per block is not worth it here.** Checking the fuel once per straight-line run saves three instructions a step and costs a
+  loop level.
+
+What CakeML does with this code, from reading it: a comparison with a constant is three instructions (`mov`, `cmp`, `b.cc`, never `cmp
+#imm` or `cbz`); jumps to jumps are not collapsed, which is why every kind ends in `continue`; stores and byte loads take no offset, so
+`st (k + 8)` is an `add` and a store; and `*` always computes an unused `umulh`. Each is a peephole CakeML's backend could do, proved
+once and paid back in every Pancake program. That is work on CakeML, not here.
+
+### What a translator would gain
+
+`bench/translated.pnk` is sieve and hash as a translator would write them: each register a local, each block charging its fuel on
+entry and trapping when it runs out, each access checked against the memory size. The fuel it uses equals the VM's step count exactly.
+
+| Workload | Translated, all checks | No fuel, no bounds checks | Native C |
+|---|---|---|---|
+| sieve | 0.132 | 0.062 | 0.026 |
+| hash | 0.061 | 0.058 | 0.052 |
+
+So CakeML compiles such code to within 1.2 to 5 times of clang, and the checks cost up to half on sieve, as they did in C. A real
+translator also has to handle `jr` to any instruction, by a dispatch on the target for anything that is not a known entry, so fib and
+other call-heavy code would do worse than these two.
 
 ## The three machine questions
 
-**Fuel per instruction: keep.** A block is charged once on entry. If the fuel will not cover
-the whole block, the instruction takes one step of `nf_step` instead, so running out happens at
-exactly the same instruction with exactly the same fuel left. A trap partway through a block
-refunds the part that did not run. Coarser fuel in the machine would still need a check per
-block, so it would save nothing over this. In translated code, fuel still costs up to 47% of
-the time (below), which is a job for the translator: for example, checking once before a stretch
-of forward blocks.
+These were settled on the retired Rocq and C VM (below), and the HOL4 measurements do not change them.
 
-**`jr` to any instruction: keep.** The translator gives fast entry points to the program's start
-and the return of every `jal`. Any other target leaves for `nf_step` until it reaches one, so it
-stays correct and only that path is slow. Compiling every instruction as a possible entry costs
-real time: fib 45% under CompCert, and sieve and matmul 1.7x and 2.3x under clang. So a `.nfb` file
-could later carry an untrusted list of extra targets, for jump tables and function pointers. A
-wrong list would only cost speed.
+**Fuel per instruction: keep.** The prepared interpreter checks and charges fuel per instruction, and it costs little there. A
+translator charges a block on entry; if the fuel will not cover the whole block, the block's first instruction goes to the interpreter
+instead, so running out happens at exactly the same instruction with the same fuel left. The hand-translated code above does this.
 
-**Bounds checks: keep.** With the check precomputed, removing it entirely gains at most 1% in the
-interpreter under CompCert, and up to 17% under clang. In translated code it gains up to 52%, which
-looks like a case for guard pages. That would mean 32-bit addresses, a signal handler outside
-anything VST or CompCert describes, and a guard-page sandbox that needs an MMU. Rejected: removing
-checks has to come from a proved analysis in the translator, not from the operating system.
+**`jr` to any instruction: keep.** The interpreter's `jr` is a table lookup like any other. A translator gives fast entry points to
+the program's start and the return of every `jal`, and any other target goes to the interpreter until it reaches one. A `.nfb` file
+could later carry an untrusted list of extra targets; a wrong list would only cost speed, and it would be a format change, so it is
+left open.
 
-### What the guarantees cost in translated code
-
-Seconds under CompCert. These are prices for comparison, not candidates.
-
-| Workload | All on | No fuel | No bounds | Neither |
-|---|---|---|---|---|
-| sieve | 0.089 | 0.047 | 0.073 | 0.036 |
-| matmul | 0.042 | 0.034 | 0.020 | 0.019 |
-| fib | 0.119 | 0.082 | 0.085 | 0.054 |
-| hash | 0.049 | 0.050 | 0.050 | 0.050 |
-
-With neither, translated code is about as fast as native C from the same compiler, at 0.8 to
-1.5x. That is the ceiling on this machine.
-
-### Reading a 64-bit value in one access
-
-Loading a 64-bit value as one machine access rather than eight gains 9 to 13% on matmul and fib
-under CompCert, and nothing under clang. It is undefined behaviour in C when the address is not
-aligned, and UBSan reports it, so it stays out of the design. Aligned accesses could get a fast
-path later if the gain justifies the extra proof.
+**Bounds checks: keep.** In the interpreter they are one or two comparisons in a step of about 40 instructions. In translated code
+they cost up to half, which is the case for removing them by a proved analysis in the translator, never by guard pages.
 
 ## What the machine does need
 
-Missing instructions, which matter more than anything above. Software floats cost at least 58
-instructions per operation, `load32` takes 10 and a translator cannot recover either.
-[The instruction additions](instructions.md) cover what to add, with measurements.
+Missing instructions, which matter more than anything above. Software floats cost at least 58 instructions per operation, `load32`
+takes 10, and neither interpreter nor translator can recover that. [The instruction additions](instructions.md) cover what to add.
 
 ## The plan
 
-Each stage is useful on its own, and none can weaken a theorem, because each is proved to
-equal running `nf_step` repeatedly.
+Each stage is proved equal to running `vm_step` repeatedly, so none can weaken a theorem: every theorem about `run`, isolation and
+non-interference included, carries over.
 
-1. **Instruction additions:** decide them first, because every later proof has one case per
-   instruction.
-2. **Proved `nf_prepare` and `nf_run`:** from `bench/tiers.c` and `bench/plain.c`. The theorem:
-   `nf_run` reaches exactly the state of `nf_step` repeated until it stops. Slow cases call
-   `nf_step`, so they reuse its proof, and new instructions can start as slow and gain a fast case
-   later. The other `nf_step` theorems then carry over. This is 5 to 7x and it needs no new
-   platform support. Multi-instance scheduling also needs a version that stops after N steps.
-3. **Translator:** `.nfb` to Clight, written in Rocq and proved to simulate the machine, then
-   CompCert's theorem to machine code. A bug in unproved translator output is a sandbox escape, as
-   it is in `nf_run`, so it ships only proved. Until then, it is a measurement.
+1. **Instruction additions:** decide them first, because every later proof has one case per instruction.
+2. **The prepared interpreter, `vm_prep` and `vm_fast`.** Written in Pancake beside `vm.pnk`. The theorem: from a state `rep`
+   relates to the machine, with the table `vm_prep` wrote, `vm_fast` returns the status of the state `run` stops in, and leaves memory
+   representing it, exactly as `vm_run_implements_run` says of `vm_run`. Slow cases call `vm_step`, so they reuse its proof, and an
+   instruction can start slow and gain a fast case later. Measured about 20 times faster; fusion and the aligned path would take it
+   to about 30. Then into the runner (`nfrun.pnk`, and
+   `nfrun_compiled_correct` redone) and the C API. Several instances need a version that stops after N steps.
+3. **Translator:** `.nfb` to Pancake, written in HOL4, proved to simulate the machine, and joined to CakeML's compiler theorem, as
+   `nfrun_compiled_correct` is today. A bug in unproved translator output is a sandbox escape, so it ships only proved. Measured by
+   hand at 100 to 200 times faster than `vm_run`. Translating to a lower CakeML language than Pancake might do better, at more proof
+   cost; not measured.
 
-**Why ahead of time rather than a JIT.** The output is ordinary native code, so it needs no writable
-and executable memory at run time, which some platforms forbid. Untrusted code that arrives at run
-time, such as a plugin, uses the interpreter. A JIT is not ruled out, but it would be a separate,
-much larger proof, and it was not measured here.
+**Why ahead of time rather than a JIT.** The output is ordinary native code, so it needs no writable and executable memory at run
+time, which some platforms forbid. Untrusted code that arrives at run time, such as a plugin, uses the interpreter. A JIT is not
+ruled out, but it would be a separate, much larger proof.
 
 ## Not established
 
-- **Other CPUs.** One M1 Pro. A single-switch interpreter depends on the branch predictor, so
-  weaker CPUs may do relatively worse.
-- **Real programs.** Four integer loops by hand, with no Fahr compiler output and no host calls in
-  the hot path.
-- **Equivalence.** Differential tests only: 400,000 random programs for the interpreters and
-  32,000 runs for the translator, under CompCert and clang, reaching every ending. 11 of 11 planted
-  bugs were caught. This is evidence that the design is right. It is not a proof.
-- **Proof effort.** Not estimated, and the translator is the large unknown.
-- **"As fast as possible."** Nothing here proves that, and it cannot be proved about real
-  hardware. What was measured is the distance from native C on these workloads.
+- **Other CPUs.** One M1 Pro, shared with other work while measuring.
+- **Real programs.** Four integer loops by hand, no Fahr compiler output, no host calls in the hot path.
+- **The translator's numbers** come from two programs translated by hand, with no `jr` dispatch.
+- **"As fast as possible."** Nothing here proves that, and it cannot be proved about real hardware. What was measured is the distance
+  from native C on these workloads.
+
+## The retired Rocq and C VM
+
+Before the HOL4 version, the VM was C, proved with VST and compiled by CompCert. Its measurements decided the three questions above.
+Seconds, best of 3, on the same M1 Pro, at the tag `rocq-c-final`:
+
+| Workload | `nf_step` | Prepared interpreter | Translated to C | Native C |
+|---|---|---|---|---|
+| sieve | 2.674 | 0.448 | 0.089 | 0.029 |
+| matmul | 2.835 | 0.434 | 0.042 | 0.024 |
+| fib | 3.709 | 0.718 | 0.119 | 0.036 |
+| hash | 2.479 | 0.376 | 0.049 | 0.051 |
+
+All under CompCert, fuel and bounds checks on but in the last column. Where its interpreter's time went, sieve, ns per step: `nf_step`
+10.22; prepared once 2.06; jump targets and falling off the end settled while preparing 1.92; one comparison per bounds check 1.91;
+fuel per block 1.73; `ltu`+`bnz`, `eq`+`bnz` and `add`+`jmp` fused 1.18. In translated code, turning off fuel saved up to 47% and
+turning off bounds checks up to 52%; with neither it was 0.8 to 1.5 times native C from the same compiler. Reading a 64-bit value as
+one access gained 9 to 13% under CompCert and nothing under clang, and stays out: unaligned, it is undefined behaviour in C.

@@ -27,6 +27,12 @@ Proof
   metis_tac[dropw_le, arithmeticTheory.LESS_EQ_LESS_TRANS]
 QED
 
+Theorem dropw_cons_lt:
+  !P l d r. dropw P l = d :: r ==> LENGTH r < LENGTH l
+Proof
+  rpt strip_tac >> qspecl_then [`P`, `l`] mp_tac dropw_le >> simp[]
+QED
+
 (* After a /*: what follows its */. *)
 Definition close_def:
   close [] = NONE /\
@@ -55,6 +61,10 @@ Definition lex_def:
          OPTION_MAP (CONS (ID (c :: takew is_id_char cs ++ takew ($= #"'") r1))) (lex (dropw ($= #"'") r1)))
     else if c = #"'" /\ cs <> [] /\ is_id_start (HD cs) then
       OPTION_MAP (CONS (TYV (c :: takew is_id_char cs))) (lex (dropw is_id_char cs))
+    else if c = #"\"" then
+      (case dropw (\x. x <> #"\"" /\ x <> #"\n") cs of
+         d :: r => if d = #"\"" then OPTION_MAP (CONS (STR (takew (\x. x <> #"\"" /\ x <> #"\n") cs))) (lex r) else NONE
+       | [] => NONE)
     else if isDigit c then
       OPTION_MAP (CONS (NUMT (c :: takew isDigit cs))) (lex (dropw isDigit cs))
     else if cs <> [] /\ MEM [c; HD cs] sym2 then
@@ -63,8 +73,8 @@ Definition lex_def:
       OPTION_MAP (CONS (SYM [c])) (lex cs)
     else NONE
 Termination
-  WF_REL_TAC `measure LENGTH` >> rw[] >> imp_res_tac close_shorter >> Cases_on `cs` >> fs[] >>
-  simp[dropw_lt, dropw_def]
+  WF_REL_TAC `measure LENGTH` >> rw[] >> imp_res_tac close_shorter >> imp_res_tac dropw_cons_lt >>
+  Cases_on `cs` >> fs[] >> simp[dropw_lt, dropw_def]
 End
 
 (* ---- When printed pieces read back ---- *)
@@ -73,6 +83,7 @@ Definition valid_tok_def:
   valid_tok (ID s) = valid_id s /\
   valid_tok (TYV s) = valid_tyv s /\
   valid_tok (NUMT s) = valid_num s /\
+  valid_tok (STR s) = valid_str s /\
   valid_tok (SYM s) = (MEM s sym2 \/ MEM s sym1) /\
   valid_tok (CMT d) = ~MEM #"\n" d
 End
@@ -82,6 +93,7 @@ Definition stops_after_def:
   stops_after (ID s) c = (~is_id_char c /\ c <> #"'") /\
   stops_after (TYV s) c = ~is_id_char c /\
   stops_after (NUMT s) c = ~isDigit c /\
+  stops_after (STR s) c = T /\
   stops_after (SYM s) c = (LENGTH s = 2 \/ ~MEM [HD s; c] sym2 /\ ~(HD s = #"/" /\ (c = #"/" \/ c = #"*"))) /\
   stops_after (CMT d) c = (c = #"\n")
 End
@@ -124,14 +136,14 @@ Proof
 QED
 
 Theorem digit_facts:
-  !c. isDigit c ==> ~isSpace c /\ c <> #"/" /\ c <> #"'" /\ ~is_id_start c
+  !c. isDigit c ==> ~isSpace c /\ c <> #"/" /\ c <> #"'" /\ ~is_id_start c /\ c <> #"\""
 Proof
   rw[is_id_start_def, isAlpha_def, isLower_def, isUpper_def, isDigit_def, isSpace_def] >> CCONTR_TAC >> fs[] >> rfs[]
 QED
 
 Theorem sym_chars:
   !s. (MEM s sym2 \/ MEM s sym1) ==>
-      s <> [] /\ ~isSpace (HD s) /\ ~is_id_start (HD s) /\ ~isDigit (HD s) /\ HD s <> #"'" /\
+      s <> [] /\ ~isSpace (HD s) /\ ~is_id_start (HD s) /\ ~isDigit (HD s) /\ HD s <> #"'" /\ HD s <> #"\"" /\
       (HD s = #"/" ==> s = "/") /\ (LENGTH s = 1 \/ LENGTH s = 2) /\ (MEM s sym2 <=> LENGTH s = 2)
 Proof
   simp[sym2_def, sym1_def] >> rpt strip_tac >> gvs[] >> rpt (pop_assum mp_tac) >> EVAL_TAC
@@ -159,6 +171,12 @@ Proof
       qspecl_then [`t`, `isDigit`, `s'`] mp_tac tw >>
       impl_tac >- (Cases_on `s'` >> gvs[]) >>
       rpt strip_tac >> simp[Once lex_def])
+  >- ((* STR *)
+      rpt strip_tac >> fs[valid_str_def] >>
+      qspecl_then [`s`, `\x. x <> #"\"" /\ x <> #"\n"`, `#"\"" :: s'`] mp_tac tw >>
+      impl_tac >- simp[] >> strip_tac >>
+      `~isSpace #"\"" /\ ~is_id_start #"\""` by EVAL_TAC >> once_rewrite_tac[lex_def] >>
+      simp[GSYM APPEND_ASSOC, Excl "APPEND_ASSOC"])
   >- ((* SYM *)
       rpt strip_tac >> imp_res_tac sym_chars >> Cases_on `s` >> fs[] >> Cases_on `t` >> fs[] >>
       TRY (fs[sym1_def] >> NO_TAC) >> Cases_on `s'` >> fs[] >> simp[Once lex_def] >> rw[] >> fs[])

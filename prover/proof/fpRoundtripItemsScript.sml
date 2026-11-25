@@ -760,6 +760,17 @@ Proof
   imp_res_tac not_kw >> fs[]
 QED
 
+Theorem rsfields_rt:
+  !fs rest. EVERY (\(t, f). wf_ty t /\ good_name f) fs ==>
+    rsfields (toks (FLAT (MAP (\(t, f). Ws "    " :: (pty t ++ [sp; kw f; sy ";"; nl])) fs)) ++ SYM "}" :: rest) =
+    SOME (fs, rest)
+Proof
+  Induct >> simp[Once rsfields_def] >> PairCases >> rw[] >>
+  `!X. sym "}" (toks (pty h0) ++ X) = NONE` by
+    (drule (CONJUNCT1 ty_first_kw) >> strip_tac >> simp[] >> Cases_on `x` >> fs[]) >>
+  fs[good_name_def] >> simp (RA @ [rty_rt, tstop_def])
+QED
+
 Theorem rbody_rt:
   wf_body b ==> rbody (toks (pbody b) ++ rest) = SOME (b, rest)
 Proof
@@ -787,6 +798,8 @@ Proof
         (qspecl_then [`l1`, `[]`, `l0`, `toks (pblock 0 l2) ++ rest`] mp_tac rfunc_ens >>
          impl_tac >- simp[toks_pblock] >> simp[]) >>
       simp (RA @ [rblock_rt]))
+  >- ((* Struct *)
+      drule rsfields_rt >> disch_then (qspec_then `rest` assume_tac) >> fs[good_name_def] >> simp (RA @ [rbody_def]))
 QED
 
 (* ---- Files: comments ---- *)
@@ -802,7 +815,7 @@ Proof
 QED
 
 Theorem nc_simps[simp]:
-  nc (ID s) /\ nc (SYM s) /\ nc (NUMT s) /\ nc (TYV s) /\ ~nc (CMT s)
+  nc (ID s) /\ nc (SYM s) /\ nc (NUMT s) /\ nc (STR s) /\ nc (TYV s) /\ ~nc (CMT s)
 Proof
   simp[nc_def, is_cmt_def]
 QED
@@ -879,6 +892,8 @@ Proof
     (irule nc_comma >> PairCases >> rw[pparam_def] >> Induct_on `x0` >> rw[]) >>
   `!w es. EVERY nc (toks (preqs w es))` by simp[toks_preqs, reqtoks_def, EVERY_FLAT, EVERY_MAP] >>
   `!ns. EVERY nc (toks (pcommas (\n. [kw n]) ns))` by (irule nc_comma >> rw[]) >>
+  `!fs. EVERY nc (toks (FLAT (MAP (\(t, f). Ws "    " :: (pty t ++ [sp; kw f; sy ";"; nl])) fs)))` by
+    (Induct >> simp[] >> PairCases >> simp[]) >>
   Cases_on `b` >> rw[pbody_def, nc_stmt] >> TRY CASE_TAC >> rw[]
 QED
 

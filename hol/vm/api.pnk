@@ -1,4 +1,5 @@
-// The entry points of the C API, rt/nf_vm.c: vm.pnk's vm_step and vm_run and sys.pnk's vm_sys_run, called from C on control
+// The entry points of the C API, rt/nf_vm.c: vm.pnk's vm_step, fast.pnk's vm_prep and vm_fast, and sys.pnk's vm_sys_run, called from
+// C on control
 // blocks that rt/nf_vm.c lays out in this program's memory. main runs once, from nf_init, so that CakeML's start-up code has set up
 // the registers before the first call, and tells C where that memory starts: @nfbase gets @base as its output buffer, of no bytes.
 //
@@ -15,7 +16,16 @@ export fun nf_pk_step(1 k) {
   return 0;
 }
 
-export fun nf_pk_run(1 k) {
+// The prepared interpreter: vm_prep writes the table at pt, 16 bytes an instruction, then vm_fast runs from it. vm_prep_correct and
+// vm_fast_correct: the same status, memory and world as vm_run. The table is written afresh each run, as the code may have changed.
+export fun nf_pk_run(1 k, 1 pt) {
+  var 1 z = vm_prep(k, pt);
+  var 1 s = vm_fast(k, pt);
+  return 0;
+}
+
+// vm_run itself, for comparing against: the benchmarks and the differential tests.
+export fun nf_pk_run_slow(1 k) {
   var 1 s = vm_run(k);
   return 0;
 }

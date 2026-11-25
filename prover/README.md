@@ -33,19 +33,21 @@ theorem host_unreachable_without_capability(floatops fo, hosts<'a> h1, hosts<'a>
 | [`pages/`](pages/) | **Every script of `hol/` read goal by goal**, each in a build of its own: `python3 gen.py && Holmake holIndexTheory` there writes `../build/prover/hol/`, with an index. It needs `hol/` built. 303 of its 304 proofs replay to the end |
 | [`fpRender.sml`](fpRender.sml) | **A proof file as a page to read** (and, with `write_program`, a program with its proofs, as microFahr's `make proofs` writes for each program), one HTML file with no scripts: what is claimed first, each theorem with what it rests on and the definitions its statement uses, then the proofs folded, each step showing the goal it was given as the proof ran |
 | [`isolationFpCheckScript.sml`](isolationFpCheckScript.sml) | **Fails the build unless the port states exactly what the original states,** compared as HOL terms, and rests on no oracle or axiom |
+| [`vmStep.fp`](vmStep.fp), [`vmHost.fp`](vmHost.fp), [`vmHostIo.fp`](vmHostIo.fp), [`vm/`](vm/) | **[`hol/vm/vmStepScript.sml`](../hol/vm/vmStepScript.sml), [`vmHostScript.sml`](../hol/vm/vmHostScript.sml) and [`vmHostIoScript.sml`](../hol/vm/vmHostIoScript.sml), written in the surface language,** their theories and their checks, as for `isolation`; they need CakeML's heap, so they build in their own directory |
 | [`roundtrip.md`](roundtrip.md) | **The round trip of the printer and the parser, proved:** what is proved, how, and what it leaves |
 | [`proof/`](proof/) | The syntax tree, lexer, printer and parser as HOL definitions, and the proof that `parse_file (print_file f) = SOME f` |
 | [`test/sameScript.sml`](test/sameScript.sml) | **Fails the build unless `fpSyntax.sml` prints and parses as the proved functions do,** on random trees and both `.fp` files |
 | [`test/roundtripScript.sml`](test/roundtripScript.sml) | The printer and parser: files, random trees, and every checked statement printed and read back |
-| [`test/errorsScript.sml`](test/errorsScript.sml) | Seventeen wrong files, each refused at the right line for the right reason |
+| [`test/errorsScript.sml`](test/errorsScript.sml) | Twenty-four wrong files, each refused at the right line for the right reason |
 | [`test/syntax.fp`](test/syntax.fp) | The design's examples, sets, arrays and loop invariants included, in this grammar |
-| [`test.sh`](test.sh) | Builds all of it from clean and runs every test, in about four minutes |
+| [`test.sh`](test.sh) | Builds all of it from clean and runs every test: about four minutes without the VM port, an hour and a half with it on a loaded 16 GB machine, most of it the needed-facts check rerunning the VM's code |
 
 ```
 HOLDIR=/path/to/HOL ./test.sh
 ```
 
-It needs `hol/`'s theories built (`cd ../hol && Holmake isolationTheory`, under a minute).
+It needs `hol/`'s theories built (`cd ../hol && Holmake isolationTheory`, under a minute), and for the VM port `CAKEMLDIR` and
+`hol/vm`'s (`cd ../hol/vm && Holmake vmStepTheory`, about twenty minutes).
 
 ## What is proved, what is checked, what is tested
 
@@ -145,9 +147,178 @@ says which leaf and with what:
 The groups were found with the elaborator itself: a block that fails for one case of its arm says which, `in the case
 Store(...): ... did not finish. What is left: ...`, so a wrong grouping points at the instruction that does not fit. Each fact a
 `by` names must also be needed: the elaborator runs the step again without each one, and refuses a fact it can do without.
-That found two in `isolation.fp`, `element` in `read_bytes_exact` and `charged` in `module_off_traps`, now gone. What is not
-done: the VM proofs, which step 4 also names, are not ported; and microFahr's `mfc --proofs` still writes one fixed list of
-facts for every loop check, so its proofs fail this check until it writes the facts each loop needs.
+That found two in `isolation.fp`, `element` in `read_bytes_exact` and `charged` in `module_off_traps`, now gone. microFahr's
+`mfc --proofs` still writes one fixed list of facts for every loop check, so its proofs fail this check until it writes the
+facts each loop needs.
+
+## The VM port, the rest of step 4
+
+[`vmStep.fp`](vmStep.fp) is [`hol/vm/vmStepScript.sml`](../hol/vm/vmStepScript.sml), the first of the VM's theories: one pass of
+`vm_step` against one machine step, when the machine has stopped, has no fuel or has a pc past the code, and the lemmas about
+addresses, stores and loads that the per-instruction theories use. [`vm/vmStepFpCheckScript.sml`](vm/vmStepFpCheckScript.sml)
+fails the build unless every one of the original's 70 theorems and definitions, 31 of them those HOL generates for its record
+`hblk`, is the same HOL term in the port, with the port's types and constants renamed to the original's; and unless no theorem
+rests on an oracle or an axiom. The port proves nine theorems more: five the original keeps local (`shl3`, `load_st`,
+`readable_st_byte`, `dec1`, `nums`) and four it keeps inside a tactic (`not_written`, `frame_update`, `rep_set_status`,
+`rep_set_fuel`). The original's four local lemmas about flags and addresses (`flag`, `addr_ne`, `and01`, `or01b`) are not
+needed: the check of each `by` found the VM's code runs without them.
+
+The design page's own example of an unreadable proof is in it. `wr_facts` says that a word the step does not write is none of
+the words it writes. This was the proof:
+
+```
+  rw[wr_def] >> CCONTR_TAC >> gvs[] >>
+  FIRST [qpat_x_assum `!i. _ = _ + _ ==> _` (qspec_then `0` mp_tac) >> simp[] >> NO_TAC,
+         qpat_x_assum `!i. _ = _ + _ ==> _` (qspec_then `i` mp_tac) >> fs[] >> NO_TAC,
+         qpat_x_assum `!j. _ = byte_align (n2w j + h.sb) ==> _` (qspec_then `j` mp_tac) >> fs[] >> NO_TAC,
+         ...
+```
+
+This is the port's:
+
+```
+    have not (a in ctrl(k))    by use(wr);
+    have forall num i where i < 16 implies a != r + shift_left(to_word(i), 3)    by use(wr);
+    have a != r    by at(0), simplify();
+    have forall num j where j < p.mem_size implies byte_align(m + to_word(j)) != a    by use(wr);
+    have forall num j where j < 24 + p.io_cap implies byte_align(h.sb + to_word(j)) != a    by use(wr);
+    have forall num j where j < 16 + p.io_cap implies byte_align(h.ob + to_word(j)) != a    by use(wr);
+    // The first 24 and the first 8 bytes of the buffers are among those.
+    by arith();
+```
+
+Each line states one of the words the step writes and says it is not `a`, by the definition of `wr`; `at(0)` is the register
+`r + 0`. Where the original hid an idea in a tactic, the port names it: the three VM steps are each the machine's step stated,
+the facts of the control block the VM reads, the VM's code run (`run_vm`), and then two lemmas the original did not have,
+`rep_set_status` and `rep_set_fuel` (writing one control word keeps `rep`, for the state with that field changed), with
+`frame_update` for what changed. `stores_load` is three cases a reader can follow, where the original was a nest of
+`qpat_x_assum` and `Cases_on` over goals the text never shows.
+
+**What the language needed, and got.** A record declaration, `struct hblk { ... }`, as microFahr writes one. String literals,
+for CakeML's `«host»`. Numbers as type arguments, `word_lab<64>`. These three changed the syntax tree, and
+[`proof/`](proof/) proves the round trip with them. And, in the elaborator only: `x in l` of a list; `-x` on words; a theory's name
+before a name two theories define, `ffi.ExtCall`, `panSem.Return`; type names chosen by their number of arguments, so `state`
+is the machine's and `state<64, 'a>` Pancake's; `to_word64(n)` and `resize_to_word64(w)`, the design's named conversions; library
+names (`shift_left`, `power`, `uncurry`, `arbitrary`, `map_update`, ...) and library facts named as words; the methods `bits`,
+`compute`, `at`, `substitute`, `split_cases`; and methods and facts a theory adds for its own goals.
+[`vm/vmStepFpScript.sml`](vm/vmStepFpScript.sml) adds `run_vm`, which is [`hol/vm/vmTacsLib.sml`](../hol/vm/vmTacsLib.sml)'s
+`run_tac`, the automation the original uses, with `funs`' call lemmas; and it adds two CakeML lemmas on bytes at 64 bits.
+
+**What it cost.** Most of the work went into three things. Plain rewriting, which `substitute` is, cannot use a negated
+`exists`: HOL turns `not (exists i where P)` into a rule about `P`, which never matches the `exists` in an `if`. Stating the
+condition as `(exists i where P) == true` does. The simplifier reorders sums, `mb + ea + k` into `ea + mb + k`, so a lemma about
+the first stops applying; `use`, which does not reorder, does. And HOL proves the last case of a split first and builds each
+case's theorem as soon as it closes, so a slow `have` can look like a slow step after it; the elaborator's `verbose` switch,
+which prints each step and each rerun of the needed-facts check with its time, found that. And the needed-facts check is slow
+on a VM step: `run_vm` without a fact it needs splits at every `if` of the VM's code. Run again without a fact, it is bounded in
+rounds, twice what the step took and twenty more, so the check takes minutes, not hours, and gives the same answer on every
+machine; a bound can only keep a fact, never refuse one. The check also caught a statement that was equivalent and not the same:
+HOL's `‖` groups to the right, and the port's `imm_word` grouped it to the left.
+
+**What it does not show.** The three VM steps read as steps, but their middle, the VM's code run, is one `run_vm` whose facts
+are named and checked as needed and whose work is not shown: a reader learns which facts the run uses, not what the code does.
+The call lemmas it applies are fixed in the method, not named in the `by`. The host's record is built as `arbitrary with
+{ h_word = ..., h_bytes = ... }`, which is HOL's `<| ... |>` but reads as less than it is. A few facts keep HOL's names, as
+`state_component_equality`. No programmer has read this port. The per-instruction theories, `vmOpT*` and the rest, are not ported.
+
+### vmHost
+
+[`vmHost.fp`](vmHost.fp) is [`hol/vm/vmHostScript.sml`](../hol/vm/vmHostScript.sml): calling `has_cap`, `copy` and `zero` from
+`vm_step`, the byte arrays a foreign call reads and writes, and the foreign call itself.
+[`vm/vmHostFpCheckScript.sml`](vm/vmHostFpCheckScript.sml) checks all 20 of the original's theorems the same way, with `vmStepFp`
+renamed to `vmStep`. The port proves 16 more: ten the original keeps local, `add_offset` in place of its `off_add`,
+`write_bytearray_cons`, and an `_n` lemma under each of the four `write_bytearray` theorems. The language and the elaborator
+are as they were for vmStep, except for one fix: a number used as a word whose size is a type variable is
+`n2w` of it.
+
+`host_word_bytes` says a byte outside the scratch words reads the same after the word call. This was the proof:
+
+```
+  DEP_REWRITE_TAC [write_bytearray_other, stores_other] >> simp[readable_stores] >> rpt conj_tac >> rpt strip_tac >>
+  FIRST [qpat_x_assum `!j. j < 8 ==> _ <> NONE` (qspec_then `i` mp_tac) >> fs[] >> NO_TAC,
+         ...
+         qpat_x_assum `!j. j < 24 ==> u <> _` (qspec_then `i + 16` mp_tac) >> fs[off_add] >> ONCE_REWRITE_TAC [WORD_ADD_COMM] >> simp[] >> NO_TAC]
+```
+
+This is the port's, after it names the four stores `S1` to `S4`:
+
+```
+    write_bytearray_other(bs, ob, u, S4, dm, be)    by simplify(readable_stores);
+    stores_other(0, 8, S3, dm, be, ob, 0, u)    by simplify(readable_stores);
+    // The third and second stores write bytes 16 to 23 and 8 to 15 of the scratch block.
+    have forall num i where i < 8 implies mem_load_byte(M, dm, be, sb + to_word(i + 16)) != None    by strip, at(i + 16), arith();
+    have forall num i where i < 8 implies u != sb + to_word(i + 16)    by strip, at(i + 16), arith();
+    stores_other(0, 8, S2, dm, be, sb + 16, v3, u)    by substitute(add_offset), simplify(readable_stores);
+    ...
+```
+
+Each store and the answer is one lemma call, peeled from the outside in, and each instance the original found with a
+`FIRST` over the hypotheses is a `have` that says which bytes it is about.
+
+**What it does not show.** The four `write_bytearray` theorems are by induction on a list, and `decreases` takes only a `num`.
+So each is proved as an `_n` lemma, by induction on the length, followed by a one-line theorem. Induction on a list
+(`decreases bs`, with arms `NIL` and `CONS(b, rest)`) would read better. It would be new syntax, so it is left
+open. `simplify` with a definition did not rewrite the `SUC n` that `cases(n)` leaves, so `rb_num` and `stores_n` use a
+`match` with a `k + 1` arm. The reason, found while porting vmHostIo: the elaborator states every fact with `n + 1` for `SUC n`, so
+that facts read like the surface, and `cases(n)` leaves `SUC n` in the goal, so the two never meet.
+
+### vmHostIo
+
+[`vmHostIo.fp`](vmHostIo.fp) is [`hol/vm/vmHostIoScript.sml`](../hol/vm/vmHostIoScript.sml): the byte call, opcode 65, from its
+first store to its return. That covers the header stores, the copy in, the zeroing of the answer buffer, the foreign call, the
+two loads of the answer and the copy out, then the facts that take it from `rep` and the layout. All 24 of the original's
+theorems and its definition of `hostio_seg` are checked the same way, by [`vm/vmHostIoFpCheckScript.sml`](vm/vmHostIoFpCheckScript.sml), with `vmHostIoFp`,
+`vmHostFp` and `vmStepFp` renamed. Seven of the original's local lemmas were not needed. The port proves 16 more:
+- the three register lemmas behind `hostio_pre`;
+- `out_mem_at`;
+- three call lemmas;
+- `hostio_seg_run`, which is `hostio_seg_correct` with the memory as the first witness;
+- four lemmas each stated twice, for one byte and for all of them: `copy_in`, `in_apart`, `out_apart` and `chain_mem`.
+
+The language is unchanged. Two things are added in [`vm/vmHostIoFpScript.sml`](vm/vmHostIoFpScript.sml), by design:
+- `hostio_seg`, the piece of `vm_step`'s body the proof is about, is defined there as the original defines it, found by the
+  call that opens it.
+- One method, `run_hostio`, which is `run_vm` with this file's call lemmas: `store_le`, `goto`, the zeroing, the two copies and
+  the loads of the answer. Before it matches a call's hypothesis against a fact, it simplifies the state the call reads, which
+  is how a copy finds the bytes a `have` says are there. Its facts are checked as needed like any others.
+
+This was the original's proof of the run, after six tactics of its own, about a hundred lines, each a run of `qpat_x_assum` and
+`DEP_REWRITE_TAC`:
+
+```
+  rpt strip_tac >> fs[] >> simp[hostio_seg_def] >> simp run_ss >>
+  stores_tac >> copy_in_tac >> zero_tac >> args_tac >> ffi_tac >> loads_tac >>
+  Cases_on `yl <+ load_le (λi. EL (i + 8) ans) 0 8` >> asm_rewrite_tac[] >> simp run_ss
+  >- trap_tac >> ok_tac);
+```
+
+The port's is one theorem whose steps say what each part of the code needs, in the code's order:
+
+```
+    // The copy in: from the instance's memory, which the stores did not touch, to the scratch buffer after the header.
+    in_apart(sb, mb, xa, cap, msz, to_num(xl))    by arith();
+    copy_in(t.memory, t.memaddrs, t.be, sb, imm, x5, yl, mb, xa, xl, sm, msz, cap)    by arith();
+    ...
+    host_ffi(t.ffi, "hostio", conf, replicate(to_num(yl) + 16, 0))    by simplify();
+    ...
+    if (to_num(yl) < to_num(load_le(fn (num i) => element(i, bs'), 8, 8))) {
+        // The host answered with more bytes than the limit: status 9, and nothing else written.
+        by with M4, run_hostio(hostio_seg, WORD_LO, state_component_equality, readable_stores, ...);
+    } else { ... }
+```
+
+**What it cost.** Most of the time went to four things.
+- A `use` in a large context. The needed-facts check runs `use(f)` again without `f`, which is metis over every hypothesis of
+  `hostio_seg_run`, about a hundred. That never finished. So a lemma used under a `forall` there is stated for all its values
+  and called as one step.
+- `apply` and `with`. HOL's `irule` leaves a hypothesis that needs no new value outside the `exists`, so after `apply` the goal
+  can be `(exists cap where ...) and length(bs') == l`. Then `with` refuses it until a `simplify()` clears the second part.
+- A name in `at`. `at(k + 8)`, under a `forall num k`, took the theorem's parameter `k`, a word, and found no fact.
+- Normal forms. The simplifier reorders sums, so facts are stated as it leaves them: `sb + to_word(i) + 8`, `j < cap + 24`.
+
+**What it does not show.** The run of the code is still a method whose work is not shown: `run_hostio`'s call lemmas are fixed
+in the script, not named in the `by`. `hostio_seg` is defined in the script, not in the `.fp`, because the surface language has
+no way to name a piece of a definition's body. No programmer has read this port.
 
 ## Limits of this slice
 

@@ -2,7 +2,7 @@
 
 **Status: the integer additions, the [fuel cost table](#fuel-costs), the module gate and the `f64`
 module are implemented and proved, with `fsqrt` resting on one stated assumption. Exact rationals,
-`Undefined` and compiling a module out of the binary are approved and not started.**
+`Undefined` and compiling a module out of the binary are decided and not started.**
 
 The machine began with 25 opcodes and no floating point, no 16- or 32-bit memory access and no signed
 integer operations. Fahr's compiler should not be built on that, because a translator cannot win
@@ -278,7 +278,7 @@ reason:
   and friends return 2 instead, and the Fahr compiler refuses code that does not handle it. `bnz`
   treats 2 as true, so in hand-written assembly this is the programmer's job.
 - **It replaces the trap for rationals.** `qdiv` by zero gives reason 2 and does not stop the program.
-- **`f64` keeps its one canonical NaN,** as approved: IEEE says what a NaN is, and hardware disagrees
+- **`f64` keeps its one canonical NaN,** as decided: IEEE says what a NaN is, and hardware disagrees
   about payloads.
 
 The machine guarantees the value is defined and carries its reason. Making the programmer deal with
@@ -383,9 +383,9 @@ is at least 1. This does not make fuel a bound on wall-clock time, and host call
   gain. A workload needs Fahr or more hand-written assembly.
 - **Fahr's needs.** This list comes from what programs generally need, not from a compiler.
 
-## Decisions to check
+## Decisions
 
-All approved:
+All decided:
 
 1. **Modules:** a core plus `f64` and `q64`, enforced by `Illegal` and declared in the header, which
    replaces "no subset profiles".

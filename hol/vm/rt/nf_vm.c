@@ -6,7 +6,8 @@
      b+64    the control block of vm.pnk, 128 bytes
      b+192   the registers, 128 bytes
      b+320   the scratch buffer @host and @hostio read, 24 + io_cap bytes
-     then    the buffer they write, 16 + io_cap bytes; the capability table, a word each; the code; the memory
+     then    the buffer they write, 16 + io_cap bytes; the capability table, a word each; the code; the memory; the table vm_prep
+             writes for vm_fast, 16 bytes an instruction
    so the scratch buffer a foreign call is given leads back to its instance. */
 #include <stdint.h>
 #include <stdio.h>
@@ -19,7 +20,8 @@ extern void *cml_heap;
 extern void *cml_stack;
 extern void *cml_stackend;
 extern void nf_pk_step(uint64_t k);
-extern void nf_pk_run(uint64_t k);
+extern void nf_pk_run(uint64_t k, uint64_t pt);
+extern void nf_pk_run_slow(uint64_t k);
 extern void nf_pk_sys_run(uint64_t ks, uint64_t n, uint64_t sp, uint64_t len);
 
 #define CTRL 64
@@ -30,7 +32,7 @@ extern void nf_pk_sys_run(uint64_t ks, uint64_t n, uint64_t sp, uint64_t len);
 struct nf_instance {
     uint8_t *block;
     uint64_t k;
-    uint8_t *code, *mem;
+    uint8_t *code, *mem, *tbl;
     nf_host_fn host;
     nf_host_io_fn host_io;
     void *ctx;
@@ -116,7 +118,7 @@ nf_instance *nf_new(uint64_t code_len, uint64_t mem_size, const uint32_t *caps, 
     if (!ready || busy) return NULL;
     if (code_len >= (1ULL << 40) || mem_size >= (1ULL << 46) || caps_len >= (1ULL << 40) || io_cap >= (1ULL << 32)) return NULL;
     uint64_t sb = SCRATCH, ob = sb + words(24 + io_cap), tb = ob + words(16 + io_cap), cd = tb + caps_len * 8,
-             mm = cd + code_len * 8, end = mm + words(mem_size);
+             mm = cd + code_len * 8, pt = mm + words(mem_size), end = pt + code_len * 16;
     nf_instance *inst = malloc(sizeof *inst);
     if (inst == NULL) return NULL;
     uint8_t *b = take(end);
@@ -140,6 +142,7 @@ nf_instance *nf_new(uint64_t code_len, uint64_t mem_size, const uint32_t *caps, 
     inst->k = (uint64_t)(uintptr_t)k;
     inst->code = b + cd;
     inst->mem = b + mm;
+    inst->tbl = b + pt;
     inst->host = NULL;
     inst->host_io = NULL;
     inst->ctx = NULL;
@@ -180,7 +183,15 @@ int nf_step(nf_instance *inst) {
 int nf_run(nf_instance *inst) {
     if (!ready || busy) return NF_API_BUSY;
     busy = 1;
-    nf_pk_run(inst->k);
+    nf_pk_run(inst->k, (uint64_t)(uintptr_t)inst->tbl);
+    busy = 0;
+    return NF_API_OK;
+}
+
+int nf_run_slow(nf_instance *inst) {
+    if (!ready || busy) return NF_API_BUSY;
+    busy = 1;
+    nf_pk_run_slow(inst->k);
     busy = 0;
     return NF_API_OK;
 }

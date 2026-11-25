@@ -26,16 +26,18 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
       version: see [the plan](design/hol4-rewrite.md). Decided 2026-11-06, for licensing and so MicroFahr's proof targets the real machine.
       Done 2026-11-18: the runner's machine code is proved, and the Rocq and C version is the tag `rocq-c-final`.
-- [ ] Prove the two heap facts `nfrun_compiled_correct` still assumes, and a theorem for calling the VM from C
+- [ ] A theorem for calling the VM from C. The two heap facts `nfrun_compiled_correct` assumed are proved (2026-11-21)
 - [x] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
       have an oracle again. Done 2026-11-18: `run.sh` tests against it, with the recorded answers as a cross-check
 
 ## 2. Speed
 
 [The design](design/speed.md) has the measurements. The machine keeps per-instruction fuel,
-`jr` to any instruction and its bounds checks.
+`jr` to any instruction and its bounds checks. Today's runtime, `vm_run`, takes about 50 ns a step, 400 to 1,400
+times slower than C on the four benchmarks.
 
 - [x] Measure what each part of a step costs, and what each guarantee costs
+- [x] Measure the HOL4 runtime: `bench/run.sh`, against native C, and profile where `vm_run`'s step goes
 - [x] [Integer instruction additions](design/instructions.md): narrower memory, signed
       operations, extension, multiply-high
 - [x] The [cost table](design/instructions.md#fuel-costs), every instruction still at 1
@@ -44,8 +46,15 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] [Float instructions](design/instructions.md), as the `f64` module, with one trusted step: see [TRUST.md](../TRUST.md)
 - [ ] [Exact rationals](design/instructions.md#a-second-kind-of-number), as the `q64` module
       with `Undefined`
-- [ ] Prove `nf_prepare` and `nf_run` equal to repeating `nf_step`: 5 to 7x measured
-- [ ] Translator from `.nfb` to Clight, proved in Rocq, joined to CompCert: 30 to 67x measured
+- [x] A prepared interpreter in Pancake, `vm_prep` and `vm_fast` in `hol/vm/fast.pnk`: 12 to 16x faster than
+      `vm_run`, tested against the reference and against `vm_step`
+- [x] Prove `vm_fast` from `vm_prep`'s table equal to `run`, as `vm_run_implements_run` says of `vm_run`: `vm_prep_correct`,
+      `vm_fast_correct`
+- [x] `vm_prep` and `vm_fast` in the C API's `nf_run`: about 20x faster than `vm_run`
+- [ ] Then in the runner, with `nfrun_compiled_correct` redone: in progress
+- [ ] Fuse common pairs in the prepared interpreter: 30% in the retired C one
+- [ ] Translator from `.nfb` to Pancake, proved to simulate the machine, joined to CakeML's compiler theorem: about 100
+      to 200x faster than `vm_run`, measured on code translated by hand
 - [ ] A proved validator for shipped native Fahr code, outside ENOUGH!, so it needs no compiler on the user's
       machine and no trust in who built it. Research-level, one architecture first
 - [ ] [SIMD, as a module, and threads as instances with messages](design/simd-and-threads.md). Proposed, not built
@@ -137,8 +146,8 @@ cannot be proved. Only benchmarks can show real speed.
   the program. Open: re-checking only what changed, which range types make local, since a function's proof depends only on what it calls'
   signatures; what a reload does to data whose layout changed; and **proving hot reload,** which is required, later. This is not a JIT. A JIT
   would reuse the proved native translator at runtime, and buys Fahr little, as its types are already known when it compiles.
-- File extensions: `.nfahr` for nanoFahr source, `.fahr` for Fahr source, like `.c`, and
-  `.ifahr` for what a Fahr file imports, like a header.
+- File extensions: `.nfahr` for nanoFahr source, `.mfahr` for microFahr source, `.fahr` for Fahr source, like `.c`, and
+  `.ifahr` for what a Fahr file imports, like a header. `.fahr` is reserved for Fahr: microFahr does not use it.
 - [A prover a programmer can read](design/prover.md), as a front end over HOL4. First slice built 2026-11-19 in
   [`prover/`](../prover/README.md): the surface language and its grammar, a parser and printer whose round trip is tested, and an
   elaborator to HOL4, with `isolationScript.sml` ported and checked to state exactly the same theorems. microFahr's `mfc --proofs`

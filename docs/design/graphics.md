@@ -191,8 +191,11 @@ match (gpu.load(scale)) {
 definition says is in the buffer at that point. The program cannot tell that the implementation queues uploads and dispatches and runs
 them on the GPU in the background, blocking only at a download; so it gets the GPU's pipelining and a deterministic run.
 
-**Limits.** Buffers count against a size the host grants with the capability, as `max_mem` limits the instance's memory, and a dispatch's
-grid and bounds against another, so the host bounds GPU work as fuel bounds CPU work.
+**Limits.** The host grants with the capability a limit for each thing the GPU holds, each checked on its own, as `max_mem` limits the
+instance's memory: the words of all buffers, how many buffers and how many kernels, the cells of the loaded kernels' trees, and the cells
+of one dispatch's working space (every thread's registers and frames, and the workgroup memory). A dispatch's grid and bounds
+count against one more, the work, so the host bounds GPU work as fuel bounds CPU work. Going over any of them is refused, so a finite
+host can hold every GPU state a program reaches.
 
 **The channel's proof** is the several-instance proof (step 3 of the HOL4 rewrite) with two kinds of machine: the system's state is the
 nanoFahr instance, the FahrGPU instance and the queue between them, and its run is defined by interleaving their steps as above. The
@@ -464,17 +467,17 @@ We still test the vendors' side, because a bug is ours to notice even when it is
 1. **FahrGPU's definition** in HOL: buffers, the instruction set, the execution model and its rules, totality, the channel. Then
    schedule independence, which is the theorem the design stands on; if it does not go through, the rules change before anything else
    is built. **Done** ([`hol/gpu`](../../hol/gpu/README.md)): it went through without weakening the rules, with the precisions above.
-2. **The interpreter,** in Pancake, proved: every platform can compute on FahrGPU, slowly. **Done, but for floats and the loader**
+2. **The interpreter,** in Pancake, proved: every platform can compute on FahrGPU, slowly. **Done**
    ([`hol/gpu/interp`](../../hol/gpu/interp/README.md)): its schedule is proved to be the fixed order
    ([`gpuSweep`](../../hol/gpu/README.md)): workgroup by workgroup, a sweep over the threads in order, each passing its barrier and
    running alone to the next, for every dispatch, racy ones included. The interpreter runs that schedule and is proved to compute
-   FahrGPU's `dispatch` (`interp_dispatch`), from memory laid out as the loader will lay it out, with its value operations proved
-   too: every integer operation, and float negation and absolute value. It agrees with the definition, run in Python, on 15,000
-   random kernels. Still to do:
-   - **Floats:** binary32 in software on 64-bit words, where a product of two significands fits exactly, proved against
-     `machine_ieee`, as `float.pnk` is for binary64. Until then `interp_dispatch` covers kernels without the other float operations.
-   - **The loader:** the tree and the layout from a kernel's words, each thread's registers and frame stack sized from the kernel
-     (the highest register named, and the nesting depth), so the format needs no new fields.
+   FahrGPU's `dispatch` (`interp_dispatch`), with every value operation proved too, the floats as binary32 in software on 64-bit
+   words, proved against `machine_ieee`. The loader builds the tree from a kernel's words, refusing any that are not one kernel the
+   format allows, and lays out the dispatch, each thread's registers and frame stack sized from the kernel (the highest register
+   named, and the nesting depth), so the format needs no new fields; that composed with the interpreter is proved too
+   (`loaded_dispatch`), given the buffer table, the bounds and the buffers apart from the rest, which the channel writes. It agrees
+   with the definition, run in Python, on 15,000 random kernels and 15,000 more through the loader, and its floats with numpy's
+   binary32.
 3. **The channel** in the nanoFahr VM, with the three trust levels and display buffers, and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
