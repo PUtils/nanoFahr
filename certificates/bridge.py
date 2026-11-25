@@ -6,6 +6,7 @@ hol4.int reads as base's, which base defines another way.
 For a SPEC with a `bridge DIR` line (see chain.py), this writes, in DIR:
   base-thms.art   every theorem kept before the bridge line, as an article HOL4's reader can read
   goals.art       the assumptions after it that nothing proves, likewise
+  goals.from      the article each goal is assumed by
   decls.sml       the names HOL4 needs to read them: base's names hol4.int maps to HOL4's, and base's names HOL4 has no
                   counterpart for, which bridge.sml declares as constants and types of its own theory
   bridge.int      the interpretation that reads those declarations back as base's names
@@ -130,13 +131,15 @@ def main():
     base.append(([], ("A", ("A", ("C", "=", ("o", "->", (("o", "->", (a, a)), ("o", "->", (("o", "->", (a, a)), ("o", "bool", ())))))),
                                ("C", chain.UNWANTED_ID, ("o", "->", (a, a)))), chain.UNWANTED_ID_BODY)))
     # The three axioms stay assumptions: the reader starts with them.
-    goals, seen = [], set()
+    goals, seen, sources = [], set(), []
     for s, p, hyps, concl in c.unproved[nunproved:]:
         if s not in seen and not os.path.basename(p).startswith("axiom-"):
             seen.add(s)
             goals.append((hyps, concl))
+            sources.append(os.path.basename(p))
     open(os.path.join(out, "base-thms.art"), "w").write(statements_article(base))
     open(os.path.join(out, "goals.art"), "w").write(statements_article(goals))
+    open(os.path.join(out, "goals.from"), "w").write("".join("%d %s\n" % (i, a) for i, a in enumerate(sources)))
 
     consts, types = {}, {}
     for hyps, concl in base + goals:

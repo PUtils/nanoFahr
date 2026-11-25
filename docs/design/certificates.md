@@ -1,9 +1,9 @@
 <h1><img src="../logo/fahr-prover-mark.svg" alt="" height="32"> Certificates: proofs a separate checker can check</h1>
 
-**Status: in progress, 2026-11-23.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built.
-HOL4's base library, translated to OpenTheory's names and bridged to OpenTheory's base library, is checked by the proved reader
-from HOL's three axioms alone: 31 articles of HOL4, 36 million lines, in 47 seconds. What is left is this repository's theories
-and the rest of HOL4's library they rest on: words, integers, reals, floating point. Below.
+**Status: in progress, 2026-11-25.** Step 5 of [the prover's design](prover.md#order). The writer and the checker are built.
+All ten of `hol/`'s theories (every one but `checks`) are checked by the proved reader from HOL's three axioms alone, with
+OpenTheory's base library and reals, and the HOL4 library they rest on: words, integers, reals and IEEE floating point, one stream
+of 1.2 GB that the reader checks in 3.5 minutes. Not yet `hol/vm`, and not yet a `make certificates`. Below.
 
 The prover's rule is de Bruijn's: trusting a result should mean trusting a checker short enough to read, not the system that
 produced it. Today every theorem here is checked by HOL4's kernel as it is proved, and by nothing else. A certificate is the proof
@@ -74,8 +74,31 @@ list any assumption that is not an axiom.
   The reader checks it all, 734 MB, in 113 seconds and 3.1 GB, from the three axioms alone, and
   reports 626 theorems. The bridges prove the lemmas those libraries take from code HOL4 runs as it loads: the ring
   normalizer's semiring lemma, by induction on the exponent, and Omega's two negated division lemmas.
-  Still to come are reals and floating point (`floatSpec`, `floatRound`, `floatWord` and what uses them), which need
-  OpenTheory's real package and a bridge of their own.
+- **Reals, floating point, and the rest of `hol/`, checked.** [`certificates/hol.spec`](../../certificates/hol.spec) is the
+  whole stream: after the five theories above, OpenTheory's real package, HOL4's realax, real, intreal, bit-string, binary_ieee
+  and machine_ieee theories, then `hol/`'s floatSpec, floatRound, floatWord, floatOps and endToEnd, behind four more bridges.
+  The reader checks it, 1.2 GB, in 3.5 minutes on an idle machine and 3.1 GB, and reports 767 theorems, 141 of them the float
+  theories', from exactly the three axioms.
+  - HOL4's realax builds the reals as a quotient of its own and then assumes their field and order axioms. The chain takes
+    OpenTheory's reals instead (`hol4.int` reads HOL4's real type as OpenTheory's), and the fourth bridge proves those axioms
+    from OpenTheory's 32 theorems about them, as HOL4's `prove_real_assums` does
+    ([`bridge-reals.sml`](../../certificates/bridge-reals.sml)). HOL4's `inv` and `/`, total with 0 at 0, are defined from
+    OpenTheory's in [`hol4-real-defs.art`](../../certificates/hol4-real-defs.art), definitions the reader checks.
+  - realax's construction is left out. Its axioms that no exported theorem depends on ([`article.py`](../../certificates/article.py)'s
+    `live_axioms` follows each theorem back to the axioms it rests on) become `assume` steps, theorems with themselves as
+    hypothesis that reach no exported theorem. The constants only those axioms mention (`real_ABS_CLASS`, `real_REP_CLASS`,
+    `real_ABS`, `real_REP`) are defined as `@x. T`, at the one type they are used at, so that the reader can read the axioms'
+    terms: definitions it checks, which say nothing about the constants. They appear in the reader's context as definitions;
+    no reported theorem mentions them.
+  - The later bridges prove what HOL4's real decision procedures assume as they load (the signs of numerals, sums and products,
+    comparisons as differences, abs, max and min by cases, completeness for sets of positive reals), and the case theorems of
+    cv, sum and one. HOL4 specifies bool's `itself_case`, which no article defines; the bridge defines it, as it does
+    `RES_ABSTRACT`, and the reader accepts that only as the definition of a constant nothing defines.
+- **Running it.** `certificates/articles.sh` writes `hol/`'s articles to `build/certificates/hol`; `certificates/bridge.sh
+  certificates/hol.spec build/certificates/bridgeN` proves each bridge in turn, the first to the seventh, each under HOL4's
+  logging kernel; then `python3 certificates/chain.py certificates/hol.spec > hol.stream` and
+  `CML_HEAP_SIZE=3000 certificates/reader/reader hol.stream`. `HOLOTDIR` and `OPENTHEORY_DATA` name the logging HOL4 and
+  OpenTheory's theories.
 - **What the chain will be:** OpenTheory's standard library from the three axioms, then the bridge, then HOL4's library, then
   this repository's theories, read by the reader as one stream, with the reader's context showing only the three axioms.
 

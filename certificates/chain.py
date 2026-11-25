@@ -234,7 +234,7 @@ def first_reading(items):
     out = {UNWANTED_ID: UNWANTED_ID_BODY}
     for _, concl in c.definitions:
         out.setdefault(concl[1][2][1], concl[2])
-    return out, c.used, {n: a for n, a in c.missing_types.items() if n not in c.defined or n in c.synthesized}
+    return out, c.used, {n: a for n, a in c.missing_types.items() if n not in c.defined_types or n in c.synthesized}
 
 
 def definitions_of(items):
@@ -313,7 +313,9 @@ class Chain:
         self.kept = {}          # statement -> dictionary key
         self.next = KEY
         self.unproved = []      # (statement, article) of assumptions no earlier article proves
-        self.defined = set()    # constants and types defined so far
+        self.defined = set()    # constants defined so far
+        self.defined_types = set()   # and types: a theory can name a type and a constant alike, as hreal does
+        self.placeholders = set()    # constants only dead axioms use, defined as @x. T (placeholder)
         self.definitions = []   # (hypotheses, conclusion) of each constant's definition
         self.pending = {}       # constant -> the body of its definition somewhere in the stream, from a first reading
         self.missing_types = {} # type -> its arity, for types used that no article defines
@@ -330,7 +332,8 @@ class Chain:
         if not (concl[0] == "A" and concl[1][0] == "A" and concl[1][1][0] == "C" and concl[1][1][1] == "="):
             return None
         c, t = concl[1][2], concl[2]
-        if c[0] != "C" or c[1] in self.defined or c[1] in ("=", "select") or frees_of(t) or type_of(t) != c[2]:
+        if (c[0] != "C" or c[1] in self.defined or c[1] in self.placeholders or c[1] in ("=", "select") or frees_of(t)
+                or type_of(t) != c[2]):
             return None
         if not tyvars_term(t) <= tyvars_type(c[2]):
             return None
@@ -358,6 +361,16 @@ class Chain:
         self.definitions.append(([], stmt))
         out.append("pop\n")
         return "".join(out)
+
+    def placeholder(self, n, ty):
+        """Commands that define a constant no article defines, at the one type it is used at, as @x. T: a definition, which the
+        reader checks, and nothing about the constant. Only for a constant only the article's dead axioms mention (article's
+        dead_only_consts), such as HOL4's realax's of its construction of the reals, which the chain leaves out."""
+        b = ("o", "bool", ())
+        t = ("A", ("C", "select", ("o", "->", (("o", "->", (ty, b)), ty))), ("L", ("x", ty), ("C", "Data.Bool.T", b)))
+        # Kept apart from self.defined: what a placeholder stands for is nothing, so no axiom becomes a definition through it.
+        self.placeholders.add(n)
+        return "%s\n%sdefineConst\npop\npop\n" % (quote_name(n), emit_term(t))
 
     def unwrapped(self, hyps, concl):
         """For a statement with numeral markers (Unwanted.id t), as a raw article writes it: commands that push it, derived
@@ -417,7 +430,8 @@ class Chain:
         out.append('"A"\nnil\ncons\n')
         out.append(emit_term(("A", pred, t)) + "betaConv\nsym\n" + emit_term(t) + "refl\neqMp\n")
         out.append("defineTypeOp\n")
-        self.defined.update((n, ab, rep))
+        self.defined_types.add(n)
+        self.defined.update((ab, rep))
         self.synthesized.add(n)
         # stack: type abs rep abs_rep rep_abs
         av, rv = ("V", "a", ty), ("V", "r", a)
@@ -518,6 +532,7 @@ class Chain:
         rename = dict(rename)
         stack, d = [], {}
         pop = stack.pop
+        naxioms = 0
         with open(path, encoding="utf8") as f:
             for line in f:
                 c = line.strip()
@@ -554,7 +569,7 @@ class Chain:
                         n = rename[key]
                     if c == "const" and n not in self.defined and n in self.pending:
                         emit("pop\n" + self.predefine(n) + "%s\n" % quote_name(n))
-                    elif c == "typeOp" and n not in self.defined and n in self.missing_types:
+                    elif c == "typeOp" and n not in self.defined_types and n in self.missing_types:
                         emit("pop\n" + self.define_type(n, self.missing_types[n]) + "%s\n" % quote_name(n))
                     elif renamed:
                         emit("pop\n%s\n" % quote_name(n))
@@ -566,7 +581,7 @@ class Chain:
                 elif c == "opType":
                     args = pop()
                     n = pop()
-                    if n not in self.defined and n not in PRIMITIVE_TYPES:
+                    if n not in self.defined_types and n not in PRIMITIVE_TYPES:
                         self.missing_types.setdefault(n, len(args))
                     stack.append(("o", n, tuple(args)))
                 elif c == "var":
@@ -577,7 +592,11 @@ class Chain:
                     stack.append(("V", n, ty))
                 elif c == "constTerm":
                     ty = pop()
-                    stack.append(("C", pop(), ty))
+                    n = pop()
+                    if (n not in self.defined and n not in self.placeholders and n not in self.pending and not tyvars_type(ty)
+                            and n in article.dead_only_consts(path)):
+                        emit(self.placeholder(n, ty))
+                    stack.append(("C", n, ty))
                 elif c == "appTerm":
                     x = pop()
                     stack.append(("A", pop(), x))
@@ -596,6 +615,8 @@ class Chain:
                     hyps = pop()
                     s = article.statement(hyps, concl)
                     stack.append(article.THM)
+                    ordinal = naxioms
+                    naxioms += 1
                     inst = None if s in self.kept else self.instance(hyps, concl)
                     unwrap = None if s in self.kept or inst else self.unwrapped(hyps, concl)
                     if s in self.kept:
@@ -608,6 +629,11 @@ class Chain:
                     else:
                         refl = not hyps and is_refl(concl)
                         dfn = None if hyps or refl else self.definition(concl)
+                        dead = ordinal not in article.live_axioms(path)
+                        if dfn and dead and not all(m in self.defined or m in ("=", "select") for m in consts_of(dfn[1])):
+                            # A definition in terms of what nothing defines, such as HOL4's realax's of its reals by
+                            # their construction, which its article leaves out: the constant is defined elsewhere.
+                            dfn = None
                         if refl:
                             emit("pop\npop\n%srefl\n" % emit_term(concl[1][2]))
                         elif dfn:
@@ -618,6 +644,11 @@ class Chain:
                             self.defined.add(n)
                             self.keep([], concl, definition=True)
                             self.definitions.append(([], concl))
+                        elif dead:
+                            # No theorem the article exports rests on this one, so any theorem of its conclusion will do:
+                            # the one assume makes, with the conclusion as a hypothesis too. Nothing later sees it.
+                            k = self.fresh()
+                            emit("%d\ndef\npop\npop\n%d\nremove\nassume\n" % (k, k))
                         else:
                             self.unproved.append((s, path, hyps, concl))
                             emit("axiom\n")
@@ -691,7 +722,8 @@ class Chain:
                         emit("".join(quote_name(x) + "\n" for x in news))
                         emit("%d\nremove\n%d\nremove\n" % (k2, k1))
                         n, ab, rep = news
-                    self.defined.update((n, ab, rep))
+                    self.defined_types.add(n)
+                    self.defined.update((ab, rep))
                     stack += [n, ab, rep, article.THM, article.THM]
                 else:
                     raise ValueError("%s: unknown command %r" % (path, c))

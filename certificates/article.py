@@ -7,6 +7,7 @@ This only lists statements, so that certificates/chain.py can say which axioms a
 
 usage: article.py FILE...      prints each file's definitions, axioms and theorems
 """
+import functools
 import re
 import sys
 
@@ -83,9 +84,10 @@ def interpretation(path):
     return m
 
 
-def read(path, rename=None):
+def read(path, rename=None, terms=False):
     """The article's events, in order: ("const", name), ("type", name), ("axiom", statement) and ("thm", statement). rename maps
-    ("const" or "type", name) to the name it is read as."""
+    ("const" or "type", name) to the name it is read as. With terms, an axiom's and a theorem's events also carry its
+    (hypotheses, conclusion) as terms."""
     events, stack, d = [], [], {}
     rename = rename or {}
     pop = stack.pop
@@ -150,13 +152,13 @@ def read(path, rename=None):
             elif c == "axiom":
                 concl = pop()
                 hyps = pop()
-                events.append(("axiom", statement(hyps, concl)))
+                events.append(("axiom", statement(hyps, concl)) + (((hyps, concl),) if terms else ()))
                 stack.append(THM)
             elif c == "thm":
                 concl = pop()
                 hyps = pop()
                 pop()
-                events.append(("thm", statement(hyps, concl)))
+                events.append(("thm", statement(hyps, concl)) + (((hyps, concl),) if terms else ()))
             elif c == "defineConst":
                 pop()
                 n = pop()
@@ -223,3 +225,121 @@ def canonical(hyps, concl):
     c = tm(concl, frozenset())
     hs = [tm(h, frozenset()) for h in hyps]
     return statement(hs, c), tyvars, frees
+
+
+def consts_in(t, out):
+    if t[0] == "C":
+        out.add(t[1])
+    elif t[0] == "A":
+        consts_in(t[1], out)
+        consts_in(t[2], out)
+    elif t[0] == "L":
+        consts_in(t[2], out)
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def dead_only_consts(path):
+    """The constants of an article that only its dead axioms (those live_axioms leaves out) mention, and that it does not
+    define: as HOL4's realax's of its construction of the reals. Nothing exported can depend on what they are."""
+    live = live_axioms(path)
+    dead, other, n = set(), set(), 0
+    for ev in read(path, terms=True):
+        if ev[0] in ("axiom", "thm"):
+            hyps, concl = ev[2]
+            cs = set()
+            for t in list(hyps) + [concl]:
+                consts_in(t, cs)
+            if ev[0] == "axiom" and n not in live:
+                dead |= cs
+            else:
+                other |= cs
+            n += ev[0] == "axiom"
+        elif ev[0] == "const":
+            other.add(ev[1])
+    return frozenset(dead - other)
+
+
+@functools.lru_cache(maxsize=None)
+def live_axioms(path):
+    """The axiom commands of an article, numbered from 0 in order, whose theorems some exported theorem's proof uses. An
+    article can assume what it only uses for theorems it then leaves out, as HOL4's realax does its quotient construction
+    of the reals: those assumptions need no proof, since nothing a later article sees rests on them."""
+    stack, d, live, n = [], {}, set(), 0
+    pop, push = None, None
+    pop = stack.pop
+    push = stack.append
+    none = frozenset()
+    with open(path, encoding="utf8") as f:
+        for line in f:
+            c = line.strip()
+            if not c or c[0] == "#":
+                continue
+            if c[0] == '"' or c[0].isdigit() or c[0] == "-":
+                push(int(c) if c[0] != '"' else None)
+            elif c == "def":
+                k = pop()
+                d[k] = stack[-1]
+            elif c == "ref":
+                push(d[pop()])
+            elif c == "remove":
+                push(d.pop(pop()))
+            elif c == "nil":
+                push(None)
+            elif c in ("pop", "pragma", "version"):
+                pop()
+            elif c in ("typeOp", "const", "varType", "varTerm"):
+                pop()
+                push(None)
+            elif c in ("cons", "opType", "var", "constTerm", "appTerm", "absTerm"):
+                pop()
+                pop()
+                push(None)
+            elif c == "hdTl":
+                pop()
+                push(None)
+                push(None)
+            elif c in ("refl", "assume", "betaConv"):
+                pop()
+                push(none)
+            elif c == "sym":
+                push(pop())
+            elif c in ("appThm", "deductAntisym", "eqMp", "proveHyp", "trans", "absThm", "subst"):
+                a, b = pop(), pop()
+                push((a if isinstance(a, frozenset) else none) | (b if isinstance(b, frozenset) else none))
+            elif c == "axiom":
+                pop()
+                pop()
+                push(frozenset((n,)))
+                n += 1
+            elif c == "thm":
+                pop()
+                pop()
+                x = pop()
+                if not isinstance(x, frozenset):
+                    raise ValueError("%s: thm of %r" % (path, x))
+                live |= x
+            elif c == "defineConst":
+                pop()
+                pop()
+                push(None)
+                push(none)
+            elif c == "defineConstList":
+                th = pop()
+                pop()
+                push(None)
+                push(th)
+            elif c == "defineTypeOp":
+                th = pop()
+                pop()
+                pop()
+                pop()
+                pop()
+                push(None)
+                push(None)
+                push(None)
+                push(th)
+                push(th)
+            else:
+                raise ValueError("%s: unknown command %r" % (path, c))
+    return live

@@ -13,7 +13,7 @@ for _ in 1 2 3 4 5 6 7 8; do
   python3 "$here/bridge.py" "$spec" "$HOLOTDIR/src/opentheory/hol4.int" "$dir" | tee "$dir/goals.txt"
   grep -q ' 0 goals' "$dir/goals.txt" && break
   n=$(( $(ls "$dir" | grep -c "^round-[0-9]*\.art$" || true) + 1 ))
-  cp "$here/bridge-proofs.sml" "$dir/"
+  cp "$here/bridge-proofs.sml" "$here/bridge-reals.sml" "$dir/"
   (cd "$dir" && $HOL_RUN "$HOLOTDIR/bin/hol" --maxheap "${HOL_MAXHEAP:-7000M}" < "$here/bridge.sml" > "round-$n.log" 2>&1)
   tail -1 "$dir/round-$n.log"
   grep -q '^0 of ' "$dir/round-$n.log" && { rm -f "$dir/round.raw.art"; break; }

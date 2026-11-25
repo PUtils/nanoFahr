@@ -305,4 +305,45 @@ val special_tactics = [
   \\ conj_tac
   \\ MATCH_ACCEPT_TAC(GSYM unpair)];
 
+(* A case constant's equation with a value, (case x of ... = v) <=> the ways x can be built that lead to v: on the cases of x,
+   by its case clauses, its constructors' distinctness and injectivity. *)
+fun case_eq_tac name cases ths (g as (_, w)) =
+  let val t = lhs (lhs w)
+      val (c, args) = strip_comb t
+      val _ = if is_const c andalso fst (dest_const c) = name then () else raise Fail "not this case constant"
+  in (STRIP_ASSUME_TAC (ISPEC (hd args) cases) \\ asm_rewrite_tac ths \\ metis_tac ths) g end;
+val cv_ind = exact ``(!m. P (HOL4_cv_Num m)) /\ (!c d. P c /\ P d ==> P (HOL4_cv_Pair c d)) ==> !c. P c``;
+val cv_cases = prove (``!c. (?n. c = HOL4_cv_Num n) \/ ?a b. c = HOL4_cv_Pair a b``, ho_match_mp_tac cv_ind \\ metis_tac [])
+               handle _ => truth;
+val cv_case_ths = [exact ``(!n nmf prf. HOL4_cv_cv_5fCASE (HOL4_cv_Num n) nmf prf = nmf n) /\ _``,
+                   exact ``~(HOL4_cv_Num n = HOL4_cv_Pair c d)``, exact ``(HOL4_cv_Num m = HOL4_cv_Num n) <=> (m = n)``,
+                   exact ``(HOL4_cv_Pair c d = HOL4_cv_Pair e f) <=> (c = e) /\ (d = f)``];
+val cv_case_ths = cv_case_ths @ [GSYM (List.nth (cv_case_ths, 1))] handle _ => cv_case_ths;
+val sum_case_ths = [exact ``(!x f f1. HOL4_sum_sum_5fCASE (Data_Sum_left x) f f1 = f x) /\ _``,
+                    exact ``~(Data_Sum_left a = Data_Sum_right b)``,
+                    exact ``(!a b. (Data_Sum_left a = Data_Sum_left b) <=> (a = b)) /\ _``];
+val sum_case_ths = sum_case_ths @ [GSYM (List.nth (sum_case_ths, 1))] handle _ => sum_case_ths;
+val one_case_thm = exact ``HOL4_one_one_5fCASE u x = x``;
+(* HOL4 specifies bool's itself_case, and no article defines it: as RES_ABSTRACT, defined here, and only where a proof cites
+   it does certificates/chain.py make it the definition, which the reader accepts only for a constant nothing has defined. *)
+val itself_case_def = mk_thm ([], ``itself_case = \(i:'a itself) (b:'b). b``);
+val case_tactics = [
+  case_eq_tac "HOL4_cv_cv_5fCASE" cv_cases cv_case_ths,
+  case_eq_tac "HOL4_sum_sum_5fCASE" sum_cases sum_case_ths,
+  (fn g as (_, w) => if can (find_term (fn t => is_const t andalso fst (dest_const t) = "HOL4_one_one_5fCASE")) w
+                     then (rewrite_tac [one_case_thm] \\ metis_tac [one_thm]) g else NO_TAC g),
+  (fn g as (_, w) => if can (find_term (fn t => is_const t andalso fst (dest_const t) = "itself_case")) w
+                     then (PURE_REWRITE_TAC [itself_case_def] \\ BETA_TAC \\ gen_tac \\ REFL_TAC) g else NO_TAC g)];
+(* ~(a = b) from a conjunct of one of base's theorems, ~(b = a): a datatype's distinctness, stated the other way round. *)
+fun neq_sym_tac (g as (_, w)) =
+  let val (a, b) = dest_eq (dest_neg w)
+      val flipped = mk_neg (mk_eq (b, a))
+      val th = valOf (List.find (fn th => aconv (concl th) flipped) (List.concat (map CONJUNCTS base)))
+  in ACCEPT_TAC (CONV_RULE (RAND_CONV SYM_CONV) th) g end;
+val special_tactics = special_tactics @ case_tactics @ [neq_sym_tac];
+
+(* The reals' proofs, in bridge-reals.sml: only where base has OpenTheory's reals, since they are stated in its names. *)
+val real_tactics = ref ([] : tactic list);
+val _ = if is_const (Parse.Term `Number_Real__3c_3d`) then use "bridge-reals.sml" else ();
+val special_tactics = special_tactics @ !real_tactics;
 fun by_special g = tryfind (fn tac => TAC_PROOF (([], g), tac)) special_tactics;
