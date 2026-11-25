@@ -43,7 +43,7 @@ frames need more memory than there is. The grant now has a limit for each, each 
 | `max_scratch` | The cells of one dispatch's working space (`scratch_cells`: every thread's registers, five cells per frame, its count, and the workgroup memory), freed when the dispatch returns |
 | `max_work` | The thread steps of one dispatch, as before (`TooMuchWork`) |
 
-**Two budgets of cells** (the user's choice, as are the names and the refusals). Going over `max_kernel_cells` or `max_scratch` is
+**Two budgets of cells**, with these names and refusals. Going over `max_kernel_cells` or `max_scratch` is
 `NoRoom`, like the other room limits. `LoadKernel` refuses `OutOfRange`, then `BadKernel`, then `NoRoom` (too many kernels, or their
 cells over `max_kernel_cells`). `Dispatch` refuses `NoKernel`, then `NoBuffer`, then `TooMuchWork`, then `NoRoom` (its working space
 over `max_scratch`); whether a dispatch fits does not depend on the kernels loaded. The host reserves both, in separate regions.
@@ -147,8 +147,9 @@ In [`chan/`](chan), `chan.pnk` against the definition, so far (each theory ends 
 | `chanOps` | Each operation against `chan_step`: the reply, the GPU state after in `chan_rep`, and nothing outside the GPU's cells changed (`gframe`). `create_correct` (a new buffer of zeros, or `NoRoom`), `upload_correct` (the host's words into a buffer, or `NoBuffer`, `OutOfRange`), `download_correct` (a buffer's words to the host's bytes) and `present_correct` (the image), the host's bytes in `host_rep` |
 | `chanKernel` | `loadkernel_correct`: LoadKernel of `4 * n` bytes in range, from the staged words through both `load` calls: the kernel at the end of the kernels' cells with its table entry and counts (`loadk_rep`), or `NoRoom`, or `BadKernel`. It rests on the loader bounding its clock whether it takes the words or refuses them (gpuLoad's `load_correct`) |
 
-Left, in order: Dispatch against `chan_step` (through `loaded_dispatch`, with `dgeom` from `gpu_geom`; it needs the dispatch's
-spec to say what memory a dispatch leaves alone, which it does not yet); then `gpu_chan` against `chan_io`, and `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the
+Left, in order: Dispatch against `chan_step` (through `loaded_dispatch_dclk`, with `dgeom` from `gpu_geom`; the interpreter's spec now
+says what memory a dispatch leaves alone and asks nothing of the working space beforehand, so what is left is `chan_dispatch` itself);
+then `gpu_chan` against `chan_io`, and `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the
 VM's theories) and `vm_gpu_sys_run` against `gsys_run`.
 
 The proof assumes of the grant and the block what the program's 64-bit arithmetic needs (`gpu_geom`): `max_work` below 2^31,
