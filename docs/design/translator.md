@@ -1,0 +1,162 @@
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator</h1>
+
+**Status: proposal, 2026-11-25. Nothing here is built. The decisions at the end are the user's.**
+
+The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
+[speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
+turns a `.nfb` file into native code ahead of time. Translating sieve and hash by hand to Pancake gave 1.2 to 5 times native.
+
+This page proposes how to build it so that:
+
+- it is proved, end to end, like `nfrun_compiled_correct`: no unproved code between the file and the machine;
+- it runs wherever CakeML runs, the same answers everywhere;
+- the backend can change, say to an ARM64 backend of our own, without touching the translator or its proof;
+- later optimisations, each proved, can bring it close to native and in places past it.
+
+Nothing a program can observe changes: the ISA, the `.nfb` format, fuel costs, traps and host calls are those of
+[`machineScript.sml`](../../hol/machineScript.sml).
+
+## The shape
+
+```
+.nfb ──translate──▶ NTL ──optimise (NTL to NTL)──▶ NTL ──backend──▶ Pancake ──CakeML──▶ x64, Arm64, RISC-V, …
+       (proved once)         (each step proved                 └──────backend──▶ Arm64 directly (later)
+                              or validated)
+```
+
+**NTL**, the nanoFahr translation layer, is ours: a small language with its semantics in HOL4. The translator targets NTL, never a
+backend, so the translator and its proof are written once. A backend is a second, separate proof from NTL down. Optimisations are
+NTL to NTL, so every backend gets them.
+
+## What has to be preserved
+
+What `run` exposes. The C API shows the whole state when a run stops (`nf_regs`, `nf_mem`, `nf_state`), so the translated code must end
+in the same state, not only with the same status:
+
+- the 16 registers, the memory bytes, the pc, the fuel left and the status;
+- the host calls, in order, with the same arguments, and the world they leave;
+- the trap, and where: a trapping instruction is charged its fuel and leaves the pc on itself; running out of fuel charges nothing and
+  leaves the pc on the instruction that could not be paid for.
+
+Four facts about the machine make translation possible at all:
+
+1. **Code is not addressable.** No instruction can read or write it, so the code a run starts with is the code it ends with. A
+   translation made before the run stays valid for all of it. (The C API lets the host change code between runs, through `nf_code`; a
+   translated instance is translated again then, or is run by the interpreter.)
+2. **Every instruction is 8 bytes and decoded alone.** Instruction i is whatever bytes 8i to 8i + 7 decode to, so the translator can
+   decide each one statically, including those that are illegal or whose module is off.
+3. **Every cost is known.** `opcode_cost` depends on the opcode only, so a block's total cost is a constant the translator computes.
+4. **Control goes only where the code says, or to a register.** `jmp`, `bnz` and `jal` name their target; `jr` is the only jump to a
+   computed pc.
+
+## NTL
+
+Close to the machine, so the translator's proof is short, but with the expensive parts made explicit so that optimisations can act on
+them.
+
+**State.** The machine's: 16 registers of 64 bits, the instance's memory bytes, the fuel, the status. NTL adds nothing a program could
+see.
+
+**Programs.** A set of blocks, each with a label. Block i starts at machine pc i. A block is straight-line code that ends with one
+exit.
+
+**Instructions inside a block:**
+
+| NTL | What it does | Comes from |
+|---|---|---|
+| `charge n, pc` | if fuel < n, stop with `OutOfFuel` at `pc`; else fuel := fuel − n | every instruction's fuel check |
+| `check a, len, pc` | if not `a + len <= mem_size`, stop with `Trapped MemFault` at `pc` | every load and store |
+| `op r, f, x, y` | the ALU, extension, division and float operations, exactly as `exec` gives them | the arithmetic instructions |
+| `div0 r, pc` | if register r is 0, stop with `Trapped DivZero` at `pc` | divisions |
+| `load w, r, a` / `store w, r, a` | the access, already checked | loads and stores |
+| `host cap` / `hostio cap` | the host call, with its checks as `exec` does them | `host`, `hostio` |
+
+**Exits:** `goto L`, `branch r L1 L2`, `halt r`, `trap t`, `jump r` (`jr`: to the block for pc r if r < `code_len`, else a `BadPc` trap).
+
+Because `charge` and `check` are instructions and not hidden inside each operation, they can be counted, merged, moved and removed by an
+optimisation that proves it may.
+
+## The translator: `.nfb` to NTL
+
+Each instruction becomes a block of its own: `charge cost` first, then the instruction, then an exit to the next pc. That gives one
+block per pc, which makes `jr` simple: every pc has a block to jump to. The proof is one lemma per instruction kind: an NTL block run
+from a state matching a machine state ends matching the state after one `step`. Each is a short simulation lemma, against `exec`,
+which is already the reference every other proof here is about.
+
+**The theorem**, in the form `vm_run_implements_run` has:
+
+    run_ntl (translate p) (SUC s.fuel) s w = run fo host (SUC s.fuel) p s w
+
+That is, the whole final state and the world are equal, for every program, state, host and world. Everything after it is
+optimisation and backends.
+
+## Optimisations, NTL to NTL
+
+Each is a function from NTL to NTL, with a theorem that the result runs exactly as its input does. The first ones:
+
+1. **Merge blocks.** A block ending in `goto` to a block nothing else enters becomes one block. `jr` can enter any pc, so a pc is only
+   merged into its predecessor when a `jr` cannot reach it: when no register value reaching any `jr` can be that pc. Without that
+   analysis, merge only the pcs after a `jal`'s return address (those are where `jr` returns land).
+2. **One charge per block.** Merged blocks charge their whole cost up front, when the fuel covers it. When it does not, the block runs
+   the per-instruction version, so the run still stops at exactly the right instruction. A trap in the middle refunds the cost of the
+   instructions after it, so the fuel left is what `step` would leave.
+3. **Loop fuel.** For a loop with a trip count known on entry: one charge of trip count × body cost before the loop, with the same
+   fallback.
+4. **Bounds checks.** Remove a `check` that range analysis proves redundant: the address is in bounds for every value it can have. Hoist
+   one out of a loop when the index range is known on entry. The trap stays where `exec` puts it.
+5. **Registers in machine registers.** A matter for the backend, but NTL keeps each machine register a separate variable so that a
+   backend can.
+
+Two ways to make each one safe:
+
+- **Proved once**: the optimisation's theorem covers every input.
+- **Validated per program**: an unproved optimiser proposes, a proved checker accepts or rejects, and a rejected proposal falls back to
+  the unoptimised NTL. Only the checker is proved. This is how larger optimisations, solver-driven ones included, can come in
+  later without a proof each.
+
+## Backends
+
+**Backend A: NTL to Pancake.** First, because it is the cheapest to prove, and it is portable. Each NTL block becomes a Pancake
+function, or a case of one, and the theorem says the Pancake program's `evaluate` matches `run_ntl`. CakeML's compiler theorem then
+takes it to machine code for every CakeML target, as `nfrun_compiled_correct` does for the runner today. The hand translation already
+shows the speed: 1.2 to 5 times native.
+
+**Backend B: NTL to Arm64 directly.** Later, for the last factor: VM registers in fixed machine registers, no CakeML calling convention,
+SIMD where a proved rule allows. Its proof is against HOL4's ARMv8 model, or per program by translation validation. NTL is the same, so
+neither the translator nor the optimisations change. Other CPUs keep backend A; nothing is lost where backend B is missing.
+
+## Where it runs
+
+Ahead of time: no writable and executable memory at run time, which some platforms forbid.
+
+- **The translator is a program**, proved: written as HOL4 functions, turned into a CakeML program by CakeML's translator, so its
+  correctness theorem is about the binary that runs.
+- **For a file**, `nftr file.nfb` writes the Pancake, and CakeML's compiler (itself proved, and bootstrapped) compiles it with the
+  runtime. The end-to-end theorem has the shape of `nfrun_compiled_correct`: the binary behaves as `nfrun` behaves on that file.
+- **Code that arrives at run time**, such as a plugin, still runs on the proved interpreter. A JIT would be a separate, larger proof.
+- **Several instances.** `sys_run` interleaves single steps. A translated instance can run a schedule's steps only by running one step
+  at a time, which is the interpreter's job; so `nf_sys_run` stays on `vm_step` until a schedule of whole slices is designed.
+
+## Order of work
+
+1. NTL's syntax and semantics, `ntlSem`.
+2. `translate`, one block per instruction, and `translate_correct`.
+3. Backend A, `ntl_to_pan`, and its theorem against `panSem`.
+4. The end-to-end theorem for a file, joined to CakeML's.
+5. Benchmarks against the interpreter, Lua and C.
+6. Optimisations 1 to 4, each with its theorem; benchmarks after each.
+7. Backend B, when the rest is done.
+
+Steps 1 to 4 give a proved translator at the hand translation's speed before any optimisation, because the per-instruction blocks
+already lose the interpreter's dispatch, which is most of its cost.
+
+## Decisions for the user
+
+1. **NTL itself**: its name, its instructions, and whether it stays this close to the machine.
+2. **What runs translated**: only files given to `nftr`, or also instances created through the C API, translated when `nf_run` is
+   first called.
+3. **Fuel granularity.** Everything above keeps exact fuel: a run stops at the same instruction as `run`. Charging whole blocks
+   without the fallback would be faster but changes where a run stops. That is a semantic change, so it is not proposed.
+4. **Bounds.** Everything above keeps the trap on an out-of-bounds access. Masking addresses into a power-of-two memory would be
+   faster, but changes a trap into a wraparound, so it is not proposed either.
+5. **Backend B's priority** against other work.
