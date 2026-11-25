@@ -46,6 +46,9 @@ It is built from one theorem per case, each the loop body against `step`:
 | [`vmStepAll`](vmStepAllScript.sml) | `vm_step_correct`: every byte is one of those cases (`byte_split`, checked for all 256), so one step is always right |
 | [`vmLoop`](vmLoopScript.sml) | `vm_run_correct`: from correct steps, the loop is right, by induction on `run` |
 | [`vmSys`](vmSysScript.sml) | `rep_frame`, then `vm_sys_run_correct` by induction on the schedule: one instance's step leaves every other's `rep` |
+| [`fastPrepRun`](fastPrepRunScript.sml) | `vm_prep_correct`: `fast.pnk`'s `vm_prep` writes `prep_entry`'s two words for every instruction, keeping `rep` and every word outside the table |
+| [`fastVm`](fastVmScript.sml) | `vm_fast_correct`: from that table `vm_fast` ends as `vm_run` does, with the same status, memory and world (through `fastSpec`, `fastPrep`, `fastLoop` and `fastRun`) |
+| [`fastGo`](fastGoScript.sml) | `call_vm_prep` and `call_vm_fast`: the two as calls, with ticks left over for what follows |
 
 Below them, [`helpersScript.sml`](helpersScript.sml), [`funsScript.sml`](funsScript.sml) and [`callsScript.sml`](callsScript.sml) prove
 each function of `vm.pnk` from exactly the locals a call gives it, and [`arithScript.sml`](arithScript.sml) the arithmetic about words
@@ -98,7 +101,7 @@ and it agrees with the C loader and VM on all of them.
 - **[`nfrt.c`](rt/nfrt.c)** is the runner's: the command line, reading the file, the two hosts, and exiting. Linked with
   `compiled/nfrun_compiled.S`, it is `build/nfrun`, and `test/run.sh` runs `tests/asm.py` on it.
 - **[`nf_vm.c`](rt/nf_vm.c) and [`nf_vm.h`](rt/nf_vm.h)** are the C API, over [`api.pnk`](api.pnk)'s exported entry points to
-  `vm_step`, `vm_run` and `vm_sys_run`. The VM reaches only its own memory, so `nf_new` lays each instance out there, apart from every
+  `vm_step`, `vm_prep` and `vm_fast` (for `nf_run`), `vm_run` (for `nf_run_slow`) and `vm_sys_run`. The VM reaches only its own memory, so `nf_new` lays each instance out there, apart from every
   other, and gives the caller pointers to fill in. `test/run.sh` runs every conformance vector and `tests/system.py` through it, and
   [`api_test.c`](test/api_test.c) shows each rule of the header. CakeML proves nothing about calling an exported function from C, so
   the API has the Pancake theorems and not the machine-code one: [TRUST.md](../../TRUST.md) says what that leaves.

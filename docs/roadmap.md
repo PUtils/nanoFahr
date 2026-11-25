@@ -48,8 +48,10 @@ times slower than C on the four benchmarks.
       with `Undefined`
 - [x] A prepared interpreter in Pancake, `vm_prep` and `vm_fast` in `hol/vm/fast.pnk`: 12 to 16x faster than
       `vm_run`, tested against the reference and against `vm_step`
-- [ ] Prove `vm_fast` from `vm_prep`'s table equal to `run`, as `vm_run_implements_run` says of `vm_run`: in progress
-- [ ] Then `vm_fast` in the runner, with `nfrun_compiled_correct` redone, and in the C API
+- [x] Prove `vm_fast` from `vm_prep`'s table equal to `run`, as `vm_run_implements_run` says of `vm_run`: `vm_prep_correct`,
+      `vm_fast_correct`
+- [x] `vm_prep` and `vm_fast` in the C API's `nf_run`: about 20x faster than `vm_run`
+- [ ] Then in the runner, with `nfrun_compiled_correct` redone: in progress
 - [ ] Fuse common pairs in the prepared interpreter: 30% in the retired C one
 - [ ] Translator from `.nfb` to Pancake, proved to simulate the machine, joined to CakeML's compiler theorem: about 100
       to 200x faster than `vm_run`, measured on code translated by hand
