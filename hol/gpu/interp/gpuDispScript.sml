@@ -268,7 +268,9 @@ val _ = g `!r g (t : (64, 'ffi) panSem$state) g' mp.
     ?ck M' g1 m1. evaluate (^group_while, t) =
                     (NONE, t with <|locals := t.locals |+ («g», ValWord (n2w env.ngroups)); clock := ck; memory := M'|>) /\
                   mem_at M' t.memaddrs k env bt baddr w g1 m1 /\
-                  !h i. m1 (G h i) = SND (tgroups env n fk 0 env.ngroups (init_thread kern) m0) (G h i)`;
+                  (!h i. m1 (G h i) = SND (tgroups env n fk 0 env.ngroups (init_thread kern) m0) (G h i)) /\
+                  !x. (!j. j < env.gs ==> ~tcell (trg RB nr j) nr (tfb FB d j) d (tsp SB j) x) /\
+                      (!g2 a. vloc env g2 a ==> x <> addr baddr w a) /\ ~vcell k x /\ x <> k + 176w ==> M' x = t.memory x`;
 val _ = e (Induct >> rpt gen_tac >> strip_tac);
 val _ = e (`g = env.ngroups` by decide_tac >> pop_assum SUBST_ALL_TAC >>
    simp[Once evaluate_def] >> fs ss >>
@@ -339,7 +341,11 @@ val _ = e (`tgroups env n fk 0 (g + 1) (init_thread kern) m0 = tphases env n g f
    asm_rewrite_tac[]);
 val _ = e (`tgroups env n fk 0 (g + 1) (init_thread kern) m0 = tphases env n g fk (FST TG) (SND TG)` by simp[GSYM ADD1] >>
    asm_rewrite_tac[] >> decide_tac);
-val _ = e (strip_tac >> qexistsl_tac [`ck'`, `M'''`, `g1`, `m1`] >> fs[FUPDATE_EQ]);
+val _ = e (strip_tac >> qexistsl_tac [`ck'`, `M'''`, `g1`, `m1`] >> fs[FUPDATE_EQ] >> rpt strip_tac >>
+   `M''' x = M'' x` by (qpat_x_assum `!x. _ ==> M''' x = _` irule >> simp[] >> metis_tac[]) >>
+   `M'' x = M' x` by (qpat_x_assum `!x. _ ==> M'' x = _` irule >> simp[] >> metis_tac[]) >>
+   `M' x = M1 x` by (qpat_x_assum `!x. _ ==> M' x = _` irule >> simp[] >> metis_tac[]) >>
+   simp[Abbr `M1`, combinTheory.APPLY_UPDATE_THM]);
 val group_loop = save_thm ("group_loop", top_thm ());
 val _ = drop ();
 
@@ -358,7 +364,9 @@ val _ = g `t.locals = FEMPTY |+ («k», ValWord k) /\
    grclk env n fk nr 0 env.ngroups (init_thread kern) m0 <= t.clock ==>
    ?ck M' g1 m1. evaluate (dispatch_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; clock := ck; memory := M'|>) /\
                  mem_at M' t.memaddrs k env bt baddr w g1 m1 /\
-                 !h i. m1 (G h i) = SND (tgroups env n fk 0 env.ngroups (init_thread kern) m0) (G h i)`;
+                 (!h i. m1 (G h i) = SND (tgroups env n fk 0 env.ngroups (init_thread kern) m0) (G h i)) /\
+                 !x. (!j. j < env.gs ==> ~tcell (trg RB nr j) nr (tfb FB d j) d (tsp SB j) x) /\
+                     (!g a. vloc env g a ==> x <> addr baddr w a) /\ ~vcell k x /\ ~wcell k x ==> M' x = t.memory x`;
 val _ = e (strip_tac >>
    map_every (fn c => qpat_assum `!c. c < 25 ==> _` (assume_tac o SIMP_RULE (srw_ss()) [] o Q.SPEC c)) [`12`, `13`, `18`, `19`] >>
    simp[dispatch_body_def] >> fs (ss2 @ [mask_n2w, combinTheory.APPLY_UPDATE_THM, WORD_EQ_ADD_LCANCEL]));
@@ -375,7 +383,9 @@ val _ = e (wk `k + 144w` `Word (w2w (n2w env.gs : word32))` `(t : (64, 'ffi) pan
    impl_tac);
 val _ = e (simp[Abbr `t1`, FLOOKUP_UPDATE, tgroups_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC));
 val _ = e (strip_tac >> qpat_x_assum `evaluate (While _ _, t1) = _` (fn th => REWRITE_TAC [th]) >>
-   simp (Abbr `t1` :: ss) >> qexistsl_tac [`ck`, `M'`, `g1`, `m1`] >> fs[state_component_equality]);
+   simp (Abbr `t1` :: ss) >> qexistsl_tac [`ck`, `M'`, `g1`, `m1`] >> fs[state_component_equality] >> rpt strip_tac >>
+   `M' x = M0 x` by (qpat_x_assum `!x. _ ==> M' x = _` irule >> fs[wcell_def] >> metis_tac[]) >>
+   fs[Abbr `M0`, combinTheory.APPLY_UPDATE_THM, wcell_def]);
 val dispatch_correct = save_thm ("dispatch_correct", top_thm ());
 val _ = drop ();
 
@@ -393,9 +403,11 @@ val _ = g `env = denv kern bufs handles bounds ngroups gs /\ 0 < ngroups /\ ngro
    gpu_in t.code /\ ops_in t.code /\
    grclk env (dispatch_fuel env kern + 1) (dispatch_fuel env kern) nr 0 ngroups (init_thread kern) (buf_mem bufs) <= t.clock ==>
    ?ck M'. evaluate (dispatch_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; clock := ck; memory := M'|>) /\
-           !b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
-                 M' (baddr (EL b handles) + n2w (8 * i)) =
-                 Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))`;
+           (!b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
+                  M' (baddr (EL b handles) + n2w (8 * i)) =
+                  Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))) /\
+           !x. (!j. j < gs ==> ~tcell (trg RB nr j) nr (tfb FB d j) d (tsp SB j) x) /\
+               (!g a. vloc env g a ==> x <> addr baddr w a) /\ ~vcell k x /\ ~wcell k x ==> M' x = t.memory x`;
 val _ = e (strip_tac >> drule ops_in_ok >> strip_tac >> mp_tac (Q.INST [`kern` |-> `kern`] dispatch_tgroups) >> (impl_tac >- simp[]) >> strip_tac >>
    mp_tac init_ok >> (impl_tac >- simp[]) >> strip_tac >>
    `env.gs = gs /\ env.ngroups = ngroups /\ env.handles = handles /\ env.sizes = buf_size bufs` by simp[denv_def] >>
@@ -406,7 +418,9 @@ val _ = e (simp[buf_mem_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >| 
      qpat_x_assum `ngroups < _` mp_tac >> simp[],
      qpat_x_assum `gs < _` mp_tac >> simp[],
      qpat_x_assum `grclk _ _ _ _ _ _ _ _ <= _` mp_tac >> simp[]]);
-val _ = e (strip_tac >> qexistsl_tac [`ck`, `M'`] >> simp[] >> rpt strip_tac >>
+val _ = e (strip_tac >> qexistsl_tac [`ck`, `M'`] >> simp[] >> reverse conj_tac
+   >- (rpt strip_tac >> qpat_x_assum `!x. _ ==> M' x = _` irule >> qpat_x_assum `env = _` SUBST_ALL_TAC >> rpt conj_tac >> fs[]) >>
+   rpt strip_tac >>
    `MEM (EL b handles) handles` by simp[EL_MEM] >>
    `vloc env g1 (G (EL b handles) i)` by (simp[vloc_def] >> fs[]) >>
    qpat_x_assum `mem_at M' _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [mem_at_def]) >>

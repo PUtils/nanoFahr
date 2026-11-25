@@ -306,9 +306,11 @@ Theorem interp_dispatch_dclk:
    gpu_in t.code /\ ops_in t.code /\
    dclk env kern.body nr <= t.clock ==>
    ?ck M'. evaluate (dispatch_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; clock := ck; memory := M'|>) /\
-           !b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
-                 M' (baddr (EL b handles) + n2w (8 * i)) =
-                 Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))
+           (!b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
+                  M' (baddr (EL b handles) + n2w (8 * i)) =
+                  Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))) /\
+           !x. (!j. j < gs ==> ~tcell (trg RB nr j) nr (tfb FB d j) d (tsp SB j) x) /\
+               (!g a. vloc env g a ==> x <> addr baddr w a) /\ ~vcell k x /\ ~wcell k x ==> M' x = t.memory x
 Proof
   strip_tac >> mp_tac interp_dispatch >> impl_tac >> TRY (simp[] >> NO_TAC) >>
   `env.ngroups = ngroups` by simp[denv_def] >>
@@ -330,9 +332,10 @@ Theorem loaded_dispatch_dclk:
    gpu_in t.code /\ ops_in t.code /\
    dclk env kern.body (snr kern.body) <= (t : (64, 'ffi) panSem$state).clock ==>
    ?ck M'. evaluate (dispatch_body, t) = (SOME (Return (ValWord 0w)), t with <|locals := FEMPTY; clock := ck; memory := M'|>) /\
-           !b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
-                 M' (baddr (EL b handles) + n2w (8 * i)) =
-                 Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))
+           (!b i. b < LENGTH handles /\ i < buf_size bufs (EL b handles) ==>
+                  M' (baddr (EL b handles) + n2w (8 * i)) =
+                  Word (w2w (EL i (EL (EL b handles) (dispatch kern bufs handles bounds ngroups gs))))) /\
+           !x. ~ac ar asz x /\ ~kc k x /\ ~wc baddr env x ==> M' x = t.memory x
 Proof
   strip_tac >> mp_tac loaded_dispatch >> impl_tac >> TRY (simp[] >> NO_TAC) >>
   `env.ngroups = ngroups` by simp[denv_def] >>
