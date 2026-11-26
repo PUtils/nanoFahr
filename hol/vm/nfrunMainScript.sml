@@ -3,7 +3,7 @@
 Theory nfrunMain
 Ancestors
   panSem panLang vmProg machine helpers calls nfrunProg file funs vmStep vmHost hostFuns nfrunFuns alignment vmLoop vmStepAll floatSpec
-  panProps
+  panProps vmSys fastProg fastSpec fastLoop fastGo
 Libs
   preamble blastLib intLib vmTacsLib vmLookupLib
 
@@ -456,13 +456,15 @@ val regs0 = REWRITE_RULE [ADD_CLAUSES] (Q.INST [`n` |-> `0`] (SPEC_ALL (Q.SPEC `
 val fin_tac = simp[done_call_def, run_out_def, halt_val_def, stat_code_def] >>
    qmatch_goalsub_abbrev_tac `call_FFI r _ bytes []` >> Cases_on `call_FFI r (ExtCall «done») bytes []` >> simp[outcome_def];
 
-(* From the register loop: memory that, once the registers are zeroed, represents st, runs st and hands @done what it ends as. *)
+(* From the register loop: memory that, once the registers are zeroed, represents st, with room at pt for the table, runs st by
+   vm_prep and vm_fast and hands @done what it ends as. *)
 Theorem go_correct:
-  FLOOKUP (s : (64, 'ffi) panSem$state).locals «k» = SOME (ValWord s.base_addr) /\ aligned 3 s.base_addr /\
+  FLOOKUP (s : (64, 'ffi) panSem$state).locals «k» = SOME (ValWord s.base_addr) /\ FLOOKUP s.locals «pt» = SOME (ValWord pt) /\
+  aligned 3 s.base_addr /\
   rep s.base_addr (s.base_addr + 128w) m c h (zr (s.base_addr + 128w) 0 s.memory) s.memaddrs s.be p st /\
-  layout s.base_addr (s.base_addr + 128w) m c h s.memaddrs p /\ st.stat = Running /\
-  core_in s.code /\ float_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
-  (step_clock h p + 3) * (st.fuel + 1) + 30 <= s.clock ==>
+  layout s.base_addr (s.base_addr + 128w) m c h s.memaddrs p /\ tbl_ok s.base_addr (s.base_addr + 128w) m c h pt s.memaddrs p /\
+  st.stat = Running /\ core_in s.code /\ float_in s.code /\ fast_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
+  (step_clock h p + 12) * (st.fuel + 1) + 3 * p.code_len + 40 <= s.clock ==>
   ?s'. evaluate (main_go, s) =
          (FST (outcome (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi))
                 (done_call (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi)) (run_out (FST (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi))))),
@@ -477,11 +479,22 @@ Proof
     `n2w (8 * j) + s.base_addr + 128w = s.base_addr + 128w + n2w (8 * j)` by simp[] >> pop_assum SUBST1_TAC >>
     qpat_x_assum `!j. j < 16 ==> s.base_addr + 128w + n2w (8 * j) IN s.memaddrs` irule >> simp[]) >>
   DEP_REWRITE_TAC [regs0] >> conj_tac >- simp[FLOOKUP_UPDATE] >> simp[] >>
-  qmatch_goalsub_abbrev_tac `evaluate (DecCall «s» One «vm_run» [Var Local «k»] rest, s2)` >>
-  qspecl_then [`s.base_addr`, `s.base_addr + 128w`, `m`, `c`, `h`, `s2`, `p`, `st`, `10`, `Var Local «k»`, `«s»`, `rest`]
-    mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `t`, `p`, `s`, `x`, `e1`, `rt`, `p1`] (Q.INST [`fo` |-> `fo`] call_vm_run)) >>
-  impl_tac >- (simp[Abbr`s2`, FLOOKUP_UPDATE, eval_def] >> first_assum ACCEPT_TAC) >>
-  simp[Abbr`s2`] >> strip_tac >> simp[] >>
+  (* vm_prep *)
+  qmatch_goalsub_abbrev_tac `evaluate (DecCall «z» One «vm_prep» [Var Local «k»; Var Local «pt»] rest0, s2)` >>
+  qspecl_then [`s.base_addr`, `s.base_addr + 128w`, `m`, `c`, `h`, `pt`, `s2`, `p`, `st`,
+               `(step_clock h p + 12) * (st.fuel + 1) + 11`, `Var Local «k»`, `Var Local «pt»`, `«z»`, `rest0`]
+    mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] call_vm_prep) >>
+  impl_tac >- (simp[Abbr`s2`, FLOOKUP_UPDATE, eval_def] >> fs[]) >>
+  disch_then (qx_choosel_then [`ck1`, `M1`] strip_assume_tac) >>
+  qpat_x_assum `evaluate (DecCall _ _ «vm_prep» _ _, _) = _` (fn th => rewrite_tac[th]) >>
+  qunabbrev_tac `rest0` >> simp (Abbr`s2` :: run_ss) >>
+  (* vm_fast *)
+  qmatch_goalsub_abbrev_tac `evaluate (DecCall «s» One «vm_fast» [Var Local «k»; Var Local «pt»] rest, s3)` >>
+  qspecl_then [`s.base_addr`, `s.base_addr + 128w`, `m`, `c`, `h`, `pt`, `s3`, `p`, `st`, `10`, `Var Local «k»`, `Var Local «pt»`,
+               `«s»`, `rest`]
+    mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] call_vm_fast) >>
+  impl_tac >- (simp[Abbr`s3`, FLOOKUP_UPDATE, eval_def] >> fs[]) >>
+  simp[Abbr`s3`] >> strip_tac >> simp[] >>
   Cases_on `run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi` >> fs[] >>
   `EVERY (\a. a IN s.memaddrs) (ctrl s.base_addr)` by fs[layout_def] >> fs[ctrl_def] >>
   qpat_assum `rep _ _ _ _ _ M' _ _ _ _` (strip_assume_tac o REWRITE_RULE [rep_def]) >>
@@ -580,6 +593,69 @@ Theorem load_regions:
   (!j j'. j < L /\ j' < m ==> B + n2w (320 + 8 * ra + j) <> B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + j'))
 Proof
   strip_tac >> rpt conj_tac >> lay_tac
+QED
+
+(* Every word the VM reads is @base plus an offset below the end of the VM's memory, rounded up to whole words. *)
+Theorem rd_below:
+  aligned 3 (B : word64) /\ 8 * nw < 18446744073709551616 /\
+  LENGTH h.caps = c /\ h.tb = B + n2w (320 + 8 * ra + 8 * rl) /\ h.sb = B + n2w (320 + 8 * ra + 8 * rl + 8 * c) /\
+  h.ob = B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs) /\
+  56 + 4 * c + 8 * p.code_len <= 8 * rl /\ 24 + p.io_cap <= 8 * rs /\ 16 + p.io_cap <= 8 * ro /\ p.mem_size <= 8 * rm /\
+  320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + 8 * rm + 16 * p.code_len <= 8 * nw /\
+  rd B (B + 128w) (B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro)) (B + n2w (320 + 8 * ra + 56 + 4 * c)) h p a ==>
+  ?y. y < 320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + 8 * rm /\ a = B + n2w y
+Proof
+  strip_tac >> qpat_x_assum `rd _ _ _ _ _ _ _` mp_tac >> rewrite_tac[rd_def] >> strip_tac
+  >- (qpat_x_assum `MEM _ _` mp_tac >> rewrite_tac[ctrl_def, listTheory.MEM] >> rpt strip_tac >> asm_rewrite_tac[] >>
+      TRY (qexists_tac `0` >> simp[] >> NO_TAC) >> irule_at (Pos last) EQ_REFL >> simp[]) >>
+  TRY (first_x_assum (CHOOSE_THEN strip_assume_tac)) >>
+  qpat_x_assum `a = _` SUBST1_TAC >> asm_rewrite_tac[] >>
+  rewrite_tac[shl3n, GSYM WORD_ADD_ASSOC, word_add_n2w] >> TRY ba_tac >> irule_at (Pos last) EQ_REFL >> adiv
+QED
+
+Theorem mul8_mod[local]:
+  (8 * x) MOD 8 = 0n
+Proof
+  metis_tac[MOD_EQ_0, MULT_COMM, DECIDE ``0 < 8n``]
+QED
+
+Theorem n2w_inj[local]:
+  a < 18446744073709551616 /\ b < 18446744073709551616 ==> ((n2w a : word64) = n2w b <=> a = b)
+Proof
+  simp[n2w_11]
+QED
+
+(* Arithmetic over only the facts named: over every hypothesis the decision procedure takes minutes. *)
+fun tb_ar qs = map_every (fn q => qpat_assum q mp_tac) qs >> rpt (WEAKEN_TAC (K true)) >> DECIDE_TAC;
+val tb_T = ``320 + 8 * (ra:num) + 8 * rl + 8 * c + 8 * rs + 8 * ro + 8 * rm``;
+val tb_A0 = ``^tb_T + 16 * i``;
+val tb_A8 = ``^tb_T + (16 * i + 8)``;
+val tb_hyps = [`i < p.code_len`, `_ + 16 * p.code_len <= 8 * nw`];
+fun tb_in a q = qpat_assum `!y. _ ==> B + n2w y IN dm` irule >> conj_tac >- tb_ar tb_hyps >>
+   `^a = 8 * (40 + ra + rl + c + rs + ro + rm + 2 * i + ^q)` by (rpt (WEAKEN_TAC (K true)) >> DECIDE_TAC) >>
+   pop_assum SUBST1_TAC >> rewrite_tac[mul8_mod];
+fun tb_nrd a = strip_tac >>
+   mp_tac (INST [``a:word64`` |-> ``B + n2w ^a : word64``] rd_below) >>
+   impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+   qpat_x_assum `B + _ = B + _` mp_tac >> rewrite_tac[WORD_EQ_ADD_LCANCEL] >>
+   `^a < 18446744073709551616` by tb_ar (tb_hyps @ [`8 * nw < _`]) >>
+   `y < 18446744073709551616` by tb_ar [`y < _ + 8 * rm`, `_ + 16 * p.code_len <= 8 * nw`, `8 * nw < _`] >>
+   asm_simp_tac std_ss [n2w_inj] >> tb_ar [`y < _ + 8 * rm`];
+
+(* The table vm_prep writes, after the VM's memory rounded up to whole words: addressable, and apart from every word the VM reads. *)
+Theorem tbl_regions:
+  aligned 3 (B : word64) /\ (!y. y < 8 * nw /\ y MOD 8 = 0 ==> B + n2w y IN dm) /\ 8 * nw < 18446744073709551616 /\
+  LENGTH h.caps = c /\ h.tb = B + n2w (320 + 8 * ra + 8 * rl) /\ h.sb = B + n2w (320 + 8 * ra + 8 * rl + 8 * c) /\
+  h.ob = B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs) /\
+  56 + 4 * c + 8 * p.code_len <= 8 * rl /\ 24 + p.io_cap <= 8 * rs /\ 16 + p.io_cap <= 8 * ro /\ p.mem_size <= 8 * rm /\
+  320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + 8 * rm + 16 * p.code_len <= 8 * nw ==>
+  tbl_ok B (B + 128w) (B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro)) (B + n2w (320 + 8 * ra + 56 + 4 * c)) h
+    (B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + 8 * rm)) dm p
+Proof
+  strip_tac >> rewrite_tac[tbl_ok_def] >> conj_tac
+  >- (CONV_TAC (DEPTH_CONV (CHANGED_CONV numLib.REDUCE_CONV)) >> tb_ar [`_ + 16 * p.code_len <= 8 * nw`, `8 * nw < _`]) >>
+  qx_gen_tac `i` >> strip_tac >> rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >>
+  rpt conj_tac >| [tb_in tb_A0 ``0n``, tb_in tb_A8 ``1n``, tb_nrd tb_A0, tb_nrd tb_A8]
 QED
 
 (* ---- From the file's header words to the register loop ---- *)
@@ -765,6 +841,11 @@ Theorem shl2[local]:
 Proof
   rewrite_tac[WORD_MUL_LSL, word_mul_n2w] >> simp[]
 QED
+Theorem shl4[local]:
+  (n2w p << 4) = (n2w (16 * p) : word64)
+Proof
+  rewrite_tac[WORD_MUL_LSL, word_mul_n2w] >> simp[]
+QED
 Theorem sub_n2w[local]:
   d <= m ==> (-1w * n2w d + n2w m : word64) = n2w (m - d) /\ (n2w m + -1w * n2w d : word64) = n2w (m - d)
 Proof
@@ -783,6 +864,7 @@ val ld_pre = strip_tac >> drule parse_fields >> strip_tac >> drule parse_accepte
    qabbrev_tac `B = s.base_addr` >> qabbrev_tac `c = i.i_cap_count` >> qabbrev_tac `n = i.i_code_len` >>
    qabbrev_tac `io = i.i_io_cap` >> qabbrev_tac `m = i.i_mem_size` >> qabbrev_tac `d = i.i_data_len` >>
    qabbrev_tac `fa = B + n2w (320 + 8 * ra)` >> qabbrev_tac `al = B + 320w` >> qabbrev_tac `aa = B + 256w` >>
+   `320 + 8 * ra + 8 * rl + 8 * c + 8 * ((io + 31) DIV 8) + 8 * ((io + 23) DIV 8) + m <= 8 * nw` by adiv >>
    (* the regions *)
    qspecl_then [`B`, `nw`, `s.memaddrs`, `LENGTH allow`, `ra`, `LENGTH fb`, `rl`, `c`, `(io + 31) DIV 8`, `(io + 23) DIV 8`, `m`]
      mp_tac (Q.GENL [`B`, `nw`, `dm`, `alen`, `ra`, `L`, `rl`, `c`, `rs`, `ro`, `m`] load_regions) >>
@@ -793,10 +875,10 @@ val ld_pre = strip_tac >> drule parse_fields >> strip_tac >> drule parse_accepte
    simp run_ss >>
    qmatch_goalsub_abbrev_tac `if (if X <+ Y then 1w else 0w) <> 0w then _ else _` >>
    `~(X <+ Y)` by (
-     qunabbrev_tac `X` >> qunabbrev_tac `Y` >> DEP_REWRITE_TAC [round_w] >> conj_tac >- (fs[Abbr`io`] >> decide_tac) >>
-     rewrite_tac[shl3, GSYM WORD_NEG_MUL, GSYM word_sub_def, word_add_n2w] >>
-     DEP_REWRITE_TAC [GSYM n2w_sub] >> conj_tac >- decide_tac >>
-     simp[WORD_LO] >> decide_tac) >>
+     qunabbrev_tac `X` >> qunabbrev_tac `Y` >> DEP_REWRITE_TAC [round_w] >> conj_tac >- (fs[Abbr`io`, Abbr`m`] >> decide_tac) >>
+     rewrite_tac[shl3, shl4, GSYM WORD_NEG_MUL, GSYM word_sub_def, word_add_n2w] >>
+     DEP_REWRITE_TAC [GSYM n2w_sub] >> conj_tac >- adiv >>
+     simp[WORD_LO] >> mod_tac >> adiv) >>
    simp run_ss;
 val grant_i = Q.INST [`e1` |-> `Op Add [Var Local «f»; Const 56w]`, `e2` |-> `Var Local «c»`, `e3` |-> `Var Local «al»`,
    `e4` |-> `Var Local «alen»`, `e5` |-> `Var Local «tb»`, `rt` |-> `«g»`,
@@ -842,14 +924,15 @@ val ok_tac0 =
   >- (irule (iffRL granted_ok) >> conj_tac >- adiv >> qexists_tac `i` >> simp[Abbr`c`]) >>
   pop_assum (fn th => rewrite_tac[th]) >>
   `(n2w io + 31w) >>> 3 << 3 = (n2w (8 * ((io + 31) DIV 8)) : word64) /\
-   (n2w io + 23w) >>> 3 << 3 = (n2w (8 * ((io + 23) DIV 8)) : word64)` by (conj_tac >> irule round_w >> adiv) >>
-  qabbrev_tac `rs = (io + 31) DIV 8` >> qabbrev_tac `ro = (io + 23) DIV 8` >>
+   (n2w io + 23w) >>> 3 << 3 = (n2w (8 * ((io + 23) DIV 8)) : word64) /\
+   (n2w m + 7w) >>> 3 << 3 = (n2w (8 * ((m + 7) DIV 8)) : word64)` by (rpt conj_tac >> irule round_w >> adiv) >>
+  qabbrev_tac `rs = (io + 31) DIV 8` >> qabbrev_tac `ro = (io + 23) DIV 8` >> qabbrev_tac `rm = (m + 7) DIV 8` >>
   qunabbrev_tac `rest` >> simp (shl2 :: shl3 :: run_ss);
 (* copy *)
 val copy_side = FIRST [
   simp run_ss >> NO_TAC,
   red_tac >> NO_TAC,
-  qabbrev_tac `P = (303 + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
+  qabbrev_tac `P = (312 + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
   gen_tac >> strip_tac >> simp_tac (srw_ss()) [] >> be_tac >> qunabbrev_tac `fa` >> rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >>
     qpat_x_assum `!y. y < 8 * nw ==> mem_load_byte M4 _ _ _ <> NONE` irule >> adiv >> NO_TAC,
   gen_tac >> strip_tac >> simp_tac (srw_ss()) [] >> be_tac >> rewrite_tac[shl3, GSYM WORD_ADD_ASSOC, word_add_n2w] >>
@@ -868,7 +951,7 @@ val zero_side = FIRST [
   simp run_ss >> NO_TAC,
   simp run_ss >> irule (CONJUNCT1 (UNDISCH sub_n2w) |> DISCH_ALL) >> adiv >> NO_TAC,
   red_tac >> NO_TAC,
-  qabbrev_tac `P = (303 + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
+  qabbrev_tac `P = (312 + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
   gen_tac >> strip_tac >> simp_tac (srw_ss()) [] >> be_tac >> rewrite_tac[bytes_st_readable] >> qunabbrev_tac `fa` >>
     rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >>
     qpat_x_assum `!y. y < 8 * nw ==> mem_load_byte M4 _ _ _ <> NONE` irule >> adiv >> NO_TAC];
@@ -889,7 +972,7 @@ fun gen_nl (g as (asl, w)) =
   in map_every (fn p => SPEC_TAC (p, genvar ``:num``)) ps g end;
 val lo_i = Q.GENL [`B`, `nw`, `dm`, `M4`, `fb`, `ra`, `rl`, `c`, `l`, `i`, `n`, `io`, `m`, `d`, `fuel`, `rs`, `ro`, `TB`, `SB`, `OB`, `MM`, `ZD`,
                    `CODE`, `cb`, `M7`] loaded_ok;
-val go_i = Q.GENL [`s`, `m`, `c`, `h`, `p`, `st`] (Q.INST [`fo` |-> `fo`] go_correct);
+val go_i = Q.GENL [`s`, `pt`, `m`, `c`, `h`, `p`, `st`] (Q.INST [`fo` |-> `fo`] go_correct);
 val lo_side = FIRST [
   first_assum ACCEPT_TAC,
   simp[Abbr`c`, Abbr`n`, Abbr`io`, Abbr`m`, Abbr`d`] >> NO_TAC,
@@ -907,26 +990,47 @@ val lo_side = FIRST [
     pop_assum SUBST1_TAC >> qpat_assum `!k. k < c ==> M4 (fa + _ + _) = _` irule >> first_assum ACCEPT_TAC];
 val rl_tac = fn pat => qpat_assum pat mp_tac >> qunabbrev_tac `s7` >> SIMP_TAC (srw_ss()) [] >>
    TRY (qpat_assum `_.be <=> F` (fn th => rewrite_tac [th])) >> rewrite_tac[];
-val clock_tac = qpat_x_assum `_ * (fuel + 1) + _ + _ + _ <= s.clock` mp_tac >>
+val clock_tac = qpat_x_assum `_ * (fuel + 1) + _ + _ + _ + _ <= s.clock` mp_tac >>
    simp[Abbr`s7`, step_clock_def, loaded_prog_def, loaded_state_def] >> gen_nl >> intLib.ARITH_TAC;
 val go_side = FIRST [simp[Abbr`s7`, FLOOKUP_UPDATE] >> NO_TAC, simp[loaded_state_def] >> NO_TAC, first_assum ACCEPT_TAC,
                      simp[Abbr`s7`] >> first_assum ACCEPT_TAC, rl_tac `rep _ _ _ _ _ _ _ _ _ _` >> NO_TAC,
-                     rl_tac `layout _ _ _ _ _ _ _` >> NO_TAC, clock_tac >> NO_TAC];
+                     rl_tac `layout _ _ _ _ _ _ _` >> NO_TAC, rl_tac `tbl_ok _ _ _ _ _ _ _ _` >> NO_TAC, clock_tac >> NO_TAC];
+(* The table at pt, after the VM's memory: tbl_regions, its words rewritten from fa. *)
+val fa_eq = qunabbrev_tac `fa` >> rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >> simp_tac arith_ss [];
+val tbl_side = SIMP_TAC (srw_ss()) [loaded_prog_def] >> rpt conj_tac >> TRY (qexists_tac `nw`) >> rpt conj_tac >>
+  TRY (first_assum ACCEPT_TAC) >>
+  TRY (qunabbrev_tac `rm` >> qunabbrev_tac `m` >> adiv >> NO_TAC) >> TRY (qunabbrev_tac `ro` >> qunabbrev_tac `io` >> adiv >> NO_TAC) >>
+  TRY (qunabbrev_tac `rs` >> qunabbrev_tac `io` >> adiv >> NO_TAC) >> fs[Abbr`c`, Abbr`n`, Abbr`m`, Abbr`io`] >> adiv;
+val tbl_tac =
+  sg `tbl_ok s.base_addr (s.base_addr + 128w) (fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * ro) + n2w (8 * rs)) (fa + n2w (4 * c) + 56w)
+     <| tb := fa + n2w (8 * rl); caps := GENLIST (capw (\j. EL (56 + j) fb)) c; sb := fa + n2w (8 * c) + n2w (8 * rl);
+        ob := fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * rs) |>
+     (fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * rm) + n2w (8 * ro) + n2w (8 * rs)) s.memaddrs (loaded_prog fb i)`
+  >- (`fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * rm) + n2w (8 * ro) + n2w (8 * rs) =
+         s.base_addr + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + 8 * rm) /\
+       fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * ro) + n2w (8 * rs) = s.base_addr + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro) /\
+       fa + n2w (4 * c) + 56w = s.base_addr + n2w (320 + 8 * ra + 56 + 4 * c) /\
+       fa + n2w (8 * rl) = s.base_addr + n2w (320 + 8 * ra + 8 * rl) /\
+       fa + n2w (8 * c) + n2w (8 * rl) = s.base_addr + n2w (320 + 8 * ra + 8 * rl + 8 * c) /\
+       fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * rs) = s.base_addr + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs)` by
+         (rpt conj_tac >> fa_eq) >>
+      asm_rewrite_tac[] >> irule tbl_regions >> tbl_side);
 val go_tac =
-  qunabbrev_tac `B` >> qmatch_goalsub_abbrev_tac `evaluate (main_go, s7)` >>
+  qunabbrev_tac `B` >> tbl_tac >> qmatch_goalsub_abbrev_tac `evaluate (main_go, s7)` >>
   qspecl_then [`s.base_addr`, `nw`, `s.memaddrs`, `M4`, `fb`, `ra`, `rl`, `c`, `l`, `i`, `n`, `io`, `m`, `d`, `fuel`, `rs`, `ro`,
     `fa + n2w (8 * rl)`, `fa + n2w (8 * c) + n2w (8 * rl)`, `fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * rs)`,
     `fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * ro) + n2w (8 * rs)`,
     `fa + n2w d + n2w (8 * c) + n2w (8 * rl) + n2w (8 * ro) + n2w (8 * rs)`,
     `fa + n2w (4 * c) + 56w`, `\j. EL (4 * c + (j + (8 * n + 56))) fb`, `s7.memory`] mp_tac lo_i >>
   impl_tac >- (rpt conj_tac >> lo_side) >> strip_tac >>
-  qspecl_then [`s7`, `fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * ro) + n2w (8 * rs)`, `fa + n2w (4 * c) + 56w`,
+  qspecl_then [`s7`, `fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * rm) + n2w (8 * ro) + n2w (8 * rs)`,
+    `fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * ro) + n2w (8 * rs)`, `fa + n2w (4 * c) + 56w`,
     `<| tb := fa + n2w (8 * rl); caps := GENLIST (capw (\j. EL (56 + j) fb)) c; sb := fa + n2w (8 * c) + n2w (8 * rl);
         ob := fa + n2w (8 * c) + n2w (8 * rl) + n2w (8 * rs) |>`, `loaded_prog fb i`, `loaded_state fb i fuel`] mp_tac go_i >>
   impl_tac >- (rpt conj_tac >> go_side) >>
   disch_then (qx_choose_then `s8` strip_assume_tac) >> qpat_x_assum `evaluate (main_go, _) = _` (fn th => rewrite_tac[th]) >>
   `s7.ffi = s.ffi` by simp[Abbr`s7`] >> fs[main_end_def, loaded_state_def];
-val clk2_tac = qpat_x_assum `_ * (fuel + 1) + _ + _ + _ <= s.clock` mp_tac >> simp[] >> gen_nl >> intLib.ARITH_TAC;
+val clk2_tac = qpat_x_assum `_ * (fuel + 1) + _ + _ + _ + _ <= s.clock` mp_tac >> simp[] >> gen_nl >> intLib.ARITH_TAC;
 val refused_tac =
   `~granted_upto (\j. EL (56 + j) fb) (\j. EL j allow) (LENGTH allow) c` by
     (qspecl_then [`c`, `fb`, `i`, `allow`] mp_tac (Q.GENL [`c`, `fb`, `i`, `allow`] granted_ok) >>
@@ -956,12 +1060,12 @@ Theorem load_correct:
   FLOOKUP s.locals «rl» = SOME (ValWord (n2w (8 * rl))) /\ FLOOKUP s.locals «fuel» = SOME (ValWord (n2w fuel)) /\
   ra = (LENGTH allow + 7) DIV 8 /\ rl = (LENGTH fb + 7) DIV 8 /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   parse l fb = Accepted i /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
-  320 + 8 * ra + 8 * rl + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) + 8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
+  320 + 8 * ra + 8 * rl + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) + 8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
   file_at s.memory s.memaddrs F (s.base_addr + n2w (320 + 8 * ra)) fb /\
   (!j. j < LENGTH allow ==> mem_load_byte s.memory s.memaddrs F (s.base_addr + 320w + n2w j) = SOME (EL j allow)) /\
-  core_in s.code /\ float_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
+  core_in s.code /\ float_in s.code /\ fast_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
   fuel < 2 ** 64 /\
-  (303 + i.i_cap_count + 3 * i.i_io_cap) * (fuel + 1) + 2 * i.i_cap_count + i.i_mem_size + 100 <= s.clock ==>
+  (312 + i.i_cap_count + 3 * i.i_io_cap) * (fuel + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 110 <= s.clock ==>
   ?s'. evaluate (main_load, s) = (FST (main_end (load_out ieee_ops fuel allow fb i s.ffi)), s') /\
        s'.ffi = SND (main_end (load_out ieee_ops fuel allow fb i s.ffi))
 Proof
@@ -1074,7 +1178,7 @@ val lc_sides = FIRST [
   TRY (qunabbrev_tac `B`) >> lc_side >> NO_TAC,
   fld_tac >> first_assum ACCEPT_TAC,
   fld_tac >> qpat_assum `fa = _` (fn th => rewrite_tac [SYM th]) >> rewrite_tac[file_at_def] >> first_assum ACCEPT_TAC,
-  qpat_x_assum `_ <= ck` mp_tac >> qpat_x_assum `_ * (le64 ab 0 + 1) + _ + _ + _ + _ <= t.clock` mp_tac >>
+  qpat_x_assum `_ <= ck` mp_tac >> qpat_x_assum `_ * (le64 ab 0 + 1) + _ + _ + _ + _ + _ <= t.clock` mp_tac >>
     qunabbrev_tac `sl` >> SIMP_TAC (srw_ss()) [] >> gen_nl >> intLib.ARITH_TAC];
 
 (* main, from the state the program starts in: it reads @args, @allow and @file, and hands @done what nfrun_out says, in the FFI
@@ -1086,15 +1190,15 @@ Theorem main_correct:
   (t : (64, 'ffi) panSem$state).locals = FEMPTY /\ aligned 3 t.base_addr /\ t.top_addr = t.base_addr + n2w (8 * nw) /\
   w2n t.base_addr + 8 * nw < 18446744073709551616 /\ (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
   (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ t.be = F /\
-  core_in t.code /\ float_in t.code /\ nfrun_in t.code /\ host_ok t.ffi.oracle /\
+  core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\ host_ok t.ffi.oracle /\
   LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\ fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\ 3 * LENGTH fb + 100 <= t.clock /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-         8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
-       (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+         8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
+       (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb + 210 <= t.clock) ==>
   ?ffi0 t'. ffi0.oracle = t.ffi.oracle /\
     evaluate (main_body, t) = (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)), t') /\
     t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))

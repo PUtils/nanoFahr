@@ -80,7 +80,8 @@ Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
 ## The compiled code
 
 **`nfrun_compiled_correct`** in [`compiled/nfrunCompiledScript.sml`](compiled/nfrunCompiledScript.sml) carries `main_correct` to
-machine code. The runner (`vm.pnk`, `float.pnk` and `nfrun.pnk`) is compiled to Arm64 by evaluating CakeML's backend in the logic
+machine code. The runner (`vm.pnk`, `float.pnk`, `fast.pnk` and `nfrun.pnk`; `main` runs a file by `vm_prep` then `vm_fast`) is
+compiled to Arm64 by evaluating CakeML's backend in the logic
 ([`nfrunCompileScript.sml`](compiled/nfrunCompileScript.sml)). Started in a machine state that the loader and CakeML's start-up code
 have set up, those bytes do one of two things:
 

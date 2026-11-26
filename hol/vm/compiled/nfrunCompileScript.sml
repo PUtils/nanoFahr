@@ -14,7 +14,7 @@ val _ = Feedback.set_trace "TheoryPP.include_html_docs" 0;
 
 val body_defs =
   List.concat (map (fn thy => List.mapPartial (fn (n, th) => if String.isSuffix "_body_def" n then SOME th else NONE)
-                                (DB.definitions thy)) ["vmProg", "vmFloatProg", "nfrunProg"]);
+                                (DB.definitions thy)) ["vmProg", "vmFloatProg", "fastProg", "nfrunProg"]);
 val _ = computeLib.add_funs body_defs;
 
 fun report s = print ("nfrunCompile: " ^ s ^ " --- " ^ Date.toString (Date.fromTimeLocal (Time.now())) ^ "\n");

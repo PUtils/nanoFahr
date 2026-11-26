@@ -15,7 +15,7 @@ to that theorem, and what is left as a hypothesis.
         ∃ffi0. ffi0.oracle = s.ffi.oracle ∧
           machine_sem mc s.ffi ms ⊆ extend_with_resource_limit' (…) {nfrun_behaviour ab allow fb ffi0}
 
-`nfrun_bytes` is the Arm64 machine code of the whole runner: `vm.pnk`, `float.pnk` and `nfrun.pnk`. The logic computed it.
+`nfrun_bytes` is the Arm64 machine code of the whole runner: `vm.pnk`, `float.pnk`, `fast.pnk` and `nfrun.pnk`. The logic computed it.
 
 Started in a machine state `ms` that the loader and CakeML's start-up code have set up, that code does one of two things:
 
@@ -35,7 +35,7 @@ Four theories in [`hol/vm/compiled`](../../hol/vm/compiled), in build order.
 
 ### `nfrunCode`: the program, and `semantics_decls` from one run
 
-`nfrun_decls` is the whole program as one declaration list: `MAP fdecl (nfrun_code ++ core_code ++ float_code)`. It is built from the
+`nfrun_decls` is the whole program as one declaration list: `MAP fdecl (nfrun_code ++ core_code ++ float_code ++ fast_code)`. It is built from the
 constants that `nfrunProg`, `vmProg` and `vmFloatProg` define, so it has the same bodies the VM proofs are about.
 
 Each code side condition is proved by evaluation:
