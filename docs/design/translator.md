@@ -1,6 +1,8 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator</h1>
 
-**Status: proposal, 2026-11-25. Nothing here is built. The decisions at the end are open.**
+**Status: in progress. NTL and the per-instruction translation are proved (`translate_run` in
+[`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)); the backend is measured by a prototype, not yet proved. The decisions at the end
+are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -116,10 +118,29 @@ Two ways to make each one safe:
 
 ## Backends
 
-**Backend A: NTL to Pancake.** First, because it is the cheapest to prove, and it is portable. Each NTL block becomes a Pancake
-function, or a case of one, and the theorem says the Pancake program's `evaluate` matches `run_ntl`. CakeML's compiler theorem then
-takes it to machine code for every CakeML target, as `nfrun_compiled_correct` does for the runner today. The hand translation already
-shows the speed: 1.2 to 5 times native.
+**Backend A: NTL to Pancake.** First, because it is the cheapest to prove, and it is portable. CakeML's compiler theorem then takes
+it to machine code for every CakeML target, as `nfrun_compiled_correct` does for the runner today. Pancake has no jump to a computed
+place, so the shape of the code matters more than anything else. Two shapes, measured:
+
+- **A dispatch loop.** One `while` over a `pc` local; a binary tree on the pc picks the block; registers are locals, written back to
+  `vm.pnk`'s control block only when an instruction the block does not translate is handed to `vm_step`, which also takes every trap
+  and every block the fuel does not cover, at the instruction concerned. One loop invariant proves it. `bench/ntl_proto.py` writes
+  this shape, unproved, from a `.nfb`, with blocks merged up to each jump and each jump target.
+- **Structured loops**, as `bench/translated.pnk` is written by hand: the program's loops as Pancake `while` loops, so a loop's jumps
+  cost no dispatch. Faster, but finding the loops in arbitrary control flow, and proving that, is the hardest part.
+
+Seconds, best of 3, CPU time on a performance core, load 3, 2026-11-28:
+
+| Workload | `vm_fast` | Dispatch loop (prototype) | Lua 5.5 | Structured, by hand | Native C |
+|---|---|---|---|---|---|
+| sieve | 0.555 | 0.399 | 0.302 | 0.132 | 0.025 |
+| matmul | 0.647 | 0.264 | 0.351 | — | 0.009 |
+| fib | 0.906 | 0.512 | 0.509 | — | 0.028 |
+| hash | 0.543 | 0.177 | 0.224 | 0.061 | 0.049 |
+
+The dispatch loop is 1.4 to 3.1 times faster than `vm_fast`, with exactly the machine's fuel (the prototype's step counts equal the
+VM's), and faster than Lua on matmul and hash. Structured loops would take sieve and hash about three times further. So backend A
+starts as the dispatch loop, and structured loops come later as a second backend shape, with the same NTL.
 
 **Backend B: NTL to Arm64 directly.** Later, for the last factor: VM registers in fixed machine registers, no CakeML calling convention,
 SIMD where a proved rule allows. Its proof is against HOL4's ARMv8 model, or per program by translation validation. NTL is the same, so
@@ -141,14 +162,16 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 
 1. NTL's syntax and semantics, `ntlSem`.
 2. `translate`, one block per instruction, and `translate_correct`.
-3. Backend A, `ntl_to_pan`, and its theorem against `panSem`.
-4. The end-to-end theorem for a file, joined to CakeML's.
-5. Benchmarks against the interpreter, Lua and C.
-6. Optimisations 1 to 4, each with its theorem; benchmarks after each.
-7. Backend B, when the rest is done.
+3. Merging blocks (optimisations 1 and 2): without it the dispatch loop dispatches every instruction, and is no faster than
+   `vm_fast`.
+4. Backend A as the dispatch loop, `ntl_to_pan`, and its theorem against `panSem`.
+5. The end-to-end theorem for a file, joined to CakeML's.
+6. Benchmarks against the interpreter, Lua and C.
+7. Structured loops, then optimisations 3 and 4, each with its theorem; benchmarks after each.
+8. Backend B, when the rest is done.
 
-Steps 1 to 4 give a proved translator at the hand translation's speed before any optimisation, because the per-instruction blocks
-already lose the interpreter's dispatch, which is most of its cost.
+Steps 1 to 5 give a proved translator at the prototype's speed, 1.4 to 3.1 times `vm_fast`. The hand translation's speed needs
+structured loops.
 
 ## Open decisions
 
