@@ -4,3 +4,5 @@ HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
 vmStepFpTheory.sml: ../vmStep.fp
 vmHostFpTheory.sml: ../vmHost.fp
 vmHostIoFpTheory.sml: ../vmHostIo.fp
+vmOpsFpTheory.sml: ../ops/vmOps.fp
+vmOpT1FpTheory.sml: ../ops/vmOpT1.fp

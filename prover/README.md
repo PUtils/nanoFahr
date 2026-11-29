@@ -219,7 +219,7 @@ HOL's `‖` groups to the right, and the port's `imm_word` grouped it to the lef
 are named and checked as needed and whose work is not shown: a reader learns which facts the run uses, not what the code does.
 The call lemmas it applies are fixed in the method, not named in the `by`. The host's record is built as `arbitrary with
 { h_word = ..., h_bytes = ... }`, which is HOL's `<| ... |>` but reads as less than it is. A few facts keep HOL's names, as
-`state_component_equality`. No programmer has read this port. The per-instruction theories, `vmOpT*` and the rest, are not ported.
+`state_component_equality`. No programmer has read this port. The per-instruction theories are being ported, below.
 
 ### vmHost
 
@@ -319,6 +319,32 @@ The port's is one theorem whose steps say what each part of the code needs, in t
 **What it does not show.** The run of the code is still a method whose work is not shown: `run_hostio`'s call lemmas are fixed
 in the script, not named in the `by`. `hostio_seg` is defined in the script, not in the `.fp`, because the surface language has
 no way to name a piece of a definition's body. No programmer has read this port.
+
+### The per-instruction theories
+
+Each of [`hol/vm/`](../hol/vm/)'s `vmOpT<n>Script.sml` proves one theorem: one pass of `vm_step` for an instruction with that
+opcode, against one machine step. Their ports are in [`ops/`](ops/), one `.fp` file each, and each is compared with its
+original by its own `vm/vmOpT<n>FpCheckScript.sml`, through [`vm/fpCheckLib.sml`](vm/fpCheckLib.sml), the same check as
+the others' written once. Ported so far: opcode 1, Halt.
+
+What the opcodes share is [`ops/vmOps.fp`](ops/vmOps.fp). The original has no theory of it: it is
+[`hol/vm/vmOpsLib.sml`](../hol/vm/vmOpsLib.sml)'s local lemmas and what its tactics do. `op_setup` states what every opcode
+reads (the control block's words, the instruction's eight bytes as the VM addresses them, where the registers are), and the
+rest say how each way of ending a step keeps `rep`, or are the original's small lemmas on the VM's tests as words (`flag`,
+`and01`, `one01`, `small8`).
+
+The VM's code is run by one method, `run_op`, in [`vm/vmOpsRunLib.sml`](vm/vmOpsRunLib.sml). It is `run_vm` with the call
+lemmas the original's opcode tactics use, and with the facts every opcode's run needs, the original's `mem_ss`: how the VM
+reads and writes memory, its tests as words, the bytes it loads, and which opcodes it knows. Those are fixed in the method as
+`run_vm`'s evaluation equations are, so an opcode's `by` names only what that opcode adds. Named in each `by`, they made the
+needed-facts check rerun the run fifteen times, an hour of HOL for Halt alone.
+
+An opcode's proof is the same few steps each time: the machine's step, stated with the instruction's fields as the VM tests
+them; `op_setup`; one run of the VM's code, whose result names both outcomes, the instruction and the Illegal trap, by the same
+test; then `rep` and `frame` for each outcome, from `vmOps.fp`'s lemmas. The run splits on every test the VM makes, so the
+test that decides the outcome is written as the VM writes it, not as the machine's decoder does: `to_num(b1) < 16`, not
+`is_reg(to_num(b1))`, and the immediate as the word the VM assembles from four bytes, which `imm_zero` relates to the
+machine's.
 
 ## Limits of this slice
 
