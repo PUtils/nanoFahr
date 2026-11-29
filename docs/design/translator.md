@@ -129,15 +129,15 @@ place, so the shape of the code matters more than anything else. Two shapes, mea
 - **Structured loops**, as `bench/translated.pnk` is written by hand: the program's loops as Pancake `while` loops, so a loop's jumps
   cost no dispatch. Faster, but finding the loops in arbitrary control flow, and proving that, is the hardest part.
 
-Seconds, best of 3, CPU time on a performance core of an M1 Pro. All but the Arm64 column: load 3, 2026-11-28. The Arm64 column
-(backend B's prototype, below): load 30 to 80, 2026-11-29, where the same runs gave `vm_fast` 0.687, 0.779, 0.976, 0.580 and C 0.028,
-0.010, 0.029, 0.051, so on that loaded machine everything ran up to a fifth slower than the other columns show:
+Seconds, CPU time on a performance core of an M1 Pro. All but the Arm64 column: best of 3, load 3, 2026-11-28. The Arm64 column
+(backend B's prototype, below): best of 5, load 13 to 28, 2026-11-29, where the same runs gave `vm_fast` 0.574, 0.725, 0.952, 0.570
+and C 0.026, 0.009, 0.029, 0.051, so on that machine `vm_fast` ran up to a tenth slower than its column shows:
 
 | Workload | `vm_fast` | Dispatch loop (prototype) | Lua 5.5 | Structured, by hand | Arm64 (prototype) | Native C |
 |---|---|---|---|---|---|---|
-| sieve | 0.555 | 0.399 | 0.302 | 0.132 | 0.050 | 0.025 |
+| sieve | 0.555 | 0.399 | 0.302 | 0.132 | 0.044 | 0.025 |
 | matmul | 0.647 | 0.264 | 0.351 | — | 0.025 | 0.009 |
-| fib | 0.906 | 0.512 | 0.509 | — | 0.066 | 0.028 |
+| fib | 0.906 | 0.512 | 0.509 | — | 0.053 | 0.028 |
 | hash | 0.543 | 0.177 | 0.224 | 0.061 | 0.051 | 0.049 |
 
 The dispatch loop is 1.4 to 3.1 times faster than `vm_fast`, with exactly the machine's fuel (the prototype's step counts equal the
@@ -146,9 +146,8 @@ starts as the dispatch loop, and structured loops come later as a second backend
 
 ### Backend B: NTL to Arm64 directly
 
-For the last factor towards C. The prototype, `bench/ntl_a64.py`, takes the same merged blocks as the dispatch loop to Arm64
-assembly and runs 11 to 31 times faster than `vm_fast` (measured in the same runs), 1.0 to 2.5 times native C, and 3.5 to 11 times
-the dispatch loop. Its step counts and answers equal the VM's, and so does the whole final state, including runs stopped out of fuel
+For the last factor towards C. The prototype, `bench/ntl_a64.py`, takes NTL's blocks to Arm64 assembly and runs 11 to 29 times
+faster than `vm_fast` (measured in the same runs), 1.0 to 2.8 times native C, and 3.5 to 10 times the dispatch loop. Its step counts and answers equal the VM's, and so does the whole final state, including runs stopped out of fuel
 at ten points in each workload, and six small programs in `bench/a64/` that stop on every kind of trap, compared at every fuel from 0
 to 59 (`bench/run_a64.sh`).
 
@@ -175,7 +174,7 @@ x86-64, as it does on every other CPU where backend B is missing.
 
 | NTL | Arm64 |
 |---|---|
-| `NCharge` of a merged block, cost c | `cmp x15, #c; b.lo` a hand-over at the block's first pc; `sub x15, x15, #c` |
+| `NCharge` of a block, cost c | `subs x15, x15, #c; b.lo` a path that adds c back and hands over at the block's first pc |
 | `NCheck b, imm, n` | ea := rb + imm (no instruction when imm is 0); `cmp ea, lim_n; b.hs` a hand-over at this pc |
 | `NLoad` / `NStore` | `ldrb`, `ldrh`, `ldr w`, `ldr x` / `strb`, `strh`, `str w`, `str x` at [x1, ea]: little-endian, and unaligned accesses are allowed for normal memory |
 | `NLi` | `movz` or `movn`, then `movk` |
@@ -186,13 +185,16 @@ x86-64, as it does on every other CPU where backend B is missing.
 | `NFBin`, `NFCmp`, `NFUn` | handed over (below) |
 | `NHost`, `NHostIo` | handed over (below) |
 | `XGoto t` | `b` to block t, or nothing when block t comes next |
-| `XBranch r, t1, t2` | `cbnz r,` block t1, then block t2 |
-| `XJump r` (`jr`) | `cmp r, code_len; b.hs` a hand-over; then a table of every pc, 32-bit offsets: `adr`, `ldrsw`, `add`, `br` |
+| `XBranch r, t1, t2` | `cbnz r,` block t1, then block t2; right after the compare that set r, `b.lo`, `b.eq` or `b.lt` on its flags |
+| `XJump r` (`jr`) | when the code has at most four `jal`, `cmp r, #ret; b.eq` the block at each return pc; then `cmp r, code_len; b.hs` a hand-over; then a table of every pc, 32-bit offsets: `adr`, `ldrsw`, `add`, `br` |
 | `XHalt`, `XTrap` | handed over: they happen once a run |
 
-A direct jump is a direct branch: there is no dispatch at all on any jump whose target the code names. Only `jr` goes through the
-table, and only a pc that a block starts at has an entry of its own. Every other entry is the hand-over, which runs that one
-instruction and then goes on through the table.
+A block starts where the dispatch loop's do, at pc 0, every jump target and every pc after a control transfer, but runs on through
+every fall-through and every `jmp`, copying the code it reaches, until a conditional branch, a `jr`, a `jal`, an instruction it hands
+over, a pc already on its way, or 32 instructions. Merging along any `goto`, not only to i + 1, is `mblock` going on at t
+instead of i + 1, and `merge_step`'s proof with t for i + 1. A direct jump is a direct branch: there is no dispatch at all on any jump
+whose target the code names. Only `jr` goes through the table, and only a pc that a block starts at has an entry of its own. Every
+other entry is the hand-over, which runs that one instruction and then goes on through the table.
 
 **Fuel.** One charge per merged block, optimisation 2 above. When the fuel does not cover the block, the hand-over runs its first
 instruction alone, and every later pc it reaches is again a block or a hand-over, so the run stops at the instruction the machine
@@ -200,6 +202,40 @@ stops at. A check that fails in the middle of a block gives back the cost of the
 the fuel `step` would, and charges and traps exactly as `step` does. Nothing in a block before its check or zero test has changed
 anything that instruction reads. One case needs care: the last instruction of the code, if it falls through, must run and then trap
 `BadPc` on itself, so it is always handed over, never run natively and then again.
+
+**What limits it, and what could go.** Measured by leaving each out of the prototype in turn, which no longer keeps fuel or traps
+(best of 5, load 13 to 22):
+
+| Workload | Arm64 | without fuel charges | without bounds checks | without both | C |
+|---|---|---|---|---|---|
+| sieve | 0.047 | 0.042 | 0.049 | 0.041 | 0.027 |
+| matmul | 0.025 | 0.019 | 0.019 | 0.019 | 0.009 |
+| fib | 0.065 | 0.064 | 0.066 | 0.064 | 0.029 |
+| hash | 0.051 | 0.051 | 0.052 | 0.051 | 0.051 |
+
+(Measured before the `jr` change, which then took fib from 0.066 to 0.053.) So the fuel charges cost a fifth of matmul and a tenth of
+sieve, the bounds checks a fifth of matmul, and neither anything on fib or hash. Hash already runs at C's speed: it is one chain of
+multiplications, each waiting for the last. With both gone matmul is still twice C, and the rest of the gap is what C's compiler
+does to whole loops: it vectorises matmul's inner loop with SIMD, unrolls it, and turns sieve's clearing loop into wide stores.
+Fib's gap was the indirect branch of `jr`, which the return-address test above mostly closes; the rest is C's `bl`/`ret` and the
+CPU's return predictor.
+
+What could go, with fuel and traps exactly as they are:
+
+1. **Loop fuel** (optimisation 3): one charge for a loop's whole trip count on entry, when the count is known there, and the blocks as
+   now when the fuel does not cover it. Worth the fifth and the tenth above. Without a known count, unrolling k iterations with one
+   charge for all k, and a refund on each early exit, which is a constant per exit, halves or quarters the charges.
+2. **Bounds checks** (optimisation 4): one check of the range a loop's index sweeps, on entry, when it is known there, with the
+   checked loop as the fallback. Within a block, accesses through the same base register can share one check of the widest offset,
+   falling back to the block's checked version when it fails, so the trap is still at the access that faults. (Guard pages, as
+   WebAssembly engines use, do not fit: an address here is any 64-bit value, not a 32-bit index.)
+3. **Then the loop transformations C makes**: unrolling, and SIMD, once a loop has no charge or check inside. Only with those does
+   matmul get near C. Each needs its proof, or validation per program as for NTL to NTL.
+4. **Returns**: a `jal` lowered to `bl` and the `jr` that returns from it to `ret`, so the CPU's return stack predicts it, would need
+   the translator to know which `jr` returns from which `jal`, an analysis of the program's own stack discipline.
+
+Changing what a program can observe, by charging fuel per loop without the fallback, or masking addresses instead of trapping, would
+gain more, but those are open decisions 3 and 4, not proposed here.
 
 **Hand-over to the interpreter.** Anything unusual goes to vm.pnk's `vm_step`, the proved single step: the registers are written to the
 instance's register block and the pc and fuel to its control block, `nf_pk_step(k)` runs one step, and the code reloads everything
