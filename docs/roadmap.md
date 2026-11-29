@@ -171,7 +171,8 @@ implemented. What is claimed differs by target:
 |---|---|---|
 | Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
 | CakeML has a backend, not built yet | x86-64, RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
-| No CakeML backend | WebAssembly, 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
+| Tested, not proved | WebAssembly | `web/`: the retired C VM, compiled to WebAssembly and tested against the machine. See [webassembly.md](design/webassembly.md) for the proved routes |
+| No CakeML backend | 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
 
 The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 

@@ -108,6 +108,11 @@ make test CAKE=path/to/cake-arm8-64
 a program ([hol/ref](hol/README.md#tested-against-the-rocq-machine)), whose every answer is checked against those of the retired Rocq
 specification and C loader, recorded in [tests/golden](tests/golden.py) before they were removed.
 
+**In a web page.** CakeML has no WebAssembly backend, so `make web` builds `build/web/nfweb.wasm` from [web/](web/README.md): the
+retired C VM, compiled to WebAssembly. It is tested against the machine, not proved; `make web-test` runs the vectors and files on it,
+and [TRUST.md](TRUST.md#what-a-web-page-has-and-does-not-have) says what that leaves. [webassembly.md](docs/design/webassembly.md)
+gives the routes to a proved one.
+
 ## Layout
 
 | Path | Contents |
@@ -116,6 +121,7 @@ specification and C loader, recorded in [tests/golden](tests/golden.py) before t
 | `hol/vm/` | The VM and runner in Pancake, their proofs, and the compiled code in `compiled/` |
 | `hol/vm/rt/` | The C each program needs: `nfrt.c` for the runner, `nf_vm.c` and `nf_vm.h` for embedding |
 | `hol/gpu/` | FahrGPU, the second machine |
+| `web/` | The VM for a web page, in C, tested and not proved |
 | `tools/` | The assembler |
 | `examples/` | Example programs |
 | `tests/` | Vector generators, the assembler's tests, and the recorded answers |
