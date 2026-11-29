@@ -1,8 +1,8 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator</h1>
 
 **Status: in progress. NTL and the per-instruction translation are proved (`translate_run` in
-[`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)); the backend is measured by a prototype, not yet proved. The decisions at the end
-are open.**
+[`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)) and so is block merging; both backends are measured by prototypes, not yet
+proved. The decisions at the end are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -129,22 +129,139 @@ place, so the shape of the code matters more than anything else. Two shapes, mea
 - **Structured loops**, as `bench/translated.pnk` is written by hand: the program's loops as Pancake `while` loops, so a loop's jumps
   cost no dispatch. Faster, but finding the loops in arbitrary control flow, and proving that, is the hardest part.
 
-Seconds, best of 3, CPU time on a performance core, load 3, 2026-11-28:
+Seconds, best of 3, CPU time on a performance core of an M1 Pro. All but the Arm64 column: load 3, 2026-11-28. The Arm64 column
+(backend B's prototype, below): load 30 to 80, 2026-11-29, where the same runs gave `vm_fast` 0.687, 0.779, 0.976, 0.580 and C 0.028,
+0.010, 0.029, 0.051, so on that loaded machine everything ran up to a fifth slower than the other columns show:
 
-| Workload | `vm_fast` | Dispatch loop (prototype) | Lua 5.5 | Structured, by hand | Native C |
-|---|---|---|---|---|---|
-| sieve | 0.555 | 0.399 | 0.302 | 0.132 | 0.025 |
-| matmul | 0.647 | 0.264 | 0.351 | — | 0.009 |
-| fib | 0.906 | 0.512 | 0.509 | — | 0.028 |
-| hash | 0.543 | 0.177 | 0.224 | 0.061 | 0.049 |
+| Workload | `vm_fast` | Dispatch loop (prototype) | Lua 5.5 | Structured, by hand | Arm64 (prototype) | Native C |
+|---|---|---|---|---|---|---|
+| sieve | 0.555 | 0.399 | 0.302 | 0.132 | 0.050 | 0.025 |
+| matmul | 0.647 | 0.264 | 0.351 | — | 0.025 | 0.009 |
+| fib | 0.906 | 0.512 | 0.509 | — | 0.066 | 0.028 |
+| hash | 0.543 | 0.177 | 0.224 | 0.061 | 0.051 | 0.049 |
 
 The dispatch loop is 1.4 to 3.1 times faster than `vm_fast`, with exactly the machine's fuel (the prototype's step counts equal the
 VM's), and faster than Lua on matmul and hash. Structured loops would take sieve and hash about three times further. So backend A
 starts as the dispatch loop, and structured loops come later as a second backend shape, with the same NTL.
 
-**Backend B: NTL to Arm64 directly.** Later, for the last factor: VM registers in fixed machine registers, no CakeML calling convention,
-SIMD where a proved rule allows. Its proof is against HOL4's ARMv8 model, or per program by translation validation. NTL is the same, so
-neither the translator nor the optimisations change. Other CPUs keep backend A; nothing is lost where backend B is missing.
+### Backend B: NTL to Arm64 directly
+
+For the last factor towards C. The prototype, `bench/ntl_a64.py`, takes the same merged blocks as the dispatch loop to Arm64
+assembly and runs 11 to 31 times faster than `vm_fast` (measured in the same runs), 1.0 to 2.5 times native C, and 3.5 to 11 times
+the dispatch loop. Its step counts and answers equal the VM's, and so does the whole final state, including runs stopped out of fuel
+at ten points in each workload, and six small programs in `bench/a64/` that stop on every kind of trap, compared at every fuel from 0
+to 59 (`bench/run_a64.sh`).
+
+NTL is the same, so neither the translator nor the optimisations change. Backend B is for Apple Silicon first, and the same code
+runs on any Arm64 that keeps x18 free, as Linux and Windows do. **Intel Macs keep backend A.** Rosetta 2 runs x86-64 code on Apple
+Silicon, not Arm64 code on Intel, so an Arm64 backend gives an Intel Mac nothing. There, CakeML compiles backend A's Pancake to
+x86-64, as it does on every other CPU where backend B is missing.
+
+**Registers.** Every VM register has a machine register for the whole run, so a block reads and writes no memory but the program's:
+
+| What | Arm64 | Why there |
+|---|---|---|
+| r0 to r9 | x19 to x28 | callee-saved: they survive a call out |
+| r10 to r15 | x9 to x14 | caller-saved: written back at every call out anyway |
+| fuel | x15 | |
+| control block k (vm.pnk's layout) | x0 | the argument, and the argument of a hand-over; kept on the stack across a call |
+| memory base | x1 | |
+| bounds limits for 1, 2, 4 and 8 bytes | x2 to x5 | max(mem_size − n + 1, 0), computed on entry and after each hand-over |
+| scratch | x6, x16, x17 | never live across a block's exit |
+| unused | x18 | reserved by Apple's ABI |
+| frame | x29, x30, sp | AAPCS64 |
+
+**Blocks.** Each NTL operation has a fixed lowering:
+
+| NTL | Arm64 |
+|---|---|
+| `NCharge` of a merged block, cost c | `cmp x15, #c; b.lo` a hand-over at the block's first pc; `sub x15, x15, #c` |
+| `NCheck b, imm, n` | ea := rb + imm (no instruction when imm is 0); `cmp ea, lim_n; b.hs` a hand-over at this pc |
+| `NLoad` / `NStore` | `ldrb`, `ldrh`, `ldr w`, `ldr x` / `strb`, `strh`, `str w`, `str x` at [x1, ea]: little-endian, and unaligned accesses are allowed for normal memory |
+| `NLi` | `movz` or `movn`, then `movk` |
+| `NAlu` | `add`, `sub`, `mul`, `and`, `orr`, `eor`, `umulh`; `lslv`, `lsrv`, `asrv`, which take the shift modulo 64 as `alu_eval` does; `cmp` and `cset` for `ltu`, `eq`, `slt`. The checked `cadd`, `csub` and `cmul` are handed over in the prototype; natively they are `adds`/`subs`/`smulh` with the overflow test and the tests for `undefined_word` |
+| `NExt` | `sxtb`, `sxth`, `sxtw`, and a 32-bit `mov` for `zext32` |
+| `NZero` | `cbz rc,` a hand-over at this pc |
+| `NDivu`, `NDivs`, `NRemu`, `NRems` | `udiv`, `sdiv`, and `msub` for the remainders. Arm64 gives −2^63 for −2^63 / −1 and 0 for its remainder, as `exec` does |
+| `NFBin`, `NFCmp`, `NFUn` | handed over (below) |
+| `NHost`, `NHostIo` | handed over (below) |
+| `XGoto t` | `b` to block t, or nothing when block t comes next |
+| `XBranch r, t1, t2` | `cbnz r,` block t1, then block t2 |
+| `XJump r` (`jr`) | `cmp r, code_len; b.hs` a hand-over; then a table of every pc, 32-bit offsets: `adr`, `ldrsw`, `add`, `br` |
+| `XHalt`, `XTrap` | handed over: they happen once a run |
+
+A direct jump is a direct branch: there is no dispatch at all on any jump whose target the code names. Only `jr` goes through the
+table, and only a pc that a block starts at has an entry of its own. Every other entry is the hand-over, which runs that one
+instruction and then goes on through the table.
+
+**Fuel.** One charge per merged block, optimisation 2 above. When the fuel does not cover the block, the hand-over runs its first
+instruction alone, and every later pc it reaches is again a block or a hand-over, so the run stops at the instruction the machine
+stops at. A check that fails in the middle of a block gives back the cost of the instructions from that one on, so the hand-over sees
+the fuel `step` would, and charges and traps exactly as `step` does. Nothing in a block before its check or zero test has changed
+anything that instruction reads. One case needs care: the last instruction of the code, if it falls through, must run and then trap
+`BadPc` on itself, so it is always handed over, never run natively and then again.
+
+**Hand-over to the interpreter.** Anything unusual goes to vm.pnk's `vm_step`, the proved single step: the registers are written to the
+instance's register block and the pc and fuel to its control block, `nf_pk_step(k)` runs one step, and the code reloads everything
+and, if the status is still `Running`, goes to the block for the new pc through the table. Floats, host calls, `halt`, traps,
+instructions that do not decode and blocks the fuel does not cover all go this way. That keeps every trap, every host call and the
+float functions in the one place they are already proved, and makes backend B's own proof about integer code only. Floats stay there
+for a second reason: the L3 model below has no floating point, and Arm64's hardware NaNs are not obviously the `floatops` the runtime
+is proved with. Host calls can come inline later, as a direct call to `nf_vm.c`'s host shim with the checks in the block.
+
+**Ahead of time, and signing.** The code is made before the program runs and linked like any other code, so none of macOS's rules for
+code made at run time apply: no `MAP_JIT`, no `pthread_jit_write_protect_np`, no `com.apple.security.cs.allow-jit` entitlement, and no
+page that is ever writable and executable. Code sits in `__TEXT`, read and execute only. The `jr` table holds offsets relative to
+itself, so it needs no relocation or rebasing at load time and can sit in read-only memory too. The linker signs the result ad hoc, as
+every Arm64 binary on macOS must be; a release is signed, hardened and notarised as usual. iOS, which allows no code made at run time
+at all, works the same way. Code that arrives at run time stays on the interpreter. Neither PAC (no `arm64e` slice is needed) nor BTI
+(macOS does not enforce it) constrains the code; on Linux with BTI on, each table entry would start with `bti j`.
+
+**Linking with the C runtime.** `nftr` writes, per program, one function `nf_a64_<name>(nf_state *k)` under the AAPCS64 calling
+convention, in an assembly file or object linked with `hol/vm/rt/nf_vm.c` and the CakeML-compiled `api.S`. It runs on the control
+block `nf_vm.c` lays out: pc at k, fuel at k + 8, status at k + 16, halt value at k + 24, and the register block, memory and memory
+size it points to at k + 32, k + 40 and k + 48. It uses the C stack, 112 bytes of it, never CakeML's. `nf_vm.c` would gain one entry,
+`nf_run_native(inst, fn)`, which takes the same `busy` guard as `nf_run` and compares the instance's code with the code `fn` was
+translated from, kept next to it, byte for byte. If the code has changed since (fact 1 above: the host may change it between runs),
+it runs `nf_run` instead. In the proved version the function would be position-independent, with no relocation at all: the hand-over's
+address is passed in as a second argument, rather than reached by a branch the linker fixes up.
+
+**How it is proved.** Two routes.
+
+(a) **Once, against HOL4's ARMv8 model.** The pinned HOL has Anthony Fox's L3 model of Armv8-A in
+`examples/l3-machine-code/arm8`: `arm8_state` with a flat byte memory, `NextStateARM8`, the model's own `Encode` and `Decode`,
+`arm8_stepLib` to evaluate a step, `arm8_progLib` for Hoare triples of instructions, and `arm8_decompLib`. It covers the integer
+instructions, loads and stores, branches and system registers. It has no floating point and no SIMD. CakeML's arm8 target is proved
+against the same model (`arm8_encoder_correct : encoder_correct arm8_target`, in
+`compiler/encoders/arm8/proofs/arm8_targetProofScript.sml`), so this is the model the runner's theorem already trusts. The same
+directory also has the Arm ASL for v8.6-A in HOL (`asl-equiv/`), with instruction-by-instruction proofs that L3 agrees with it for
+add and subtract, the logical operations, move-wide and immediate loads and stores, which narrows what is trusted of L3 for most of
+what backend B uses. There are two ways to use the model:
+
+- (a1) Lower NTL to CakeML's `asm` language and take `encoder_correct` as given. That reuses a proof, but `asm` has no multiply
+  except `LongMul` (two instructions), no conditional set (so `ltu` becomes a branch), and only base-plus-offset addresses (so every
+  access costs an extra add). Those are the instructions the hot loops above are made of.
+- (a2) Define the backend as a HOL function from NTL blocks to the model's `instruction` datatype, encoded by the model's `Encode`,
+  and prove one lemma for each lowering in the table above with `arm8_progLib`, then a block lemma and a run lemma, in the shape of
+  `translate_step`, `merge_step` and `translate_run`. The state relation is the register table above, the control block's layout, and
+  the instance's memory at x1. A call to the hand-over is a step outside the model, specified by what `vm_step` does, as CakeML's
+  `targetSem` treats a call to the FFI: by an oracle that the call does what its theorem says.
+
+(b) **Per program, by translation validation.** An unproved emitter writes the code; a checker, proved once, decodes it with the
+model's `Decode` and accepts it only if each block is the expected code for its NTL block; only accepted code is linked. But a checker
+that recognises the lowerings needs the same lemma per lowering that (a2) needs, so it saves no proof. A checker that does not
+(symbolic execution with a solver, or `arm8_decompLib` run per program) moves trust into a large tool, or needs HOL at build time.
+
+**Recommendation: (a2).** NTL is small and fixed, the lowering is a table of templates, and each template is a short lemma about a
+few instructions: the shape that already worked for `translate_step`. The theorem covers every program, the emitter is that HOL
+function itself, made into a program as `nftr` is, and nothing runs HOL when a file is translated. Its instructions are the ones the
+prototype measured. Translation validation stays for later optimisations that a once-for-all proof would make costly, such as
+registers across blocks or SIMD, as for NTL to NTL.
+
+What would remain trusted, beyond what TRUST.md trusts today: that L3's model is the M-series CPU for these instructions, and that a
+call from the native code to the exported `nf_pk_step` does what `vm_step` does. That second assumption is the one TRUST.md already
+makes for every call from C, since CakeML proves a program run from `main` and has no theorem for an exported function called from
+outside. Writing the code as `.long` words of the model's `Encode`, rather than as assembly text, keeps the assembler out of it.
 
 ## Where it runs
 
@@ -168,7 +285,8 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 5. The end-to-end theorem for a file, joined to CakeML's.
 6. Benchmarks against the interpreter, Lua and C.
 7. Structured loops, then optimisations 3 and 4, each with its theorem; benchmarks after each.
-8. Backend B, when the rest is done.
+8. Backend B, when the rest is done: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model, the run
+   theorem, then `nf_run_native`.
 
 Steps 1 to 5 give a proved translator at the prototype's speed, 1.4 to 3.1 times `vm_fast`. The hand translation's speed needs
 structured loops.
@@ -183,3 +301,5 @@ structured loops.
 4. **Bounds.** Everything above keeps the trap on an out-of-bounds access. Masking addresses into a power-of-two memory would be
    faster, but changes a trap into a wraparound, so it is not proposed either.
 5. **Backend B's priority** against other work.
+6. **Backend B's hand-over.** Whether floats and host calls stay with `vm_step`, as proposed, or come inline later, each with its
+   own proof; and whether a translated instance whose code has changed falls back to `nf_run` silently, as proposed, or is refused.
