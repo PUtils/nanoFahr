@@ -7,7 +7,7 @@ with the state written back first. A block ends at a branch, a jump, an instruct
 reach. When the fuel does not cover a whole block, or an access is out of bounds, the block hands over to vm_step at the instruction
 concerned, with the fuel that instruction would see, so the run stops where the machine stops.
 
-Usage: ntl_proto.py file.nfb > tr.pnk"""
+Usage: ntl_proto.py file.nfb [name] > tr.pnk, which exports nf_pk_tr, or nf_pk_tr_name and tr_run_name when a name is given."""
 import struct
 import sys
 
@@ -148,7 +148,9 @@ def main():
             elif op == 51:
                 body.append('if (%s <+ %d) { pc = %s; continue; } %s' % (regs[a], n, regs[a], hand_over(t, left)))
         if ins[j - 1][0] not in (48, 49, 50, 51):
-            body.append('pc = %d; continue;' % j if j < n else hand_over(j - 1, 'fuel + 1'))
+            # Falling off the end of the code: the last instruction has run and been charged, and the machine stops with BadPc on it.
+            # Handing it to vm_step instead would run it a second time. The loop's exit writes the state back.
+            body.append('pc = %d; continue;' % j if j < n else 'pc = %d; st (k + 16), 2; go = 0; continue;' % (j - 1))
         return body
 
     def tree(ls, depth):
@@ -160,7 +162,8 @@ def main():
         return (['%sif (pc <+ %d) {' % (ind, ls[mid])] + tree(ls[:mid], depth + 1) + ['%s} else {' % ind]
                 + tree(ls[mid:], depth + 1) + ['%s}' % ind])
 
-    w('fun tr_run(1 k) {')
+    sfx = '_' + sys.argv[2] if len(sys.argv) > 2 else ''
+    w('fun tr_run%s(1 k) {' % sfx)
     w('  var r = lds 1 (k + 32); var m = lds 1 (k + 40); var msz = lds 1 (k + 48);')
     w('  var pc = lds 1 k; var fuel = lds 1 (k + 8); var ea = 0; var go = 1;')
     for j in range(16):
@@ -174,7 +177,7 @@ def main():
     w('  ' + flush_any())
     w('  return 0;')
     w('}')
-    w('export fun nf_pk_tr(1 k) { var 1 z = tr_run(k); return 0; }')
+    w('export fun nf_pk_tr%s(1 k) { var 1 z = tr_run%s(k); return 0; }' % (sfx, sfx))
     print('\n'.join(out))
 
 
