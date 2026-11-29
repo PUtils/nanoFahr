@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Differential test of a backend (MSL through Metal, WGSL through wgpu, SPIR-V through Vulkan) on this Mac's GPU against FahrGPU's definition (check.py's dispatch, the fixed order).
+
+Kernels are check.py's random ones. The GPU may run only dispatches that keep the write rules, so each is first run in the fixed order
+with every access traced, and kept only if no buffer word one thread touches is updated by another (unless both only apply the same
+atomic) and no workgroup word is touched in conflict by two threads between the same barriers; and the loader's kernel_ok holds.
+Kept ones are lowered (lower.py), printed (msl.py, wgsl.py, spirv.py), run by the target's runner and compared word for word.
+Test code only.
+Usage: check_gpu.py --target metal|wgsl|spirv --run 'runner command' [--count N] [--seed S]"""
+import argparse
+import os
+import random
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', '..', 'interp', 'test'))
+import check                      # noqa: E402
+from checkload import kok         # noqa: E402
+import lower                      # noqa: E402
+import msl                        # noqa: E402
+import wgsl                       # noqa: E402
+
+
+def traced(body, wsize, bufs, handles, bounds, ngroups, gs):
+    """check.dispatch, also giving whether the run kept the rules."""
+    env = check.Env(handles, lambda h: len(bufs[h]) if h < len(bufs) else 0, bounds, wsize, gs, ngroups)
+    n = ngroups * gs
+    ls = [{'cont': [('Run', body)], 'regs': {}, 'tid': t} for t in range(n)]
+    nb = [0] * n
+    m = {}
+    for h, b in enumerate(bufs):
+        for i, v in enumerate(b): m[('G', h, i)] = v
+    acc = {}                          # word (and epoch, for workgroup words) -> list of (thread, kind)
+    def note(t, a, kind):
+        key = a if a[0] == 'G' else (a, nb[t])
+        acc.setdefault(key, []).append((t, kind))
+    def can_pass(t, acts):
+        for u in range(n):
+            if u // gs != t // gs: continue
+            x = acts[u]
+            if not (x[0] == 'Done' or nb[t] < nb[u] or (nb[u] == nb[t] and x[0] == 'Bar')): return False
+        return True
+    while True:
+        acts = [check.kstep(env, ls[t]) for t in range(n)]
+        t = next((t for t in range(n) if acts[t][0] != 'Done' and (acts[t][0] != 'Bar' or can_pass(t, acts))), None)
+        if t is None: break
+        x = acts[t]
+        if x[0] == 'Local': ls[t] = x[1]
+        elif x[0] == 'Read': note(t, x[1], 'r'); ls[t] = x[2](m.get(x[1], 0))
+        elif x[0] == 'Update':
+            note(t, x[1], x[4] if len(x) > 4 else 'w')
+            m[x[1]] = x[2](m.get(x[1], 0)); ls[t] = x[3]
+        else: ls[t] = x[1]; nb[t] += 1
+    ok = True
+    for key, lst in acc.items():
+        threads = {t for t, _ in lst}
+        if len(threads) < 2: continue
+        kinds = {k for _, k in lst}
+        if any(k != 'r' for k in kinds) and not (len(kinds) == 1 and isinstance(next(iter(kinds)), int)):
+            ok = False
+            break
+    return [[m.get(('G', h, i), 0) for i in range(len(b))] for h, b in enumerate(bufs)], ok
+
+
+# check.kstep does not say which atomic an update is; wrap it so the trace can tell atomics of one kind from stores.
+_kstep = check.kstep
+def kstep_kind(env, th):
+    a = _kstep(env, th)
+    c = th['cont']
+    if a[0] == 'Update' and c and c[0][0] == 'Run' and c[0][1][0] == 'Atomic':
+        return a + (c[0][1][1],)
+    return a
+check.kstep = kstep_kind
+
+
+def fits(t):
+    return t['gs'] > 0 and len(set(t['handles'])) == len(t['handles'])
+
+
+def job(path, t, reps=1, target='metal'):
+    bound = [t['bufs'][h] for h in t['handles']]
+    nh = len(bound)
+    k = max([0] + [s for s in kbounds(t['body'])]) + 1
+    info = ([t['gs']] if target == 'wgsl' else []) + [len(b) for b in bound] + [check.bound(check.Env(None, None, t['bounds'], 0, 0, 0), i) for i in range(k)]
+    words = ['%s %d %d %d %d' % (path, t['gs'], t['ngroups'], nh, reps)]
+    for b in bound + [info]:
+        words.append(' '.join([str(len(b))] + ['%x' % w for w in b]))
+    return ' '.join(words)
+
+
+def kbounds(s):
+    if s[0] == 'Loop': yield s[2]
+    for x in s[1:]:
+        if isinstance(x, tuple) and x and isinstance(x[0], str) and x[0] in ('Seq', 'If', 'Loop', 'Set', 'Load', 'Store', 'Atomic', 'Skip', 'Barrier'):
+            yield from kbounds(x)
+
+
+def write_kernel(target, path, lk, nh):
+    if target == 'metal': open(path, 'w').write(msl.kernel(lk, nh))
+    elif target == 'wgsl': open(path, 'w').write(wgsl.kernel(lk, nh))
+    else:
+        import spirv
+        open(path, 'wb').write(spirv.module(lk, nh))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--target', default='metal', choices=['metal', 'wgsl', 'spirv'])
+    ap.add_argument('--run', required=True)
+    ap.add_argument('--count', type=int, default=500)
+    ap.add_argument('--seed', type=int, default=1)
+    a = ap.parse_args()
+    r = random.Random(a.seed)
+    tmp = tempfile.mkdtemp()
+    tests, kept = [], 0
+    while len(tests) < a.count:
+        t = check.gen_test(r)
+        if not fits(t) or not kok(t['body']): continue
+        want, ok = traced(t['body'], t['wsize'], t['bufs'], t['handles'], t['bounds'], t['ngroups'], t['gs'])
+        if not ok: continue
+        try:
+            lk = lower.lower_k(t['body'], t['wsize'], len(t['handles']))
+        except lower.Refused:
+            continue
+        if a.target == 'wgsl':
+            try: wgsl.atomics(lk[0], {})
+            except wgsl.Refused: continue
+        path = os.path.join(tmp, 'k%d.%s' % (len(tests), a.target))
+        write_kernel(a.target, path, lk, len(t['handles']))
+        tests.append((t, want, path))
+    lines = [job(p, t, target=a.target) for t, _, p in tests]
+    out = subprocess.run(a.run.split(), input='\n'.join(lines) + '\n', capture_output=True, text=True)
+    got = [l for l in out.stdout.splitlines() if not l.startswith('time')]
+    if len(got) != len(tests):
+        print('the runner gave %d results for %d: %s' % (len(got), len(tests), out.stderr[-2000:]))
+        return 1
+    bad = 0
+    for (t, want, path), g in zip(tests, got):
+        parts = [p.split() for p in g.split('|')][:len(t['handles'])]
+        res = [[int(x, 16) for x in p] for p in parts]
+        exp = [want[h] for h in t['handles']]
+        if res != exp:
+            bad += 1
+            if bad <= 3: print('MISMATCH', path, t, '\n want', exp, '\n got ', res)
+    print('%d dispatches on the GPU, %d mismatches' % (len(tests), bad))
+    return 1 if bad else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
