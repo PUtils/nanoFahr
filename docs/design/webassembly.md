@@ -1,7 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly</h1>
 
-**Status: 2026-11-29. A tested, unproved route is built: `web/`, used by microFahr's `mfc --target web`. The proved route is a
-recommendation, and the decisions at the end are open.**
+**Status: 2026-11-29. A tested, unproved route is built: `web/`, used by microFahr's `mfc --target web`. The proved route chosen is
+(d), below, and it is in progress in `hol/wasm`: nothing of it is proved yet.**
 
 The proved runner is Arm64 code, and CakeML has no WebAssembly backend, so nothing proved runs in a web page. This page records what
 was measured, the routes to a page, what each costs, and which is recommended for a proved one. [TRUST.md](../../TRUST.md#what-a-web-page-has-and-does-not-have)
@@ -33,6 +33,7 @@ timed here.
 | **(a)** The C VM, compiled to WebAssembly, tested against the machine | Nothing about the code that runs | Done: `web/` | 6.5 ns a step |
 | **(b)** CakeML's WebAssembly backend, compiling `nfrun.pnk` as it is | As on Arm64: `nfrun_compiled_correct` again, relative to a WebAssembly semantics | Little here, once the backend exists; the backend itself is unfinished | That of CakeML's code, probably near the native runner |
 | **(c)** A translator backend from NTL to WebAssembly, beside backends A and B | The translated program, relative to a WebAssembly semantics | A backend proof of our own, the size of backend B's | Near native code, as backend B's prototype |
+| **(d)** A compiler from the runner's Pancake to WebAssembly, `pan_to_wasm` | As on Arm64: the runner's theorems carry over, relative to a WebAssembly semantics | One compiler proof, for a small subset of Pancake | That of the prepared interpreter, compiled |
 
 ### (a) The C VM: built
 
@@ -74,9 +75,24 @@ per pc a `br_table` dispatch loop, as backend A's.
 
 The translation runs ahead of time, in mfc, so a page carries WebAssembly made for its program, and no interpreter.
 
+### (d) Pancake to WebAssembly: chosen
+
+Every theorem about the VM and the runner is about Pancake's semantics. A compiler from that Pancake to WebAssembly, proved against a
+WebAssembly semantics, keeps all of them, and the module a page runs becomes the proved runner. The runner uses little of Pancake:
+words only, no structs, globals or exceptions; loads and stores of words and bytes; `if`, `while`, `break`, `continue`; calls that
+return one word; `ExtCall`. Pancake's control flow is structured, as WebAssembly's is, so a `while` is a `block` around a `loop`, and
+the proof needs none of the stack frames and labels that CakeML's stackLang to WebAssembly pass handles. Pancake's `While` and `Call`
+take a clock tick where WebAssembly's `loop` and `call` do.
+
+It is built in [hol/wasm](../../hol/wasm/README.md): CakeML's WebAssembly semantics from its `wasm` branch, with imported functions
+added as Pancake's `ExtCall`, and `pan_to_wasm`'s definitions. Left to do, in order: the expression theorem, the statement theorem,
+calls and `ExtCall`, the theorem for a whole program joined to `nfrun_compiled_correct`'s Pancake statement, the module's binary
+encoding, and the page loading it in place of `web/`'s. What stays trusted is the semantics, as WebAssembly's, and the browser's
+engine, as the CPU is on Arm64.
+
 ## Recommendation
 
-**For a proved page, (b) first.** It proves the most for the least work here: the runner already compiles through stackLang, and the
+**Superseded by (d), chosen after this was written; kept for the record.** **For a proved page, (b) first.** It proves the most for the least work here: the runner already compiles through stackLang, and the
 theorem would be `nfrun_compiled_correct` once more, as for any new CakeML target. Its cost is CakeML's backend, which is unfinished,
 and outside this project's control. Contributing to it is possible: of the open cases, `FFI` and `Halt` are the ones the runner needs
 first, and the rest are cases of a simulation proof already set up.
@@ -89,7 +105,7 @@ page made with it says it is not proved. When (b) exists, the page loads that ru
 
 ## Open decisions
 
-1. **The route to a proved page:** (b), (c), or both, and whether to contribute to CakeML's branch.
+1. **The route to a proved page:** decided, (d).
 2. **The option's name in mfc,** `--target web`, and what it writes: `index.html` and `NAME.wasm` in a directory, `web` by default.
 3. **Whether a page made by (a) may be published as a nanoFahr program,** or only as a preview, since nothing about it is proved.
 4. **Input in a page:** today a program that reads gets the text typed into an input box before it runs, and then its end.
