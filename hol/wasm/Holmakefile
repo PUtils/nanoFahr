@@ -1,0 +1,2 @@
+INCLUDES = $(CAKEMLDIR)/misc $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/pancake/semantics
+HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
