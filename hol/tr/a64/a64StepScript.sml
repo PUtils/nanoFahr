@@ -121,7 +121,7 @@ fun step_tac extra ast =
                    (asm_simp_tac ss rws >> rw [arm8Theory.arm8_state_component_equality, arm8Theory.ProcState_component_equality,
                                      FUN_EQ_THM] >> rw [] >> TRY BBLAST_TAC >> NO_TAC)
   in rpt strip_tac >> fs [a64_ok_def, word_at_def, enc_def, eth] >>
-     FIRST (map (fn th => (mp_tac th >> impl_tac >- (rpt conj_tac >> fs [v2w5] >> BBLAST_TAC) >> finish)) ths')
+     FIRST (map (fn th => (mp_tac th >> impl_tac >- (rpt conj_tac >> full_simp_tac (srw_ss() ++ bitstringLib.v2w_n2w_ss) (v2w5 :: simp_rws) >> BBLAST_TAC) >> finish)) ths')
   end;
 
 (* ---- Arithmetic ---- *)
@@ -308,4 +308,33 @@ Theorem step_movk:
     (bit_field_insert (w2n ((hw @@ (0w:word4)) : word6) + 15) (w2n ((hw @@ (0w:word4)) : word6)) i (ms.REG ra)))
 Proof
   step_tac [] ``Data (MoveWide@64 (1w, MoveWideOp_K, hw:word2, i:word16, ra:word5))``
+QED
+
+(* ---- Wider loads, at an aligned address ----
+
+   arm8_stepLib gives these for an aligned address only. The model faults on an unaligned one only when SCTLR.A is set, so the
+   unaligned case is a separate path in the code. *)
+
+Theorem step_ldrh:
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 1 (ms.REG rm + ms.REG rn) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@16 (1w, F, MemOp_LOAD, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (set_x ms rt (w2w (mem_half ms.MEM (ms.REG rm + ms.REG rn))))
+Proof
+  step_tac [] ``LoadStore (LoadStoreRegister@16 (1w, F, MemOp_LOAD, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
+QED
+
+Theorem step_ldrw:
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 2 (ms.REG rm + ms.REG rn) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (set_x ms rt (w2w (mem_word ms.MEM (ms.REG rm + ms.REG rn))))
+Proof
+  step_tac [] ``LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
+QED
+
+Theorem step_ldrx:
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 3 (ms.REG rm + ms.REG rn) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (set_x ms rt (mem_dword ms.MEM (ms.REG rm + ms.REG rn)))
+Proof
+  step_tac [] ``LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
 QED
