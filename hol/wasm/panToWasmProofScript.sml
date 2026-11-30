@@ -287,7 +287,8 @@ QED
 Theorem shift_mask:
   w2n (n:word64) < 64 ⇒ w2n (n && 63w) = w2n n
 Proof
-  rw [] \\ ‘n <+ 64w’ by simp [wordsTheory.WORD_LO] \\ ‘n && 63w = n’ by (pop_assum mp_tac \\ BBLAST_TAC) \\ simp []
+  strip_tac \\ ‘n <+ 64w’ by simp [wordsTheory.WORD_LO]
+  \\ ‘n && 63w = n’ by (pop_assum mp_tac \\ BBLAST_TAC) \\ asm_rewrite_tac []
 QED
 
 
