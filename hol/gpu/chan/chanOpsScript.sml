@@ -135,6 +135,10 @@ Proof
 QED
 
 (* Create n: a new buffer of n zeros, or NoRoom when the words or the buffers would pass the grant. *)
+(* Cell 0 of the block, where a call leaves how many bytes it answered: a store to any other cell of the GPU leaves it. *)
+val gb0_tac = rewrite_tac [combinTheory.APPLY_UPDATE_THM, fill_ix] >>
+  rpt (IF_CASES_TAC >- (fs[] >> TRY (qpat_x_assum `?c. _` strip_assume_tac) >> clash_tac)) >> rewrite_tac [];
+
 Theorem create_correct:
   chan_rep gr g t.memory gb ly /\ gpu_geom gr ly gb t.memaddrs /\ chan_in t.code /\
   t.locals = FEMPTY |+ («g», ValWord gb) |+ («n», ValWord (n2w n)) /\ n < 2 ** 56 /\ n + 1 <= t.clock ==>
@@ -142,7 +146,8 @@ Theorem create_correct:
             (SOME (Return (ValWord (reply_word (FST (chan_step gr (Create n) (h, g)))))),
              t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
           FST (SND (chan_step gr (Create n) (h, g))) = h /\
-          chan_rep gr (SND (SND (chan_step gr (Create n) (h, g)))) M' gb ly /\ gframe gr ly gb t.memory M'
+          chan_rep gr (SND (SND (chan_step gr (Create n) (h, g)))) M' gb ly /\ gframe gr ly gb t.memory M' /\
+          M' (ix gb 0) = t.memory (ix gb 0)
 Proof
   strip_tac >> drule geom_regs1 >> strip_tac >>
   `gr.max_words < 2 ** 61 /\ gr.max_buffers < 2 ** 61` by fs[] >>
@@ -167,7 +172,7 @@ Proof
          (fill (ix ly.bw (buf_words g)) 0 n ((ix ly.bt (2 * LENGTH g.bufs + 1) =+ Word (n2w n))
          ((ix ly.bt (2 * LENGTH g.bufs) =+ Word (ix ly.bw (buf_words g))) t.memory)))))`] >>
       simp[reply_word_def] >> conj_tac >- (rewrite_tac[ix_n1, ix_n2, ix_n3, ix_lits] >> simp[state_component_equality])), ALL_TAC] >- (
-  conj_tac >- (irule create_rep >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> fs[] >> metis_tac[]) >> gframe_tac) >>
+  conj_tac >- (irule create_rep >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> fs[] >> metis_tac[]) >> conj_tac >- gframe_tac >> gb0_tac) >>
   unfold_rep >> simp([chan_create_body_def] @ evs2) >>
   `gr.max_words MOD 18446744073709551616 = gr.max_words /\ (n + buf_words g) MOD 18446744073709551616 = n + buf_words g /\
    gr.max_buffers MOD 18446744073709551616 = gr.max_buffers /\ LENGTH g.bufs MOD 18446744073709551616 = LENGTH g.bufs` by fs[] >>
@@ -303,7 +308,8 @@ Theorem upload_correct:
             (SOME (Return (ValWord (reply_word (FST (chan_step gr (Upload b off a len) (h, g)))))),
              t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
           FST (SND (chan_step gr (Upload b off a len) (h, g))) = h /\
-          chan_rep gr (SND (SND (chan_step gr (Upload b off a len) (h, g)))) M' gb ly /\ gframe gr ly gb t.memory M'
+          chan_rep gr (SND (SND (chan_step gr (Upload b off a len) (h, g)))) M' gb ly /\ gframe gr ly gb t.memory M' /\
+          M' (ix gb 0) = t.memory (ix gb 0)
 Proof
   strip_tac >> drule geom_regs1 >> strip_tac >> fs[host_rep_def] >>
   `gr.max_words < 2 ** 61 /\ gr.max_buffers < 2 ** 61 /\ len < 2 ** 62` by fs[] >>
@@ -342,7 +348,8 @@ Proof
        `put_cells (ix ly.bw (boff g.bufs b + off)) 0 (GENLIST (\c. w2w (get_word h.mem (a + 4 * c))) len) t.memory`] >>
      simp[reply_word_def, state_component_equality, DOMSUB_FUPDATE_THM, FUPDATE_EQ] >>
      conj_tac >- (irule upload_rep >> fs[] >> metis_tac[]) >>
-     irule gframe_put_cells >> simp[gframe_refl] >> rpt strip_tac >> simp[in_gpu_regs] >> fs[buf_words_def]],
+     conj_tac >- (irule gframe_put_cells >> simp[gframe_refl] >> rpt strip_tac >> simp[in_gpu_regs] >> fs[buf_words_def]) >>
+     other_tac],
     rpt (CHANGED_TAC (fs (tail_refused_codes :: evs2))) >>
     qexistsl_tac [`t.clock - 1`, `t.memory`] >> simp[state_component_equality, reply_word_def, gframe_refl]],
    rpt (CHANGED_TAC (fs (tail_refused_codes :: evs2))) >>
@@ -543,7 +550,7 @@ Theorem present_correct:
              t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
           FST (SND (chan_step gr (Present b (w2n (get_word h.mem a)) (w2n (get_word h.mem (a + 4)))) (h, g))) = h /\
           chan_rep gr (SND (SND (chan_step gr (Present b (w2n (get_word h.mem a)) (w2n (get_word h.mem (a + 4)))) (h, g)))) M' gb ly /\
-          gframe gr ly gb t.memory M'
+          gframe gr ly gb t.memory M' /\ M' (ix gb 0) = t.memory (ix gb 0)
 Proof
 strip_tac >> drule geom_regs1 >> strip_tac >> fs[host_rep_def] >>
   `gr.max_words < 2 ** 61 /\ gr.max_buffers < 2 ** 61` by fs[] >>
@@ -599,9 +606,10 @@ DEP_ONCE_REWRITE_TAC[Q.INST [`iv` |-> `«i»`, `nv` |-> `«n»`, `frv` |-> `«fr
        simp[reply_word_def, state_component_equality] >>
        conj_tac >- (irule present_rep >> fs[] >> metis_tac[]) >>
        rewrite_tac[ix_lits] >> `ly.fw = ix ly.fw 0` by simp[ix0] >> pop_assum (fn th => once_rewrite_tac[th]) >>
-       rpt (FIRST [MATCH_ACCEPT_TAC gframe_refl,
+       conj_tac >- rpt (FIRST [MATCH_ACCEPT_TAC gframe_refl,
                    match_mp_tac gframe_upd >> reverse conj_tac >- (simp[in_gpu_regs] >> NO_TAC),
-                   match_mp_tac gframe_put_cells >> simp[gframe_refl] >> rpt strip_tac >> simp[in_gpu_regs] >> fs[] >> NO_TAC])],
+                   match_mp_tac gframe_put_cells >> simp[gframe_refl] >> rpt strip_tac >> simp[in_gpu_regs] >> fs[] >> NO_TAC]) >>
+       gb0_tac >> TRY other_tac],
     rpt (CHANGED_TAC (fs (tail_refused_codes :: word_mul_n2w :: evs2))) >>
      qexistsl_tac [`t.clock - 3`, `t.memory`] >> simp[state_component_equality, reply_word_def, gframe_refl]],
    rpt (CHANGED_TAC (fs (tail_refused_codes :: word_mul_n2w :: evs2))) >>

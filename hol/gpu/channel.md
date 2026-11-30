@@ -146,14 +146,16 @@ In [`chan/`](chan), `chan.pnk` against the definition, so far (each theory ends 
 | `chanRep` | The GPU block's representation (`chan_rep`: the grant, what is used, each buffer's table entry and words, each kernel's table entry and `load_at`, the image) and its regions (`gpu_geom`: eleven regions, each addressable, none wrapping, every two apart, as rewrites in `geom_apart` and `geom_regs`) |
 | `chanOps` | Each operation against `chan_step`: the reply, the GPU state after in `chan_rep`, and nothing outside the GPU's cells changed (`gframe`). `create_correct` (a new buffer of zeros, or `NoRoom`), `upload_correct` (the host's words into a buffer, or `NoBuffer`, `OutOfRange`), `download_correct` (a buffer's words to the host's bytes) and `present_correct` (the image), the host's bytes in `host_rep` |
 | `chanKernel` | `loadkernel_correct`: LoadKernel of `4 * n` bytes in range, from the staged words through both `load` calls: the kernel at the end of the kernels' cells with its table entry and counts (`loadk_rep`), or `NoRoom`, or `BadKernel`. It rests on the loader bounding its clock whether it takes the words or refuses them (gpuLoad's `load_correct`) |
-| `chanDisp` | `chan_dispatch_correct`: Dispatch of `n` words, at most `nsw` and below 2^32, with at most `n - 4` handles: the reply `chan_step` gives, the host as it was, the buffers the dispatch leaves in `chan_rep` and nothing outside the GPU's cells changed. The checks in `chan_step`'s order, the bounds and the handle table copied to the dispatch's cells (`bounds_at`, `gmem_at`), the arena apart from the rest (`dgeom`, from `gpu_geom`), then `prep` and the interpreter (`loaded_dispatch_dclk`) |
+| `chanDisp` | `chan_dispatch_correct`: Dispatch of `n` words, at most `nsw` and below 2^32, with at most `n - 4` handles: the reply `chan_step` gives, the host as it was, the buffers the dispatch leaves in `chan_rep` and nothing outside the GPU's cells changed. The checks in `chan_step`'s order, the bounds and the handle table copied to the dispatch's cells (`bounds_at`, `gmem_at`), the arena apart from the rest (`dgeom`, from `gpu_geom`), then `prep` and the interpreter (`loaded_dispatch_dclk`). `dispatch_short`: fewer than four words, or more handles than words, is refused with `BadShape` and changes nothing |
+| `chanCall` | `gpu_chan_correct`: one call, r5's fields and the input's words read as `chan_args` reads them (`gchan`): the reply `chan_step` gives, or `BadShape` for a call `chan_args` does not name; the GPU after in `chan_rep`, the host's bytes after in `host_rep` (a download's written), cell 0 of the block holding the bytes answered (`gout`), and nothing else changed. Each operation through its theorem above (`call_create` ... `call_present`); every operation leaves cell 0 as it was, so the 0 `gpu_chan` stores first stands unless a download writes its length |
 
-Left, in order: `gpu_chan` against `chan_io`, and `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the
-VM's theories) and `vm_gpu_sys_run` against `gsys_run`.
+Left, in order: `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the VM's theories), which joins
+`gpu_chan_correct` to `gpu_hostio`, and `vm_gpu_sys_run` against `gsys_run`.
 
 The proof assumes of the grant and the block what the program's 64-bit arithmetic needs (`gpu_geom`): `max_work` below 2^31,
 `max_scratch` below 2^24, `max_buffers` and `max_kernels` below 2^32, and slack of at least four cells a staging word; Dispatch
-also asks `max_words` below 2^32.
+also asks `max_words` below 2^32. A call asks its input and output inside the instance's memory, the input at most four
+bytes a staging word and below 2^32 bytes.
 
 In [`gpuChannelScript.sml`](gpuChannelScript.sml), `chan_step_limits` (no operation takes the buffers, the kernels or the kernels'
 cells past the grant), and FahrGPU's own frame: `dispatch_frame` (a dispatch leaves every buffer it does not

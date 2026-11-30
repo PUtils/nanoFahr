@@ -225,7 +225,8 @@ val lk_goal = ``chan_rep gr g t.memory gb ly /\ gpu_geom gr ly gb t.memaddrs /\ 
             (SOME (Return (ValWord (reply_word (FST (chan_step gr (LoadKernel a (4 * n)) (h, g)))))),
              t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
           FST (SND (chan_step gr (LoadKernel a (4 * n)) (h, g))) = h /\
-          chan_rep gr (SND (SND (chan_step gr (LoadKernel a (4 * n)) (h, g)))) M' gb ly /\ gframe gr ly gb t.memory M'``;
+          chan_rep gr (SND (SND (chan_step gr (LoadKernel a (4 * n)) (h, g)))) M' gb ly /\ gframe gr ly gb t.memory M' /\
+          M' (ix gb 0) = t.memory (ix gb 0)``;
 val lktac1_tac = 
   strip_tac >> drule geom_regs1 >> strip_tac >> fs[host_rep_def] >>
   `ly.nsw < 2 ** 61 /\ gr.max_kernel_cells + ly.sl < 2 ** 61 /\ gr.max_kernels < 2 ** 61` by fs[] >>
@@ -291,7 +292,9 @@ fun fin_tac mx =
      qpat_x_assum [QUOTE ("!x. _ /\\ _ ==> " ^ mx ^ " x = t.memory x")] irule >> rpt strip_tac >> clash_tac) >>
   `gframe gr ly gb t.memory ^(mk_var (mx, ``:word64 -> 64 word_lab``))` by
     (rw[gframe_def] >> qpat_x_assum [QUOTE ("!x. _ /\\ _ ==> " ^ mx ^ " x = t.memory x")] irule >> rpt strip_tac >>
-     qpat_x_assum `~in_gpu _ _ _ _` mp_tac >> fs[in_gpu_regs]);
+     qpat_x_assum `~in_gpu _ _ _ _` mp_tac >> fs[in_gpu_regs]) >>
+  `^(mk_var (mx, ``:word64 -> 64 word_lab``)) (ix gb 0) = t.memory (ix gb 0)` by
+    (qpat_x_assum [QUOTE ("!x. _ /\\ _ ==> " ^ mx ^ " x = t.memory x")] irule >> rpt strip_tac >> clash_tac);
 val fits2_tac =
   `dec_kernel (words_of (h : host).mem a n) = SOME x` by fs[GSYM dkernel_eq] >>
   `kernel_cells x <= 4 * n + 4` by (imp_res_tac kernel_cells_words >> fs[wlen]) >>
@@ -391,6 +394,8 @@ val _ = e (mp_tac (Q.INST [`M0` |-> `(t : (64, 'ffi) panSem$state).memory`, `M` 
    impl_tac >- (simp[] >> rpt strip_tac >> qpat_x_assum `!x. _ /\ _ ==> M2 x = t.memory x` irule >> fs[]) >> simp[]);
 val _ = e (gframe_tac >> rw[gframe_def] >> qpat_x_assum `!x. _ /\ _ ==> M2 x = t.memory x` irule >> rpt strip_tac >>
    qpat_x_assum `~in_gpu _ _ _ _` mp_tac >> fs[in_gpu_regs]);
+val _ = e (rewrite_tac [combinTheory.APPLY_UPDATE_THM] >> rpt (IF_CASES_TAC >- (fs[] >> clash_tac)) >>
+   qpat_x_assum `!x. _ /\ _ ==> M2 x = t.memory x` irule >> rpt strip_tac >> clash_tac);
 val _ = e (fits2_tac >> load2_tac "M2" all_tac >> qpat_x_assum `option_CASE _ _ _` mp_tac >> simp[] >> strip_tac >>
    refuse_tac ["M3", "M2", "M1"] >> fs[kernel_cells_def, scells_eq]);
 val _ = e (`!i. i < n ==> M1 (ix ly.sw i) = Word (w2w (get_word (h : host).mem (a + 4 * i)))` by staged_tac >>

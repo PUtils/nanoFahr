@@ -241,7 +241,7 @@ val dsp_goal = ``chan_rep gr g t.memory gb ly /\ gpu_geom gr ly gb t.memaddrs /\
              t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
           FST (SND (chan_step gr (dsp_op (words_of h.mem a n)) (h, g))) = h /\
           chan_rep gr (SND (SND (chan_step gr (dsp_op (words_of h.mem a n)) (h, g)))) M' gb ly /\
-          gframe gr ly gb t.memory M'``;
+          gframe gr ly gb t.memory M' /\ M' (ix gb 0) = t.memory (ix gb 0)``;
 
 (* The layout facts the dispatch call needs: the arena apart (dgeom), the table and the workgroup words (gmem_at), and the buffers it
    leaves (disp_rep2). *)
@@ -607,7 +607,8 @@ val m1_rep_tac =
   `chan_rep gr g M1 gb ly` by (irule chan_rep_reads >> qexists_tac `t.memory` >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
      rpt strip_tac >> qpat_x_assum `!x. _ ==> M1 x = t.memory x` irule >> rpt strip_tac >> clash_tac) >>
   `gframe gr ly gb t.memory M1` by (rw[gframe_def] >> qpat_x_assum `!x. _ ==> M1 x = t.memory x` irule >> rpt strip_tac >>
-     qpat_x_assum `~in_gpu _ _ _ _` mp_tac >> simp[in_gpu_regs] >> decide_tac);
+     qpat_x_assum `~in_gpu _ _ _ _` mp_tac >> simp[in_gpu_regs] >> decide_tac) >>
+  `M1 (ix gb 0) = t.memory (ix gb 0)` by (qpat_x_assum `!x. _ ==> M1 x = t.memory x` irule >> rpt strip_tac >> clash_tac);
 val _ = e (m1_rep_tac >> asm_simp_tac (srw_ss()) [reply_word_def, refusal_code_def]);
 val _ = e (qpat_assum `load_at M1 _ _` (strip_assume_tac o SIMP_RULE (srw_ss()) [load_at_def, ix_def]) >>
    MAP_EVERY (fn j => [QUOTE ("ix (ix ly.kr (koff g.kernels (w2n (get_word (h : host).mem a)))) " ^ Int.toString j ^ " IN t.memaddrs")] by
@@ -1136,9 +1137,43 @@ val gf_tac = rewrite_tac [gframe_def] >> rpt strip_tac >>
     strip_tac >> qpat_x_assum `kc _ _` (strip_assume_tac o MATCH_MP c_kc) >> ingpu 6,
     strip_tac >> qpat_assum `buf_words g <= _` (fn sth => qpat_x_assum `wc _ _ _` (strip_assume_tac o MATCH_MP (MATCH_MP c_wc (REWRITE_RULE [buf_words_def] sth)))) >> ingpu 2,
     rpt strip_tac >> TRY (ingpu 7) >> ingpu 8];
-val _ = e gf_tac;
+val _ = e (conj_tac >- gf_tac >> keyc_tac);
 
 val chan_dispatch_correct = save_thm ("chan_dispatch_correct", top_thm ());
+
+(* Words too few for a dispatch, or naming more buffers than they hold, are refused as chan_io refuses them, and nothing changes. *)
+val short_goal = ``chan_rep gr g t.memory gb ly /\ gpu_geom gr ly gb t.memaddrs /\
+  chan_in t.code /\ host_rep gr ly gb t.memory t.memaddrs t.be pa h /\
+  t.locals = FEMPTY |+ («g», ValWord gb) |+ («a», ValWord (pa + n2w a)) |+ («n», ValWord (n2w n)) /\
+  a + 4 * n <= h.size /\ n < 2 ** 32 /\ (n < 4 \/ 4 <= n /\ n - 4 < w2n (EL 3 (words_of h.mem a n))) /\
+  dsp_clk gr g (words_of h.mem a n) <= t.clock ==>
+  ?ck. evaluate (chan_dispatch_body, (t : (64, 'ffi) panSem$state)) =
+         (SOME (Return (ValWord (reply_word (Refused BadShape)))), t with <|locals := FEMPTY; clock := ck|>)``;
+val short_start =
+  `10 * n + gr.max_kernel_cells + 100 <= t.clock` by (drule clk0 >> simp[words_of_def]) >>
+  `n MOD 18446744073709551616 = n` by (irule LESS_MOD >> fs[]) >>
+  unfold_rep >> simp([chan_dispatch_body_def, word_lo_n2w] @ evs2);
+val _ = g `^short_goal`;
+val _ = e (strip_tac >> drule geom_regs1 >> strip_tac >> fs[host_rep_def] >>
+  `ly.nsw < 2 ** 61 /\ gr.max_kernel_cells + ly.sl < 2 ** 61 /\ gr.max_kernels < 2 ** 61 /\ n < 2 ** 61` by fs[]);
+val _ = e short_start;
+val _ = e (`t.clock <> 0` by decide_tac >> simp (CONJUNCTS tail_refused_codes @ evs2) >> simp[state_component_equality, reply_word_def, refusal_code_def]);
+val _ = e short_start;
+val _ = e (rdw_tac `pa + n2w a` "a");
+val _ = e (rdw_tac `pa + n2w a + 4w` "a + 4");
+val _ = e (rdw_tac `pa + n2w a + 8w` "a + 8");
+val _ = e (rdw_tac `pa + n2w a + 12w` "a + 12");
+val _ = e (`3 < n` by decide_tac >>
+  `n - 4 < w2n (get_word (h : host).mem (a + 12))` by
+    (qpat_x_assum `n < w2n (EL 3 _) + 4` (mp_tac o REWRITE_RULE [MATCH_MP (Q.INST [`i` |-> `3`] ws_el) (ASSUME ``3 < (n:num)``)]) >>
+     simp_tac arith_ss [] >> decide_tac) >>
+  `n - 4 < 2 ** 64` by fs[] >> simp[sub4, w2w_n2w, word_lo_n2w] >>
+  `w2n (get_word (h : host).mem (a + 12)) < 18446744073709551616` by MATCH_ACCEPT_TAC w32_64 >>
+  simp evs2);
+val _ = e (rewrite_tac [w32_mod] >>
+  `n < w2n (get_word (h : host).mem (a + 12)) + 4 /\ 0 < w2n (get_word h.mem (a + 12))` by decide_tac >> asm_rewrite_tac [] >>
+  simp evs2 >> `t.clock - 4 <> 0` by decide_tac >> simp (CONJUNCTS tail_refused_codes @ evs2) >> simp[state_component_equality, reply_word_def, refusal_code_def]);
+val dispatch_short = save_thm ("dispatch_short", top_thm ());
 
 (* No cheat and no oracle. *)
 val _ = List.app (fn (n, th) =>
