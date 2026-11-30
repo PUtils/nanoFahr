@@ -737,8 +737,8 @@ Proof
 QED
 
 Theorem exec_clock_thm:
-  (∀e s res s1. exec e s = (res,s1) ⇒ s1.clock ≤ s.clock) ∧
-  (∀e s res s1. exec_list e s = (res,s1) ⇒ s1.clock ≤ s.clock)
+  (∀e (s:'ffi state) res s1. exec e s = (res,s1) ⇒ s1.clock ≤ s.clock) ∧
+  (∀e (s:'ffi state) res s1. exec_list e s = (res,s1) ⇒ s1.clock ≤ s.clock)
 Proof
   ho_match_mp_tac exec_ind \\ rw []
   \\ pop_assum mp_tac

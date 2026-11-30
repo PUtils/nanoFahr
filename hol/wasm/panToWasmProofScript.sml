@@ -11,7 +11,7 @@ Libs
   wordsLib
 
 Definition locals_rel_def:
-  locals_rel (vars : mlstring |-> num) (pl : mlstring |-> word64 v) (wl : value list) ⇔
+  locals_rel (vars : mlstring |-> num) (pl : (mlstring, 64 panSem$v) fmap) (wl : value list) ⇔
     ∀v i w. FLOOKUP vars v = SOME i ∧ FLOOKUP pl v = SOME (ValWord w) ⇒ i < LENGTH wl ∧ EL i wl = I64 w
 End
 
