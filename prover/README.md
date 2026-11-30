@@ -325,13 +325,14 @@ no way to name a piece of a definition's body. No programmer has read this port.
 Each of [`hol/vm/`](../hol/vm/)'s `vmOpT<n>Script.sml` proves one theorem: one pass of `vm_step` for an instruction with that
 opcode, against one machine step. Their ports are in [`ops/`](ops/), one `.fp` file each, and each is compared with its
 original by its own `vm/vmOpT<n>FpCheckScript.sml`, through [`vm/fpCheckLib.sml`](vm/fpCheckLib.sml), the same check as
-the others' written once. Ported so far: opcode 1, Halt.
+the others' written once. Ported so far: opcodes 1 and 2, Halt and Li.
 
 What the opcodes share is [`ops/vmOps.fp`](ops/vmOps.fp). The original has no theory of it: it is
 [`hol/vm/vmOpsLib.sml`](../hol/vm/vmOpsLib.sml)'s local lemmas and what its tactics do. `op_setup` states what every opcode
 reads (the control block's words, the instruction's eight bytes as the VM addresses them, where the registers are), and the
 rest say how each way of ending a step keeps `rep`, or are the original's small lemmas on the VM's tests as words (`flag`,
-`and01`, `one01`, `small8`).
+`and01`, `one01`, `small8`). An instruction that writes a register and moves on to the next has `rep_next` and `frame_next`
+for what the VM's `next` does, so its proof is Halt's with those two in place of the halt.
 
 The VM's code is run by one method, `run_op`, in [`vm/vmOpsRunLib.sml`](vm/vmOpsRunLib.sml). It is `run_vm` with the call
 lemmas the original's opcode tactics use, and with the facts every opcode's run needs, the original's `mem_ss`: how the VM
@@ -344,7 +345,7 @@ them; `op_setup`; one run of the VM's code, whose result names both outcomes, th
 test; then `rep` and `frame` for each outcome, from `vmOps.fp`'s lemmas. The run splits on every test the VM makes, so the
 test that decides the outcome is written as the VM writes it, not as the machine's decoder does: `to_num(b1) < 16`, not
 `is_reg(to_num(b1))`, and the immediate as the word the VM assembles from four bytes, which `imm_zero` relates to the
-machine's.
+machine's, and `imm_sext` relates Li's value to the VM's `sext32` of that word.
 
 ## Limits of this slice
 
