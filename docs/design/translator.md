@@ -130,15 +130,16 @@ place, so the shape of the code matters more than anything else. Two shapes, mea
   cost no dispatch. Faster, but finding the loops in arbitrary control flow, and proving that, is the hardest part.
 
 Seconds, CPU time on a performance core of an M1 Pro. All but the Arm64 column: best of 3, load 3, 2026-11-28. The Arm64 column
-(backend B's prototype, below): best of 5, load 13 to 28, 2026-11-29, where the same runs gave `vm_fast` 0.574, 0.725, 0.952, 0.570
-and C 0.026, 0.009, 0.029, 0.051, so on that machine `vm_fast` ran up to a tenth slower than its column shows:
+(backend B's prototype, below): best of 5, load 6 to 9, 2026-11-30, where the same runs gave `vm_fast` 0.584, 0.667, 0.957, 0.579,
+C 0.026, 0.009, 0.029, 0.052 and Lua 0.318, 0.371, 0.536, 0.244, within a twentieth of their columns. At load 13 to 28 the Arm64
+figures were the same to the millisecond:
 
 | Workload | `vm_fast` | Dispatch loop (prototype) | Lua 5.5 | Structured, by hand | Arm64 (prototype) | Native C |
 |---|---|---|---|---|---|---|
-| sieve | 0.555 | 0.399 | 0.302 | 0.132 | 0.044 | 0.025 |
+| sieve | 0.555 | 0.399 | 0.302 | 0.132 | 0.045 | 0.025 |
 | matmul | 0.647 | 0.264 | 0.351 | — | 0.025 | 0.009 |
 | fib | 0.906 | 0.512 | 0.509 | — | 0.053 | 0.028 |
-| hash | 0.543 | 0.177 | 0.224 | 0.061 | 0.051 | 0.049 |
+| hash | 0.543 | 0.177 | 0.224 | 0.061 | 0.052 | 0.049 |
 
 The dispatch loop is 1.4 to 3.1 times faster than `vm_fast`, with exactly the machine's fuel (the prototype's step counts equal the
 VM's), and faster than Lua on matmul and hash. Structured loops would take sieve and hash about three times further. So backend A
@@ -146,7 +147,7 @@ starts as the dispatch loop, and structured loops come later as a second backend
 
 ### Backend B: NTL to Arm64 directly
 
-For the last factor towards C. The prototype, `bench/ntl_a64.py`, takes NTL's blocks to Arm64 assembly and runs 11 to 29 times
+For the last factor towards C. The prototype, `bench/ntl_a64.py`, takes NTL's blocks to Arm64 assembly and runs 11 to 27 times
 faster than `vm_fast` (measured in the same runs), 1.0 to 2.8 times native C, and 3.5 to 10 times the dispatch loop. Its step counts and answers equal the VM's, and so does the whole final state, including runs stopped out of fuel
 at ten points in each workload, and six small programs in `bench/a64/` that stop on every kind of trap, compared at every fuel from 0
 to 59 (`bench/run_a64.sh`).
@@ -245,6 +246,25 @@ float functions in the one place they are already proved, and makes backend B's 
 for a second reason: the L3 model below has no floating point, and Arm64's hardware NaNs are not obviously the `floatops` the runtime
 is proved with. Host calls can come inline later, as a direct call to `nf_vm.c`'s host shim with the checks in the block.
 
+**Floats, later.** Three routes to floats in native code:
+
+- (a) Extend the L3 model with floating point. That adds a specification of Arm's floats written here, which nothing has checked
+  against Arm's own: the weakest ground.
+- (b) Prove against Arm's own ASL, which the pinned HOL has for v8.6-A (`examples/l3-machine-code/arm8/asl-equiv`), floating point
+  included. The machine's floats can match the hardware exactly. `floatOps` gives every NaN result as the one canonical NaN,
+  0x7FF8000000000000 (`nan_out64`), and Arm64 in default-NaN mode (`FPCR.DN` set, round to nearest even, no flushing to zero) gives the
+  same. The proof is then that ASL's `FPAdd`, `FPMul`, `FPDiv`, `FPSqrt` and the conversions, under that `FPCR`, are `floatSpec`'s
+  operations. That is large, but it is against the authoritative specification.
+- (c) Call the proved software floats, `float.pnk`'s functions, straight from the native code instead of through `vm_step`. That is
+  no new semantics, the same trust as the hand-over, and much less of the cost of a hand-over.
+
+Proposed: (c) first, then (b) if programs that use floats heavily need the hardware. None of the four workloads uses floats.
+
+**Host calls, later.** `NHost` inline: the capability looked up in the instance's table at run time, then a direct AAPCS64 call to
+`nf_vm.c`'s host shim, with x9 to x15 (r10 to r15 and the fuel) saved around it; x19 to x28 survive any call. `NHostIo` the same, with
+its bounds, `io_cap` and output-length checks in the block before the call, in `exec`'s order. In the proof the call is one step
+outside the model whose effect is `host.h_word` or `host.h_bytes`, as CakeML's `targetSem` treats a call to the FFI.
+
 **Ahead of time, and signing.** The code is made before the program runs and linked like any other code, so none of macOS's rules for
 code made at run time apply: no `MAP_JIT`, no `pthread_jit_write_protect_np`, no `com.apple.security.cs.allow-jit` entitlement, and no
 page that is ever writable and executable. Code sits in `__TEXT`, read and execute only. The `jr` table holds offsets relative to
@@ -293,6 +313,24 @@ few instructions: the shape that already worked for `translate_step`. The theore
 function itself, made into a program as `nftr` is, and nothing runs HOL when a file is translated. Its instructions are the ones the
 prototype measured. Translation validation stays for later optimisations that a once-for-all proof would make costly, such as
 registers across blocks or SIMD, as for NTL to NTL.
+
+**The proof, as it is being built.** In `hol/tr/a64/`, three layers; the first two are written and not yet checked:
+
+1. `a64StepScript.sml`: what each instruction the backend uses does, as the L3 model has it. One lemma per instruction, with its
+   register fields as variables other than 31: placed at the pc by the model's own `Encode`, `NextStateARM8` takes it to a named
+   state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, in about a second for all the
+   instructions above, so a lemma is a few lines.
+2. `a64LowerScript.sml`: the register map (`vreg`), the state relation, the code of each NTL operation, and one lemma per operation:
+   its code, run from a state holding the VM state, ends holding the state `nop_eval` gives, with the memory, the fuel and every
+   register outside the map unchanged. `alu_code_correct` is the first, for `NAlu`.
+3. Still to come: the checks and charges with their hand-over paths, the exits and the `jr` table, then a block lemma and a run
+   lemma in the shape of `merge_step` and `translate_run`, with the call to `nf_pk_step` as an oracle that does what `vm_step` does.
+
+Two things the model asks for that hardware does not. `arm8_stepLib` gives its load and store theorems for aligned addresses only,
+though the model itself faults on an unaligned access only when `SCTLR.A` is set, as hardware does. A VM access can be at any
+address, so the lemmas for 2-, 4- and 8-byte accesses come from the model's `Mem` and `write'Mem` directly, with `SCTLR_EL1.A` off
+among the conditions; byte accesses need nothing more. And the model has no floating point, so floats stay with `vm_step` until it
+has; translating them would mean extending the model first.
 
 What would remain trusted, beyond what TRUST.md trusts today: that L3's model is the M-series CPU for these instructions, and that a
 call from the native code to the exported `nf_pk_step` does what `vm_step` does. That second assumption is the one TRUST.md already
