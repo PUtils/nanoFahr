@@ -325,7 +325,7 @@ no way to name a piece of a definition's body. No programmer has read this port.
 Each of [`hol/vm/`](../hol/vm/)'s `vmOpT<n>Script.sml` proves one theorem: one pass of `vm_step` for an instruction with that
 opcode, against one machine step. Their ports are in [`ops/`](ops/), one `.fp` file each, and each is compared with its
 original by its own `vm/vmOpT<n>FpCheckScript.sml`, through [`vm/fpCheckLib.sml`](vm/fpCheckLib.sml), the same check as
-the others' written once. Ported so far: opcodes 1 to 4, Halt, Li, Mov and Ext Sext8.
+the others' written once. Ported so far: opcodes 1 to 7, Halt, Li, Mov and the four extensions.
 
 What the opcodes share is [`ops/vmOps.fp`](ops/vmOps.fp). The original has no theory of it: it is
 [`hol/vm/vmOpsLib.sml`](../hol/vm/vmOpsLib.sml)'s local lemmas and what its tactics do. `op_setup` states what every opcode

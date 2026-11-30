@@ -9,3 +9,6 @@ vmOpT1FpTheory.sml: ../ops/vmOpT1.fp
 vmOpT2FpTheory.sml: ../ops/vmOpT2.fp
 vmOpT3FpTheory.sml: ../ops/vmOpT3.fp
 vmOpT4FpTheory.sml: ../ops/vmOpT4.fp
+vmOpT5FpTheory.sml: ../ops/vmOpT5.fp
+vmOpT6FpTheory.sml: ../ops/vmOpT6.fp
+vmOpT7FpTheory.sml: ../ops/vmOpT7.fp
