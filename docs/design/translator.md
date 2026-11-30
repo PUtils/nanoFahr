@@ -314,25 +314,34 @@ function itself, made into a program as `nftr` is, and nothing runs HOL when a f
 prototype measured. Translation validation stays for later optimisations that a once-for-all proof would make costly, such as
 registers across blocks or SIMD, as for NTL to NTL.
 
-**The proof, as it is being built.** In `hol/tr/a64/`, three layers; the first two are proved for what they cover so far:
+**The proof, as it is being built.** In `hol/tr/a64/`, four layers; the first three are proved for what they cover so far:
 
 1. `a64StepScript.sml`: what each instruction the backend uses does, as the L3 model has it. One lemma per instruction, with its
    register fields as variables other than 31: placed at the pc by the model's own `Encode`, `NextStateARM8` takes it to a named
    state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, so a lemma is a few lines. Proved: `add`,
    `sub`, `mul`, `umulh`, `lslv`, `lsrv`, `asrv`, `udiv`, `sdiv`, `and`, `orr`, `eor`, `mov`, `cmp` (with the flags it sets),
-   `cset`, `movz`, `movk`, and `ldrb` and `strb` at a base plus an index register; the theory builds in about ten seconds.
-2. `a64LowerScript.sml`: the register map (`vreg`), the state relation, the code of each NTL operation, and one lemma per operation:
-   its code, run from a state holding the VM state, ends holding the state `nop_eval` gives, with the memory, the fuel and every
-   register outside the map unchanged. Proved: `alu_code_correct`, for `NAlu`, every operation the backend translates (all but the
-   checked `cadd`, `csub` and `cmul`), with `cmp_set_correct` for the compares.
-3. Still to come: the checks and charges with their hand-over paths, the exits and the `jr` table, then a block lemma and a run
-   lemma in the shape of `merge_step` and `translate_run`, with the call to `nf_pk_step` as an oracle that does what `vm_step` does.
+   `cset`, `movz`, `movk`, `ldrb` and `strb` at a base plus an index register, and `ldrh`, `ldr w` and `ldr x` there at an
+   aligned address.
+2. `a64LowerScript.sml`: the register map (`vreg`), the state relation, and `alu_code_correct` for `NAlu`: its code, run from a
+   state holding the VM state, ends holding the state `nop_eval` gives, with the memory, the fuel and every register outside the map
+   unchanged. It covers every operation the backend translates (all but the checked `cadd`, `csub` and `cmul`).
+3. `a64DataScript.sml`: constants, moves and memory. A constant is `movz` and three `movk` into any register (`li_code_correct`);
+   `NLi` and `NMov` are proved from it and from `mov`. An access computes its address into x16, the base register plus the offset,
+   which goes through x17 as a constant, and then reads or writes at x16 plus x1, where the instance's memory starts (`a64_mem`).
+   Proved, once the bounds check has passed: `NLoad` of 1 byte at any address, of 2, 4 and 8 bytes at an aligned host address, each
+   ending with `load_le` of the instance's bytes; and `NStore` of 1 byte, ending with `mem_write`. All three theories build in
+   about twenty seconds.
+4. Still to come: the wider stores; the unaligned wider accesses (below); the checks and charges with their hand-over paths, the
+   exits and the `jr` table; then a block lemma and a run lemma in the shape of `merge_step` and `translate_run`, with the call to
+   `nf_pk_step` as an oracle that does what `vm_step` does.
 
 Two things the model asks for that hardware does not. `arm8_stepLib` gives its load and store theorems for aligned addresses only,
 though the model itself faults on an unaligned access only when `SCTLR.A` is set, as hardware does. A VM access can be at any
-address, so the lemmas for 2-, 4- and 8-byte accesses come from the model's `Mem` and `write'Mem` directly, with `SCTLR_EL1.A` off
-among the conditions; byte accesses need nothing more. And the model has no floating point, so floats stay with `vm_step` until it
-has; translating them would mean extending the model first.
+address. Proposed: a wider access tests its address (`tst`, `b.ne`, two instructions) and takes the proved aligned path when it is
+aligned, and otherwise a path of byte accesses, proved from the lemmas above; the instance's memory starts 8-aligned, so the VM
+address decides. The other way is to prove the unaligned accesses from the model's `Mem` and `write'Mem` directly, with
+`SCTLR_EL1.A` off among the conditions: no test in the code, a larger proof. And the model has no floating point, so floats stay
+with `vm_step` until it has; translating them would mean extending the model first.
 
 What would remain trusted, beyond what TRUST.md trusts today: that L3's model is the M-series CPU for these instructions, and that a
 call from the native code to the exported `nf_pk_step` does what `vm_step` does. That second assumption is the one TRUST.md already

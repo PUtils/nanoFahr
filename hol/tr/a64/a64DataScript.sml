@@ -224,3 +224,166 @@ Proof
       rw [] >> gvs [vreg_11] >> metis_tac [vreg_not])
   >> unabbrev_all_tac >> fs [a64_mem_def, set_x_def, set_r_def, combinTheory.APPLY_UPDATE_THM]
 QED
+
+(* ---- Wider loads, at an aligned address ---- *)
+
+(* The bytes from x on, read through x1, are the instance's bytes from w2n x on. *)
+Theorem mem_bytes[local]:
+  a64_mem p s ms /\ w2n (x : word64) + n <= p.mem_size /\ k < n ==> ms.MEM (x + ms.REG 1w + n2w k) = s.mem (w2n x + k)
+Proof
+  rw [a64_mem_def] >> first_x_assum (qspec_then `w2n x + k` mp_tac) >> simp [GSYM wordsTheory.word_add_n2w, wordsTheory.n2w_w2n]
+QED
+
+fun bytes_tac n =
+  rpt strip_tac >>
+  MAP_EVERY (fn k => mp_tac (INST [``k:num`` |-> numSyntax.term_of_int k, ``n:num`` |-> numSyntax.term_of_int n] mem_bytes) >>
+                     impl_tac >- simp [] >>
+                     disch_then (assume_tac o REWRITE_RULE [wordsTheory.WORD_ADD_0, arithmeticTheory.ADD_0]))
+    (List.tabulate (n, I)) >>
+  rewrite_tac [arm8_stepTheory.mem_half_def, arm8_stepTheory.mem_word_def, arm8_stepTheory.mem_dword_def] >>
+  asm_rewrite_tac [];
+
+(* What the model reads at x through x1 is load_le of the instance's bytes from w2n x. *)
+Theorem mem_half_at[local]:
+  a64_mem p s ms /\ w2n (x : word64) + 2 <= p.mem_size ==>
+  w2w (mem_half ms.MEM (x + ms.REG 1w)) : word64 = load_le s.mem (w2n x) 2
+Proof
+  bytes_tac 2 >> CONV_TAC (RAND_CONV EVAL) >> simp [] >> BBLAST_TAC
+QED
+
+Theorem mem_word_at[local]:
+  a64_mem p s ms /\ w2n (x : word64) + 4 <= p.mem_size ==>
+  w2w (mem_word ms.MEM (x + ms.REG 1w)) : word64 = load_le s.mem (w2n x) 4
+Proof
+  bytes_tac 4 >> CONV_TAC (RAND_CONV EVAL) >> simp [] >> BBLAST_TAC
+QED
+
+Theorem mem_dword_at[local]:
+  a64_mem p s ms /\ w2n (x : word64) + 8 <= p.mem_size ==>
+  mem_dword ms.MEM (x + ms.REG 1w) = load_le s.mem (w2n x) 8
+Proof
+  bytes_tac 8 >> CONV_TAC (RAND_CONV EVAL) >> simp [] >> BBLAST_TAC
+QED
+
+Definition load_code_def:
+  load_code W8 a b imm = load8_code a b imm /\
+  load_code W16 a b imm =
+    ea_code b imm ++ [LoadStore (LoadStoreRegister@16 (1w, F, MemOp_LOAD, F, 16w, ExtendType_UXTX, 0, 1w, vreg a))] /\
+  load_code W32 a b imm =
+    ea_code b imm ++ [LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, F, 16w, ExtendType_UXTX, 0, 1w, vreg a))] /\
+  load_code W64 a b imm =
+    ea_code b imm ++ [LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, 16w, ExtendType_UXTX, 0, 1w, vreg a))]
+End
+
+(* How aligned an access of each width must be for the fast path: log2 of its bytes. *)
+Definition width_align_def:
+  width_align W8 = 0n /\ width_align W16 = 1 /\ width_align W32 = 2 /\ width_align W64 = 3
+End
+
+fun wide_tac step mem_at_w =
+  fs [load_code_def, code_at_append, ea_len, width_bytes_def, width_align_def] >>
+  `vreg a <> 31w /\ vreg b <> 31w /\ vreg a <> 16w /\ vreg a <> 17w /\ vreg a <> 1w` by metis_tac [vreg_not] >>
+  drule_all ea_code_correct >> strip_tac >>
+  qmatch_asmsub_abbrev_tac `NRC _ 5 ms ms1` >>
+  `a64_ok ms1` by (unabbrev_all_tac >> fs [a64_ok_def] >> fs [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC) >>
+  mp_tac (Q.INST [`rt` |-> `vreg a`, `rn` |-> `1w`, `rm` |-> `16w`, `ms` |-> `ms1`] step) >>
+  impl_tac >- (`ms1.MEM = ms.MEM /\ ms1.PC = ms.PC + 20w /\ ms1.REG 16w + ms1.REG 1w = s.regs b + sw2sw imm + ms.REG 1w`
+                  by (unabbrev_all_tac >> fs [combinTheory.APPLY_UPDATE_THM, a64_regs_def]) >>
+                fs [code_at_def, width_align_def]) >>
+  strip_tac >> qexists_tac `THE (NextStateARM8 ms1)` >> asm_rewrite_tac [optionTheory.THE_DEF] >>
+  qpat_assum `in_bounds _ _ _` (strip_assume_tac o REWRITE_RULE [in_bounds_def, ea_def]) >>
+  `vreg a <> 16w /\ vreg a <> 17w` by metis_tac [vreg_not] >>
+  rpt conj_tac
+  >- (`(6:num) = 5 + 1` by simp [] >> pop_assum SUBST1_TAC >> irule arithmeticTheory.NRC_ADD_I >> goal_assum drule >>
+      simp [arithmeticTheory.NRC_1, a64_next_def])
+  >- (unabbrev_all_tac >> simp [set_x_def])
+  >- (rw [a64_frame_def, a64_ok_set_x] >- (unabbrev_all_tac >> simp [set_x_def]) >>
+      unabbrev_all_tac >> fs [set_x_def, combinTheory.APPLY_UPDATE_THM] >> rw [] >> metis_tac [])
+  >- (unabbrev_all_tac >> fs [width_bytes_def] >> drule_all mem_at_w >> strip_tac >>
+      fs [a64_regs_def, set_x_def, set_r_def, set_reg_def, combinTheory.APPLY_UPDATE_THM, ea_def] >>
+      rw [] >> gvs [vreg_11] >> metis_tac [vreg_not])
+  >> unabbrev_all_tac >> fs [a64_mem_def, set_x_def, set_r_def, combinTheory.APPLY_UPDATE_THM];
+
+(* NLoad wd a b imm for the wider widths, once its check has passed, when the host address is aligned. *)
+Theorem load16_correct:
+  wd = W16 /\ a < 16 /\ b < 16 /\ a64_regs s ms /\ a64_mem p s ms /\ a64_ok ms /\ in_bounds p (ea s b imm) (width_bytes wd) /\
+  aligned (width_align wd) (s.regs b + sw2sw imm + ms.REG 1w) /\ code_at ms.MEM ms.PC (load_code wd a b imm) ==>
+  ?ms'. NRC a64_next 6 ms ms' /\ ms'.PC = ms.PC + 24w /\ a64_frame ms ms' /\
+        a64_regs (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms' /\
+        a64_mem p (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms'
+Proof
+  strip_tac >> gvs [] >> wide_tac step_ldrh mem_half_at
+QED
+
+Theorem load32_correct:
+  wd = W32 /\ a < 16 /\ b < 16 /\ a64_regs s ms /\ a64_mem p s ms /\ a64_ok ms /\ in_bounds p (ea s b imm) (width_bytes wd) /\
+  aligned (width_align wd) (s.regs b + sw2sw imm + ms.REG 1w) /\ code_at ms.MEM ms.PC (load_code wd a b imm) ==>
+  ?ms'. NRC a64_next 6 ms ms' /\ ms'.PC = ms.PC + 24w /\ a64_frame ms ms' /\
+        a64_regs (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms' /\
+        a64_mem p (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms'
+Proof
+  strip_tac >> gvs [] >> wide_tac step_ldrw mem_word_at
+QED
+
+Theorem load64_correct:
+  wd = W64 /\ a < 16 /\ b < 16 /\ a64_regs s ms /\ a64_mem p s ms /\ a64_ok ms /\ in_bounds p (ea s b imm) (width_bytes wd) /\
+  aligned (width_align wd) (s.regs b + sw2sw imm + ms.REG 1w) /\ code_at ms.MEM ms.PC (load_code wd a b imm) ==>
+  ?ms'. NRC a64_next 6 ms ms' /\ ms'.PC = ms.PC + 24w /\ a64_frame ms ms' /\
+        a64_regs (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms' /\
+        a64_mem p (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms'
+Proof
+  strip_tac >> gvs [] >> wide_tac step_ldrx mem_dword_at
+QED
+
+(* ---- Byte stores ---- *)
+
+Theorem addr_eq[local]:
+  k < dimword (:64) ==> ((base : word64) + n2w k = x + base <=> k = w2n x)
+Proof
+  strip_tac >> `base + n2w k = x + base <=> n2w k = x` by metis_tac [wordsTheory.WORD_ADD_COMM, wordsTheory.WORD_EQ_ADD_LCANCEL] >>
+  simp [] >> Cases_on `x` >> fs [wordsTheory.n2w_11]
+QED
+
+(* One byte written at x through x1 is mem_write of the instance's memory at w2n x. *)
+Theorem mem_write1[local]:
+  a64_mem p s ms /\ w2n (x : word64) < p.mem_size /\ ms'.REG 1w = ms.REG 1w /\
+  ms'.MEM = (x + ms.REG 1w =+ w2w v) ms.MEM ==>
+  a64_mem p (s with mem := mem_write s.mem (w2n x) 1 v) ms'
+Proof
+  strip_tac >> fs [a64_mem_def] >> rpt strip_tac >>
+  `k < dimword (:64)` by (fs [] >> decide_tac) >>
+  `(x + ms.REG 1w = n2w k + ms.REG 1w) <=> (k = w2n x)` by metis_tac [addr_eq, wordsTheory.WORD_ADD_COMM] >>
+  `(w2n x <= k /\ k < w2n x + 1) <=> (k = w2n x)` by decide_tac >>
+  asm_rewrite_tac [combinTheory.APPLY_UPDATE_THM, mem_write_def, byte_of_def] >> BETA_TAC >>
+  asm_rewrite_tac [] >> Cases_on `k = w2n x` >> asm_rewrite_tac [] >> simp []
+QED
+
+(* NStore W8 a b imm, once its check has passed: the byte written, the VM's memory with it, and the rest as it was. *)
+Theorem store8_correct:
+  a < 16 /\ b < 16 /\ a64_regs s ms /\ a64_mem p s ms /\ a64_ok ms /\ in_bounds p (ea s b imm) 1 /\
+  code_at ms.MEM ms.PC (store8_code a b imm) ==>
+  ?ms'. NRC a64_next 6 ms ms' /\ ms'.PC = ms.PC + 24w /\ a64_ok ms' /\
+        ms'.MEM = (s.regs b + sw2sw imm + ms.REG 1w =+ w2w (s.regs a)) ms.MEM /\
+        (!r. r <> 16w /\ r <> 17w ==> ms'.REG r = ms.REG r) /\
+        a64_regs s ms' /\ a64_mem p (s with mem := mem_write s.mem (ea s b imm) 1 (s.regs a)) ms'
+Proof
+  simp [store8_code_def, code_at_append, ea_len] >> strip_tac >>
+  `vreg a <> 31w /\ vreg b <> 31w /\ vreg a <> 16w /\ vreg a <> 17w /\ vreg a <> 1w` by metis_tac [vreg_not] >>
+  drule_all ea_code_correct >> strip_tac >>
+  qmatch_asmsub_abbrev_tac `NRC _ 5 ms ms1` >>
+  `a64_ok ms1` by (unabbrev_all_tac >> fs [a64_ok_def] >> fs [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC) >>
+  mp_tac (Q.INST [`rt` |-> `vreg a`, `rn` |-> `1w`, `rm` |-> `16w`, `ms` |-> `ms1`] step_strb) >>
+  impl_tac >- (unabbrev_all_tac >> fs [code_at_def]) >> strip_tac >>
+  qexists_tac `THE (NextStateARM8 ms1)` >> asm_rewrite_tac [optionTheory.THE_DEF] >>
+  `w2n (s.regs b + sw2sw imm) < p.mem_size` by fs [ea_def, in_bounds_def] >>
+  rpt conj_tac
+  >- (`(6:num) = 5 + 1` by simp [] >> pop_assum SUBST1_TAC >> irule arithmeticTheory.NRC_ADD_I >> goal_assum drule >>
+      simp [arithmeticTheory.NRC_1, a64_next_def])
+  >- (unabbrev_all_tac >> simp [])
+  >- (unabbrev_all_tac >> fs [a64_ok_def] >> fs [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC)
+  >- (unabbrev_all_tac >> fs [combinTheory.APPLY_UPDATE_THM, a64_regs_def])
+  >- (unabbrev_all_tac >> rw [combinTheory.APPLY_UPDATE_THM])
+  >- (unabbrev_all_tac >> fs [a64_regs_def, combinTheory.APPLY_UPDATE_THM] >> rw [] >> metis_tac [vreg_not])
+  >> simp_tac std_ss [ea_def] >> irule mem_write1 >> conj_tac >- first_assum ACCEPT_TAC >> qexists_tac `ms` >>
+  unabbrev_all_tac >> fs [combinTheory.APPLY_UPDATE_THM, a64_regs_def]
+QED
