@@ -314,15 +314,17 @@ function itself, made into a program as `nftr` is, and nothing runs HOL when a f
 prototype measured. Translation validation stays for later optimisations that a once-for-all proof would make costly, such as
 registers across blocks or SIMD, as for NTL to NTL.
 
-**The proof, as it is being built.** In `hol/tr/a64/`, three layers; the first two are written and not yet checked:
+**The proof, as it is being built.** In `hol/tr/a64/`, three layers; the first two are proved for what they cover so far:
 
 1. `a64StepScript.sml`: what each instruction the backend uses does, as the L3 model has it. One lemma per instruction, with its
    register fields as variables other than 31: placed at the pc by the model's own `Encode`, `NextStateARM8` takes it to a named
-   state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, in about a second for all the
-   instructions above, so a lemma is a few lines.
+   state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, so a lemma is a few lines. Proved: `add`,
+   `sub`, `mul`, `umulh`, `lslv`, `lsrv`, `asrv`, `udiv`, `sdiv`, `and`, `orr`, `eor`, `mov`, `cmp` (with the flags it sets),
+   `cset`, `movz`, `movk`, and `ldrb` and `strb` at a base plus an index register; the theory builds in about ten seconds.
 2. `a64LowerScript.sml`: the register map (`vreg`), the state relation, the code of each NTL operation, and one lemma per operation:
    its code, run from a state holding the VM state, ends holding the state `nop_eval` gives, with the memory, the fuel and every
-   register outside the map unchanged. `alu_code_correct` is the first, for `NAlu`.
+   register outside the map unchanged. Proved: `alu_code_correct`, for `NAlu`, every operation the backend translates (all but the
+   checked `cadd`, `csub` and `cmul`), with `cmp_set_correct` for the compares.
 3. Still to come: the checks and charges with their hand-over paths, the exits and the `jr` table, then a block lemma and a run
    lemma in the shape of `merge_step` and `translate_run`, with the call to `nf_pk_step` as an oracle that does what `vm_step` does.
 
