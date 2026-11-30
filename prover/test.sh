@@ -66,7 +66,7 @@ echo "== the VM port states exactly what vmHostIoScript.sml states"
 echo "== the per-instruction ports: their shared lemmas, vmOps.fp, with no oracle or axiom"
 (cd vm && "$HOLDIR/bin/Holmake" $J vmOpsFpCheckTheory 2>&1 | quiet)
 # Each opcode's port, elaborated and checked by HOL4's kernel, then compared with its original.
-for op in vmOpT1 vmOpT2; do
+for op in vmOpT1 vmOpT2 vmOpT3 vmOpT4; do
   echo "== the VM port: ops/$op.fp, elaborated and checked by HOL4's kernel"
   (cd vm && "$HOLDIR/bin/Holmake" $J ${op}FpTheory 2>&1 | quiet)
   page=../build/prover/$op.html

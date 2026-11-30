@@ -7,3 +7,5 @@ vmHostIoFpTheory.sml: ../vmHostIo.fp
 vmOpsFpTheory.sml: ../ops/vmOps.fp
 vmOpT1FpTheory.sml: ../ops/vmOpT1.fp
 vmOpT2FpTheory.sml: ../ops/vmOpT2.fp
+vmOpT3FpTheory.sml: ../ops/vmOpT3.fp
+vmOpT4FpTheory.sml: ../ops/vmOpT4.fp
