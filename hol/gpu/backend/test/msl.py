@@ -1,8 +1,8 @@
 """The IR printed as Metal Shading Language: the shape the HOL printer will have. Test code only.
 
 Every value is a uint; signed operations read it with as_type<int>. Buffer b is `device uint* b<b>` at [[buffer(b)]]; one more
-buffer, `info`, holds the buffers' lengths and then the bounds. The workgroup memory is zeroed at entry, then a barrier, since MSL
-leaves threadgroup memory undefined. Registers and counters are locals set to 0."""
+buffer, `info`, holds the buffers' lengths and then the bounds. The workgroup memory is zeroed at entry, then a barrier (always, so
+every kernel starts the same way), since MSL leaves threadgroup memory undefined. Registers and counters are locals set to 0."""
 
 U = {'LNeg': '-', 'LNot': '~'}
 BINS = {'LAdd': '+', 'LSub': '-', 'LMul': '*', 'LAnd': '&', 'LOr': '|', 'LXor': '^', 'LShl': '<<', 'LShrU': '>>',
@@ -82,9 +82,7 @@ def kernel(lk, nh, name='fahr'):
     out += ('    uint lid [[thread_position_in_threadgroup]], uint gid [[threadgroup_position_in_grid]],\n'
             '    uint gsz [[threads_per_threadgroup]], uint ngr [[threadgroups_per_grid]])\n{\n')
     if vs: out += '    uint %s;\n' % ', '.join('v%d = 0u' % v for v in vs)
-    if shared or 'LShared' in repr(body):
-        out += '    threadgroup uint sh[%d];\n' % max(shared, 1)
-    if shared:
-        out += '    for (uint z = lid; z < %du; z = z + gsz) sh[z] = 0u;\n' % shared
-        out += '    threadgroup_barrier(mem_flags::mem_threadgroup);\n'
+    out += '    threadgroup uint sh[%d];\n' % max(shared, 1)
+    out += '    for (uint z = lid; z < %du; z = z + gsz) sh[z] = 0u;\n' % shared
+    out += '    threadgroup_barrier(mem_flags::mem_threadgroup);\n'
     return out + stmt(body, nh, 1) + '}\n'
