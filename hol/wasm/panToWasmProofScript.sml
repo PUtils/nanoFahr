@@ -221,11 +221,15 @@ Proof
   \\ simp [get_byte_def, byte_index_def] \\ rw [] \\ gvs []
 QED
 
-Theorem every_word_MAP:
-  ∀vs. EVERY (λv. case v of ValWord _ => T | _ => F) vs ⇒
-       vs = MAP ValWord (MAP (λv. case v of ValWord n => n) vs)
+Theorem exec_fold:
+  ∀iss ws acc rest (t:'ffi state).
+    (∀x y (u:'ffi state) r. exec ins (u with stack := I64 y :: I64 x :: r) = (RNormal, u with stack := I64 (f x y) :: r)) ∧
+    LIST_REL (λis w. ∀(t:'ffi state). state_rel c s t ⇒ exec_list is t = (RNormal, t with stack := I64 w :: t.stack)) iss ws ∧
+    state_rel c s t ⇒
+    exec_list (FLAT (MAP (λis. is ++ [ins]) iss)) (t with stack := I64 acc :: rest) =
+    (RNormal, t with stack := I64 (FOLDL f acc ws) :: rest)
 Proof
-  Induct \\ rw [] \\ every_case_tac \\ gvs []
+  Induct \\ rw [] \\ gvs [exec_list_append] \\ simp [exec_list_single]
 QED
 
 Theorem compile_exp_correct:
@@ -239,4 +243,40 @@ Theorem compile_exp_correct:
           LIST_REL (λis w. ∀t. state_rel c s t ⇒ exec_list is t = (RNormal, t with stack := I64 w :: t.stack)) iss ws)
 Proof
   cheat
+  (* The proof so far, checked case by case in a REPL; the cases it does not reach yet are listed at its end:
+  ho_match_mp_tac compile_exp_ind \\ rpt conj_tac \\ rpt gen_tac \\ rpt disch_tac
+  \\ gvs [compile_exp_def, AllCaseEqs(), eval_def, fold_op_def]
+  \\ TRY (rw [exec_list_single, exec_i64c, state_rel_def, byteTheory.bytes_in_word_def] \\ NO_TAC)
+  (* a local *)
+  >- (fs [words_ok_def] \\ res_tac \\ gvs [] \\ rpt strip_tac \\ fs [state_rel_def, locals_rel_def] \\ res_tac
+      \\ simp [exec_list_single, exec_def, listTheory.oEL_THM, push_def])
+  (* a word load *)
+  >- (rpt strip_tac \\ gvs [mem_load_def, AllCaseEqs()]
+      \\ first_x_assum drule_all \\ strip_tac \\ gvs []
+      \\ ‘∃ww. s.memory w = Word ww’ by metis_tac [words_ok_def]
+      \\ simp [] \\ rpt strip_tac \\ first_x_assum drule \\ strip_tac
+      \\ simp [exec_list_append, exec_to_addr, exec_list_single] \\ fs [state_rel_def]
+      \\ drule mem_rel_load \\ disch_then (qspecl_then [‘ww’, ‘w’] mp_tac) \\ simp [] \\ strip_tac \\ simp [exec_load64])
+  (* a byte load *)
+  >- (rpt strip_tac \\ gvs [mem_load_byte_def, AllCaseEqs()]
+      \\ first_x_assum drule_all \\ strip_tac \\ gvs [] \\ rpt strip_tac \\ first_x_assum drule \\ strip_tac
+      \\ simp [exec_list_append, exec_to_addr, exec_list_single] \\ fs [state_rel_def]
+      \\ qpat_x_assum ‘s.memory (byte_align _) = Word _’ assume_tac
+      \\ drule_at (Pos (el 4)) mem_rel_byte \\ simp [] \\ strip_tac
+      \\ first_x_assum (qspecl_then [‘s.memaddrs’, ‘t.memory’, ‘c.base’] mp_tac) \\ simp [] \\ strip_tac \\ simp [exec_load8])
+  (* Sub *)
+  >- (rpt strip_tac \\ gvs [AllCaseEqs(), wordLangTheory.word_op_def]
+      \\ first_x_assum drule_all \\ strip_tac \\ first_x_assum drule_all \\ strip_tac \\ gvs []
+      \\ rpt strip_tac \\ simp [exec_list_append, exec_list_single, exec_def, num_stk_op_def])
+  (* Add: the code's left fold is Pancake's right fold *)
+  >- (rpt strip_tac \\ gvs [SF ETA_ss] \\ first_x_assum drule_all \\ strip_tac
+      \\ gvs [wordLangTheory.word_op_def, MAP_MAP_o, combinTheory.o_DEF, SF ETA_ss]
+      \\ rpt strip_tac \\ simp [exec_list_cons, exec_i64c]
+      \\ ‘FOLDR $+ 0w ws' = FOLDL $+ (0w:word64) ws'’
+           by (irule FOLDR_FOLDL \\ simp [combinTheory.MONOID_DEF, combinTheory.ASSOC_DEF, combinTheory.LEFT_ID_DEF,
+                                          combinTheory.RIGHT_ID_DEF, wordsTheory.WORD_ADD_ASSOC])
+      \\ simp [] \\ irule exec_fold \\ simp [exec_def, num_stk_op_def] \\ metis_tac [])
+  (* left: And, Or, Xor folds as Add with their own monoid facts (a generic tactic with all the word lemmas at once looped);
+     Mul; Cmp, one case per comparison; Shift, with w2 && 63w = w2 for w2n w2 < 64; and compile_exps' cons case *)
+  *)
 QED
