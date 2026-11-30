@@ -108,17 +108,15 @@ def module(lk, nh):
     m.ins(m.dec, DECORATE, gsz, 1, 0)                  # SpecId 0
     wgsize = m.val('wgsize', SPECCOMP, v3, gsz, one, one)
     m.ins(m.dec, DECORATE, wgsize, 11, 25)             # BuiltIn WorkgroupSize
-    sh = None
-    if shared or 'LShared' in repr(body):
-        arr = m.ty('sharr', TARRAY, u, c(max(shared, 1)))
-        p_sh = m.ty('p_sh', TPTR, SC_WORKGROUP, arr)
-        p_shu = m.ty('p_shu', TPTR, SC_WORKGROUP, u)
-        sh = m.val('sh', VAR, p_sh, SC_WORKGROUP)
+    arr = m.ty('sharr', TARRAY, u, c(max(shared, 1)))
+    p_sh = m.ty('p_sh', TPTR, SC_WORKGROUP, arr)
+    p_shu = m.ty('p_shu', TPTR, SC_WORKGROUP, u)
+    sh = m.val('sh', VAR, p_sh, SC_WORKGROUP)
 
     main = m.id()
     m.ins(m.code, FUNC, void, main, 0, fty)
     m.ins(m.code, LABEL, m.id())
-    vs = sorted(nvars(body, set()) | {'z'} if shared else nvars(body, set()), key=str)
+    vs = sorted(nvars(body, set()) | {'z'}, key=str)
     var = {}
     for r in vs:
         var[r] = m.op(VAR, p_fu, SC_FUNCTION, c(0))
@@ -187,9 +185,10 @@ def module(lk, nh):
         label(lk_); m.ins(m.code, STORE, var[cv], m.op(128, u, m.op(LOAD, u, var[cv]), step)); m.ins(m.code, BRANCH, lh)
         label(lm)
 
-    if shared:
-        loop('z', builtin('lid'), c(shared), gsz, lambda: m.ins(m.code, STORE, ptr(('LShared',), m.op(LOAD, u, var['z'])), c(0)))
-        m.ins(m.code, CBARRIER, c(SCOPE_WG), c(SCOPE_WG), c(SEM_BARRIER))
+    # the prologue (gpuSpirv.spv_pro), there when shared is 0 too: zero this thread's stride, wait, and set z back to 0
+    loop('z', builtin('lid'), c(shared), gsz, lambda: m.ins(m.code, STORE, ptr(('LShared',), m.op(LOAD, u, var['z'])), c(0)))
+    m.ins(m.code, CBARRIER, c(SCOPE_WG), c(SCOPE_WG), c(SEM_BARRIER))
+    m.ins(m.code, STORE, var['z'], c(0))
     stmt(body)
     m.ins(m.code, RETURN)
     m.ins(m.code, FUNCEND)
