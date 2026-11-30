@@ -232,18 +232,82 @@ Proof
   Induct \\ rw [] \\ gvs [exec_list_append] \\ simp [exec_list_single]
 QED
 
+Theorem monoid_and:
+  MONOID ($&&) (¬0w : 'a word)
+Proof
+  rw [combinTheory.MONOID_DEF, combinTheory.ASSOC_DEF, combinTheory.LEFT_ID_DEF, combinTheory.RIGHT_ID_DEF]
+  \\ metis_tac [wordsTheory.WORD_AND_ASSOC, wordsTheory.WORD_AND_CLAUSES]
+QED
+
+Theorem monoid_or:
+  MONOID ($||) (0w : 'a word)
+Proof
+  rw [combinTheory.MONOID_DEF, combinTheory.ASSOC_DEF, combinTheory.LEFT_ID_DEF, combinTheory.RIGHT_ID_DEF]
+  \\ metis_tac [wordsTheory.WORD_OR_ASSOC, wordsTheory.WORD_OR_CLAUSES]
+QED
+
+Theorem monoid_xor:
+  MONOID ($??) (0w : 'a word)
+Proof
+  rw [combinTheory.MONOID_DEF, combinTheory.ASSOC_DEF, combinTheory.LEFT_ID_DEF, combinTheory.RIGHT_ID_DEF]
+  \\ metis_tac [wordsTheory.WORD_XOR_ASSOC, wordsTheory.WORD_XOR_CLAUSES]
+QED
+
+Theorem monoid_add:
+  MONOID ($+) (0w : 'a word)
+Proof
+  rw [combinTheory.MONOID_DEF, combinTheory.ASSOC_DEF, combinTheory.LEFT_ID_DEF, combinTheory.RIGHT_ID_DEF]
+  \\ metis_tac [wordsTheory.WORD_ADD_ASSOC, wordsTheory.WORD_ADD_0]
+QED
+
+Theorem do_cmp_i64[simp]:
+  do_cmp (Eq Int W64) (I64 a) (I64 b) = SOME (b2v (a = b)) ∧
+  do_cmp (Ne Int W64) (I64 a) (I64 b) = SOME (b2v (a ≠ b)) ∧
+  do_cmp (Lt_ Signed W64) (I64 a) (I64 b) = SOME (b2v (a < b)) ∧
+  do_cmp (Ge_ Signed W64) (I64 a) (I64 b) = SOME (b2v (a ≥ b)) ∧
+  do_cmp (Lt_ Unsigned W64) (I64 a) (I64 b) = SOME (b2v (a <+ b)) ∧
+  do_cmp (Ge_ Unsigned W64) (I64 a) (I64 b) = SOME (b2v (a >=+ b))
+Proof
+  rw [do_cmp_thm, cmp_op_rel_rules]
+QED
+
+Theorem do_una_widen[simp]:
+  do_una (ExtendI32_ Unsigned) (I32 a) = SOME (I64 (w2w a))
+Proof
+  simp [do_una_thm, Once u_op_rel_cases, sext_def]
+QED
+
+(* A compare leaves b2v b; widened, it is the word Pancake's Cmp gives. *)
+Theorem exec_widen_b2v:
+  exec widen (s with stack := b2v b :: rest) = (RNormal, s with stack := I64 (if b then 1w else 0w) :: rest)
+Proof
+  rw [widen_def, exec_def, num_stk_op_def] \\ simp []
+QED
+
+Theorem shift_mask:
+  w2n (n:word64) < 64 ⇒ w2n (n && 63w) = w2n n
+Proof
+  rw [] \\ ‘n <+ 64w’ by simp [wordsTheory.WORD_LO] \\ ‘n && 63w = n’ by (pop_assum mp_tac \\ BBLAST_TAC) \\ simp []
+QED
+
+
+(* An Op that folds a list: the code's left fold, with the operator's monoid, is Pancake's right fold. *)
+fun fold_with m =
+  rpt strip_tac \\ gvs [SF ETA_ss] \\ first_x_assum drule_all \\ strip_tac
+  \\ gvs [wordLangTheory.word_op_def, MAP_MAP_o, combinTheory.o_DEF, SF ETA_ss]
+  \\ rpt strip_tac \\ simp [exec_list_cons, exec_i64c, FOLDR_FOLDL, m]
+  \\ irule exec_fold \\ simp [exec_def, num_stk_op_def] \\ metis_tac [];
+
 Theorem compile_exp_correct:
   (∀c e is s v.
-     compile_exp c e = SOME is ∧ eval s e = SOME v ∧ words_ok s ⇒
+     compile_exp c e = SOME is ∧ eval s e = SOME v ∧ words_ok (s:(64,'ffi) panSem$state) ⇒
      ∃w. v = ValWord w ∧
-         ∀t. state_rel c s t ⇒ exec_list is t = (RNormal, t with stack := I64 w :: t.stack)) ∧
+         ∀(t:'ffi state). state_rel c s t ⇒ exec_list is t = (RNormal, t with stack := I64 w :: t.stack)) ∧
   (∀c es iss s vs.
-     compile_exps c es = SOME iss ∧ OPT_MMAP (eval s) es = SOME vs ∧ words_ok s ⇒
+     compile_exps c es = SOME iss ∧ OPT_MMAP (eval s) es = SOME vs ∧ words_ok (s:(64,'ffi) panSem$state) ⇒
      ∃ws. vs = MAP ValWord ws ∧
-          LIST_REL (λis w. ∀t. state_rel c s t ⇒ exec_list is t = (RNormal, t with stack := I64 w :: t.stack)) iss ws)
+          LIST_REL (λis w. ∀(t:'ffi state). state_rel c s t ⇒ exec_list is t = (RNormal, t with stack := I64 w :: t.stack)) iss ws)
 Proof
-  cheat
-  (* The proof so far, checked case by case in a REPL; the cases it does not reach yet are listed at its end:
   ho_match_mp_tac compile_exp_ind \\ rpt conj_tac \\ rpt gen_tac \\ rpt disch_tac
   \\ gvs [compile_exp_def, AllCaseEqs(), eval_def, fold_op_def]
   \\ TRY (rw [exec_list_single, exec_i64c, state_rel_def, byteTheory.bytes_in_word_def] \\ NO_TAC)
@@ -276,7 +340,37 @@ Proof
            by (irule FOLDR_FOLDL \\ simp [combinTheory.MONOID_DEF, combinTheory.ASSOC_DEF, combinTheory.LEFT_ID_DEF,
                                           combinTheory.RIGHT_ID_DEF, wordsTheory.WORD_ADD_ASSOC])
       \\ simp [] \\ irule exec_fold \\ simp [exec_def, num_stk_op_def] \\ metis_tac [])
-  (* left: And, Or, Xor folds as Add with their own monoid facts (a generic tactic with all the word lemmas at once looped);
-     Mul; Cmp, one case per comparison; Shift, with w2 && 63w = w2 for w2n w2 < 64; and compile_exps' cons case *)
-  *)
+  (* And: Pancake starts from ¬0w, which simp writes -1w *)
+  >- (rpt strip_tac \\ gvs [SF ETA_ss] \\ first_x_assum drule_all \\ strip_tac
+      \\ gvs [wordLangTheory.word_op_def, MAP_MAP_o, combinTheory.o_DEF, SF ETA_ss]
+      \\ rpt strip_tac \\ simp [exec_list_cons, exec_i64c]
+      \\ ‘FOLDR $&& (-1w) ws' = FOLDL $&& (-1w:word64) ws'’
+           by (irule FOLDR_FOLDL \\ ‘(-1w:word64) = ¬0w’ by simp [] \\ pop_assum SUBST1_TAC \\ simp [monoid_and])
+      \\ simp [] \\ irule exec_fold \\ simp [exec_def, num_stk_op_def] \\ metis_tac [])
+  >- fold_with monoid_or
+  >- fold_with monoid_xor
+  (* Mul *)
+  >- (rpt strip_tac \\ gvs [AllCaseEqs(), pan_op_def]
+      \\ first_x_assum drule_all \\ strip_tac \\ first_x_assum drule_all \\ strip_tac \\ gvs []
+      \\ rpt strip_tac \\ simp [exec_list_append, exec_list_single, exec_def, num_stk_op_def])
+  (* Cmp, each comparison *)
+  >- (rpt strip_tac \\ gvs [AllCaseEqs()]
+      \\ first_x_assum drule_all \\ strip_tac \\ first_x_assum drule_all \\ strip_tac \\ gvs []
+      \\ rpt strip_tac \\ simp [exec_list_append]
+      \\ qexists_tac ‘if word_cmp cmp w' w then 1w else 0w’ \\ conj_tac >- rw []
+      \\ rpt strip_tac \\ Cases_on ‘cmp’
+      \\ simp [compile_cmp_def, asmTheory.word_cmp_def, exec_list_cons, exec_list_single, exec_def, num_stk_op_def,
+               exec_widen_b2v]
+      \\ TRY (simp [wordsTheory.WORD_GREATER_EQ, wordsTheory.WORD_NOT_LESS, wordsTheory.WORD_HIGHER_EQ,
+                    wordsTheory.WORD_NOT_LOWER] \\ NO_TAC)
+      \\ Cases_on ‘w && w' = 0w’ \\ simp [num_stk_op_def, exec_widen_b2v, widen_def, exec_def])
+  (* Shift: Pancake shifts by under 64, which WebAssembly's mask keeps *)
+  >- (rpt strip_tac \\ gvs [] \\ first_x_assum drule_all \\ strip_tac \\ first_x_assum drule_all \\ strip_tac \\ gvs []
+      \\ ‘w2n w' < 64’ by (qpat_x_assum ‘word_sh _ _ _ = _’ mp_tac \\ rw [wordLangTheory.word_sh_def]
+                            \\ Cases_on ‘w2n w' = 0’ \\ gvs [])
+      \\ rpt strip_tac \\ simp [exec_list_append, exec_list_single]
+      \\ Cases_on ‘sh’ \\ gvs [compile_sh_def, wordLangTheory.word_sh_def, exec_def, num_stk_op_def, shift_mask])
+  (* a list *)
+  >- (rpt strip_tac \\ gvs [] \\ first_x_assum drule_all \\ strip_tac \\ first_x_assum drule_all \\ strip_tac
+      \\ gvs [] \\ qexists_tac ‘w :: ws’ \\ simp [])
 QED

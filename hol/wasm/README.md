@@ -1,6 +1,6 @@
 <h1><img src="../../docs/logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly, in HOL4</h1>
 
-**In progress. `panToWasmProof` proves the address, load and byte lemmas the expression theorem rests on; the expression theorem itself is stated and not yet proved.** The aim, as
+**In progress. `panToWasmProof` proves `compile_exp_correct`: every expression pan_to_wasm compiles pushes the word Pancake evaluates it to. Statements, calls and the whole runner are not done.** The aim, as
 [webassembly.md](../../docs/design/webassembly.md) says: compile the Pancake the runner is written in to WebAssembly, and prove the
 result runs as the Pancake does, so a web page runs the proved runner and not the tested C in `web/`.
 
