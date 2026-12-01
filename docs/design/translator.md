@@ -320,8 +320,8 @@ registers across blocks or SIMD, as for NTL to NTL.
    register fields as variables other than 31: placed at the pc by the model's own `Encode`, `NextStateARM8` takes it to a named
    state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, so a lemma is a few lines. Proved: `add`,
    `sub`, `mul`, `umulh`, `lslv`, `lsrv`, `asrv`, `udiv`, `sdiv`, `and`, `orr`, `eor`, `mov`, `cmp` (with the flags it sets),
-   `cset`, `movz`, `movk`, `ldrb` and `strb` at a base plus an index register, and `ldrh`, `ldr w` and `ldr x` there at an
-   aligned address.
+   `cset`, `movz`, `movk`, `ldrb` and `strb` at a base plus an index register, and `ldrh`, `ldr w`, `ldr x`, `strh`, `str w` and
+   `str x` there at an aligned address.
 2. `a64LowerScript.sml`: the register map (`vreg`), the state relation, and `alu_code_correct` for `NAlu`: its code, run from a
    state holding the VM state, ends holding the state `nop_eval` gives, with the memory, the fuel and every register outside the map
    unchanged. It covers every operation the backend translates (all but the checked `cadd`, `csub` and `cmul`).
@@ -329,17 +329,18 @@ registers across blocks or SIMD, as for NTL to NTL.
    `NLi` and `NMov` are proved from it and from `mov`. An access computes its address into x16, the base register plus the offset,
    which goes through x17 as a constant, and then reads or writes at x16 plus x1, where the instance's memory starts (`a64_mem`).
    Proved, once the bounds check has passed: `NLoad` of 1 byte at any address, of 2, 4 and 8 bytes at an aligned host address, each
-   ending with `load_le` of the instance's bytes; and `NStore` of 1 byte, ending with `mem_write`. All three theories build in
-   about twenty seconds.
-4. Still to come: the wider stores; the unaligned wider accesses (below); the checks and charges with their hand-over paths, the
+   ending with `load_le` of the instance's bytes; and `NStore` likewise, 1 byte at any address and 2, 4 and 8 at an aligned one,
+   ending with `mem_write`. The three theories build in about five minutes, most of it the 8-byte store.
+4. Still to come: the alignment test (below); the checks and charges with their hand-over paths, the
    exits and the `jr` table; then a block lemma and a run lemma in the shape of `merge_step` and `translate_run`, with the call to
    `nf_pk_step` as an oracle that does what `vm_step` does.
 
 Two things the model asks for that hardware does not. `arm8_stepLib` gives its load and store theorems for aligned addresses only,
 though the model itself faults on an unaligned access only when `SCTLR.A` is set, as hardware does. A VM access can be at any
-address. Proposed: a wider access tests its address (`tst`, `b.ne`, two instructions) and takes the proved aligned path when it is
-aligned, and otherwise a path of byte accesses, proved from the lemmas above; the instance's memory starts 8-aligned, so the VM
-address decides. The other way is to prove the unaligned accesses from the model's `Mem` and `write'Mem` directly, with
+address. Proposed: a wider access tests its host address (`tst`, `b.ne`, two instructions) and takes the proved aligned path when
+it is aligned, and otherwise hands the instruction over to `vm_step`, as a failed bounds check does, so the unaligned case needs no
+proof of its own beyond the hand-over's; a path of byte accesses, proved from the byte lemmas, can replace the hand-over if programs
+need unaligned accesses to be fast. The instance's memory starts 8-aligned, so the VM address decides. The other way is to prove the unaligned accesses from the model's `Mem` and `write'Mem` directly, with
 `SCTLR_EL1.A` off among the conditions: no test in the code, a larger proof. And the model has no floating point, so floats stay
 with `vm_step` until it has; translating them would mean extending the model first.
 

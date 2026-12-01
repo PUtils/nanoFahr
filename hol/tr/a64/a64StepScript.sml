@@ -338,3 +338,29 @@ Theorem step_ldrx:
 Proof
   step_tac [] ``LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
 QED
+
+(* ---- Wider stores, at an aligned address ---- *)
+
+Theorem step_strh:
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 1 (ms.REG rm + ms.REG rn) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@16 (1w, F, MemOp_STORE, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (ms with <| MEM := (ms.REG rm + ms.REG rn + 1w =+ (15 >< 8) (w2w (ms.REG rt) : word16)) ((ms.REG rm + ms.REG rn =+ (7 >< 0) (w2w (ms.REG rt) : word16)) (ms.MEM)) ; PC := ms.PC + 4w ; branch_hint := NONE |>)
+Proof
+  step_tac [] ``LoadStore (LoadStoreRegister@16 (1w, F, MemOp_STORE, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
+QED
+
+Theorem step_strw:
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 2 (ms.REG rm + ms.REG rn) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@32 (2w, F, MemOp_STORE, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (ms with <| MEM := (ms.REG rm + ms.REG rn + 3w =+ (31 >< 24) (w2w (ms.REG rt) : word32)) ((ms.REG rm + ms.REG rn + 2w =+ (23 >< 16) (w2w (ms.REG rt) : word32)) ((ms.REG rm + ms.REG rn + 1w =+ (15 >< 8) (w2w (ms.REG rt) : word32)) ((ms.REG rm + ms.REG rn =+ (7 >< 0) (w2w (ms.REG rt) : word32)) (ms.MEM)))) ; PC := ms.PC + 4w ; branch_hint := NONE |>)
+Proof
+  step_tac [] ``LoadStore (LoadStoreRegister@32 (2w, F, MemOp_STORE, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
+QED
+
+Theorem step_strx:
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 3 (ms.REG rm + ms.REG rn) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@64 (3w, F, MemOp_STORE, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (ms with <| MEM := (ms.REG rm + ms.REG rn + 7w =+ (63 >< 56) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 6w =+ (55 >< 48) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 5w =+ (47 >< 40) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 4w =+ (39 >< 32) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 3w =+ (31 >< 24) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 2w =+ (23 >< 16) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 1w =+ (15 >< 8) (ms.REG rt)) ((ms.REG rm + ms.REG rn =+ (7 >< 0) (ms.REG rt)) (ms.MEM)))))))) ; PC := ms.PC + 4w ; branch_hint := NONE |>)
+Proof
+  step_tac [] ``LoadStore (LoadStoreRegister@64 (3w, F, MemOp_STORE, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
+QED
