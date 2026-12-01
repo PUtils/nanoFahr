@@ -325,7 +325,8 @@ no way to name a piece of a definition's body. No programmer has read this port.
 Each of [`hol/vm/`](../hol/vm/)'s `vmOpT<n>Script.sml` proves one theorem: one pass of `vm_step` for an instruction with that
 opcode, against one machine step. Their ports are in [`ops/`](ops/), one `.fp` file each, and each is compared with its
 original by its own `vm/vmOpT<n>FpCheckScript.sml`, through [`vm/fpCheckLib.sml`](vm/fpCheckLib.sml), the same check as
-the others' written once. Ported so far: opcodes 1 to 8, Halt, Li, Mov, the four extensions, and 8, which no instruction has; the sixteen ALU opcodes, 16 to 25, 28, 29 and 80 to 83; and Divu and Remu, 26 and 27.
+the others' written once. Ported so far: opcodes 1 to 8, Halt, Li, Mov, the four extensions, and 8, which no instruction
+has; the sixteen ALU opcodes, 16 to 25, 28, 29 and 80 to 83; and the four divisions, 26, 27, 30 and 31.
 
 What the opcodes share is [`ops/vmOps.fp`](ops/vmOps.fp). The original has no theory of it: it is
 [`hol/vm/vmOpsLib.sml`](../hol/vm/vmOpsLib.sml)'s local lemmas and what its tactics do. `op_setup` states what every opcode
@@ -350,6 +351,11 @@ machine's, and `imm_sext` relates Li's value to the VM's `sext32` of that word.
 The ALU instructions differ in one way: the VM's `alu` call has no fixed cost, only a bound, so the run's `have` states an
 `exists num ck` with that bound, and the rest of the proof uses its `ck`. Their third register field is read as the VM reads it
 when it is 0, from register 0's own word, which `at(0)` gives from what `op_setup` says of every register.
+
+A division has a third outcome, the DivZero trap, decided by the divisor register as the VM tests it. The signed two divide
+the magnitudes and fix the sign, where the machine has `i2w` of the integer quotient or remainder: `lsr63` lets the run split
+on each sign as `word_msb` says, `quot_cases` and `rem_cases` turn the machine's value into HOL's `word_quot` and `word_rem`,
+and those unfolded are the VM's four sign cases.
 
 ## Limits of this slice
 

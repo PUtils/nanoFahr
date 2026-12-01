@@ -31,3 +31,5 @@ vmOpT82FpTheory.sml: ../ops/vmOpT82.fp
 vmOpT83FpTheory.sml: ../ops/vmOpT83.fp
 vmOpT26FpTheory.sml: ../ops/vmOpT26.fp
 vmOpT27FpTheory.sml: ../ops/vmOpT27.fp
+vmOpT30FpTheory.sml: ../ops/vmOpT30.fp
+vmOpT31FpTheory.sml: ../ops/vmOpT31.fp
