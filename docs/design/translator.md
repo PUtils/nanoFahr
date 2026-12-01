@@ -1,8 +1,10 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator</h1>
 
 **Status: in progress. NTL and the per-instruction translation are proved (`translate_run` in
-[`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)); the backend is measured by a prototype, not yet proved. The decisions at the end
-are open.**
+[`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)), and so is backend A's dispatch loop: `tr_body_vm_run` in
+[`hol/tr/pan/ntlPanRunScript.sml`](../../hol/tr/pan/ntlPanRunScript.sml) shows that the Pancake function and `vm.pnk`'s `vm_run`, from
+the same state with the same fuel, both return with the same world and memory representing the same machine, for any program and any
+fuel, the code's last instruction included. The end-to-end theorem joined to CakeML's is next. The decisions at the end are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -124,8 +126,8 @@ place, so the shape of the code matters more than anything else. Two shapes, mea
 
 - **A dispatch loop.** One `while` over a `pc` local; a binary tree on the pc picks the block; registers are locals, written back to
   `vm.pnk`'s control block only when an instruction the block does not translate is handed to `vm_step`, which also takes every trap
-  and every block the fuel does not cover, at the instruction concerned. One loop invariant proves it. `bench/ntl_proto.py` writes
-  this shape, unproved, from a `.nfb`, with blocks merged up to each jump and each jump target.
+  and every block the fuel does not cover, at the instruction concerned. One loop invariant proves it (`tr_body_correct`). `bench/ntl_proto.py` writes
+  this shape from a `.nfb`, with blocks merged up to each jump and each jump target, and is checked against `vm_run` by `bench/check`.
 - **Structured loops**, as `bench/translated.pnk` is written by hand: the program's loops as Pancake `while` loops, so a loop's jumps
   cost no dispatch. Faster, but finding the loops in arbitrary control flow, and proving that, is the hardest part.
 
