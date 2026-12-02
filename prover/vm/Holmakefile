@@ -33,3 +33,16 @@ vmOpT26FpTheory.sml: ../ops/vmOpT26.fp
 vmOpT27FpTheory.sml: ../ops/vmOpT27.fp
 vmOpT30FpTheory.sml: ../ops/vmOpT30.fp
 vmOpT31FpTheory.sml: ../ops/vmOpT31.fp
+vmOpT32FpTheory.sml: ../ops/vmOpT32.fp
+vmOpT33FpTheory.sml: ../ops/vmOpT33.fp
+vmOpT36FpTheory.sml: ../ops/vmOpT36.fp
+vmOpT37FpTheory.sml: ../ops/vmOpT37.fp
+vmOpT34FpTheory.sml: ../ops/vmOpT34.fp
+vmOpT35FpTheory.sml: ../ops/vmOpT35.fp
+vmOpT38FpTheory.sml: ../ops/vmOpT38.fp
+vmOpT39FpTheory.sml: ../ops/vmOpT39.fp
+vmOpIllFpTheory.sml: ../ops/vmOpIll.fp
+vmOpT48FpTheory.sml: ../ops/vmOpT48.fp
+vmOpT49FpTheory.sml: ../ops/vmOpT49.fp
+vmOpT50FpTheory.sml: ../ops/vmOpT50.fp
+vmOpT51FpTheory.sml: ../ops/vmOpT51.fp

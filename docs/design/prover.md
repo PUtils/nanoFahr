@@ -12,7 +12,7 @@ begun: an arm of a proof's `match` may name several cases, so automation closes 
 which facts close each, as `exec_agree` now does, and a fact a `by` names is refused unless the step fails without it. The first VM
 theory, `vmStepScript.sml`, is ported as [`prover/vmStep.fp`](../../prover/vmStep.fp), checked statement for statement, and so is
 `vmHostScript.sml`, as [`prover/vmHost.fp`](../../prover/vmHost.fp), and `vmHostIoScript.sml`, as
-[`prover/vmHostIo.fp`](../../prover/vmHostIo.fp); of the per-instruction theories, `vmOpT1Script.sml` to `vmOpT8Script.sml`, the ALU opcodes' and the divisions', in [`prover/ops/`](../../prover/ops/). The rest of
+[`prover/vmHostIo.fp`](../../prover/vmHostIo.fp); of the per-instruction theories, all but the host calls' and the float opcodes', in [`prover/ops/`](../../prover/ops/). The rest of
 the page is still design, and the surface syntax still waits on Fahr's.
 
 ## What is wanted

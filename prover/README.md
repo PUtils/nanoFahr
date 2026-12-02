@@ -326,7 +326,9 @@ Each of [`hol/vm/`](../hol/vm/)'s `vmOpT<n>Script.sml` proves one theorem: one p
 opcode, against one machine step. Their ports are in [`ops/`](ops/), one `.fp` file each, and each is compared with its
 original by its own `vm/vmOpT<n>FpCheckScript.sml`, through [`vm/fpCheckLib.sml`](vm/fpCheckLib.sml), the same check as
 the others' written once. Ported so far: opcodes 1 to 8, Halt, Li, Mov, the four extensions, and 8, which no instruction
-has; the sixteen ALU opcodes, 16 to 25, 28, 29 and 80 to 83; and the four divisions, 26, 27, 30 and 31.
+has; the sixteen ALU opcodes, 16 to 25, 28, 29 and 80 to 83; the four divisions, 26, 27, 30 and 31; the loads and stores, 32
+to 39; the jumps, 48 to 51; and `vmOpIllScript.sml`, every byte `decode` does not know. The host calls, 64 and 65, and the
+float opcodes, 96 to 108, are not ported.
 
 What the opcodes share is [`ops/vmOps.fp`](ops/vmOps.fp). The original has no theory of it: it is
 [`hol/vm/vmOpsLib.sml`](../hol/vm/vmOpsLib.sml)'s local lemmas and what its tactics do. `op_setup` states what every opcode
@@ -356,6 +358,13 @@ A division has a third outcome, the DivZero trap, decided by the divisor registe
 the magnitudes and fix the sign, where the machine has `i2w` of the integer quotient or remainder: `lsr63` lets the run split
 on each sign as `word_msb` says, `quot_cases` and `rem_cases` turn the machine's value into HOL's `word_quot` and `word_rem`,
 and those unfolded are the VM's four sign cases.
+
+A load or a store has the MemFault trap as its third outcome. `run_op` runs the VM's `load_le` and `store_le` with
+`call_load_upd` and `call_store_upd`, which take the data block's base from the VM's local `m` and the access's offset from
+there, as the original's lemmas of those names do. `call_store_upd` also says the store leaves every word no data byte shares,
+which the run needs for the jump after it. Then `rep_store` and `frame_store` say what a store does to the block, from
+`data_store`, that the bytes it leaves are the machine's `mem_write`. A jump has `rep_goto`, to the next instruction, or
+`rep_jump`, to any target, and `frame_goto`; `imm_num` relates a target in the immediate to the VM's word.
 
 ## Limits of this slice
 
