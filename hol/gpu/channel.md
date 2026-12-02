@@ -149,8 +149,18 @@ In [`chan/`](chan), `chan.pnk` against the definition, so far (each theory ends 
 | `chanDisp` | `chan_dispatch_correct`: Dispatch of `n` words, at most `nsw` and below 2^32, with at most `n - 4` handles: the reply `chan_step` gives, the host as it was, the buffers the dispatch leaves in `chan_rep` and nothing outside the GPU's cells changed. The checks in `chan_step`'s order, the bounds and the handle table copied to the dispatch's cells (`bounds_at`, `gmem_at`), the arena apart from the rest (`dgeom`, from `gpu_geom`), then `prep` and the interpreter (`loaded_dispatch_dclk`). `dispatch_short`: fewer than four words, or more handles than words, is refused with `BadShape` and changes nothing |
 | `chanCall` | `gpu_chan_correct`: one call, r5's fields and the input's words read as `chan_args` reads them (`gchan`): the reply `chan_step` gives, or `BadShape` for a call `chan_args` does not name; the GPU after in `chan_rep`, the host's bytes after in `host_rep` (a download's written), cell 0 of the block holding the bytes answered (`gout`), and nothing else changed. Each operation through its theorem above (`call_create` ... `call_present`); every operation leaves cell 0 as it was, so the 0 `gpu_chan` stores first stands unless a download writes its length |
 
-Left, in order: `vm_gpu_step` against `step` with `gpu_hosts` (the runner, waiting on the VM's theories), which joins
-`gpu_chan_correct` to `gpu_hostio`, and `vm_gpu_sys_run` against `gsys_run`.
+The runner, in [`../vm/vmGpuStepScript.sml`](../vm/vmGpuStepScript.sml) and [`run/`](run), one instance's step up to the whole system:
+
+| Theory | What it proves |
+|---|---|
+| `vmGpuStep` | One pass of `vm_gpu_step` down to its calls: `vm_gpu_step_call` (a byte call on the GPU capability that the machine does not refuse is one call of `gpu_chan`, its reply and length in registers 0 and 1), `vm_gpu_step_host` (a word call answers 0), `vm_gpu_step_other` (every other step, the refused calls included, is `vm_step`'s) |
+| `gpuRun` | `vm_gpu_step_correct`: one pass is one `step` with `gpu_hosts`, memory after it representing the machine (`rep`) and its GPU (`chan_rep`), the FFI state the rest of the world, and nothing changed but what `vm_step` may write and the GPU's cells. `vm_gpu_run_correct`: the loop is `run`, and returns the status of the stopped machine. `vm_gpu_sys_run_correct`: several instances, each with its GPU, under a schedule, are `gsys_run` |
+
+With them the channel is proved from `gsys_run` down to its Pancake source. Not covered: the runner's compiled code, which has no
+theorem as `nfrun`'s has, and the display buffers, which are not in the definition. What the runner assumes beyond the channel and the
+VM: no cell of a GPU is a word an instance reads or writes or another GPU's (`gpu_layout`, `gsys_layout`), the io limit is at most four
+bytes a staging word, an instance's memory is below 2^62 bytes, and the clock is what the steps taken need (`gstep_clk`, `grun_clk`,
+`gsys_clk`).
 
 The proof assumes of the grant and the block what the program's 64-bit arithmetic needs (`gpu_geom`): `max_work` below 2^31,
 `max_scratch` below 2^24, `max_buffers` and `max_kernels` below 2^32, and slack of at least four cells a staging word; Dispatch
