@@ -1,7 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly</h1>
 
 **Status: 2026-11-29. A tested, unproved route is built: `web/`, used by microFahr's `mfc --target web`. The proved route chosen is
-(d), below, and it is in progress in `hol/wasm`: nothing of it is proved yet.**
+(d), below, and it is in progress in `hol/wasm`: the expression theorem is proved, and nothing yet about statements, calls or the runner.**
 
 The proved runner is Arm64 code, and CakeML has no WebAssembly backend, so nothing proved runs in a web page. This page records what
 was measured, the routes to a page, what each costs, and which is recommended for a proved one. [TRUST.md](../../TRUST.md#what-a-web-page-has-and-does-not-have)
@@ -81,11 +81,11 @@ Every theorem about the VM and the runner is about Pancake's semantics. A compil
 WebAssembly semantics, keeps all of them, and the module a page runs becomes the proved runner. The runner uses little of Pancake:
 words only, no structs, globals or exceptions; loads and stores of words and bytes; `if`, `while`, `break`, `continue`; calls that
 return one word; `ExtCall`. Pancake's control flow is structured, as WebAssembly's is, so a `while` is a `block` around a `loop`, and
-the proof needs none of the stack frames and labels that CakeML's stackLang to WebAssembly pass handles. Pancake's `While` and `Call`
-take a clock tick where WebAssembly's `loop` and `call` do.
+the proof needs none of the stack frames and labels that CakeML's stackLang to WebAssembly pass handles. Both semantics
+take a clock tick for a call and for each pass of a loop, Pancake's `While` before the body and WebAssembly's `loop` after it.
 
 It is built in [hol/wasm](../../hol/wasm/README.md): CakeML's WebAssembly semantics from its `wasm` branch, with imported functions
-added as Pancake's `ExtCall`, and `pan_to_wasm`'s definitions. Left to do, in order: the expression theorem, the statement theorem,
+added as Pancake's `ExtCall`, and `pan_to_wasm`, with `compile_exp_correct` proved. Left to do, in order: the statement theorem,
 calls and `ExtCall`, the theorem for a whole program joined to `nfrun_compiled_correct`'s Pancake statement, the module's binary
 encoding, and the page loading it in place of `web/`'s. What stays trusted is the semantics, as WebAssembly's, and the browser's
 engine, as the CPU is on Arm64.
