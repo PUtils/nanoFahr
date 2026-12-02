@@ -5,7 +5,7 @@ Read this before relying on nanoFahr. A proof is only as strong as the gap betwe
 ## Established
 
 Every theorem below is checked by HOL4, with no cheat, oracle or axiom: `hol/checksScript.sml`, `hol/vm/vmSysScript.sml` and
-`hol/vm/compiled/nfrunCompiledScript.sml` each fail the build if one appears. This file is generated (`make trust`) from the built theories: 1352 theorems in 89 theories of `hol/`, none resting on an oracle or an axiom, and each theorem named below is there, at the line linked.
+`hol/vm/compiled/nfrunCompiledScript.sml` each fail the build if one appears. This file is generated (`make trust`) from the built theories: 1461 theorems in 97 theories of `hol/`, none resting on an oracle or an axiom, and each theorem named below is there, at the line linked.
 
 | Claim | Evidence |
 |---|---|
@@ -14,7 +14,7 @@ Every theorem below is checked by HOL4, with no cheat, oracle or axiom: `hol/che
 | A file the loader accepts runs safely: only allowed capabilities, no write outside its block, and it stops within its fuel | [`file_safety`](hol/endToEndScript.sml#L23) |
 | `vm_step` and `vm_run` in `hol/vm/vm.pnk` implement `step` and `run` under Pancake's semantics, floats included, and write only the instance's own words | [`vm_step_correct`](hol/vm/vmStepAllScript.sml#L45), [`vm_run_implements_run`](hol/vm/vmStepAllScript.sml#L63). The floats are integer code in `float.pnk`, proved against `ieee_ops` |
 | `vm_sys_run` implements `sys_run`, and `non_interference` holds of it | [`vm_sys_run_correct`](hol/vm/vmSysScript.sml#L152), [`vm_sys_non_interference`](hol/vm/vmSysScript.sml#L176), for instances laid out as `sys_layout` says |
-| The runner, `hol/vm/nfrun.pnk`, loads a file as `fileScript.sml` says and runs it on the VM | [`main_correct`](hol/vm/nfrunMainScript.sml#L1188) and [`main_safe`](hol/vm/nfrunSafeScript.sml#L37) |
+| The runner, `hol/vm/nfrun.pnk`, loads a file as `fileScript.sml` says and runs it on the VM | [`main_correct`](hol/vm/nfrunMainScript.sml#L1349) and [`main_safe`](hol/vm/nfrunSafeScript.sml#L37) |
 | The runner's Arm64 machine code behaves as its `main`, or stops early for lack of stack or heap | [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiledScript.sml#L155). The bytes are computed in the logic by CakeML's backend, and CakeML's compiler correctness carries the Pancake semantics to them. The register allocation is found outside the logic and checked inside it, so it is not trusted |
 
 ## What the runner's theorem assumes
@@ -224,7 +224,7 @@ t.top_addr = t.base_addr + n2w (8 * nw) /\
 w2n t.base_addr + 8 * nw < 18446744073709551616 /\
 (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
 (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ (t.be <=> F) /\
-core_in t.code /\ float_in t.code /\ nfrun_in t.code /\
+core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\
 host_ok t.ffi.oracle /\ LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\
 fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
 le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
@@ -235,9 +235,11 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
      i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
      320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
      8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-     8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
-     (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
-     2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+     8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) +
+     16 * i.i_code_len <= 8 * nw /\
+     (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
+     2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb +
+     210 <= t.clock) ==>
 ?ffi0 t'.
   ffi0.oracle = t.ffi.oracle /\
   evaluate (main_body,t) =
@@ -245,7 +247,7 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
 ```
 
-Its statement uses [`ieee_ops`](hol/floatSpecScript.sml#L35), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1085), [`main_end`](hol/vm/nfrunMainScript.sml#L663), [`main_body`](hol/vm/nfrunProgScript.sml), [`le64`](hol/fileScript.sml#L47), [`args_lims`](hol/vm/nfrunMainScript.sml#L1080), [`parse`](hol/fileScript.sml#L84), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
+Its statement uses [`ieee_ops`](hol/floatSpecScript.sml#L35), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1132), [`main_end`](hol/vm/nfrunMainScript.sml#L710), [`main_body`](hol/vm/nfrunProgScript.sml), [`le64`](hol/fileScript.sml#L47), [`args_lims`](hol/vm/nfrunMainScript.sml#L1127), [`parse`](hol/fileScript.sml#L84), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`fast_in`](hol/vm/fastProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
 
 </details>
 
@@ -257,7 +259,7 @@ t.top_addr = t.base_addr + n2w (8 * nw) /\
 w2n t.base_addr + 8 * nw < 18446744073709551616 /\
 (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
 (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ (t.be <=> F) /\
-core_in t.code /\ float_in t.code /\ nfrun_in t.code /\
+core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\
 host_ok t.ffi.oracle /\ LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\
 fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
 le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
@@ -268,9 +270,11 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
      i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
      320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
      8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-     8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
-     (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
-     2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+     8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) +
+     16 * i.i_code_len <= 8 * nw /\
+     (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
+     2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb +
+     210 <= t.clock) ==>
 ?ffi0 out ffi' t'.
   ffi0.oracle = t.ffi.oracle /\
   nfrun_out ieee_ops ab allow fb ffi0 = (out,ffi') /\
@@ -292,7 +296,7 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
             (loaded_state fb i (le64 ab 0)) ffi0 = (s,ffi')))
 ```
 
-Its statement uses [`le64`](hol/fileScript.sml#L47), [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`run_out`](hol/vm/nfrunMainScript.sml#L431), [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`grant_ok`](hol/fileScript.sml#L125), [`args_lims`](hol/vm/nfrunMainScript.sml#L1080), [`parse`](hol/fileScript.sml#L84), [`err_num`](hol/vm/nfrunFunsScript.sml#L393), [`main_end`](hol/vm/nfrunMainScript.sml#L663), [`main_body`](hol/vm/nfrunProgScript.sml), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1085), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
+Its statement uses [`le64`](hol/fileScript.sml#L47), [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`run_out`](hol/vm/nfrunMainScript.sml#L477), [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`grant_ok`](hol/fileScript.sml#L125), [`args_lims`](hol/vm/nfrunMainScript.sml#L1127), [`parse`](hol/fileScript.sml#L84), [`err_num`](hol/vm/nfrunFunsScript.sml#L393), [`main_end`](hol/vm/nfrunMainScript.sml#L710), [`main_body`](hol/vm/nfrunProgScript.sml), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1132), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`fast_in`](hol/vm/fastProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
 
 </details>
 
@@ -326,19 +330,19 @@ is_arm8_machine_config mc ==>
     pan_installed nfrun_bytes cbspace nfrun_bitmaps data_sp
       c'.lab_conf.ffi_names (heap_regs nfrun_config.stack_conf.reg_names) mc
       c'.lab_conf.shmem_extra ms (wlab_wloc o s.memory) s.memaddrs
-      s.sh_memaddrs /\ aligned 3 s.base_addr /\
-    (!x. x IN s.memaddrs ==> ?w. s.memory x = Word w) /\
-    host_ok s.ffi.oracle /\ LENGTH ab = 64 /\ fills s.ffi.oracle «args» ab /\
-    fills s.ffi.oracle «allow» allow /\ fills s.ffi.oracle «file» fb /\
-    le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
-    LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
+      s.sh_memaddrs /\ host_ok s.ffi.oracle /\ LENGTH ab = 64 /\
+    fills s.ffi.oracle «args» ab /\ fills s.ffi.oracle «allow» allow /\
+    fills s.ffi.oracle «file» fb /\ le64 ab 48 = LENGTH fb /\
+    le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\
+    LENGTH fb < 2 ** 56 /\
     320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <=
     8 * nw /\
     (!i. parse (args_lims ab) fb = Accepted i ==>
          i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
          320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
          8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-         8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw) ==>
+         8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) +
+         16 * i.i_code_len <= 8 * nw) ==>
     ?ffi0.
       ffi0.oracle = s.ffi.oracle /\
       machine_sem mc s.ffi ms SUBSET
@@ -348,6 +352,6 @@ is_arm8_machine_config mc ==>
         {nfrun_behaviour ab allow fb ffi0}
 ```
 
-Its statement uses [`nfrun_behaviour`](hol/vm/compiled/nfrunCompiledScript.sml#L19), [`nfrun_config`](hol/vm/compiled/nfrunCompiledScript.sml#L14), [`nfrun_decls`](hol/vm/compiled/nfrunCodeScript.sml#L19), [`args_lims`](hol/vm/nfrunMainScript.sml#L1080), [`parse`](hol/fileScript.sml#L84), [`le64`](hol/fileScript.sml#L47), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_bitmaps`](hol/vm/compiled/nfrunCompileScript.sml), [`nfrun_bytes`](hol/vm/compiled/nfrunCompileScript.sml).
+Its statement uses [`nfrun_behaviour`](hol/vm/compiled/nfrunCompiledScript.sml#L19), [`nfrun_config`](hol/vm/compiled/nfrunCompiledScript.sml#L14), [`nfrun_decls`](hol/vm/compiled/nfrunCodeScript.sml#L19), [`args_lims`](hol/vm/nfrunMainScript.sml#L1127), [`parse`](hol/fileScript.sml#L84), [`le64`](hol/fileScript.sml#L47), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_bitmaps`](hol/vm/compiled/nfrunCompileScript.sml), [`nfrun_bytes`](hol/vm/compiled/nfrunCompileScript.sml).
 
 </details>
