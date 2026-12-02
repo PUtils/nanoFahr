@@ -1,6 +1,6 @@
 (* A model of the SPIR-V subset the SPIR-V backend emits (docs/design/graphics.md, "Backends").
 
-   DRAFT for review: the model is not proved against yet.
+   DRAFT for review. gpuSpirvProof proves the translation from the IR against it.
 
    The module: SPIR-V 1.3, capability Shader, Logical addressing, the GLSL450 memory model, one GLCompute entry point. Every value is
    a 32-bit integer of one type, %uint; the signed operations are SPIR-V's own opcodes, which read the bits as two's complement. The

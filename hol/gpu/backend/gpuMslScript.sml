@@ -1,6 +1,6 @@
 (* A model of the Metal Shading Language subset the MSL backend emits, and the printer (docs/design/graphics.md, "Backends").
 
-   DRAFT for review: the model is not proved against yet.
+   DRAFT for review. gpuMslProof proves the translation from the IR against it.
 
    The fragment: one `kernel void` function; uint locals, all set to 0 when declared; `device uint*` buffers at [[buffer(b)]] and one
    `constant uint*` info buffer after them, holding the buffers' lengths and then the bounds; one `threadgroup uint` array; the
@@ -74,9 +74,9 @@ Datatype:
         | MFor num mexp mstmt            (* { uint nc = e; for (vc = 0u; vc < nc; vc = vc + 1u) { s } } *)
 End
 
-(* A kernel: how many device buffers, the threadgroup array's length (0: none), its locals, and its body, run after the prologue
+(* A kernel: how many device buffers, the threadgroup array's length (0: none), and its body, run after the prologue
    that zeroes the threadgroup array: for (z = lid; z < n; z = z + gsz) sh[z] = 0u; then a barrier. *)
-Datatype: mkernel = <| mbufs : num ; mtg : num ; mvars : num list ; mbody : mstmt |>
+Datatype: mkernel = <| mbufs : num ; mtg : num ; mbody : mstmt |>
 End
 
 (* ---- What a dispatch binds ---- *)
@@ -321,6 +321,29 @@ Definition pstmt_def:
     num_str v ++ "; v" ++ num_str v ++ " = v" ++ num_str v ++ " + 1u) {\n" ++ pstmt s ++ "}\n}\n"
 End
 
+(* The locals the body names, to declare. *)
+Definition mevars_def:
+  mevars (MVar v) = [v] /\
+  mevars (MUn op a) = mevars a /\
+  mevars (MBin op a b) = mevars a ++ mevars b /\
+  mevars (MSBin op a b) = mevars a ++ mevars b /\
+  mevars (MCmp op a b) = mevars a ++ mevars b /\
+  mevars (MSCmp op a b) = mevars a ++ mevars b /\
+  mevars (MSelect a b c) = mevars a ++ mevars b ++ mevars c /\
+  mevars _ = []
+End
+
+Definition msvars_def:
+  msvars (MAssign v e) = v :: mevars e /\
+  msvars (MRead v p e) = v :: mevars e /\
+  msvars (MWrite p e1 e2) = mevars e1 ++ mevars e2 /\
+  msvars (MAtomic op p e1 e2) = mevars e1 ++ mevars e2 /\
+  msvars (MBlock s1 s2) = msvars s1 ++ msvars s2 /\
+  msvars (MIf e s1 s2) = mevars e ++ msvars s1 ++ msvars s2 /\
+  msvars (MFor v e s) = v :: mevars e ++ msvars s /\
+  msvars _ = []
+End
+
 Definition pkernel_def:
   pkernel mk =
     "#include <metal_stdlib>\nusing namespace metal;\n\nkernel void fahr(\n" ++
@@ -328,7 +351,7 @@ Definition pkernel_def:
     "constant uint* info [[buffer(" ++ num_str mk.mbufs ++ ")]],\n" ++
     "uint lid [[thread_position_in_threadgroup]], uint gid [[threadgroup_position_in_grid]],\n" ++
     "uint gsz [[threads_per_threadgroup]], uint ngr [[threadgroups_per_grid]])\n{\n" ++
-    CONCAT (MAP (\v. "uint v" ++ num_str v ++ " = 0u;\n") mk.mvars) ++
+    CONCAT (MAP (\v. "uint v" ++ num_str v ++ " = 0u;\n") (nub (msvars mk.mbody))) ++
     "threadgroup uint sh[" ++ num_str (MAX mk.mtg 1) ++ "];\n" ++
     "for (uint z = lid; z < " ++ num_str mk.mtg ++ "u; z = z + gsz) sh[z] = 0u;\n" ++
     "threadgroup_barrier(mem_flags::mem_threadgroup);\n" ++

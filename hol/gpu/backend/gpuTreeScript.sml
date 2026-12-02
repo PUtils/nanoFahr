@@ -1,6 +1,6 @@
 (* A structured shader: what the WGSL and HLSL backends print (docs/design/graphics.md, "Backends").
 
-   DRAFT for review.
+   DRAFT for review. gpuTreeProof proves the translation from the IR against it.
 
    WGSL and HLSL are, for the IR's purposes, one language with two spellings: u32 locals set to 0, statements, `if`, a counted `for`,
    read-write buffers of words, a read-only info buffer, a workgroup array, a workgroup barrier, and atomics. This is that language's

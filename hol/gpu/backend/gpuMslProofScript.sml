@@ -177,7 +177,7 @@ QED
 (* ---- The MSL backend's correctness ---- *)
 
 Definition msl_k_def:
-  msl_k (lk : lkernel) nh = <| mbufs := nh ; mtg := lk.lshared ; mvars := [] ; mbody := msl_s nh lk.lbody |>
+  msl_k (lk : lkernel) nh = <| mbufs := nh ; mtg := lk.lshared ; mbody := msl_s nh lk.lbody |>
 End
 
 (* An MSL thread past its prologue, at the start of its body. *)
