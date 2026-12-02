@@ -11,7 +11,7 @@ Libs        wordsLib
 (* nanoFahr: the state carries the FFI state and the names of the module's imported functions. Function index i below
    LENGTH imports calls import i, which takes four i32 arguments, (ptr1, len1, ptr2, len2), and returns nothing. It is Pancake's
    ExtCall, as panSem defines it: it reads len1 bytes at ptr1 and len2 at ptr2, passes them to call_FFI under ExtCall (name), and
-   writes the bytes returned over those at ptr2. The functions defined by the module, funcs, come after the imports. *)
+   writes the bytes returned over those at ptr2. An array of length 0 is empty whatever its pointer, as in Pancake. The functions defined by the module, funcs, come after the imports. *)
 Datatype: state =
   <|
     clock   : num;
@@ -517,18 +517,15 @@ Definition exec_def:
     in
     case res of
     | RBreak (SUC l) => (RBreak l, s)
+    (* nanoFahr: as the WebAssembly specification. Only a branch to the loop repeats it, with the stack below the loop kept, and a
+       loop's label takes no values in WebAssembly 1.0. Falling off the end of the body leaves the loop, as it does a block. The
+       original repeated the loop there too, and lost the stack below it. *)
     | RBreak 0 => if s.clock = 0 then (RTimeout,s) else
-                  ( case (bt,s.stack) of
-                    | (BlkNil  , _ )   => exec (Loop bt body)  s_tick
-                    | (BlkVal _, v::_) => exec (Loop bt body) (s_tick with stack := v:: orig_stk)
-                    | (_,_)            => inv s
-                  )
-    | RNormal =>  if s.clock = 0 then (RTimeout,s) else
-                  ( case (bt,s.stack) of
-                    | (BlkNil  , [ ]) => exec (Loop bt body)  s_tick
-                    | (BlkVal _, [v]) => exec (Loop bt body) (s_tick with stack := v:: orig_stk)
-                    | (_,_)           => inv s
-                  )
+                    exec (Loop bt body) (s_tick with stack := orig_stk)
+    | RNormal => ( case (bt,s.stack) of
+                    | (BlkNil  , [] ) => (RNormal, s with stack :=     orig_stk)
+                    | (BlkVal _, [v]) => (RNormal, s with stack := v:: orig_stk)
+                    | ( _      , _  ) => inv s)
     | _ => (res, s)
   ) ∧
   (exec (If bt bl br) s =
@@ -589,7 +586,7 @@ Definition exec_def:
     if w2n fi < LENGTH s.imports then
       (case s.stack of
        | I32 l2 :: I32 p2 :: I32 l1 :: I32 p1 :: rest =>
-         if w2n p1 + w2n l1 ≤ LENGTH s.memory ∧ w2n p2 + w2n l2 ≤ LENGTH s.memory then
+         if (l1 = 0w ∨ w2n p1 + w2n l1 ≤ LENGTH s.memory) ∧ (l2 = 0w ∨ w2n p2 + w2n l2 ≤ LENGTH s.memory) then
            let conf  = TAKE (w2n l1) (DROP (w2n p1) s.memory) in
            let bytes = TAKE (w2n l2) (DROP (w2n p2) s.memory) in
            case call_FFI s.ffi (ExtCall (EL (w2n fi) s.imports)) conf bytes of

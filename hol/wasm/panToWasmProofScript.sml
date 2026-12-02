@@ -22,8 +22,8 @@ Definition mem_rel_def:
           w2n (a - base) + 8 ≤ LENGTH bs ∧ TAKE 8 (DROP (w2n (a - base)) bs) = word_to_bytes w F
 End
 
-(* Pancake's Op takes any Val, a label too, as an unspecified word, so the theorems need every value the runner can reach to be a
-   word: every local, and every word of memory. The runner makes no labels, so this holds throughout its run. *)
+(* Every local is a word, not a struct: the subset has no structs. Every cell of Pancake's memory is a word by its type, so the second
+   part says nothing more; it is here as the proofs use it. *)
 Definition words_ok_def:
   words_ok (s : (64, 'ffi) panSem$state) ⇔
     (∀v x. FLOOKUP s.locals v = SOME x ⇒ ∃w. x = ValWord w) ∧

@@ -16,8 +16,13 @@ back. A host call that ends the program gives `RFinal`. From `ancillaryOps`, onl
 four of them cheated in the original, and `load_store`, also cheated, are left out. Its `ctz` gives 63 for 0, where WebAssembly gives
 64; the compiled code uses neither `ctz` nor `clz`.
 
+The original's `Loop` did not follow the WebAssembly specification, and is changed to: falling off the end of the body leaves the loop,
+where the original repeated it, and a repeat keeps the stack below the loop, which the original lost. A host call's array of length 0
+is empty whatever its pointer, as in Pancake.
+
 **What the semantics leaves trusted.** That it is WebAssembly's: the browser runs the module by the WebAssembly specification, and
-this semantics agrees with the specification on the instructions the compiled code uses. Validation is not modelled. A module the
+this semantics is meant to agree with the specification on the instructions the compiled code uses. That is read, not tested: running
+the semantics and an engine on the same programs is still to do. Validation is not modelled. A module the
 browser refuses does not run at all.
 
 ## Licence of the files from CakeML
