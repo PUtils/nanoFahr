@@ -57,7 +57,7 @@ make one easy. `nfrun_semantics_decls` does the same for `semantics_decls` of th
   lexer cannot spell.
 
 So `nfrun_decls` goes through CakeML's backend by evaluation, as `cv_translator/eval_cake_compileLib.sml` does for CakeML's own
-programs:
+programs. [`panCompileLib`](../../hol/vm/compiled/panCompileLib.sml) does it for any Pancake program, a translated file included:
 
 1. `pan_to_word` by `EVAL`.
 2. The rest by `cv_eval` of `backend_arm8`'s functions, which CakeML specialised to Arm64.
