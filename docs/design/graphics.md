@@ -339,9 +339,23 @@ order. The choice changes speed, never the result.
 | Every platform, last | FahrGPU's interpreter on the CPU |
 | MS-DOS, Plan 9, TempleOS, most embedded | FahrGPU's interpreter, presenting to a VESA framebuffer, `/dev/draw`, TempleOS's screen or the device's display |
 
-**One translator, proved to one target.** Kernels are translated to SPIR-V, the most precisely specified of the shader languages, and
-that translation is proved: what it emits computes the definition, given SPIR-V's specification. Metal, D3D and WebGPU are reached
-through existing cross-compilers (SPIRV-Cross, Naga), which, like the drivers, are below our side of the boundary.
+**Each target is translated to directly, and proved.** SPIR-V, Metal's MSL, WebGPU's WGSL and D3D12's HLSL each have a translation of
+their own, proved to compute the definition given the target's specification, so no cross-compiler (SPIRV-Cross, Naga) sits between.
+What the targets have in common is proved once:
+
+| Step | What it is | Proved |
+|---|---|---|
+| **The standard** (`gpuBackend`) | What every backend owes, with nothing of any platform in it: each thread does the reads, updates and barriers of FahrGPU's thread, in order. Schedule independence then gives every finished interleaving `dispatch`'s buffers | Once |
+| **The lowering** (`gpuLower`) | From FahrGPU to an IR in which what the shader languages leave undefined is undefined. It writes out the guards below | Once |
+| **The prologue** (`gpuPrologue`) | Workgroup memory holds anything at the start. Zeroing it and a barrier make that as good as zeroed memory | Once |
+| **A target** (`gpuMsl`, `gpuSpirv`, `gpuTree`) | A model of the subset of the language that is emitted, and the translation from the IR to it | For each |
+
+For each target the theorem is the same: whatever the workgroup memory holds at the start, no thread reaches a step the language
+leaves undefined, and a finished dispatch leaves the buffers `dispatch` gives. WGSL and HLSL are one model, `gpuTree`, printed two
+ways, since the structured code emitted means the same in both. SPIR-V is proved down to the words of the binary: what the encoder
+writes decodes to the module the proof is about. MSL, WGSL and HLSL are printed as text, and the printers are read, not proved.
+
+**Integers only so far.** The lowering refuses a kernel with a float operation. The float rows below are the next part.
 
 **Drawing** is kernels writing a buffer that `present` shows: rasterization by tiles, sampling and blending, in a rendering library over
 FahrGPU, with every rule exact. The library's command format is language-neutral, so that ENOUGH!'s mix of languages in one game, through
@@ -356,7 +370,7 @@ a GPU and not in the definition:
 
 | What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
 |---|---|---|---|
-| `a * b + c` rounds twice | Fuse it into one rounding | Every float operation marked `NoContraction` in SPIR-V; the cross-compilers must keep it | Small: the fused instruction is lost |
+| `a * b + c` rounds twice | Fuse it into one rounding | Every float operation marked so that it is not fused: `NoContraction` in SPIR-V, `precise` in HLSL, fast math off in MSL. WGSL has no such mark | Small: the fused instruction is lost |
 | Division and square root correctly rounded | Up to 2.5 ULP off, or approximate | The hardware result corrected by one step of exact arithmetic, or the operation in software on integers, as `float.pnk` does | The largest: several to tens of instructions per `/` and `sqrt` |
 | Subnormals kept | Flush them to zero | The feature bit that keeps them (Vulkan's `shaderDenormPreserveFloat32`, D3D12's shader model 6.2 mode) where the device has it; otherwise those operations emulated | None with the bit; large without it |
 | One canonical NaN | Any NaN, with any payload | A check after float operations whose bits can be seen: a store, a conversion, a bit operation. Not after every operation, since a comparison cannot tell NaNs apart | A compare and a select per visible result |
@@ -409,13 +423,13 @@ exact and it can be relied on. Hiding the vendor's part behind "it was tested" i
 
 [gpu-testing.md](gpu-testing.md) is the plan: the suite, where it runs with only this Mac, and what each place needs.
 
-Our side is proved once and not tested per platform: the translator computes the definition, given SPIR-V's specification. What is
+Our side is proved and not tested per platform: each translation computes the definition, given its language's specification. What is
 tested is everything below that line, where bugs are the vendors' but ours to notice. Testing can only sample it, which is why the
 [levels above](#how-much-a-program-trusts-the-gpu) keep a program's state off the GPU unless it asks.
 
 **Each backend, yes. Each version, no.** A backend is FahrGPU's host code for one API: Vulkan, Metal, D3D12, D3D11, OpenGL ES 3.1
-compute and WebGPU, as in the table above. Each has its own buffer, dispatch and present code, and each but Vulkan goes through a
-cross-compiler to a different shader language, so each is tested. Versions are not: every backend names one minimum version and the
+compute and WebGPU, as in the table above. Each has its own buffer, dispatch and present code, and its own shader language, so each is
+tested. Versions are not: every backend names one minimum version and the
 features it needs, and the host probes for them at start. A device or driver that lacks one is not used for that backend, so there is
 no matrix of versions to test, only "has what we need" or "falls back".
 
@@ -454,8 +468,10 @@ Correctness does not wait on it.
 | Any conformant thread schedule gives the definition's result | Proved: schedule independence |
 | A program cannot reach outside its memory, its buffers or its grant through FahrGPU | Proved: the two frame theorems and the channel |
 | The nanoFahr side of the channel, and FahrGPU's interpreter, compute the definitions | Proved, in Pancake, as the VM is |
-| The SPIR-V translator computes the definition | Proved, given SPIR-V's specification |
-| SPIR-V cross-compilers, shader compilers, drivers and GPUs do what their specifications say | Their authors and the vendors |
+| The translations to SPIR-V, MSL, WGSL and HLSL compute the definition | Proved for integer kernels, given each language's specification as its model reads it |
+| The MSL, WGSL and HLSL printers write the program the proof is about | Read and tested. SPIR-V's encoder is proved |
+| For dispatches that keep the rules, a language's memory model gives the results of interleavings | Assumed, from each specification |
+| Shader compilers, drivers and GPUs do what their specifications say | Their authors and the vendors |
 | A program's own state does not depend on its display buffers | To prove, with the channel (step 3) |
 | The platform's pixel copy and display timing | A few trusted lines per port |
 
@@ -481,7 +497,9 @@ We still test the vendors' side, because a bug is ours to notice even when it is
 3. **The channel** in the nanoFahr VM, with the three trust levels and display buffers, and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
-5. **The SPIR-V translator** and the first backend, Vulkan, then WebGPU, Metal and D3D12 through the cross-compilers, and the chooser.
+5. **The GPU backends.** The translations to SPIR-V, MSL, WGSL and HLSL are **done and proved for integer kernels**
+   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). Left: the float
+   operations, each API's host code, and the chooser.
 6. Compilers to FahrGPU from Fahr and the other languages ENOUGH! will mix.
 
 ## Problems still open

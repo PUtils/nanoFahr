@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Differential test of a backend (MSL through Metal, WGSL through wgpu, SPIR-V through Vulkan) on this Mac's GPU against FahrGPU's definition (check.py's dispatch, the fixed order).
+"""Differential test of a backend (MSL through Metal, WGSL through wgpu, SPIR-V through Vulkan, HLSL through D3D12) against FahrGPU's
+definition (check.py's dispatch, the fixed order).
 
 Kernels are check.py's random ones. The GPU may run only dispatches that keep the write rules, so each is first run in the fixed order
 with every access traced, and kept only if no buffer word one thread touches is updated by another (unless both only apply the same

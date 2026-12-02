@@ -76,10 +76,11 @@ which kernels do, since all threads start at the body.
 
 
 - **Weak memory.** The theorem is about interleavings. That the design's stronger buffer rule makes a kernel's result the same under
-  SPIR-V's memory model is argued, not proved; it belongs to the translator's proof (step 5).
+  SPIR-V's memory model is argued, not proved; the backends' proofs (step 5) assume it.
 - **Checking the rules.** `dispatch_ok` is semantic. Nothing yet decides it from a kernel; a checker or the translator has to prove it.
 - **The dispatch frame theorem**, that a dispatch changes only the buffers it names, which the two-machine proof needs.
 - **Testing.** The arithmetic has been evaluated on a few values, not run against a conformance suite.
+- **The GPU backends** (step 5) are in [`backend`](backend/README.md), proved against `dispatch` for integer kernels.
 - **The interpreter** (step 2) is in [`interp`](interp/README.md), proved against `dispatch`, floats and the loader included; what
   writes the buffer table, the bounds and the buffers is the channel's, step 3.
 

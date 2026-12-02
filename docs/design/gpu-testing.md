@@ -1,20 +1,48 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Testing FahrGPU on GPUs</h1>
 
-**Status: design, 2026-11-19. Postponed until the first public version.** Nothing here is built. It belongs to step 5 of
-[graphics.md](graphics.md), the GPU backends, and starts once the repository is public, which also makes CI free. Steps 2 to 4 run
+**Status: the integer kernels run on this Mac's drivers, [below](#what-has-run).** The rest is design: the float probes, CI, phones,
+the WebGPU page, and the self-test in the host. It belongs to step 5 of [graphics.md](graphics.md), the GPU backends. Steps 2 to 4 run
 on the CPU and are covered by `hol/gpu/interp/test/run.sh` on any machine. Prices and quotas below were read from each provider's own
 page on 2026-11-19, and change.
 
+## What has run
+
+Code written by the HOL definitions themselves, the proved lowering and each backend's printer or encoder, evaluated in HOL
+(`hol/gpu/backend/test/holgen.py`). Each dispatch is compared word for word with FahrGPU's definition. 300 random integer kernels
+(`check_gpu.py --seed 7`), and fahrdraw's two rendering kernels on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`):
+
+| Backend | Through | 300 random kernels | fahrdraw's kernels |
+|---|---|---|---|
+| SPIR-V | KosmicKrisp, Vulkan on Metal | Equal | Equal |
+| SPIR-V | lavapipe, Vulkan on the CPU | Equal | Not run |
+| SPIR-V | MoltenVK, Vulkan on Metal | Equal | Not run |
+| MSL | Metal | Equal | Equal |
+| WGSL | wgpu on Metal | Equal | Equal |
+| HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal |
+| HLSL | glslang to SPIR-V, then lavapipe and MoltenVK | Equal | Not run |
+| HLSL | D3D12 on WARP, on a Windows runner | **Not run yet** | Not run |
+
+Every SPIR-V module also passes `spirv-val`. What testing found that the proofs do not cover:
+
+- **The MSL printer declared no locals,** so no kernel with a local compiled. The theorem is about the program, not its text.
+- **HLSL defines `%` only for operands of the same sign.** The printer now writes a remainder as `a - (a / b) * b`.
+- **glslang 16 folds `asint` of a literal to a wrong constant.** The HLSL printer keeps `asint` in a function, away from literals.
+- **MoltenVK computed one kernel wrong** in an earlier set of 300 (seed 1), and KosmicKrisp and lavapipe, given the same module, did not.
+
+**D3D12.** `test/d3d12_run.cpp` runs the kernels through D3D12, and `.github/workflows/gpu-d3d12.yml`, started by hand, builds it on a
+Windows runner, compiles the 40 kernels in `test/hlsl` with dxc, and runs them on WARP.
+
 ## What is tested, and what is not
 
-**Our side is proved, not tested per platform.** FahrGPU's interpreter is proved against the definition, and the SPIR-V translator
-will be, given SPIR-V's specification. Testing adds nothing to those claims.
+**Our side is proved, not tested per platform.** FahrGPU's interpreter is proved against the definition, and so are the translations
+to SPIR-V, MSL, WGSL and HLSL for integer kernels, given each language's specification as its model reads it. Testing adds nothing to
+those claims.
 
-**Everything below that line is tested, and can only be sampled.** That is each backend's host code, the cross-compilers, each
-vendor's driver and shader compiler, and the GPU. No one can emulate a vendor's card, since the bugs are in its closed driver and
-hardware. So testing lowers the chance of a wrong result and never removes it, which is why
-[the trust levels](graphics.md#how-much-a-program-trusts-the-gpu) keep a program's state off the GPU unless it asks for the compute
-level.
+**Everything below that line is tested, and can only be sampled.** That is each backend's host code, the MSL, WGSL and HLSL printers,
+whether each model reads its language's specification rightly, each vendor's driver and shader compiler, and the GPU. No one can
+emulate a vendor's card, since the bugs are in its closed driver and hardware. So testing lowers the chance of a wrong result and never
+removes it, which is why [the trust levels](graphics.md#how-much-a-program-trusts-the-gpu) keep a program's state off the GPU unless it
+asks for the compute level.
 
 **The oracle is the interpreter.** Every test runs a kernel on a backend and compares every word of every buffer it wrote, bit for
 bit, with FahrGPU's interpreter running the same dispatch on the CPU. There is no tolerance: a difference of one bit fails.
@@ -23,7 +51,7 @@ bit, with FahrGPU's interpreter running the same dispatch on the CPU. There is n
 
 | Part | What it holds | What it catches |
 |---|---|---|
-| **Random kernels** | The generator behind `hol/gpu/interp/test/check.py`: structured kernels with loops, barriers, atomics and shared memory, on random buffers | A backend, cross-compiler or driver that computes something else |
+| **Random kernels** | The generator behind `hol/gpu/interp/test/check.py`: structured kernels with loops, barriers, atomics and shared memory, on random buffers | A printer, shader compiler or driver that computes something else |
 | **Fixed kernels** | `graphics.md`'s examples, a reduction, a prefix sum, a histogram, the rendering library's kernels once they exist | Real workloads, and the patterns games use |
 | **Edge values** | Each operation on its corner cases: division by zero, `int_min / -1`, shifts of 32 or more, NaN, infinities, subnormals, float to integer out of range, loads and stores out of range | The rows of [the exactness table](graphics.md#what-exactness-costs-on-a-gpu) |
 | **Probes** | One small kernel per exactness row, run first: does the device fuse `a * b + c`, flush subnormals, give approximate division or square root | Which emulation the translator must emit on this device, before anything else runs |
