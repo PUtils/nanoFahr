@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""fahrdraw's raster and tiled kernels through a backend (MSL, WGSL or SPIR-V) on this Mac, against FahrGPU's interpreter: word for
-word on test_raster's and test_image's random scenes, then one big scene for timing. Test code only.
-Usage: fahrdraw_gpu.py --target metal|wgsl|spirv --run 'runner command' [--count N] [--big W H N] [--fahrdraw DIR]"""
+"""fahrdraw's raster and tiled kernels through a backend (MSL, WGSL, HLSL or SPIR-V), against FahrGPU's interpreter: word for
+word on test_raster's and test_image's random scenes, then one big scene for timing. --hol and
+--code are check_gpu.py's: the first writes a HOL script that writes both kernels' code, the second runs that code. Test code only.
+Usage: fahrdraw_gpu.py --target metal|wgsl|hlsl|spirv (--hol FILE --code DIR | --run 'runner command' [--code DIR]) [--count N]
+       [--big W H N] [--fahrdraw DIR]"""
 import argparse
 import os
 import random
@@ -12,8 +14,10 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ap = argparse.ArgumentParser()
-ap.add_argument('--target', default='metal', choices=['metal', 'wgsl', 'spirv'])
-ap.add_argument('--run', required=True)
+ap.add_argument('--target', default='metal', choices=['metal', 'wgsl', 'hlsl', 'spirv'])
+ap.add_argument('--run')
+ap.add_argument('--hol')
+ap.add_argument('--code')
 ap.add_argument('--count', type=int, default=100)
 ap.add_argument('--big', type=int, nargs=3, default=[320, 200, 200])
 ap.add_argument('--fahrdraw', default=os.path.join(HERE, '..', '..', '..', '..', '..', 'fahrdraw'))
@@ -25,24 +29,30 @@ from test_raster import scene                                    # noqa: E402
 from test_image import iscene                                    # noqa: E402
 import lower                                                     # noqa: E402
 from check_gpu import write_kernel                               # noqa: E402
+import holgen                                                    # noqa: E402
 
 GS = 64
 tmp = tempfile.mkdtemp()
 
 
 def kfile(name, body, nh):
-    p = os.path.join(tmp, '%s.%s' % (name, a.target))
-    write_kernel(a.target, p, lower.lower_k(body, 0, nh), nh)
+    p = os.path.join(a.code or tmp, '%s.%s' % (name, a.target))
+    if not a.code: write_kernel(a.target, p, lower.lower_k(body, 0, nh), nh)
     return p
 
 
 RK, TK = kernel.raster(), kernel.tiled()
 RP, TP = kfile('raster', RK, 3), kfile('tiled', TK, 4)
+if a.hol:
+    open(a.hol, 'w').write(holgen.script(a.target, [(p, dict(body=k, wsize=0, handles=list(range(nh)), gs=GS))
+                                                    for p, k, nh in ((RP, RK, 3), (TP, TK, 4))]))
+    sys.exit(0)
 
 
 def job(path, bufs, bounds, npix, reps):
-    info = ([GS] if a.target == 'wgsl' else []) + [len(b) for b in bufs] + bounds
-    parts = ['%s %d %d %d %d' % (path, GS, (npix + GS - 1) // GS, len(bufs), reps)]
+    ng = (npix + GS - 1) // GS
+    info = ([GS, ng] if a.target in ('wgsl', 'hlsl') else []) + [len(b) for b in bufs] + bounds
+    parts = ['%s %d %d %d %d' % (path, GS, ng, len(bufs), reps)]
     for b in bufs + [info]: parts.append(' '.join([str(len(b))] + ['%x' % x for x in b]))
     return ' '.join(parts)
 

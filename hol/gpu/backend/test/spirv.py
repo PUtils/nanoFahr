@@ -158,7 +158,7 @@ def module(lk, nh):
         if k == 'LAtomic':
             p = ptr(s[2], exp(s[3]))
             v = exp(s[4])
-            m.op(AOP[s[1]], u, p, c(SCOPE_DEVICE if s[2][0] == 'LBuf' else SCOPE_WG), c(0), v); return
+            m.op(AOP[s[1]], u, p, c(SCOPE_DEVICE), c(0), v); return
         if k == 'LBarrier': m.ins(m.code, CBARRIER, c(SCOPE_WG), c(SCOPE_WG), c(SEM_BARRIER)); return
         if k == 'LSeq': stmt(s[1]); stmt(s[2]); return
         if k == 'LIf':

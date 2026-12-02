@@ -4,9 +4,11 @@
 Kernels are check.py's random ones. The GPU may run only dispatches that keep the write rules, so each is first run in the fixed order
 with every access traced, and kept only if no buffer word one thread touches is updated by another (unless both only apply the same
 atomic) and no workgroup word is touched in conflict by two threads between the same barriers; and the loader's kernel_ok holds.
-Kept ones are lowered (lower.py), printed (msl.py, wgsl.py, spirv.py), run by the target's runner and compared word for word.
+Kept ones are printed, run by the target's runner and compared word for word. The proved printers are HOL definitions, so a run of
+them has two steps: --hol writes the kernels as a HOL script (see holgen.py) that writes each one's code, and --code runs that code.
+Without --code the Python ports print instead (lower.py with msl.py or spirv.py), which is quicker and covers more kernels.
 Test code only.
-Usage: check_gpu.py --target metal|wgsl|spirv --run 'runner command' [--count N] [--seed S]"""
+Usage: check_gpu.py --target metal|wgsl|hlsl|spirv [--count N] [--seed S] (--hol FILE --code DIR | --run 'runner command' [--code DIR])"""
 import argparse
 import os
 import random
@@ -20,7 +22,7 @@ import check                      # noqa: E402
 from checkload import kok         # noqa: E402
 import lower                      # noqa: E402
 import msl                        # noqa: E402
-import wgsl                       # noqa: E402
+import holgen                     # noqa: E402
 
 
 def traced(body, wsize, bufs, handles, bounds, ngroups, gs):
@@ -83,7 +85,7 @@ def job(path, t, reps=1, target='metal'):
     bound = [t['bufs'][h] for h in t['handles']]
     nh = len(bound)
     k = max([0] + [s for s in kbounds(t['body'])]) + 1
-    info = ([t['gs']] if target == 'wgsl' else []) + [len(b) for b in bound] + [check.bound(check.Env(None, None, t['bounds'], 0, 0, 0), i) for i in range(k)]
+    info = ([t['gs'], t['ngroups']] if target in ('wgsl', 'hlsl') else []) + [len(b) for b in bound] + [check.bound(check.Env(None, None, t['bounds'], 0, 0, 0), i) for i in range(k)]
     words = ['%s %d %d %d %d' % (path, t['gs'], t['ngroups'], nh, reps)]
     for b in bound + [info]:
         words.append(' '.join([str(len(b))] + ['%x' % w for w in b]))
@@ -99,16 +101,29 @@ def kbounds(s):
 
 def write_kernel(target, path, lk, nh):
     if target == 'metal': open(path, 'w').write(msl.kernel(lk, nh))
-    elif target == 'wgsl': open(path, 'w').write(wgsl.kernel(lk, nh))
+    elif target in ('wgsl', 'hlsl'): raise SystemExit('%s has no Python port: use --hol and --code' % target)
     else:
         import spirv
         open(path, 'wb').write(spirv.module(lk, nh))
 
 
+def mixed(s):
+    """gpuTree's ttyped, refused: a signed and an unsigned min or max on one buffer."""
+    kinds = {}
+    def go(x):
+        if isinstance(x, tuple) and x:
+            if x[0] == 'LAtomic' and 1 <= x[1] <= 4: kinds.setdefault(x[2], set()).add(x[1] >= 3)
+            for y in x: go(y)
+    go(s)
+    return any(len(v) > 1 for v in kinds.values())
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--target', default='metal', choices=['metal', 'wgsl', 'spirv'])
-    ap.add_argument('--run', required=True)
+    ap.add_argument('--target', default='metal', choices=['metal', 'wgsl', 'hlsl', 'spirv'])
+    ap.add_argument('--run')
+    ap.add_argument('--hol')
+    ap.add_argument('--code')
     ap.add_argument('--count', type=int, default=500)
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
@@ -124,12 +139,13 @@ def main():
             lk = lower.lower_k(t['body'], t['wsize'], len(t['handles']))
         except lower.Refused:
             continue
-        if a.target == 'wgsl':
-            try: wgsl.atomics(lk[0], {})
-            except wgsl.Refused: continue
-        path = os.path.join(tmp, 'k%d.%s' % (len(tests), a.target))
-        write_kernel(a.target, path, lk, len(t['handles']))
+        if a.target in ('wgsl', 'hlsl') and mixed(lk[0]): continue
+        path = os.path.join(a.code or tmp, 'k%d.%s' % (len(tests), a.target))
+        if not a.code: write_kernel(a.target, path, lk, len(t['handles']))
         tests.append((t, want, path))
+    if a.hol:
+        open(a.hol, 'w').write(holgen.script(a.target, [(p, t) for t, _, p in tests]))
+        return 0
     lines = [job(p, t, target=a.target) for t, _, p in tests]
     out = subprocess.run(a.run.split(), input='\n'.join(lines) + '\n', capture_output=True, text=True)
     got = [l for l in out.stdout.splitlines() if not l.startswith('time')]
