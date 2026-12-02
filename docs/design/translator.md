@@ -1,8 +1,9 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator</h1>
 
 **Status: in progress. NTL and the per-instruction translation are proved (`translate_run` in
-[`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)) and so is block merging; both backends are measured by prototypes, not yet
-proved. The decisions at the end are open.**
+[`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)) and so is block merging. Backend B has its run theorem against the ARMv8 model
+(`a64_run_correct` in [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), but no program writes its code out yet.
+Backend A is measured by a prototype, not yet proved. The decisions at the end are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -276,11 +277,11 @@ at all, works the same way. Code that arrives at run time stays on the interpret
 **Linking with the C runtime.** `nftr` writes, per program, one function `nf_a64_<name>(nf_state *k)` under the AAPCS64 calling
 convention, in an assembly file or object linked with `hol/vm/rt/nf_vm.c` and the CakeML-compiled `api.S`. It runs on the control
 block `nf_vm.c` lays out: pc at k, fuel at k + 8, status at k + 16, halt value at k + 24, and the register block, memory and memory
-size it points to at k + 32, k + 40 and k + 48. It uses the C stack, 112 bytes of it, never CakeML's. `nf_vm.c` would gain one entry,
-`nf_run_native(inst, fn)`, which takes the same `busy` guard as `nf_run` and compares the instance's code with the code `fn` was
-translated from, kept next to it, byte for byte. If the code has changed since (fact 1 above: the host may change it between runs),
-it runs `nf_run` instead. In the proved version the function would be position-independent, with no relocation at all: the hand-over's
-address is passed in as a second argument, rather than reached by a branch the linker fixes up.
+size it points to at k + 32, k + 40 and k + 48. It uses the C stack, 112 bytes of it (96 in the proved code), never CakeML's.
+`nf_vm.c` would gain one entry, `nf_run_native(inst, fn)`, which takes the same `busy` guard as `nf_run` and compares the instance's
+code with the code `fn` was translated from, kept next to it, byte for byte. If the code has changed since (fact 1 above: the host
+may change it between runs), it runs `nf_run` instead. In the proved version the function would be position-independent, with no
+relocation at all: the hand-over's address is passed in as a second argument, rather than reached by a branch the linker fixes up.
 
 **How it is proved.** Two routes.
 
@@ -314,15 +315,16 @@ function itself, made into a program as `nftr` is, and nothing runs HOL when a f
 prototype measured. Translation validation stays for later optimisations that a once-for-all proof would make costly, such as
 registers across blocks or SIMD, as for NTL to NTL.
 
-**The proof, as it is being built.** In `hol/tr/a64/`, five layers; the first four are proved for what they cover so far:
+**The proof.** In `hol/tr/a64/`, nine theories, with no cheats or oracles:
 
 1. `a64StepScript.sml`: what each instruction the backend uses does, as the L3 model has it. One lemma per instruction, with its
    register fields as variables other than 31: placed at the pc by the model's own `Encode`, `NextStateARM8` takes it to a named
-   state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, so a lemma is a few lines. Proved: `add`,
-   `sub`, `mul`, `umulh`, `lslv`, `lsrv`, `asrv`, `udiv`, `sdiv`, `and`, `orr`, `eor`, `mov`, `cmp` (with the flags it sets),
-   `cset`, `movz`, `movk`, `ldrb` and `strb` at a base plus an index register, `ldrh`, `ldr w`, `ldr x`, `strh`, `str w` and
-   `str x` there at an aligned address, `add` and `subs` of a 12-bit immediate, `tst` for the three alignment masks, and the
-   branches `b`, `br`, `b.cond`, `cbz` and `cbnz`.
+   state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, so a lemma is a few lines. Proved:
+   `add`, `sub`, `mul`, `umulh`, `lslv`, `lsrv`, `asrv`, `udiv`, `sdiv`, `and`, `orr`, `eor`, `mov`, `cmp` (with the flags it sets),
+   `cset`, `csel`, `msub`, `sxtb`, `sxth`, `sxtw`, `movz`, `movk`, `adr`, `ldrb` and `strb` at a base plus an index register,
+   `ldrh`, `ldr w`, `ldrsw`, `ldr x`, `strh`, `str w` and `str x` there at an aligned address, `ldr x` and `str x` at a base plus an
+   immediate, `add`, `sub` and `subs` of a 12-bit immediate, `add` and `sub` on the stack pointer, `tst` for the three alignment
+   masks, and the branches `b`, `br`, `blr`, `ret`, `b.cond`, `cbz` and `cbnz`.
 2. `a64LowerScript.sml`: the register map (`vreg`), the state relation, and `alu_code_correct` for `NAlu`: its code, run from a
    state holding the VM state, ends holding the state `nop_eval` gives, with the memory, the fuel and every register outside the map
    unchanged. It covers every operation the backend translates (all but the checked `cadd`, `csub` and `cmul`).
@@ -331,22 +333,69 @@ registers across blocks or SIMD, as for NTL to NTL.
    which goes through x17 as a constant, and then reads or writes at x16 plus x1, where the instance's memory starts (`a64_mem`).
    Proved, once the bounds check has passed: `NLoad` of 1 byte at any address, of 2, 4 and 8 bytes at an aligned host address, each
    ending with `load_le` of the instance's bytes; and `NStore` likewise, 1 byte at any address and 2, 4 and 8 at an aligned one,
-   ending with `mem_write`. The three theories build in about five minutes, most of it the 8-byte store.
-4. `a64CheckScript.sml`: the code that can leave a block early, and the exits that name their target. The state relation here is
-   the whole one (`a64_rel`): registers, memory, the fuel in x15 and the bounds limits in x2 to x5. Each lemma says where the pc
-   goes, by the condition `nop_eval` tests, and that the VM's state is in place on both ways, so a hand-over finds it:
+   ending with `mem_write`. This theory builds in two to four minutes, most of it the 8-byte store; the others take seconds.
+4. `a64CheckScript.sml`: the code that can leave a block early, and the exits that name their target. The state relation here is the
+   whole one (`a64_rel`): registers, memory, the fuel in x15, the bounds limits in x2 to x5, and what a run never changes, such as
+   the control block's address in x0, the hand-over's in x7, the stack pointer and x29. Each lemma says where the pc goes, by the
+   condition `nop_eval` tests, and that the VM's state is in place on both ways, so a hand-over finds it:
    - `charge_correct`, for a charge of up to 4095: `subs`, then `b.lo` taken exactly when the fuel does not cover it. The fuel has
      been taken off by then, so a hand-over starts with an `add` that gives back the cost from its instruction on, and
      `refund_correct` says the fuel is then what the machine has there.
-   - `guard_correct`: the address, `cmp` with the width's limit and `b.hs`, then `tst` and `b.ne`. The code goes on exactly when the
-     access is in bounds and aligned. `checked_load_correct` and `checked_store_correct` add the access, and say that a store changes
-     no byte outside the instance's memory, which is what keeps the code itself as it was.
+   - `guard_correct`: the address, one instruction for an offset between -4095 and 4095, then `cmp` with the width's limit and
+     `b.hs`, then `tst` and `b.ne`. The code goes on exactly when the access is in bounds and aligned. `checked_load_correct` and
+     `checked_store_correct` add the access, and say that a store changes no byte outside the instance's memory, which is what keeps
+     the code itself as it was.
    - `zero_correct` for `NZero`, `goto_correct` for `XGoto` and `branch_correct` for `XBranch`.
-5. Still to come: `NExt` and the divisions; the `jr` table; the fused compare and branch, and an access without its offset when that
-   is 0, which the prototype has and these lemmas do not; then a block lemma and a run lemma in the shape of `merge_step` and
-   `translate_run`, with the call to `nf_pk_step` as an oracle that does what `vm_step` does.
+5. `a64OpsScript.sml`: `ext_correct` for `NExt`, `div_correct` and `rem_correct` for the four divisions once the divisor is not
+   zero, shorter constants, a compare with a constant and a branch, and `jump_correct` for the table: `adr`, `ldrsw`, `add`, `br`.
+6. `a64InsScript.sml`: `ins_correct`, one lemma for every instruction the backend translates, less its charge and its exit. Its code
+   ends either after itself, with the state `nops_eval` gives, or at its hand-over, with the state it started from. `ok_ins` says
+   which instructions those are. `cadd`, `csub`, `cmul`, floats, host calls, `halt`, `trap`, a jump to outside the code and an
+   instruction that would fall off the end of the code are handed over.
+7. `a64BlockScript.sml`: the block for each pc, and `block_correct`. A block covers a path: an instruction, then the target of each
+   exit that has only one, fall-through, `jmp` and `jal` alike, for as many instructions as a bound chosen per pc, at most 4095.
+   From the block's start the processor reaches the code for the machine's new pc after at least one machine step, or a hand-over
+   with the machine's state in place. The bounds, and the likely targets a `jr` compares with before it uses the table, are
+   variables in the theorem, so whatever chooses them needs no proof.
+8. `a64MemScript.sml` and `a64RunScript.sml`: the whole function, `a64_words`, and the run theorem below.
 
-Three things the model or its library asks for that hardware does not. `arm8_stepLib` gives its load and store theorems for aligned
+**The run theorem.** `a64_words` is the function's code as 32-bit words: the shared code that enters, loads the registers, calls
+`vm_step` and returns; then the `jr` table; then a block for every pc. `a64_run_correct` is about a call of it, with x0 the control
+block, x1 the address of `vm_step`'s call, and the control block holding a machine state s, for any program and any fuel the control
+block can hold, below 2^64. The processor, by the model's own `NextStateARM8`, reaches the return address. The control block then
+holds the state of `run` from s for s.fuel + 1 steps, by when the machine has stopped (`termination`), and the host's world is the
+one that run leaves. The stack pointer and x19 to x30 are as they were, and what else `vm_step` needs of memory (`Inv`) still holds.
+`last_falls_off` and `falls_off_step` say what happens at the end of the code: the last instruction, when it would fall through, has
+no code of its own but a hand-over, and the machine runs it once and traps `BadPc` on it.
+
+What it assumes:
+
+- `vm_call_ok`: a call of the address in x1, with the control block holding a running state, returns with it holding the state that
+  one `step` leaves, and the world that step leaves. It keeps x19 to x29, the stack pointer, this function's stack and its code, as
+  AAPCS64 asks. Whatever the host does in that call is a relation in the theorem, not steps of the model.
+- `lay_ok`: the control block, the registers, the memory, 96 bytes of stack and the code do not overlap, they are aligned, and an
+  instance's memory ends inside the address space.
+- `inv_ok`: what else `vm_step` needs of memory, the bytecode for one, lies outside what this function writes.
+- `a64_ok`: the processor is in user mode, little-endian, with no exception pending, and with the stack alignment check and address
+  tagging off. Systems do run programs with those two on; the paragraph
+  that starts "Four things" says why the theorem asks for them off and why it should not matter.
+- The status codes: 0 for `Running`, and not 0 for any other.
+
+It says nothing of the vector registers, which the model does not have and the code does not use.
+
+A direct branch reaches 128 MB, and a conditional one 1 MB. A program whose code would be 128 MB or more, or with a block of 1 MB or
+more, gets the shared code alone, which hands over every instruction. It is then slower than the interpreter, but the theorem holds
+for it as well.
+
+**What the proved code leaves out that the prototype has.** The prototype's timings are not this code's, which has not been run on
+hardware. Each of these makes it slower than the prototype:
+
+- the fused compare and branch: here a compare sets its register, and the branch tests that register;
+- unaligned accesses of 2, 4 and 8 bytes, which are handed over here, after a test of the address on every such access;
+- shorter constants, which are one instruction below 2^16 here and four otherwise, and no address instruction for an access whose
+  offset is 0.
+
+Four things the model or its library asks for that hardware does not. `arm8_stepLib` gives its load and store theorems for aligned
 addresses only, though the model itself faults on an unaligned access only when `SCTLR.A` is set, as hardware does. A VM access can
 be at any address. So a wider access tests its address (`tst`, `b.ne`, two instructions) and takes the proved aligned path when it
 is aligned, and otherwise hands the instruction over to `vm_step`, as a failed bounds check does, so the unaligned case needs no
@@ -356,8 +405,10 @@ unaligned accesses from the model's `Mem` and `write'Mem` directly, with `SCTLR_
 code, a larger proof. `arm8_stepLib` gives branches only with address tagging off (`TCR_EL1.TBI0` and `TBI1`), so `a64_ok` has that
 among its conditions. A system may run programs with it on. The model then clears the top byte of a branch's target, which is 0 in
 any user-space code address, so the target is the same; proving the branches from `BranchTo` with that as the condition would remove
-the gap. And the model has no floating point, so floats stay with `vm_step` until it has; translating them would mean extending the
-model first.
+the gap. It gives loads and stores only with the stack alignment check off (`SCTLR_EL1.SA0`), whatever the base register, though the
+model itself checks only when the base is the stack pointer, which it never is here; proving the loads and stores from their
+definitions with that as the condition would remove that gap too. And the model has no floating point, so floats stay with `vm_step`
+until it has; translating them would mean extending the model first.
 
 What would remain trusted, beyond what TRUST.md trusts today: that L3's model is the M-series CPU for these instructions, and that a
 call from the native code to the exported `nf_pk_step` does what `vm_step` does. That second assumption is the one TRUST.md already
@@ -386,8 +437,8 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 5. The end-to-end theorem for a file, joined to CakeML's.
 6. Benchmarks against the interpreter, Lua and C.
 7. Structured loops, then optimisations 3 and 4, each with its theorem; benchmarks after each.
-8. Backend B, when the rest is done: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model, the run
-   theorem, then `nf_run_native`.
+8. Backend B: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model and the run theorem are done. Left: the
+   function as a program that writes the words out, `nf_run_native`, and the timings of the proved code.
 
 Steps 1 to 5 give a proved translator at the prototype's speed, 1.4 to 3.1 times `vm_fast`. The hand translation's speed needs
 structured loops.
