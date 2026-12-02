@@ -53,7 +53,10 @@ Theorem field_eqs[local]:
   (!w : 19 word. (20 >< 2) (sw2sw ((w @@ (0w:word2)) : 21 word) : word64) = w) /\
   (!w : 26 word. (27 >< 2) (sw2sw ((w @@ (0w:word2)) : 28 word) : word64) = w) /\
   (!w : word12. (11 >< 0) (w2w w : word64) = w) /\
-  (!w : word12. (w2w w : word64) && 0xFFFFFFFFFFFFF000w = 0w)
+  (!w : word12. (w2w w : word64) && 0xFFFFFFFFFFFFF000w = 0w) /\
+  (!w : word12. (11 >< 0) (((w2w w : word64) << 3) >>> 3) = w) /\
+  (!w : 21 word. sw2sw (((((20 >< 2) (sw2sw w : word64)) : 19 word) @@ (((1 >< 0) (sw2sw w : word64)) : word2)) : 21 word) =
+                 (sw2sw w : word64))
 Proof
   rpt conj_tac >> BBLAST_TAC
 QED
@@ -69,9 +72,18 @@ val enc_rw = [arm8Theory.Encode_def, arm8Theory.e_data_def, arm8Theory.e_sf_def,
   arm8Theory.LogicalOp2num_thm, arm8Theory.MoveWideOp2num_thm, arm8Theory.BranchType2num_thm, LET_THM, off19_def, off26_def,
   field_eqs] @ masks;
 
+(* The masks of sxtb, sxth and sxtw. *)
+Theorem sxt_masks[local]:
+  (DecodeBitMasks (v2w [T], 7w, 0w, F) = SOME (0xFFw : word64, 0xFFw : word64)) /\
+  (DecodeBitMasks (v2w [T], 15w, 0w, F) = SOME (0xFFFFw : word64, 0xFFFFw : word64)) /\
+  (DecodeBitMasks (v2w [T], 31w, 0w, F) = SOME (0xFFFFFFFFw : word64, 0xFFFFFFFFw : word64))
+Proof
+  EVAL_TAC
+QED
+
 val bool1 = rhs o concl o blastLib.BBLAST_CONV o fcpSyntax.mk_fcp_index;
 fun bits w = List.tabulate (32, fn i => bool1 (w, numLib.term_of_int (31 - i)));
-fun enc_thm ast = SIMP_CONV (srw_ss()) enc_rw (mk_comb (prim_mk_const {Thy = "arm8", Name = "Encode"}, ast));
+fun enc_thm ast = SIMP_CONV (srw_ss()) (sxt_masks :: enc_rw) (mk_comb (prim_mk_const {Thy = "arm8", Name = "Encode"}, ast));
 
 (* A step theorem for a logical immediate asks what its mask decodes to: the answer, evaluated. *)
 fun mask_inst th =
@@ -144,6 +156,14 @@ Proof
   rw [arm8Theory.ShiftValue_def, arm8Theory.DecodeShift_def, arm8Theory.num2ShiftType_thm]
 QED
 
+Theorem ExtendValue_2[local]:
+  !v : word64. ExtendValue (v, ExtendType_UXTX, 2) = v << 2
+Proof
+  simp [arm8Theory.ExtendValue_def, arm8Theory.Extend_def] >>
+  simp [GSYM bitstringTheory.word_lsl_v2w] >> BBLAST_TAC >>
+  simp [bitstringTheory.testbit_el, bitstringTheory.length_field, bitstringTheory.el_field, bitstringTheory.el_w2v]
+QED
+
 Theorem DecodeRegExtend3[local]:
   DecodeRegExtend 3w = ExtendType_UXTX
 Proof
@@ -161,7 +181,12 @@ val flag_defs = List.map (#1 o #2) (List.filter (fn ((_, n), _) => String.isSuff
                                       (DB.find "CARRY_OUT" @ DB.find "OVERFLOW"));
 
 val simp_rws = [v2w5, v2w4, v2w2, v2w16, v2w12, v2w21, v2w28, off19_def, off26_def, ShiftValue_n, set_x_def, DecodeRegExtend3, arm8_stepTheory.ExtendValue_0,
-                arm8_stepTheory.ExtendWord, sub_flags_def];
+                arm8_stepTheory.ExtendWord, sub_flags_def, ExtendValue_2];
+
+(* A value that depends on a register's sign bit, in the case of each. *)
+val sign_tac =
+  first_x_assum (fn th => if can (find_term (same_const ``word_bit``)) (concl th) then mp_tac th else NO_TAC) >>
+  rpt (pop_assum kall_tac) >> simp [wordsTheory.word_bit_def] >> BBLAST_TAC;
 
 (* Proves a step lemma for the instruction ast: the bytes from word_at, the state from a64_ok, and the one step theorem whose
    conditions hold, register 31 excluded. *)
@@ -172,7 +197,9 @@ fun step_tac extra ast =
       val ss = srw_ss() ++ bitstringLib.v2w_n2w_ss
       val finish = (asm_simp_tac ss rws >> NO_TAC) ORELSE
                    (asm_simp_tac ss rws >> rw [arm8Theory.arm8_state_component_equality, arm8Theory.ProcState_component_equality,
-                                     FUN_EQ_THM] >> rw [] >> TRY BBLAST_TAC >> NO_TAC)
+                                     FUN_EQ_THM] >> rw [] >> TRY BBLAST_TAC >> NO_TAC) ORELSE
+                   (asm_simp_tac ss rws >> rw [arm8Theory.arm8_state_component_equality, FUN_EQ_THM] >> rw [] >>
+                    sign_tac >> NO_TAC)
   in rpt strip_tac >> fs [a64_ok_def, word_at_def, enc_def, eth] >>
      FIRST (map (fn th => (mp_tac th >> impl_tac >- (rpt conj_tac >> full_simp_tac (srw_ss() ++ bitstringLib.v2w_n2w_ss) (v2w5 :: simp_rws) >> BBLAST_TAC) >> finish)) ths')
   end;
@@ -264,6 +291,58 @@ Proof
   step_tac [] ``Data (Division@64 (1w, F, rc:word5, rb:word5, ra:word5))``
 QED
 
+(* msub xa, xb, xc, xd: what a remainder is made of. *)
+Theorem step_msub:
+  ra <> 31w /\ rb <> 31w /\ rc <> 31w /\ rd <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (MultiplyAddSub@64 (1w, T, rc, rd, rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (ms.REG rd - ms.REG rb * ms.REG rc))
+Proof
+  step_tac [] ``Data (MultiplyAddSub@64 (1w, T, rc:word5, rd:word5, rb:word5, ra:word5))``
+QED
+
+(* ---- Sign and zero extension ---- *)
+
+Theorem step_sxtb:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (BitfieldMove@64 (1w, T, T, 0xFFw, 0xFFw, 0, 7, rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (sw2sw (w2w (ms.REG rb) : word8)))
+Proof
+  step_tac [] ``Data (BitfieldMove@64 (1w, T, T, 0xFFw, 0xFFw, 0, 7, rb:word5, ra:word5))``
+QED
+
+Theorem step_sxth:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (BitfieldMove@64 (1w, T, T, 0xFFFFw, 0xFFFFw, 0, 15, rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (sw2sw (w2w (ms.REG rb) : word16)))
+Proof
+  step_tac [] ``Data (BitfieldMove@64 (1w, T, T, 0xFFFFw, 0xFFFFw, 0, 15, rb:word5, ra:word5))``
+QED
+
+Theorem step_sxtw:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (BitfieldMove@64 (1w, T, T, 0xFFFFFFFFw, 0xFFFFFFFFw, 0, 31, rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (sw2sw (w2w (ms.REG rb) : word32)))
+Proof
+  step_tac [] ``Data (BitfieldMove@64 (1w, T, T, 0xFFFFFFFFw, 0xFFFFFFFFw, 0, 31, rb:word5, ra:word5))``
+QED
+
+(* mov wa, wb clears the top half. *)
+Theorem step_movw:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (LogicalShiftedRegister@32 (1w, LogicalOp_ORR, F, F, ShiftType_LSL, 0, rb, 31w, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (w2w (w2w (ms.REG rb) : word32)))
+Proof
+  step_tac [] ``Data (LogicalShiftedRegister@32 (1w, LogicalOp_ORR, F, F, ShiftType_LSL, 0, rb:word5, 31w, ra:word5))``
+QED
+
+(* adr xa, the pc plus i. *)
+Theorem step_adr:
+  ra <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Address (F, sw2sw (i : 21 word), ra))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (ms.PC + sw2sw i))
+Proof
+  step_tac [] ``Address (F, sw2sw (i : 21 word), ra:word5)``
+QED
+
 (* ---- Logical operations and moves ---- *)
 
 Theorem step_and:
@@ -322,6 +401,16 @@ Proof
   step_tac [] ``Data (ConditionalSelect@64 (1w, F, T, cnd:word4, 31w, 31w, ra:word5))``
 QED
 
+(* csel xa, xb, xzr, cnd. *)
+Theorem step_csel:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (ConditionalSelect@64 (1w, F, F, cnd, 31w, rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra
+    (if ConditionTest (cnd, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) then ms.REG rb else 0w))
+Proof
+  step_tac [] ``Data (ConditionalSelect@64 (1w, F, F, cnd:word4, 31w, rb:word5, ra:word5))``
+QED
+
 (* ---- A 12-bit immediate added or subtracted ---- *)
 
 Theorem step_addi:
@@ -341,6 +430,36 @@ Theorem step_subsi:
                      REG := (ra =+ ms.REG rb - w2w i) ms.REG ; branch_hint := NONE |>)
 Proof
   step_tac [wordsTheory.ADD_WITH_CARRY_SUB, sub_zero] ``Data (AddSubImmediate@64 (1w, T, T, w2w (i:word12), rb:word5, ra:word5))``
+QED
+
+Theorem step_subi:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, T, F, w2w (i:word12), rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (ms.REG rb - w2w i))
+Proof
+  step_tac [] ``Data (AddSubImmediate@64 (1w, T, F, w2w (i:word12), rb:word5, ra:word5))``
+QED
+
+(* The stack pointer, which is register 31 in an immediate add or subtract: read into a register, and moved. *)
+Theorem step_from_sp:
+  ra <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, F, F, w2w (i:word12), 31w, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (ms.SP_EL0 + w2w i))
+Proof
+  step_tac [] ``Data (AddSubImmediate@64 (1w, F, F, w2w (i:word12), 31w, ra:word5))``
+QED
+
+Theorem step_add_sp:
+  a64_ok ms /\ word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, F, F, w2w (i:word12), 31w, 31w)))) ==>
+  NextStateARM8 ms = SOME (ms with <| PC := ms.PC + 4w ; SP_EL0 := ms.SP_EL0 + w2w i ; branch_hint := NONE |>)
+Proof
+  step_tac [] ``Data (AddSubImmediate@64 (1w, F, F, w2w (i:word12), 31w, 31w))``
+QED
+
+Theorem step_sub_sp:
+  a64_ok ms /\ word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, T, F, w2w (i:word12), 31w, 31w)))) ==>
+  NextStateARM8 ms = SOME (ms with <| PC := ms.PC + 4w ; SP_EL0 := ms.SP_EL0 - w2w i ; branch_hint := NONE |>)
+Proof
+  step_tac [] ``Data (AddSubImmediate@64 (1w, T, F, w2w (i:word12), 31w, 31w))``
 QED
 
 (* ---- tst xb, #m, for the low bits an aligned address has clear ---- *)
@@ -396,6 +515,22 @@ Theorem step_br:
   NextStateARM8 ms = SOME (goto_pc ms (ms.REG rb))
 Proof
   step_tac [goto_pc_def] ``Branch (BranchRegister (rb:word5, BranchType_JMP))``
+QED
+
+(* blr xb: a call. *)
+Theorem step_blr:
+  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_CALL)))) ==>
+  NextStateARM8 ms =
+    SOME (ms with <| PC := ms.REG rb ; REG := (30w =+ ms.PC + 4w) ms.REG ; branch_hint := SOME BranchType_CALL |>)
+Proof
+  step_tac [] ``Branch (BranchRegister (rb:word5, BranchType_CALL))``
+QED
+
+Theorem step_ret:
+  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_RET)))) ==>
+  NextStateARM8 ms = SOME (ms with <| PC := ms.REG rb ; branch_hint := SOME BranchType_RET |>)
+Proof
+  step_tac [] ``Branch (BranchRegister (rb:word5, BranchType_RET))``
 QED
 
 Theorem step_bcond:
@@ -492,6 +627,43 @@ Theorem step_ldrx:
   NextStateARM8 ms = SOME (set_x ms rt (mem_dword ms.MEM (ms.REG rm + ms.REG rn)))
 Proof
   step_tac [] ``LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, rm:word5, ExtendType_UXTX, 0, rn:word5, rt:word5))``
+QED
+
+(* ldr and str of 8 bytes at a base plus 8 i. *)
+Theorem step_ldri:
+  rt <> 31w /\ rn <> 31w /\ a64_ok ms /\ aligned 3 (ms.REG rn + w2w i << 3) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreImmediate@64
+    (3w, F, MemOp_LOAD, AccType_NORMAL, F, F, F, F, F, T, w2w (i:word12) << 3, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (set_x ms rt (mem_dword ms.MEM (ms.REG rn + w2w i << 3)))
+Proof
+  step_tac [] ``LoadStore (LoadStoreImmediate@64
+    (3w, F, MemOp_LOAD, AccType_NORMAL, F, F, F, F, F, T, w2w (i:word12) << 3, rn:word5, rt:word5))``
+QED
+
+Definition put_dword_def:
+  put_dword (a : word64) (v : word64) (m : word64 -> word8) =
+    (a + 7w =+ (63 >< 56) v) ((a + 6w =+ (55 >< 48) v) ((a + 5w =+ (47 >< 40) v) ((a + 4w =+ (39 >< 32) v)
+      ((a + 3w =+ (31 >< 24) v) ((a + 2w =+ (23 >< 16) v) ((a + 1w =+ (15 >< 8) v) ((a =+ (7 >< 0) v) m)))))))
+End
+
+Theorem step_stri:
+  rt <> 31w /\ rn <> 31w /\ a64_ok ms /\ aligned 3 (ms.REG rn + w2w i << 3) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreImmediate@64
+    (3w, F, MemOp_STORE, AccType_NORMAL, F, F, F, F, F, T, w2w (i:word12) << 3, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (ms with <| MEM := put_dword (ms.REG rn + w2w i << 3) (ms.REG rt) ms.MEM ; PC := ms.PC + 4w ;
+                                      branch_hint := NONE |>)
+Proof
+  step_tac [put_dword_def] ``LoadStore (LoadStoreImmediate@64
+    (3w, F, MemOp_STORE, AccType_NORMAL, F, F, F, F, F, T, w2w (i:word12) << 3, rn:word5, rt:word5))``
+QED
+
+(* ldrsw xt, [xn, xm, lsl #2]: an entry of a table of 32-bit offsets. *)
+Theorem step_ldrsw:
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 2 (ms.REG rn + ms.REG rm << 2) /\
+  word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, T, rm, ExtendType_UXTX, 2, rn, rt)))) ==>
+  NextStateARM8 ms = SOME (set_x ms rt (sw2sw (mem_word ms.MEM (ms.REG rn + ms.REG rm << 2))))
+Proof
+  step_tac [] ``LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, T, rm:word5, ExtendType_UXTX, 2, rn:word5, rt:word5))``
 QED
 
 (* ---- Wider stores, at an aligned address ---- *)

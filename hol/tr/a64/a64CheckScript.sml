@@ -21,24 +21,31 @@ Definition lim_def:
   lim (p : prog) wd = p.mem_size + 1 - width_bytes wd
 End
 
+(* What the code keeps in registers for the whole run besides the VM's own state: the control block in x0, the instance's memory in x1,
+   the hand-over's address in x7, and the stack pointer. *)
+Datatype:
+  a64_ctx = <| cx_k : word64 ; cx_r : word64 ; cx_m : word64 ; cx_stp : word64 ; cx_sp : word64 |>
+End
+
 (* Everything but the fuel. The instance's memory starts 8-aligned, so a VM address is as aligned as its host address. *)
 Definition a64_st_def:
-  a64_st p (s : state) ms <=>
+  a64_st cx p (s : state) ms <=>
     a64_regs s ms /\ a64_mem p s ms /\ a64_ok ms /\ aligned 3 (ms.REG 1w) /\ p.mem_size + 1 < dimword (:64) /\
-    !wd. ms.REG (lim_reg wd) = n2w (lim p wd)
+    (!wd. ms.REG (lim_reg wd) = n2w (lim p wd)) /\
+    ms.REG 0w = cx.cx_k /\ ms.REG 1w = cx.cx_m /\ ms.REG 7w = cx.cx_stp /\ ms.SP_EL0 = cx.cx_sp
 End
 
 Definition a64_rel_def:
-  a64_rel p (s : state) ms <=> a64_st p s ms /\ s.fuel < dimword (:64) /\ ms.REG 15w = n2w s.fuel
+  a64_rel cx p (s : state) ms <=> a64_st cx p s ms /\ s.fuel < dimword (:64) /\ ms.REG 15w = n2w s.fuel
 End
 
 (* Only the pc, the flags and the scratch registers differ. *)
 Definition a64_same_def:
-  a64_same ms ms' <=> ms'.MEM = ms.MEM /\ a64_ok ms' /\ !r. r <> 16w /\ r <> 17w ==> ms'.REG r = ms.REG r
+  a64_same ms ms' <=> ms'.MEM = ms.MEM /\ ms'.SP_EL0 = ms.SP_EL0 /\ a64_ok ms' /\ !r. r <> 16w /\ r <> 17w ==> ms'.REG r = ms.REG r
 End
 
 Theorem lim_reg_not:
-  !wd. lim_reg wd <> 31w /\ lim_reg wd <> 1w /\ lim_reg wd <> 15w /\ lim_reg wd <> 16w /\ lim_reg wd <> 17w /\
+  !wd. lim_reg wd <> 31w /\ lim_reg wd <> 0w /\ lim_reg wd <> 1w /\ lim_reg wd <> 7w /\ lim_reg wd <> 15w /\ lim_reg wd <> 16w /\ lim_reg wd <> 17w /\
        !j. j < 16 ==> lim_reg wd <> vreg j
 Proof
   Cases >> rw [lim_reg_def] >> metis_tac [vreg_not]
@@ -51,26 +58,40 @@ Proof
 QED
 
 Theorem st_same:
-  a64_st p s ms /\ a64_same ms ms' ==> a64_st p s ms'
+  a64_st cx p s ms /\ a64_same ms ms' ==> a64_st cx p s ms'
 Proof
   strip_tac >> fs [a64_st_def, a64_same_def, a64_regs_def, a64_mem_def, lim_reg_not] >>
   rpt strip_tac >> metis_tac [vreg_not]
 QED
 
 Theorem rel_same:
-  a64_rel p s ms /\ a64_same ms ms' ==> a64_rel p s ms'
+  a64_rel cx p s ms /\ a64_same ms ms' ==> a64_rel cx p s ms'
 Proof
   strip_tac >> fs [a64_rel_def] >> conj_tac >- metis_tac [st_same] >> fs [a64_same_def]
 QED
 
 (* The relation reads the VM state's registers and memory only. *)
 Theorem st_vm:
-  s'.regs = s.regs /\ s'.mem = s.mem ==> (a64_st p s' ms <=> a64_st p s ms)
+  s'.regs = s.regs /\ s'.mem = s.mem ==> (a64_st cx p s' ms <=> a64_st cx p s ms)
 Proof
   strip_tac >> asm_simp_tac std_ss [a64_st_def, a64_regs_def, a64_mem_def]
 QED
 
-Theorem rtc_trans[local]:
+Theorem same_ok:
+  a64_same ms ms' ==> a64_ok ms' /\ ms'.MEM = ms.MEM /\ ms'.SP_EL0 = ms.SP_EL0
+Proof
+  rw [a64_same_def]
+QED
+
+(* The relation is about these parts of the Arm state only. *)
+Theorem rel_parts:
+  a64_rel cx p s ms /\ ms'.REG = ms.REG /\ ms'.MEM = ms.MEM /\ ms'.SP_EL0 = ms.SP_EL0 /\ a64_ok ms' ==> a64_rel cx p s ms'
+Proof
+  strip_tac >> qpat_x_assum `a64_rel _ _ _ _` mp_tac >> rewrite_tac [a64_rel_def, a64_st_def, a64_regs_def, a64_mem_def] >>
+  asm_rewrite_tac [] >> strip_tac >> rpt conj_tac >> first_assum ACCEPT_TAC
+QED
+
+Theorem rtc_trans:
   RTC a64_next x y /\ RTC a64_next y z ==> RTC a64_next x z
 Proof
   metis_tac [relationTheory.RTC_TRANSITIVE, relationTheory.transitive_def]
@@ -78,7 +99,7 @@ QED
 
 (* ---- The pc stays on an instruction ---- *)
 
-Theorem aligned_off[local]:
+Theorem aligned_off:
   aligned 2 (pc : word64) ==>
   aligned 2 (pc + off19 d) /\ aligned 2 (pc + off26 e) /\ aligned 2 (pc + 4w) /\ aligned 2 (pc + 4w + off19 d) /\
   aligned 2 (pc + 4w + off26 e)
@@ -86,19 +107,19 @@ Proof
   rw [alignmentTheory.aligned_extract, off19_def, off26_def] >> FULL_BBLAST_TAC
 QED
 
-Theorem ok_set_x[local]:
+Theorem ok_set_x:
   a64_ok ms ==> a64_ok (set_x ms r v)
 Proof
   rw [a64_ok_def, set_x_def] >> metis_tac [aligned_off]
 QED
 
-Theorem same_goto[local]:
+Theorem same_goto:
   a64_ok ms /\ aligned 2 t ==> a64_same ms (goto_pc ms t)
 Proof
   rw [a64_same_def, a64_ok_def, goto_pc_def]
 QED
 
-Theorem same_next[local]:
+Theorem same_next:
   a64_ok ms ==> a64_same ms (next_pc ms)
 Proof
   rw [a64_same_def, a64_ok_def, next_pc_def] >> metis_tac [aligned_off]
@@ -112,7 +133,7 @@ Proof
 QED
 
 (* A compare, then a branch on cnd. *)
-Theorem flags_bcond[local]:
+Theorem flags_bcond:
   NextStateARM8 ms = SOME (ms with <| PC := ms.PC + 4w ; PSTATE := f ; branch_hint := NONE |>) /\ f.EL = ms.PSTATE.EL /\
   a64_ok ms /\ word_at ms.MEM (ms.PC + 4w) (enc (Branch (BranchConditional (off19 d, cnd)))) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\
@@ -154,15 +175,15 @@ Proof
 QED
 
 Theorem st_fuel[local]:
-  a64_st p s ms /\ a64_ok ms' /\ ms'.MEM = ms.MEM /\ (!r. r <> 15w ==> ms'.REG r = ms.REG r) ==> a64_st p s ms'
+  a64_st cx p s ms /\ a64_ok ms' /\ ms'.MEM = ms.MEM /\ ms'.SP_EL0 = ms.SP_EL0 /\ (!r. r <> 15w ==> ms'.REG r = ms.REG r) ==> a64_st cx p s ms'
 Proof
   strip_tac >> fs [a64_st_def, a64_regs_def, a64_mem_def, lim_reg_not] >> rpt strip_tac >> metis_tac [vreg_not]
 QED
 
 (* The branch is taken when the fuel does not cover the charge, with the charge taken off modulo 2^64 either way. *)
 Theorem charge_correct:
-  n < 4096 /\ a64_rel p s ms /\ code_at ms.MEM ms.PC (charge_code n d) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_st p s ms' /\ ms'.MEM = ms.MEM /\ ms'.REG 15w = n2w s.fuel - n2w n /\
+  n < 4096 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (charge_code n d) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_st cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.REG 15w = n2w s.fuel - n2w n /\
         ms'.PC = if s.fuel < n then ms.PC + 4w + off19 d else ms.PC + 8w
 Proof
   rewrite_tac [a64_rel_def, charge_code_def, code_at_def] >> strip_tac >> `a64_ok ms` by fs [a64_st_def] >>
@@ -171,7 +192,7 @@ Proof
   qabbrev_tac `ms1 = ms with <| PC := ms.PC + 4w ; PSTATE := sub_flags ms.PSTATE (n2w s.fuel) (n2w n) ;
                                 REG := (15w =+ n2w s.fuel - n2w n) ms.REG ; branch_hint := NONE |>` >>
   `aligned 2 ms.PC` by fs [a64_ok_def] >>
-  `ms1.MEM = ms.MEM /\ ms1.PC = ms.PC + 4w /\ ms1.REG 15w = n2w s.fuel - n2w n /\ (!r. r <> 15w ==> ms1.REG r = ms.REG r) /\
+  `ms1.MEM = ms.MEM /\ ms1.SP_EL0 = ms.SP_EL0 /\ ms1.PC = ms.PC + 4w /\ ms1.REG 15w = n2w s.fuel - n2w n /\ (!r. r <> 15w ==> ms1.REG r = ms.REG r) /\
    ms1.PSTATE.C = ((n2w n : word64) <=+ n2w s.fuel)`
     by (qunabbrev_tac `ms1` >> simp [combinTheory.APPLY_UPDATE_THM, sub_flags_def]) >>
   `a64_ok ms1` by (qunabbrev_tac `ms1` >> fs [a64_ok_def, sub_flags_def] >> metis_tac [aligned_off]) >>
@@ -191,8 +212,8 @@ QED
 
 (* When it does cover it, the state is the one NCharge leaves. *)
 Theorem charge_done:
-  ~(s.fuel < n) /\ s.fuel < dimword (:64) /\ a64_st p s ms /\ ms.REG 15w = n2w s.fuel - n2w n ==>
-  a64_rel p (s with fuel := s.fuel - n) ms
+  ~(s.fuel < n) /\ s.fuel < dimword (:64) /\ a64_st cx p s ms /\ ms.REG 15w = n2w s.fuel - n2w n ==>
+  a64_rel cx p (s with fuel := s.fuel - n) ms
 Proof
   rewrite_tac [a64_rel_def] >> strip_tac >> rpt conj_tac
   >- (mp_tac (Q.INST [`s'` |-> `s with fuel := s.fuel - n`] st_vm) >> simp [])
@@ -203,9 +224,9 @@ QED
 (* When it does not, or when a later instruction of the block is handed over, the refund gives the hand-over the fuel the machine has
    at that instruction: n is the cost of the instructions from it on, or of the whole block. *)
 Theorem refund_correct:
-  n < 4096 /\ a64_st p s ms /\ code_at ms.MEM ms.PC (refund_code n) /\ s.fuel < dimword (:64) /\
+  n < 4096 /\ a64_st cx p s ms /\ code_at ms.MEM ms.PC (refund_code n) /\ s.fuel < dimword (:64) /\
   ms.REG 15w = n2w s.fuel - n2w n ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = ms.PC + 4w
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = ms.PC + 4w
 Proof
   rewrite_tac [refund_code_def, code_at_def] >> strip_tac >> `a64_ok ms` by fs [a64_st_def] >>
   mp_tac (Q.INST [`ra` |-> `15w`, `rb` |-> `15w`, `i` |-> `n2w n`] step_addi) >>
@@ -217,6 +238,7 @@ Proof
       match_mp_tac (GEN_ALL st_fuel) >> qexists_tac `ms` >> rpt conj_tac
       >- asm_rewrite_tac []
       >- (irule ok_set_x >> asm_rewrite_tac [])
+      >- simp [set_x_def]
       >- simp [set_x_def]
       >> rw [set_x_def, combinTheory.APPLY_UPDATE_THM])
   >> simp [set_x_def]
@@ -249,7 +271,7 @@ Proof
 QED
 
 Theorem check_correct:
-  a64_st p s ms /\ code_at ms.MEM ms.PC (check_code wd d) ==>
+  a64_st cx p s ms /\ code_at ms.MEM ms.PC (check_code wd d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\
         ms'.PC = if w2n (ms.REG 16w) + width_bytes wd <= p.mem_size then ms.PC + 8w else ms.PC + 4w + off19 d
 Proof
@@ -316,9 +338,9 @@ QED
 
 (* A VM register written: the relation holds of the state with that register set. *)
 Theorem rel_set_x:
-  a64_rel p s ms /\ a < 16 ==> a64_rel p (set_r s a v) (set_x ms (vreg a) v)
+  a64_rel cx p s ms /\ a < 16 ==> a64_rel cx p (set_r s a v) (set_x ms (vreg a) v)
 Proof
-  strip_tac >> `vreg a <> 1w /\ vreg a <> 15w /\ !wd. vreg a <> lim_reg wd` by metis_tac [vreg_not, lim_reg_not] >>
+  strip_tac >> `vreg a <> 0w /\ vreg a <> 1w /\ vreg a <> 7w /\ vreg a <> 15w /\ !wd. vreg a <> lim_reg wd` by metis_tac [vreg_not, lim_reg_not] >>
   `aligned 2 (ms.PC + 4w)` by (fs [a64_rel_def, a64_st_def, a64_ok_def] >> metis_tac [aligned_off]) >>
   fs [a64_rel_def, a64_st_def, a64_ok_def, a64_mem_def, a64_regs_def, set_x_def, set_r_def, set_reg_def,
       combinTheory.APPLY_UPDATE_THM] >>
@@ -332,9 +354,9 @@ fun load_tac step at_thm =
   disch_then (fn th => fs [th, load_le1]);
 
 Theorem load_at_correct:
-  a < 16 /\ a64_rel p s ms /\ w2n (ms.REG 16w) + width_bytes wd <= p.mem_size /\ aligned (width_align wd) (ms.REG 16w) /\
+  a < 16 /\ a64_rel cx p s ms /\ w2n (ms.REG 16w) + width_bytes wd <= p.mem_size /\ aligned (width_align wd) (ms.REG 16w) /\
   word_at ms.MEM ms.PC (enc (load_ins wd a)) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p (set_r s a (load_le s.mem (w2n (ms.REG 16w)) (width_bytes wd))) ms' /\
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a (load_le s.mem (w2n (ms.REG 16w)) (width_bytes wd))) ms' /\
         ms'.MEM = ms.MEM /\ ms'.PC = ms.PC + 4w
 Proof
   strip_tac >> qexists_tac `set_x ms (vreg a) (load_le s.mem (w2n (ms.REG 16w)) (width_bytes wd))` >>
@@ -365,9 +387,11 @@ Proof
 QED
 
 Theorem rel_store[local]:
-  a64_rel p s ms /\ ms'.REG = ms.REG /\ a64_ok ms' /\ a64_mem p (s with mem := m) ms' ==> a64_rel p (s with mem := m) ms'
+  a64_rel cx p s ms /\ ms'.REG = ms.REG /\ ms'.SP_EL0 = ms.SP_EL0 /\ a64_ok ms' /\ a64_mem p (s with mem := m) ms' ==> a64_rel cx p (s with mem := m) ms'
 Proof
-  strip_tac >> fs [a64_rel_def, a64_st_def, a64_regs_def]
+  strip_tac >> qpat_x_assum `a64_rel _ _ _ _` mp_tac >>
+  `(s with mem := m).regs = s.regs /\ (s with mem := m).fuel = s.fuel` by simp [] >>
+  rewrite_tac [a64_rel_def, a64_st_def, a64_regs_def] >> asm_rewrite_tac [] >> strip_tac >> rpt conj_tac >> first_assum ACCEPT_TAC
 QED
 
 fun store_tac step write n =
@@ -379,6 +403,7 @@ fun store_tac step write n =
   >- (match_mp_tac (GEN_ALL rel_store) >> qexists_tac `ms` >> rpt conj_tac
       >- asm_rewrite_tac []
       >- simp_tac (srw_ss()) []
+      >- simp_tac (srw_ss()) []
       >- (fs [a64_ok_def] >> metis_tac [aligned_off])
       >> match_mp_tac (GEN_ALL write) >> qexists_tac `ms` >> asm_rewrite_tac [] >> simp_tac (srw_ss()) [] >>
       decide_tac)
@@ -389,9 +414,9 @@ fun store_tac step write n =
   >> simp_tac (srw_ss()) [];
 
 Theorem store_at_correct:
-  a < 16 /\ a64_rel p s ms /\ w2n (ms.REG 16w) + width_bytes wd <= p.mem_size /\ aligned (width_align wd) (ms.REG 16w) /\
+  a < 16 /\ a64_rel cx p s ms /\ w2n (ms.REG 16w) + width_bytes wd <= p.mem_size /\ aligned (width_align wd) (ms.REG 16w) /\
   word_at ms.MEM ms.PC (enc (store_ins wd a)) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p (s with mem := mem_write s.mem (w2n (ms.REG 16w)) (width_bytes wd) (s.regs a)) ms' /\
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (s with mem := mem_write s.mem (w2n (ms.REG 16w)) (width_bytes wd) (s.regs a)) ms' /\
         (!z. ~in_mem p ms z ==> ms'.MEM z = ms.MEM z) /\ ms'.PC = ms.PC + 4w
 Proof
   strip_tac >>
@@ -414,15 +439,44 @@ Proof
 QED
 
 Theorem pc_add[local]:
-  (pc : word64) + 28w + n2w (4 * l) = pc + n2w (4 * (7 + l)) /\ pc + n2w (4 * l) + 4w = pc + n2w (4 * (l + 1))
+  (pc : word64) + n2w (4 * l) + 4w = pc + n2w (4 * (l + 1))
 Proof
-  `4 * (7 + l) = 28 + 4 * l /\ 4 * (l + 1) = 4 * l + 4` by decide_tac >>
+  `4 * (l + 1) = 4 * l + 4` by decide_tac >>
   asm_rewrite_tac [GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]
 QED
 
-Definition guard_code_def:
-  guard_code wd b imm d1 d2 = ea_code b imm ++ check_code wd d1 ++ align_code wd d2
+(* The address into x16: one instruction when the offset fits its 12 bits, either way. *)
+Definition addr_code_def:
+  addr_code b (imm : word32) =
+    if imm <+ 4096w then [Data (AddSubImmediate@64 (1w, F, F, w2w (w2w imm : word12), vreg b, 16w))]
+    else if -imm <+ 4096w then [Data (AddSubImmediate@64 (1w, T, F, w2w (w2w (-imm) : word12), vreg b, 16w))]
+    else ea_code b imm
 End
+
+Definition guard_code_def:
+  guard_code wd b imm d1 d2 = addr_code b imm ++ check_code wd d1 ++ align_code wd d2
+End
+
+Theorem small_imm[local]:
+  (!imm : word32. imm <+ 4096w ==> w2w (w2w imm : word12) = sw2sw imm : word64) /\
+  (!(imm : word32) (x : word64). -imm <+ 4096w ==> x - w2w (w2w (-imm) : word12) = x + sw2sw imm)
+Proof
+  rpt strip_tac >> FULL_BBLAST_TAC
+QED
+
+Theorem x16_same[local]:
+  NextStateARM8 ms = SOME (set_x ms 16w v) /\ a64_ok ms ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 16w = v /\ ms'.PC = ms.PC + 4w
+Proof
+  strip_tac >> qexists_tac `set_x ms 16w v` >> rpt conj_tac
+  >- (irule relationTheory.RTC_SINGLE >> asm_rewrite_tac [a64_next_def])
+  >- (rewrite_tac [a64_same_def] >> rpt conj_tac
+      >- simp [set_x_def]
+      >- simp [set_x_def]
+      >- (irule ok_set_x >> asm_rewrite_tac [])
+      >> simp [set_x_def, combinTheory.APPLY_UPDATE_THM])
+  >> simp [set_x_def, combinTheory.APPLY_UPDATE_THM]
+QED
 
 Theorem ea_same[local]:
   b < 16 /\ a64_regs s ms /\ a64_ok ms /\ code_at ms.MEM ms.PC (ea_code b imm) ==>
@@ -433,69 +487,111 @@ Proof
   fs [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC
 QED
 
+Theorem addr_correct:
+  b < 16 /\ a64_regs s ms /\ a64_ok ms /\ code_at ms.MEM ms.PC (addr_code b imm) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 16w = s.regs b + sw2sw imm /\
+        ms'.PC = ms.PC + n2w (4 * LENGTH (addr_code b imm))
+Proof
+  strip_tac >> `vreg b <> 31w /\ ms.REG (vreg b) = s.regs b` by (fs [a64_regs_def] >> metis_tac [vreg_not]) >>
+  qpat_x_assum `code_at _ _ _` mp_tac >> rewrite_tac [addr_code_def] >>
+  Cases_on `imm <+ 4096w` >> asm_rewrite_tac []
+  >- (rewrite_tac [code_at_def] >> strip_tac >>
+      mp_tac (Q.INST [`ra` |-> `16w`, `rb` |-> `vreg b`, `i` |-> `w2w (imm : word32)`] step_addi) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >> asm_simp_tac std_ss [small_imm] >> strip_tac >>
+      drule_all x16_same >> simp_tac (srw_ss()) [])
+  >> Cases_on `-imm <+ 4096w` >> asm_rewrite_tac []
+  >- (rewrite_tac [code_at_def] >> strip_tac >>
+      mp_tac (Q.INST [`ra` |-> `16w`, `rb` |-> `vreg b`, `i` |-> `w2w (-imm : word32)`] step_subi) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >> asm_simp_tac std_ss [small_imm] >> strip_tac >>
+      drule_all x16_same >> simp_tac (srw_ss()) [])
+  >> strip_tac >> drule_all ea_same >> simp_tac std_ss [ea_len]
+QED
+
 (* On to the access when it is in bounds and aligned; else to one of the two hand-overs, the VM's state as it was. *)
 Theorem guard_correct:
-  b < 16 /\ a64_rel p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p s ms' /\ a64_same ms ms' /\ ms'.REG 16w = s.regs b + sw2sw imm /\
-        ms'.PC = if ~in_bounds p (ea s b imm) (width_bytes wd) then ms.PC + 24w + off19 d1
-                 else if ~aligned (width_align wd) (s.regs b + sw2sw imm) then ms.PC + 32w + off19 d2
+  b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2) /\
+  h = ms.PC + n2w (4 * LENGTH (addr_code b imm)) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ a64_same ms ms' /\ ms'.REG 16w = s.regs b + sw2sw imm /\
+        ms'.PC = if ~in_bounds p (ea s b imm) (width_bytes wd) then h + 4w + off19 d1
+                 else if ~aligned (width_align wd) (s.regs b + sw2sw imm) then h + 12w + off19 d2
                  else ms.PC + n2w (4 * LENGTH (guard_code wd b imm d1 d2))
 Proof
-  simp_tac std_ss [guard_code_def, code_at_append, ea_len, check_len, listTheory.LENGTH_APPEND] >> strip_tac >>
-  `a64_st p s ms /\ a64_regs s ms /\ a64_ok ms` by fs [a64_rel_def, a64_st_def] >>
-  drule_all ea_same >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
-  `a64_st p s ms1` by metis_tac [st_same] >>
+  strip_tac >> qpat_x_assum `h = _` SUBST_ALL_TAC >> qpat_x_assum `code_at _ _ _` mp_tac >>
+  simp_tac std_ss [guard_code_def, code_at_append, check_len, listTheory.LENGTH_APPEND] >> strip_tac >>
+  `a64_st cx p s ms /\ a64_regs s ms /\ a64_ok ms` by fs [a64_rel_def, a64_st_def] >>
+  drule_all addr_correct >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
+  qabbrev_tac `h = ms.PC + n2w (4 * LENGTH (addr_code b imm))` >>
+  `a64_st cx p s ms1` by metis_tac [st_same] >>
   `ms1.MEM = ms.MEM` by fs [a64_same_def] >>
   mp_tac (Q.INST [`ms` |-> `ms1`, `d` |-> `d1`] check_correct) >>
-  impl_tac >- (asm_rewrite_tac [] >> qpat_x_assum `code_at _ _ (check_code _ _)` mp_tac >> simp_tac std_ss []) >>
+  impl_tac >- asm_rewrite_tac [] >>
   disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   `a64_same ms ms2` by (irule same_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
   `RTC a64_next ms ms2` by (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
+  `a64_rel cx p s ms2` by metis_tac [rel_same] >>
+  `ms2.PC = if w2n (s.regs b + sw2sw imm) + width_bytes wd <= p.mem_size then h + 8w else h + 4w + off19 d1`
+    by (qpat_x_assum `ms2.PC = _` mp_tac >> qpat_assum `ms1.PC = h` (fn th => rewrite_tac [th]) >> asm_rewrite_tac []) >>
   rewrite_tac [in_bounds_def, ea_def] >>
   reverse (Cases_on `w2n (s.regs b + sw2sw imm) + width_bytes wd <= p.mem_size`)
-  >- (qexists_tac `ms2` >> `a64_rel p s ms2` by metis_tac [rel_same] >> asm_rewrite_tac [] >>
-      rpt (qpat_x_assum `_.PC = _` mp_tac) >> asm_simp_tac (srw_ss()) []) >>
-  `ms2.PC = ms.PC + 28w` by (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >>
+  >- (qexists_tac `ms2` >> asm_rewrite_tac [] >> qpat_x_assum `ms2.PC = if _ then h + 8w else _` mp_tac >>
+      asm_rewrite_tac []) >>
+  `ms2.PC = h + 8w` by (qpat_x_assum `ms2.PC = if _ then h + 8w else _` mp_tac >> asm_rewrite_tac []) >>
   `ms2.MEM = ms.MEM /\ a64_ok ms2` by (qpat_x_assum `a64_same ms ms2` mp_tac >> simp_tac std_ss [a64_same_def]) >>
+  `ms.PC + n2w (4 * (LENGTH (addr_code b imm) + 2)) = h + 8w`
+    by (qunabbrev_tac `h` >> rewrite_tac [arithmeticTheory.LEFT_ADD_DISTRIB, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC] >>
+        simp_tac std_ss []) >>
   mp_tac (Q.INST [`ms` |-> `ms2`, `d` |-> `d2`] align_correct) >>
-  impl_tac >- asm_rewrite_tac [] >> disch_then (qx_choose_then `ms3` strip_assume_tac) >>
+  impl_tac >- (qpat_x_assum `code_at _ _ (align_code _ _)` mp_tac >> asm_rewrite_tac []) >>
+  disch_then (qx_choose_then `ms3` strip_assume_tac) >>
   qexists_tac `ms3` >>
   `a64_same ms ms3` by (irule same_trans >> qexists_tac `ms2` >> asm_rewrite_tac []) >>
   `RTC a64_next ms ms3` by (irule rtc_trans >> qexists_tac `ms2` >> asm_rewrite_tac []) >>
-  `a64_rel p s ms3` by metis_tac [rel_same] >> asm_rewrite_tac [] >>
-  Cases_on `aligned (width_align wd) (s.regs b + sw2sw imm)` >> asm_rewrite_tac [pc_add] >> simp_tac (srw_ss()) []
+  `a64_rel cx p s ms3` by metis_tac [rel_same] >>
+  `ms3.PC = if aligned (width_align wd) (s.regs b + sw2sw imm) then h + 8w + n2w (4 * LENGTH (align_code wd d2))
+            else h + 8w + 4w + off19 d2`
+    by (qpat_x_assum `ms3.PC = _` mp_tac >> qpat_assum `ms2.PC = h + 8w` (fn th => rewrite_tac [th]) >> asm_rewrite_tac []) >>
+  rpt conj_tac
+  >- asm_rewrite_tac [] >- asm_rewrite_tac [] >- asm_rewrite_tac [] >- asm_rewrite_tac [] >>
+  qpat_x_assum `ms3.PC = if _ then h + 8w + _ else _` (fn th => rewrite_tac [th]) >>
+  Cases_on `aligned (width_align wd) (s.regs b + sw2sw imm)` >> asm_rewrite_tac []
+  >- (qunabbrev_tac `h` >>
+      rewrite_tac [arithmeticTheory.LEFT_ADD_DISTRIB, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC,
+                   EVAL ``4 * 2n``])
+  >> simp_tac (srw_ss()) []
 QED
 
 Theorem checked_load_correct:
-  a < 16 /\ b < 16 /\ a64_rel p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2 ++ [load_ins wd a]) /\
+  a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2 ++ [load_ins wd a]) /\
   in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms' /\ ms'.MEM = ms.MEM /\
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms' /\ ms'.MEM = ms.MEM /\
         ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d1 d2 ++ [load_ins wd a]))
 Proof
   simp_tac std_ss [code_at_append, code_at_def] >> strip_tac >>
-  drule_all guard_correct >> asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
+  mp_tac (Q.INST [`h` |-> `ms.PC + n2w (4 * LENGTH (addr_code b imm))`] guard_correct) >>
+  asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `ms1.MEM = ms.MEM` by fs [a64_same_def] >>
   mp_tac (Q.INST [`ms` |-> `ms1`] load_at_correct) >>
   impl_tac >- (fs [in_bounds_def, ea_def]) >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   qexists_tac `ms2` >> conj_tac >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
-  qpat_x_assum `a64_rel _ _ ms2` mp_tac >> asm_rewrite_tac [ea_def, pc_add, listTheory.LENGTH_APPEND, listTheory.LENGTH] >>
+  qpat_x_assum `a64_rel _ _ _ ms2` mp_tac >> asm_rewrite_tac [ea_def, pc_add, listTheory.LENGTH_APPEND, listTheory.LENGTH] >>
   simp_tac std_ss [pc_add]
 QED
 
 Theorem checked_store_correct:
-  a < 16 /\ b < 16 /\ a64_rel p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2 ++ [store_ins wd a]) /\
+  a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2 ++ [store_ins wd a]) /\
   in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p (s with mem := mem_write s.mem (ea s b imm) (width_bytes wd) (s.regs a)) ms' /\
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (s with mem := mem_write s.mem (ea s b imm) (width_bytes wd) (s.regs a)) ms' /\
         (!z. ~in_mem p ms z ==> ms'.MEM z = ms.MEM z) /\
         ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d1 d2 ++ [store_ins wd a]))
 Proof
   simp_tac std_ss [code_at_append, code_at_def] >> strip_tac >>
-  drule_all guard_correct >> asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
+  mp_tac (Q.INST [`h` |-> `ms.PC + n2w (4 * LENGTH (addr_code b imm))`] guard_correct) >>
+  asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `ms1.MEM = ms.MEM /\ ms1.REG 1w = ms.REG 1w` by fs [a64_same_def] >>
   mp_tac (Q.INST [`ms` |-> `ms1`] store_at_correct) >>
   impl_tac >- (fs [in_bounds_def, ea_def]) >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   qexists_tac `ms2` >> conj_tac >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
-  qpat_x_assum `a64_rel _ _ ms2` mp_tac >> qpat_x_assum `!z. _` mp_tac >>
+  qpat_x_assum `a64_rel _ _ _ ms2` mp_tac >> qpat_x_assum `!z. _` mp_tac >>
   asm_rewrite_tac [ea_def, in_mem_def, pc_add, listTheory.LENGTH_APPEND, listTheory.LENGTH] >> simp_tac std_ss [pc_add]
 QED
 
@@ -518,8 +614,8 @@ Definition branch_code_def:
 End
 
 Theorem zero_correct:
-  c < 16 /\ a64_rel p s ms /\ code_at ms.MEM ms.PC (zero_code c d) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p s ms' /\ ms'.MEM = ms.MEM /\
+  c < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (zero_code c d) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\
         ms'.PC = if s.regs c = 0w then ms.PC + off19 d else ms.PC + 4w
 Proof
   rewrite_tac [zero_code_def, code_at_def] >> strip_tac >> `a64_ok ms /\ ms.REG (vreg c) = s.regs c` by fs [a64_rel_def, a64_st_def, a64_regs_def] >>
@@ -533,8 +629,8 @@ Proof
 QED
 
 Theorem goto_correct:
-  a64_rel p s ms /\ code_at ms.MEM ms.PC (goto_code d) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = ms.PC + off26 d
+  a64_rel cx p s ms /\ code_at ms.MEM ms.PC (goto_code d) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = ms.PC + off26 d
 Proof
   rewrite_tac [goto_code_def, code_at_def] >> strip_tac >> `a64_ok ms` by fs [a64_rel_def, a64_st_def] >>
   `aligned 2 ms.PC` by fs [a64_ok_def] >> drule_all step_b >> strip_tac >>
@@ -545,15 +641,15 @@ Proof
 QED
 
 Theorem branch_correct:
-  a < 16 /\ a64_rel p s ms /\ code_at ms.MEM ms.PC (branch_code a d1 d2) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel p s ms' /\ ms'.MEM = ms.MEM /\
+  a < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (branch_code a d1 d2) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\
         ms'.PC = if s.regs a = 0w then ms.PC + 4w + off26 d2 else ms.PC + off19 d1
 Proof
   rewrite_tac [branch_code_def, code_at_def] >> strip_tac >> `a64_ok ms /\ ms.REG (vreg a) = s.regs a` by fs [a64_rel_def, a64_st_def, a64_regs_def] >>
   `aligned 2 ms.PC /\ vreg a <> 31w` by (fs [a64_ok_def] >> metis_tac [vreg_not]) >>
   mp_tac (Q.INST [`rt` |-> `vreg a`, `d` |-> `d1`] step_cbnz) >> impl_tac >- asm_rewrite_tac [] >> asm_rewrite_tac [] >>
   Cases_on `s.regs a = 0w` >> asm_rewrite_tac [] >> strip_tac
-  >- (`a64_rel p s (next_pc ms)` by (irule rel_same >> qexists_tac `ms` >> asm_rewrite_tac [] >> irule same_next >>
+  >- (`a64_rel cx p s (next_pc ms)` by (irule rel_same >> qexists_tac `ms` >> asm_rewrite_tac [] >> irule same_next >>
                                      asm_rewrite_tac []) >>
       mp_tac (Q.INST [`ms` |-> `next_pc ms`, `d` |-> `d2`] goto_correct) >>
       impl_tac >- (asm_rewrite_tac [goto_code_def, code_at_def] >> simp [next_pc_def]) >> strip_tac >>

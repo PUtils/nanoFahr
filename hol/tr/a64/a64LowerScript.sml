@@ -74,10 +74,11 @@ End
 
 (* ---- What the code does ---- *)
 
-(* What an operation's code leaves alone: the memory, the fuel and every register that holds no VM register. *)
+(* What an operation's code leaves alone: the memory, the stack pointer, the fuel and every register that holds no VM register. *)
 Definition a64_keeps_def:
   a64_keeps ms ms' <=>
-    ms'.MEM = ms.MEM /\ a64_ok ms' /\ (!r. (!j. j < 16 ==> r <> vreg j) ==> ms'.REG r = ms.REG r)
+    ms'.MEM = ms.MEM /\ ms'.SP_EL0 = ms.SP_EL0 /\ a64_ok ms' /\
+    (!r. (!j. j < 16 ==> r <> vreg j) ==> ms'.REG r = ms.REG r)
 End
 
 Theorem slt_flags[local]:
