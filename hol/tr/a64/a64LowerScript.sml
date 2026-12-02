@@ -24,7 +24,7 @@ QED
 Theorem vreg_not:
   !j. j < 16 ==> vreg j <> 31w /\ vreg j <> 15w /\ vreg j <> 0w /\ vreg j <> 1w /\ vreg j <> 2w /\ vreg j <> 3w /\
                  vreg j <> 4w /\ vreg j <> 5w /\ vreg j <> 6w /\ vreg j <> 7w /\ vreg j <> 8w /\ vreg j <> 16w /\
-                 vreg j <> 17w /\ vreg j <> 18w
+                 vreg j <> 17w /\ vreg j <> 18w /\ vreg j <> 29w
 Proof
   rw [vreg_def]
 QED

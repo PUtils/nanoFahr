@@ -405,7 +405,8 @@ Theorem rel_keeps:
   a64_rel cx p s ms /\ a64_keeps ms ms' /\ a64_regs (set_r s a v) ms' ==> a64_rel cx p (set_r s a v) ms'
 Proof
   strip_tac >>
-  `ms'.REG 0w = ms.REG 0w /\ ms'.REG 1w = ms.REG 1w /\ ms'.REG 7w = ms.REG 7w /\ ms'.REG 15w = ms.REG 15w /\ !wd. ms'.REG (lim_reg wd) = ms.REG (lim_reg wd)`
+  `ms'.REG 0w = ms.REG 0w /\ ms'.REG 1w = ms.REG 1w /\ ms'.REG 7w = ms.REG 7w /\ ms'.REG 15w = ms.REG 15w /\
+   ms'.REG 29w = ms.REG 29w /\ !wd. ms'.REG (lim_reg wd) = ms.REG (lim_reg wd)`
     by (fs [a64_keeps_def] >> metis_tac [vreg_not, lim_reg_not]) >>
   `ms'.MEM = ms.MEM /\ ms'.SP_EL0 = ms.SP_EL0 /\ a64_ok ms'` by fs [a64_keeps_def] >>
   `(set_r s a v).mem = s.mem /\ (set_r s a v).fuel = s.fuel` by simp [set_r_def] >>

@@ -22,9 +22,9 @@ Definition lim_def:
 End
 
 (* What the code keeps in registers for the whole run besides the VM's own state: the control block in x0, the instance's memory in x1,
-   the hand-over's address in x7, and the stack pointer. *)
+   the hand-over's address in x7, the stack pointer and the caller's frame pointer, in x29. *)
 Datatype:
-  a64_ctx = <| cx_k : word64 ; cx_r : word64 ; cx_m : word64 ; cx_stp : word64 ; cx_sp : word64 |>
+  a64_ctx = <| cx_k : word64 ; cx_r : word64 ; cx_m : word64 ; cx_stp : word64 ; cx_sp : word64 ; cx_fp : word64 |>
 End
 
 (* Everything but the fuel. The instance's memory starts 8-aligned, so a VM address is as aligned as its host address. *)
@@ -32,7 +32,7 @@ Definition a64_st_def:
   a64_st cx p (s : state) ms <=>
     a64_regs s ms /\ a64_mem p s ms /\ a64_ok ms /\ aligned 3 (ms.REG 1w) /\ p.mem_size + 1 < dimword (:64) /\
     (!wd. ms.REG (lim_reg wd) = n2w (lim p wd)) /\
-    ms.REG 0w = cx.cx_k /\ ms.REG 1w = cx.cx_m /\ ms.REG 7w = cx.cx_stp /\ ms.SP_EL0 = cx.cx_sp
+    ms.REG 0w = cx.cx_k /\ ms.REG 1w = cx.cx_m /\ ms.REG 7w = cx.cx_stp /\ ms.SP_EL0 = cx.cx_sp /\ ms.REG 29w = cx.cx_fp
 End
 
 Definition a64_rel_def:
@@ -45,7 +45,7 @@ Definition a64_same_def:
 End
 
 Theorem lim_reg_not:
-  !wd. lim_reg wd <> 31w /\ lim_reg wd <> 0w /\ lim_reg wd <> 1w /\ lim_reg wd <> 7w /\ lim_reg wd <> 15w /\ lim_reg wd <> 16w /\ lim_reg wd <> 17w /\
+  !wd. lim_reg wd <> 31w /\ lim_reg wd <> 0w /\ lim_reg wd <> 1w /\ lim_reg wd <> 7w /\ lim_reg wd <> 29w /\ lim_reg wd <> 15w /\ lim_reg wd <> 16w /\ lim_reg wd <> 17w /\
        !j. j < 16 ==> lim_reg wd <> vreg j
 Proof
   Cases >> rw [lim_reg_def] >> metis_tac [vreg_not]
@@ -340,7 +340,7 @@ QED
 Theorem rel_set_x:
   a64_rel cx p s ms /\ a < 16 ==> a64_rel cx p (set_r s a v) (set_x ms (vreg a) v)
 Proof
-  strip_tac >> `vreg a <> 0w /\ vreg a <> 1w /\ vreg a <> 7w /\ vreg a <> 15w /\ !wd. vreg a <> lim_reg wd` by metis_tac [vreg_not, lim_reg_not] >>
+  strip_tac >> `vreg a <> 0w /\ vreg a <> 1w /\ vreg a <> 7w /\ vreg a <> 29w /\ vreg a <> 15w /\ !wd. vreg a <> lim_reg wd` by metis_tac [vreg_not, lim_reg_not] >>
   `aligned 2 (ms.PC + 4w)` by (fs [a64_rel_def, a64_st_def, a64_ok_def] >> metis_tac [aligned_off]) >>
   fs [a64_rel_def, a64_st_def, a64_ok_def, a64_mem_def, a64_regs_def, set_x_def, set_r_def, set_reg_def,
       combinTheory.APPLY_UPDATE_THM] >>
