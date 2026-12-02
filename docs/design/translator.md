@@ -4,7 +4,10 @@
 [`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)), and so is backend A's dispatch loop: `tr_body_vm_run` in
 [`hol/tr/pan/ntlPanRunScript.sml`](../../hol/tr/pan/ntlPanRunScript.sml) shows that the Pancake function and `vm.pnk`'s `vm_run`, from
 the same state with the same fuel, both return with the same world and memory representing the same machine, for any program and any
-fuel, the code's last instruction included. The end-to-end theorem joined to CakeML's is next. The decisions at the end are open.**
+fuel, the code's last instruction included. Joined to CakeML's compiler theorem, that gives `tr_compiled_correct` in
+[`hol/tr/pan/compiled/trCompiledScript.sml`](../../hol/tr/pan/compiled/trCompiledScript.sml): a translated file's Arm64 machine code
+behaves as `nfrun` does on that file. The tool that writes and compiles the translation is not built yet. The decisions at the end are
+open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -155,7 +158,13 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 - **The translator is a program**, proved: written as HOL4 functions, turned into a CakeML program by CakeML's translator, so its
   correctness theorem is about the binary that runs.
 - **For a file**, `nftr file.nfb` writes the Pancake, and CakeML's compiler (itself proved, and bootstrapped) compiles it with the
-  runtime. The end-to-end theorem has the shape of `nfrun_compiled_correct`: the binary behaves as `nfrun` behaves on that file.
+  runtime.
+- **The end-to-end theorem**, `tr_compiled_correct`. The translated program, `tr_decls`, is `nfrun`'s with two functions replaced:
+  `vm_prep` does nothing, and `vm_fast` calls the translated code. The loader, its checks and `@done` are `nfrun`'s own. The theorem is
+  for every file and every block length, and has `nfrun_compiled_correct`'s hypotheses and conclusion: the same result, the same host
+  calls, the same refusals, or an early stop for lack of stack or heap. It adds two hypotheses: `@file` gives the file that was translated,
+  and CakeML's compiler, run in the logic on the translation, gives code. No file has been compiled that way yet, so the second has not
+  been shown of any.
 - **Code that arrives at run time**, such as a plugin, still runs on the proved interpreter. A JIT would be a separate, larger proof.
 - **Several instances.** `sys_run` interleaves single steps. A translated instance can run a schedule's steps only by running one step
   at a time, which is the interpreter's job; so `nf_sys_run` stays on `vm_step` until a schedule of whole slices is designed.
@@ -167,7 +176,7 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 3. Merging blocks (optimisations 1 and 2): without it the dispatch loop dispatches every instruction, and is no faster than
    `vm_fast`.
 4. Backend A as the dispatch loop, `ntl_to_pan`, and its theorem against `panSem`.
-5. The end-to-end theorem for a file, joined to CakeML's.
+5. The end-to-end theorem for a file, joined to CakeML's. Steps 1 to 5 are proved.
 6. Benchmarks against the interpreter, Lua and C.
 7. Structured loops, then optimisations 3 and 4, each with its theorem; benchmarks after each.
 8. Backend B, when the rest is done.
