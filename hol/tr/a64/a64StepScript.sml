@@ -19,13 +19,16 @@ Definition word_at_def:
     m a = (7 >< 0) w /\ m (a + 1w) = (15 >< 8) w /\ m (a + 2w) = (23 >< 16) w /\ m (a + 3w) = (31 >< 24) w
 End
 
-(* What every step lemma asks of the state: user mode, little-endian, no exception pending, the pc on an instruction, stack
-   alignment checking off (the backend never uses the stack pointer as a base), and address tagging off, which arm8_stepLib asks of
-   branches. (With tagging on, the model clears a target's top byte, which is 0 already in any user-space code address.) *)
+(* What every step lemma asks of the state: user mode, little-endian, no exception pending, and the pc on an instruction. *)
 Definition a64_ok_def:
   a64_ok (ms : arm8_state) <=>
-    aligned 2 ms.PC /\ ms.exception = NoException /\ ms.PSTATE.EL = 0w /\ ~ms.SCTLR_EL1.E0E /\ ~ms.SCTLR_EL1.SA0 /\
-    ~ms.TCR_EL1.TBI0 /\ ~ms.TCR_EL1.TBI1
+    aligned 2 ms.PC /\ ms.exception = NoException /\ ms.PSTATE.EL = 0w /\ ~ms.SCTLR_EL1.E0E
+End
+
+(* A branch's target must be an address that tagging leaves as it is: with tagging on, which is the system's choice (TCR_EL1.TBI0 and
+   TBI1), the processor writes over a target's top byte, according to bit 55. Any user-space address is far below 2^55. *)
+Definition low_def:
+  low (t : word64) <=> t <+ 0x80000000000000w
 End
 
 (* An instruction's encoding; one the model cannot encode is 0w, which decodes to nothing the backend uses. *)
@@ -85,6 +88,90 @@ val bool1 = rhs o concl o blastLib.BBLAST_CONV o fcpSyntax.mk_fcp_index;
 fun bits w = List.tabulate (32, fn i => bool1 (w, numLib.term_of_int (31 - i)));
 fun enc_thm ast = SIMP_CONV (srw_ss()) (sxt_masks :: enc_rw) (mk_comb (prim_mk_const {Thy = "arm8", Name = "Encode"}, ast));
 
+(* ---- Loads, stores and branches, evaluated again ---- *)
+
+(* arm8_stepLib evaluates these with the stack alignment check off and address tagging off. The check is made only when the base is
+   the stack pointer, so with another base it does not matter, and tagging does not matter to a low target. So this evaluates them as
+   arm8_stepLib does, with those two conditions instead. *)
+Theorem branch_low[local]:
+  s.PSTATE.EL = 0w ==> low target ==>
+  BranchTo (target, branch_type) s = s with <| PC := target ; branch_hint := SOME branch_type |>
+Proof
+  rpt strip_tac >>
+  `~target ' 55 /\ bit_field_insert 63 56 (0w : word8) target = target` by (fs [low_def] >> FULL_BBLAST_TAC) >>
+  `~word_bit 55 target` by simp [wordsTheory.word_bit_def] >>
+  simp [arm8Theory.BranchTo_def, arm8Theory.Hint_Branch_def]
+QED
+
+val st = ``s : arm8_state``;
+local
+  val state_fns = utilsLib.accessor_fns ``:arm8_state``
+  val other_fns = [pairSyntax.fst_tm, pairSyntax.snd_tm, bitstringSyntax.v2w_tm, ``(h >< l) : 'a word -> 'b word``] @
+                  utilsLib.update_fns ``:arm8_state``
+  val cond_rand = utilsLib.mk_cond_rand_thms (other_fns @ state_fns)
+in
+  fun data_thms thms =
+    thms @ [pairTheory.FST, pairTheory.SND, wordsTheory.w2w_id, cond_rand, boolTheory.COND_ID, optionTheory.NOT_SOME_NONE] @
+    utilsLib.datatype_rewrites true "arm8" ["arm8_state", "MemOp", "LogicalOp", "MoveWideOp", "RevOp", "ShiftType", "BranchType"]
+end
+val DATA_CONV = REWRITE_CONV (data_thms []);
+val base_thms = [arm8_stepTheory.X_rwt, arm8_stepTheory.write'X_rwt, UNDISCH_ALL branch_low, wordsTheory.word_len_def,
+                 arm8_stepTheory.mem1, arm8_stepTheory.mem2, arm8_stepTheory.mem4, arm8_stepTheory.mem8,
+                 arm8_stepTheory.write'mem1, arm8_stepTheory.write'mem2, arm8_stepTheory.write'mem4,
+                 arm8_stepTheory.write'mem8];
+val _ = utilsLib.setStepConv (Conv.DEPTH_CONV wordsLib.SIZES_CONV);
+fun EV l = utilsLib.STEP (data_thms, st) (l @ base_thms);
+
+Theorem offset_lem[local]:
+  !a : 'a word b c. (if b then a else a + c) = a + (if b then 0w else c)
+Proof
+  rw []
+QED
+
+val ls_cases = [[``n <> 31w : word5``, ``t <> 31w : word5``]];
+val memops : (term HOLPP.quotation, term) Lib.subst list = [[`memop` |-> ``MemOp_LOAD``], [`memop` |-> ``MemOp_STORE``]];
+fun sz i = mk_var ("sz", wordsSyntax.mk_int_word_type i);
+val cond_test = ``ConditionTest (cond, ^st.PSTATE.N, ^st.PSTATE.Z, ^st.PSTATE.C, ^st.PSTATE.V)``;
+val own_thms =
+  List.concat (map (fn i =>
+    EV [arm8Theory.dfn'LoadStoreImmediate_def, arm8Theory.LoadStoreSingle_def, offset_lem] ls_cases
+       (map (fn l => (`wback` |-> boolSyntax.F) :: l) memops)
+       ``dfn'LoadStoreImmediate (^(sz i), regsize_word, memop, acctype, signed, F, F, wback, postindex, unsigned_offset, offset, n, t)``)
+    [64]) @
+  List.concat (map (fn i =>
+    EV [arm8Theory.dfn'LoadStoreRegister_def, arm8Theory.LoadStoreSingle_def, arm8Theory.ExtendReg_def, offset_lem] ls_cases memops
+       ``dfn'LoadStoreRegister (^(sz i), regsize_word, memop, signed, m, extend_type, shift, n, t)``) [8, 16, 32, 64]) @
+  EV [arm8Theory.dfn'BranchImmediate_def] [] [] ``dfn'BranchImmediate (offset, branch_type)`` @
+  EV [arm8Theory.dfn'BranchRegister_def] [] [] ``dfn'BranchRegister (n, branch_type)`` @
+  EV [arm8Theory.dfn'BranchConditional_def, arm8Theory.ConditionHolds_def] [[cond_test], [mk_neg cond_test]] []
+     ``dfn'BranchConditional (offset, cond)`` @
+  EV [arm8Theory.dfn'CompareAndBranch_def]
+     [[``t <> 31w : word5``, ``w2w (s.REG t) = 0w : 'a word``], [``t <> 31w : word5``, ``w2w (s.REG t) <> 0w : 'a word``]] []
+     ``dfn'CompareAndBranch (sf, iszero, offset, t)``;
+val own_thms = map (utilsLib.FULL_CONV_RULE DATA_CONV o utilsLib.ALL_HYP_CONV_RULE (SIMP_CONV std_ss [wordsTheory.WORD_ADD_0])) own_thms;
+
+(* The fetch of an instruction given by its bits. *)
+val fetch_thm =
+  utilsLib.STEP (data_thms, st) [arm8Theory.Fetch_def, arm8_stepTheory.mem_word_def, bitstringTheory.word_concat_v2w_rwt, arm8_stepTheory.mem4]
+    [[``^st.MEM s.PC = ^(bitstringSyntax.mk_vec 8 0)``, ``^st.MEM (s.PC + 1w) = ^(bitstringSyntax.mk_vec 8 8)``,
+      ``^st.MEM (s.PC + 2w) = ^(bitstringSyntax.mk_vec 8 16)``, ``^st.MEM (s.PC + 3w) = ^(bitstringSyntax.mk_vec 8 24)``]] [] ``Fetch``
+  |> hd |> INST [st |-> ``^st with branch_hint := NONE``]
+  |> SIMP_RULE (srw_ss() ++ boolSimps.LET_ss) [bitstringTheory.fixwidth_def]
+  |> utilsLib.ALL_HYP_CONV_RULE DATA_CONV;
+
+fun own_step v =
+  let
+    val thm1 = INST (fst (match_term (bitstringSyntax.mk_bstring 32 0) v)) fetch_thm
+    val thm2 = arm8_stepLib.arm8_decode v
+    val thm3 = arm8_stepLib.arm8_run thm2
+    val tm = rator (rhs (concl (SPEC_ALL thm3)))
+    fun inst th = REWRITE_RULE [] (Drule.INST_TY_TERM (match_term (rator (lhs (concl th))) tm) th)
+    val thm4s = List.mapPartial (total (utilsLib.FULL_CONV_RULE DATA_CONV o INST [st |-> ``^st with branch_hint := NONE``] o inst)) own_thms
+    fun exc th = DATA_CONV (mk_comb (rator ``(x : arm8_state).exception``, rhs (concl th)))
+    fun fin th = arm8_stepLib.REG_31_RULE (Conv.RIGHT_CONV_RULE DATA_CONV
+                   (MATCH_MP arm8_stepTheory.NextStateARM8 (LIST_CONJ [thm1, thm2, thm3, th, exc th])))
+  in List.filter (not o utilsLib.vacuous) (map fin thm4s) end;
+
 (* A step theorem for a logical immediate asks what its mask decodes to: the answer, evaluated. *)
 fun mask_inst th =
   case List.find (can (find_term (same_const ``DecodeBitMasks``))) (hyp th) of
@@ -95,7 +182,9 @@ fun mask_inst th =
 fun step_thms ast =
   let val eth = enc_thm ast
       val w = rand (rhs (concl eth))
-  in (eth, map mask_inst (arm8_stepLib.arm8_step (listSyntax.mk_list (bits w, Type.bool)))) end;
+      val v = listSyntax.mk_list (bits w, Type.bool)
+      val own = List.exists (fn c => can (find_term (same_const c)) ast) [``arm8$LoadStore``, ``arm8$Branch``]
+  in (eth, if own then own_step v else map mask_inst (arm8_stepLib.arm8_step v)) end;
 
 Theorem v2w5[local]:
   !w:word5. v2w [w ' 4; w ' 3; w ' 2; w ' 1; w ' 0] = w
@@ -504,14 +593,14 @@ Definition next_pc_def:
 End
 
 Theorem step_b:
-  a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchImmediate (off26 d, BranchType_JMP)))) ==>
+  a64_ok ms /\ low (ms.PC + off26 d) /\ word_at ms.MEM ms.PC (enc (Branch (BranchImmediate (off26 d, BranchType_JMP)))) ==>
   NextStateARM8 ms = SOME (goto_pc ms (ms.PC + off26 d))
 Proof
   step_tac [goto_pc_def] ``Branch (BranchImmediate (off26 (d : 26 word), BranchType_JMP))``
 QED
 
 Theorem step_br:
-  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_JMP)))) ==>
+  rb <> 31w /\ a64_ok ms /\ low (ms.REG rb) /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_JMP)))) ==>
   NextStateARM8 ms = SOME (goto_pc ms (ms.REG rb))
 Proof
   step_tac [goto_pc_def] ``Branch (BranchRegister (rb:word5, BranchType_JMP))``
@@ -519,7 +608,7 @@ QED
 
 (* blr xb: a call. *)
 Theorem step_blr:
-  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_CALL)))) ==>
+  rb <> 31w /\ a64_ok ms /\ low (ms.REG rb) /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_CALL)))) ==>
   NextStateARM8 ms =
     SOME (ms with <| PC := ms.REG rb ; REG := (30w =+ ms.PC + 4w) ms.REG ; branch_hint := SOME BranchType_CALL |>)
 Proof
@@ -527,14 +616,14 @@ Proof
 QED
 
 Theorem step_ret:
-  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_RET)))) ==>
+  rb <> 31w /\ a64_ok ms /\ low (ms.REG rb) /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_RET)))) ==>
   NextStateARM8 ms = SOME (ms with <| PC := ms.REG rb ; branch_hint := SOME BranchType_RET |>)
 Proof
   step_tac [] ``Branch (BranchRegister (rb:word5, BranchType_RET))``
 QED
 
 Theorem step_bcond:
-  a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchConditional (off19 d, cnd)))) ==>
+  a64_ok ms /\ low (ms.PC + off19 d) /\ word_at ms.MEM ms.PC (enc (Branch (BranchConditional (off19 d, cnd)))) ==>
   NextStateARM8 ms =
     SOME (if ConditionTest (cnd, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) then goto_pc ms (ms.PC + off19 d)
           else next_pc ms)
@@ -544,7 +633,8 @@ Proof
 QED
 
 Theorem step_cbz:
-  rt <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (CompareAndBranch@64 (1w, T, off19 d, rt)))) ==>
+  rt <> 31w /\ a64_ok ms /\ low (ms.PC + off19 d) /\
+  word_at ms.MEM ms.PC (enc (Branch (CompareAndBranch@64 (1w, T, off19 d, rt)))) ==>
   NextStateARM8 ms = SOME (if ms.REG rt = 0w then goto_pc ms (ms.PC + off19 d) else next_pc ms)
 Proof
   Cases_on `ms.REG rt = 0w` >>
@@ -552,7 +642,8 @@ Proof
 QED
 
 Theorem step_cbnz:
-  rt <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (CompareAndBranch@64 (1w, F, off19 d, rt)))) ==>
+  rt <> 31w /\ a64_ok ms /\ low (ms.PC + off19 d) /\
+  word_at ms.MEM ms.PC (enc (Branch (CompareAndBranch@64 (1w, F, off19 d, rt)))) ==>
   NextStateARM8 ms = SOME (if ms.REG rt <> 0w then goto_pc ms (ms.PC + off19 d) else next_pc ms)
 Proof
   Cases_on `ms.REG rt = 0w` >>

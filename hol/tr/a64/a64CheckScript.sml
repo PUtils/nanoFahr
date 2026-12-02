@@ -135,7 +135,7 @@ QED
 (* A compare, then a branch on cnd. *)
 Theorem flags_bcond:
   NextStateARM8 ms = SOME (ms with <| PC := ms.PC + 4w ; PSTATE := f ; branch_hint := NONE |>) /\ f.EL = ms.PSTATE.EL /\
-  a64_ok ms /\ word_at ms.MEM (ms.PC + 4w) (enc (Branch (BranchConditional (off19 d, cnd)))) ==>
+  a64_ok ms /\ low (ms.PC + 4w + off19 d) /\ word_at ms.MEM (ms.PC + 4w) (enc (Branch (BranchConditional (off19 d, cnd)))) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\
         ms'.PC = if ConditionTest (cnd, f.N, f.Z, f.C, f.V) then ms.PC + 4w + off19 d else ms.PC + 8w
 Proof
@@ -182,7 +182,7 @@ QED
 
 (* The branch is taken when the fuel does not cover the charge, with the charge taken off modulo 2^64 either way. *)
 Theorem charge_correct:
-  n < 4096 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (charge_code n d) ==>
+  n < 4096 /\ a64_rel cx p s ms /\ low (ms.PC + 4w + off19 d) /\ code_at ms.MEM ms.PC (charge_code n d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_st cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.REG 15w = n2w s.fuel - n2w n /\
         ms'.PC = if s.fuel < n then ms.PC + 4w + off19 d else ms.PC + 8w
 Proof
@@ -271,7 +271,7 @@ Proof
 QED
 
 Theorem check_correct:
-  a64_st cx p s ms /\ code_at ms.MEM ms.PC (check_code wd d) ==>
+  a64_st cx p s ms /\ low (ms.PC + 4w + off19 d) /\ code_at ms.MEM ms.PC (check_code wd d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\
         ms'.PC = if w2n (ms.REG 16w) + width_bytes wd <= p.mem_size then ms.PC + 8w else ms.PC + 4w + off19 d
 Proof
@@ -301,7 +301,7 @@ fun align_tac step m =
   simp_tac (srw_ss()) [arm8_stepTheory.ConditionTest, and_flags_def, mask_aligned] >> rw [] >> fs [];
 
 Theorem align_correct:
-  a64_ok ms /\ code_at ms.MEM ms.PC (align_code wd d) ==>
+  a64_ok ms /\ low (ms.PC + 4w + off19 d) /\ code_at ms.MEM ms.PC (align_code wd d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\
         ms'.PC = if aligned (width_align wd) (ms.REG 16w) then ms.PC + n2w (4 * LENGTH (align_code wd d))
                  else ms.PC + 4w + off19 d
@@ -510,7 +510,7 @@ QED
 (* On to the access when it is in bounds and aligned; else to one of the two hand-overs, the VM's state as it was. *)
 Theorem guard_correct:
   b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2) /\
-  h = ms.PC + n2w (4 * LENGTH (addr_code b imm)) ==>
+  h = ms.PC + n2w (4 * LENGTH (addr_code b imm)) /\ low (h + 4w + off19 d1) /\ low (h + 12w + off19 d2) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ a64_same ms ms' /\ ms'.REG 16w = s.regs b + sw2sw imm /\
         ms'.PC = if ~in_bounds p (ea s b imm) (width_bytes wd) then h + 4w + off19 d1
                  else if ~aligned (width_align wd) (s.regs b + sw2sw imm) then h + 12w + off19 d2
@@ -540,6 +540,7 @@ Proof
   `ms.PC + n2w (4 * (LENGTH (addr_code b imm) + 2)) = h + 8w`
     by (qunabbrev_tac `h` >> rewrite_tac [arithmeticTheory.LEFT_ADD_DISTRIB, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC] >>
         simp_tac std_ss []) >>
+  `low (h + 8w + 4w + off19 d2)` by (qpat_x_assum `low (h + 12w + _)` mp_tac >> simp_tac (srw_ss()) []) >>
   mp_tac (Q.INST [`ms` |-> `ms2`, `d` |-> `d2`] align_correct) >>
   impl_tac >- (qpat_x_assum `code_at _ _ (align_code _ _)` mp_tac >> asm_rewrite_tac []) >>
   disch_then (qx_choose_then `ms3` strip_assume_tac) >>
@@ -562,7 +563,9 @@ QED
 
 Theorem checked_load_correct:
   a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2 ++ [load_ins wd a]) /\
-  in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm) ==>
+  in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm) /\
+  low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 4w + off19 d1) /\
+  low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 12w + off19 d2) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms' /\ ms'.MEM = ms.MEM /\
         ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d1 d2 ++ [load_ins wd a]))
 Proof
@@ -579,7 +582,9 @@ QED
 
 Theorem checked_store_correct:
   a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d1 d2 ++ [store_ins wd a]) /\
-  in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm) ==>
+  in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm) /\
+  low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 4w + off19 d1) /\
+  low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 12w + off19 d2) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (s with mem := mem_write s.mem (ea s b imm) (width_bytes wd) (s.regs a)) ms' /\
         (!z. ~in_mem p ms z ==> ms'.MEM z = ms.MEM z) /\
         ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d1 d2 ++ [store_ins wd a]))
@@ -614,7 +619,7 @@ Definition branch_code_def:
 End
 
 Theorem zero_correct:
-  c < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (zero_code c d) ==>
+  c < 16 /\ a64_rel cx p s ms /\ low (ms.PC + off19 d) /\ code_at ms.MEM ms.PC (zero_code c d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\
         ms'.PC = if s.regs c = 0w then ms.PC + off19 d else ms.PC + 4w
 Proof
@@ -629,7 +634,7 @@ Proof
 QED
 
 Theorem goto_correct:
-  a64_rel cx p s ms /\ code_at ms.MEM ms.PC (goto_code d) ==>
+  a64_rel cx p s ms /\ low (ms.PC + off26 d) /\ code_at ms.MEM ms.PC (goto_code d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = ms.PC + off26 d
 Proof
   rewrite_tac [goto_code_def, code_at_def] >> strip_tac >> `a64_ok ms` by fs [a64_rel_def, a64_st_def] >>
@@ -641,7 +646,7 @@ Proof
 QED
 
 Theorem branch_correct:
-  a < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (branch_code a d1 d2) ==>
+  a < 16 /\ a64_rel cx p s ms /\ low (ms.PC + 4w + off26 d2) /\ low (ms.PC + off19 d1) /\ code_at ms.MEM ms.PC (branch_code a d1 d2) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\
         ms'.PC = if s.regs a = 0w then ms.PC + 4w + off26 d2 else ms.PC + off19 d1
 Proof
@@ -652,7 +657,7 @@ Proof
   >- (`a64_rel cx p s (next_pc ms)` by (irule rel_same >> qexists_tac `ms` >> asm_rewrite_tac [] >> irule same_next >>
                                      asm_rewrite_tac []) >>
       mp_tac (Q.INST [`ms` |-> `next_pc ms`, `d` |-> `d2`] goto_correct) >>
-      impl_tac >- (asm_rewrite_tac [goto_code_def, code_at_def] >> simp [next_pc_def]) >> strip_tac >>
+      impl_tac >- (asm_rewrite_tac [goto_code_def, code_at_def] >> fs [next_pc_def]) >> strip_tac >>
       qexists_tac `ms'` >> fs [next_pc_def] >>
       irule (CONJUNCT2 (SPEC_ALL relationTheory.RTC_RULES)) >> goal_assum (first_assum o mp_then Any mp_tac) >>
       simp [a64_next_def])

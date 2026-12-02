@@ -133,11 +133,11 @@ Definition ctl_def:
     mem_dword M (cx.cx_k + n2w 40) = cx.cx_m /\ mem_dword M (cx.cx_k + n2w 48) = n2w p.mem_size
 End
 
-(* Addresses are aligned, and nothing overlaps: the control block, the registers, the memory, this function's 96 bytes of stack, and its code. *)
+(* Addresses are aligned, the code and the hand-over are below 2^55, and nothing overlaps: the control block, the registers, the memory, this function's 96 bytes of stack, and its code. *)
 Definition lay_ok_def:
   lay_ok cx p base (ws : word32 list) <=>
     aligned 3 cx.cx_k /\ aligned 3 cx.cx_r /\ aligned 3 cx.cx_m /\ aligned 3 cx.cx_sp /\ aligned 2 base /\
-    aligned 2 cx.cx_stp /\
+    aligned 2 cx.cx_stp /\ low cx.cx_stp /\ w2n base + 2 ** 27 < 2 ** 55 /\
     w2n cx.cx_m + p.mem_size <= dimword (:64) /\ p.mem_size + 1 < dimword (:64) /\
     apart cx.cx_k 56 cx.cx_r 128 /\ apart cx.cx_k 56 cx.cx_m p.mem_size /\ apart cx.cx_k 56 cx.cx_sp 96 /\
     apart cx.cx_k 56 base (4 * LENGTH ws) /\ apart cx.cx_r 128 cx.cx_m p.mem_size /\ apart cx.cx_r 128 cx.cx_sp 96 /\
@@ -189,7 +189,7 @@ Definition vm_call_ok_def:
   vm_call_ok ext sc fo host cx p base ws Inv <=>
     !ms s (w : 'w).
       cb sc cx p s ms.MEM /\ s.stat = Running /\ Inv ms.MEM /\ a64_ok ms /\ ms.PC = cx.cx_stp /\ ms.REG 0w = cx.cx_k /\
-      ms.SP_EL0 = cx.cx_sp /\ aligned 2 (ms.REG 30w) ==>
+      ms.SP_EL0 = cx.cx_sp /\ aligned 2 (ms.REG 30w) /\ low (ms.REG 30w) ==>
       ?ms'. RTC (sys ext) (ms, w) (ms', SND (step fo host p s w)) /\ a64_ok ms' /\ ms'.PC = ms.REG 30w /\
             ms'.SP_EL0 = ms.SP_EL0 /\ (!j. 19 <= j /\ j < 30 ==> ms'.REG (n2w j) = ms.REG (n2w j)) /\
             cb sc cx p (FST (step fo host p s w)) ms'.MEM /\ Inv ms'.MEM /\
@@ -209,6 +209,12 @@ Theorem safe[local]:
 Proof
   rw [code_safe_def, in_im_rng, lay_ok_def] >> fs [apart_def] >> `in_rng base (4 * LENGTH ws) (base + n2w j)` by
     (irule in_rng_at >> fs []) >> metis_tac []
+QED
+
+Theorem lay_low[local]:
+  lay_ok cx p base ws ==> low_base base
+Proof
+  rw [lay_ok_def, low_base_def, low_def, at_def, wordsTheory.WORD_LO] >> Cases_on `base` >> fs [wordsTheory.word_add_n2w]
 QED
 
 (* Code kept by any write outside it. *)
@@ -371,10 +377,12 @@ Theorem status_correct[local]:
         (!r. r <> 16w ==> ms'.REG r = ms.REG r) /\
         ms'.PC = if sc s.stat = 0w then at base 16 else at base 70
 Proof
-  rewrite_tac [at_status_def, parts_def, status_code_def, code_app] >> simp_tac std_ss [] >> strip_tac >>
+  rewrite_tac [at_status_def, parts_def, status_code_def, code_app] >> simp_tac std_ss [] >> strip_tac >> imp_res_tac lay_low >>
   `aligned 3 cx.cx_k` by fs [lay_ok_def] >>
   rr ldri_correct [`rt` |-> `16w`, `rn` |-> `0w`, `i` |-> `2`] `ms1` `ms1.PC = at base 15` >>
   `ms1.REG 16w = sc s.stat` by (asm_simp_tac (srw_ss()) [upd] >> fs [cb_def]) >>
+  `low (at base 15 + off19 55w)`
+    by (inst_mp at_off19 [`h` |-> `15`, `t` |-> `70`] >> simp_tac std_ss [] >> disch_then SUBST1_TAC >> fs [low_base_def]) >>
   inst_mp step_cbnz [`rt` |-> `16w`, `ms` |-> `ms1`, `d` |-> `55w`] >>
   impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >> asm_rewrite_tac [] >>
   `at base 15 + off19 55w = at base 70`
@@ -437,7 +445,7 @@ Theorem reload_correct[local]:
   ?ms'. RTC a64_next ms ms' /\ ms'.MEM = ms.MEM /\ a64_rel cx p s ms' /\ ms'.PC = at base 84 /\ ms'.REG 17w = n2w s.pc
 Proof
   rewrite_tac [parts_def, reload_code_def, code_app, shared_lens, ldrs_len, LENGTH_APPEND, LENGTH] >>
-  simp_tac std_ss [lim_code_def, LENGTH, code_app] >> strip_tac >>
+  simp_tac std_ss [lim_code_def, LENGTH, code_app] >> strip_tac >> imp_res_tac lay_low >>
   `aligned 3 cx.cx_k /\ aligned 3 cx.cx_r /\ aligned 3 cx.cx_m /\ p.mem_size + 1 < dimword (:64) /\
    w2n cx.cx_m + p.mem_size <= dimword (:64)` by fs [lay_ok_def] >>
   qpat_assum `cb _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [cb_def]) >>
@@ -605,7 +613,7 @@ Theorem call_correct[local]:
   ?ms'. RTC (sys ext) (ms, w : 'w) (ms', SND (step fo host p s w)) /\
         at_status sc cx p base ws Inv sav (FST (step fo host p s w)) ms'
 Proof
-  strip_tac >> `s.stat = Running` by fs [hand_def] >>
+  strip_tac >> imp_res_tac lay_low >> `s.stat = Running` by fs [hand_def] >>
   drule_all flush_correct >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `parts ms1.MEM base` by (fs [keep_def] >> metis_tac [words_parts]) >>
   `!M. parts M base ==> word_at M (at base 64) (enc (mv 19w 0w)) /\ word_at M (at base 65) (enc (mv 20w 7w)) /\
@@ -616,6 +624,7 @@ Proof
   code_from `parts ms1.MEM base` >>
   rr mv_run [`rd` |-> `19w`, `rs` |-> `0w`, `ms` |-> `ms1`] `ms2` `ms2.PC = at base 65` >>
   rr mv_run [`rd` |-> `20w`, `rs` |-> `7w`, `ms` |-> `ms2`] `ms3` `ms3.PC = at base 66` >>
+  `low (ms3.REG 7w)` by (`low cx.cx_stp` by fs [lay_ok_def] >> asm_simp_tac (srw_ss()) [upd]) >>
   inst_mp step_blr [`rb` |-> `7w`, `ms` |-> `ms3`] >>
   impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >> strip_tac >>
   qabbrev_tac `ms4 = ms3 with <| PC := ms3.REG 7w ; REG := (30w =+ ms3.PC + 4w) ms3.REG ; branch_hint := SOME BranchType_CALL |>` >>
@@ -633,7 +642,7 @@ Proof
           by (conj_tac >- fs [lay_ok_def] >> asm_simp_tac (srw_ss()) [upd]) >>
         qunabbrev_tac `ms4` >> qpat_x_assum `a64_ok ms3` mp_tac >> asm_simp_tac (srw_ss()) [a64_ok_def]) >>
   qpat_assum `vm_call_ok _ _ _ _ _ _ _ _ _` (mp_tac o Q.SPECL [`ms4`, `s`, `w`] o REWRITE_RULE [vm_call_ok_def]) >>
-  impl_tac >- (asm_rewrite_tac [] >> fs [keep_def]) >> disch_then (qx_choose_then `ms5` strip_assume_tac) >>
+  impl_tac >- (asm_rewrite_tac [] >> fs [keep_def, low_base_def]) >> disch_then (qx_choose_then `ms5` strip_assume_tac) >>
   `ms5.PC = at base 67` by asm_rewrite_tac [] >>
   `ms5.REG 19w = cx.cx_k /\ ms5.REG 20w = cx.cx_stp /\ ms5.REG 29w = cx.cx_fp`
     by (first_assum (mp_tac o Q.SPEC `19`) >> first_assum (mp_tac o Q.SPEC `29`) >> first_x_assum (mp_tac o Q.SPEC `20`) >> asm_simp_tac std_ss []) >>
@@ -673,7 +682,8 @@ QED
 Definition at_entry_def:
   at_entry sc cx p base ws Inv s ms <=>
     cb sc cx p s ms.MEM /\ words_at ms.MEM base ws /\ Inv ms.MEM /\ a64_ok ms /\ ms.PC = base /\ ms.REG 0w = cx.cx_k /\
-    ms.REG 1w = cx.cx_stp /\ ms.SP_EL0 = cx.cx_sp + 96w /\ ms.REG 29w = cx.cx_fp /\ aligned 2 (ms.REG 30w)
+    ms.REG 1w = cx.cx_stp /\ ms.SP_EL0 = cx.cx_sp + 96w /\ ms.REG 29w = cx.cx_fp /\ aligned 2 (ms.REG 30w) /\
+    low (ms.REG 30w)
 End
 
 Theorem cb_stack[local]:
@@ -750,7 +760,7 @@ QED
 
 Theorem leave_correct[local]:
   keep cx base ws Inv sav ms.MEM /\ parts ms.MEM base /\ lay_ok cx p base ws /\ a64_ok ms /\ ms.PC = at base 70 /\
-  ms.SP_EL0 = cx.cx_sp /\ aligned 2 (EL 10 sav) ==>
+  ms.SP_EL0 = cx.cx_sp /\ aligned 2 (EL 10 sav) /\ low (EL 10 sav) ==>
   ?ms'. RTC a64_next ms ms' /\ ms'.MEM = ms.MEM /\ a64_ok ms' /\ ms'.SP_EL0 = cx.cx_sp + 96w /\ ms'.PC = EL 10 sav /\
         ms'.REG 29w = ms.REG 29w /\ !j. j < 11 ==> ms'.REG (EL j saved) = EL j sav
 Proof
@@ -773,11 +783,11 @@ Proof
         >- (qpat_x_assum `a64_ok ms2` mp_tac >> simp_tac (srw_ss()) [a64_ok_def] >> metis_tac [aligned_off])
         >> asm_simp_tac (srw_ss()) [upd] >> fs []) >>
   `RTC a64_next ms2 ms3` by (irule relationTheory.RTC_SINGLE >> asm_rewrite_tac [a64_next_def]) >>
-  inst_mp step_ret [`rb` |-> `30w`, `ms` |-> `ms3`] >> impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >>
-  strip_tac >>
   `ms3.REG 30w = EL 10 sav`
     by (`EL 10 saved = 30w` by EVAL_TAC >> `ms2.REG (EL 10 saved) = EL 10 sav` by (first_x_assum irule >> simp_tac std_ss []) >>
         qpat_x_assum `EL 10 saved = _` SUBST_ALL_TAC >> qpat_x_assum `ms3.REG = _` SUBST1_TAC >> first_assum ACCEPT_TAC) >>
+  inst_mp step_ret [`rb` |-> `30w`, `ms` |-> `ms3`] >> impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >>
+  strip_tac >>
   qexists_tac `ms3 with <| PC := ms3.REG 30w ; branch_hint := SOME BranchType_RET |>` >> rpt conj_tac
   >- (irule rtc_trans >> qexists_tac `ms3` >> conj_tac >- chain_tac rtc_trans [] >> irule relationTheory.RTC_SINGLE >>
       asm_rewrite_tac [a64_next_def])
@@ -912,7 +922,7 @@ Theorem table_jump[local]:
   s.pc < p.code_len /\ ms.PC = at base p_jump /\ ms.REG 17w = n2w s.pc ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = at base (loc lk cov p s.pc)
 Proof
-  strip_tac >> `a64_ok ms` by fs [a64_rel_def, a64_st_def] >>
+  strip_tac >> imp_res_tac lay_low >> `a64_ok ms` by fs [a64_rel_def, a64_st_def] >>
   `code_at ms.MEM (at base 84) (dispatch_code p.code_len)` by metis_tac [sub_dispatch, code_of_sub] >>
   pop_assum mp_tac >> rewrite_tac [dispatch_code_def, code_app, cmpi_len, LENGTH_APPEND] >> simp_tac std_ss [] >> strip_tac >>
   fs [p_jump_def] >>
@@ -924,7 +934,8 @@ Proof
       >- metis_tac [aligned_at]
       >- metis_tac [table_ok]
       >- metis_tac [tab_dest]
-      >> metis_tac [aligned_at]) >>
+      >- metis_tac [aligned_at]
+      >> imp_res_tac loc_bounds >> fs [low_base_def]) >>
   strip_tac >> imp_res_tac same_ok >> qexists_tac `ms'` >> asm_rewrite_tac [] >> metis_tac [rel_same]
 QED
 
@@ -935,7 +946,7 @@ Theorem dispatch_correct[local]:
   ?ms'. RTC a64_next ms ms' /\ ms'.MEM = ms.MEM /\
         (fits lk cov p /\ arrive cx p base (loc lk cov p) s ms' \/ hand cx p base s ms')
 Proof
-  strip_tac >> `a64_ok ms` by fs [a64_rel_def, a64_st_def] >> reverse (Cases_on `fits lk cov p`)
+  strip_tac >> imp_res_tac lay_low >> `a64_ok ms` by fs [a64_rel_def, a64_st_def] >> reverse (Cases_on `fits lk cov p`)
   >- (`sub_at (a64_words lk cov p) 84 (MAP enc (goto_at 84 p_step))`
         by (rw [a64_words_def, sub_at_def] >> qexistsl_tac [`MAP enc shared`, `[]`] >> simp [shared_lens]) >>
       `code_at ms.MEM (at base 84) (goto_at 84 p_step)` by metis_tac [code_of_sub] >>
@@ -946,6 +957,9 @@ Proof
   pop_assum mp_tac >> rewrite_tac [dispatch_code_def, code_app, cmpi_len, LENGTH_APPEND] >>
   `LENGTH (jump_code 20w) = 4` by simp [jump_code_def] >> asm_simp_tac std_ss [] >> strip_tac >>
   `p.code_len < 2 ** 25` by fs [fits_def, loc_def] >>
+  `low (at base 84 + 12w + off19 5w)`
+    by (rewrite_tac [at_add] >> simp_tac std_ss [] >> inst_mp at_off19 [`h` |-> `87`, `t` |-> `92`] >> simp_tac std_ss [] >>
+        disch_then SUBST1_TAC >> fs [low_base_def]) >>
   inst_mp cmpi_lt [`r` |-> `17w`, `n` |-> `p.code_len`, `d` |-> `5w`] >>
   impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) [] >> fs []) >>
   `at base 87 + off19 5w = at base 92` by (inst_mp at_off19 [`h` |-> `87`, `t` |-> `92`] >> simp_tac std_ss []) >>
@@ -1015,7 +1029,7 @@ Proof
     by (qpat_assum `arrive _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [arrive_def])
         >- (qexists_tac `ms` >> asm_rewrite_tac [relationTheory.RTC_REFL])
         >> irule table_jump >> metis_tac []) >>
-  `code_safe cx p base (a64_words lk cov p)` by metis_tac [safe, words_small] >>
+  `code_safe cx p base (a64_words lk cov p) /\ low_base base` by metis_tac [safe, words_small, lay_low] >>
   inst_mp (INST_TYPE [alpha |-> ``:'w``] block_correct) [`ms` |-> `ms1`, `loc` |-> `loc lk cov p`, `ws` |-> `a64_words lk cov p`] >>
   impl_tac
   >- (imp_res_tac loc_bounds >> fs [blen_def] >> conj_tac >- metis_tac [sub_block] >> rpt strip_tac >> imp_res_tac loc_bounds >>
@@ -1041,7 +1055,7 @@ End
 
 Theorem stopped_correct[local]:
   at_status sc cx p base ws Inv sav s ms /\ sc s.stat <> 0w /\ lay_ok cx p base ws /\ parts ms.MEM base /\
-  aligned 2 (EL 10 sav) ==>
+  aligned 2 (EL 10 sav) /\ low (EL 10 sav) ==>
   ?ms'. RTC a64_next ms ms' /\ at_end sc cx p Inv sav s ms'
 Proof
   strip_tac >> drule_all status_correct >> asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
@@ -1055,7 +1069,7 @@ Theorem loop_correct[local]:
   !f s ms (w : 'w).
     s.fuel = f /\ at_status sc cx p base ws Inv sav s ms /\ ws = a64_words lk cov p /\
     lay_ok cx p base ws /\ inv_ok cx p Inv /\ sc Running = 0w /\ (!st. st <> Running ==> sc st <> 0w) /\
-    aligned 2 (EL 10 sav) /\ vm_call_ok ext sc fo host cx p base ws Inv ==>
+    aligned 2 (EL 10 sav) /\ low (EL 10 sav) /\ vm_call_ok ext sc fo host cx p base ws Inv ==>
     ?ms'. RTC (sys ext) (ms, w) (ms', SND (run fo host (SUC s.fuel) p s w)) /\
           at_end sc cx p Inv sav (FST (run fo host (SUC s.fuel) p s w)) ms'
 Proof

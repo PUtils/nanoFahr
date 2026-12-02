@@ -277,10 +277,11 @@ QED
 
 (* A branch to anywhere. x17 is as it was. *)
 Theorem goto_at_correct:
-  a64_ok ms /\ ms.PC = at base h /\ code_at ms.MEM ms.PC (goto_at h t) /\ h < 2 ** 25 /\ t < 2 ** 25 ==>
+  a64_ok ms /\ low_base base /\ ms.PC = at base h /\ code_at ms.MEM ms.PC (goto_at h t) /\ h < 2 ** 25 /\ t < 2 ** 25 ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\ ms'.PC = at base t
 Proof
-  rewrite_tac [goto_at_def, goto_code_def, code_at_def] >> strip_tac >> drule_all step_b >> strip_tac >>
+  rewrite_tac [goto_at_def, goto_code_def, code_at_def] >> strip_tac >>
+  `low (ms.PC + off26 (rel26 h t))` by (asm_simp_tac std_ss [at_off26] >> fs [low_base_def]) >> drule_all step_b >> strip_tac >>
   `aligned 2 ms.PC` by fs [a64_ok_def] >>
   qexists_tac `goto_pc ms (ms.PC + off26 (rel26 h t))` >> rpt conj_tac
   >- (irule relationTheory.RTC_SINGLE >> asm_rewrite_tac [a64_next_def])
@@ -297,7 +298,7 @@ QED
 
 (* The shared end of every hand-over. *)
 Theorem to_step[local]:
-  a64_rel cx p s ms /\ s.stat = Running /\ s.pc < 2 ** 25 /\ ms.PC = at base h /\ h + 2 < 2 ** 25 /\
+  low_base base /\ a64_rel cx p s ms /\ s.stat = Running /\ s.pc < 2 ** 25 /\ ms.PC = at base h /\ h + 2 < 2 ** 25 /\
   code_at ms.MEM ms.PC (li2_code 17w (n2w s.pc) ++ goto_at (h + 2) p_step) ==>
   ?ms'. RTC a64_next ms ms' /\ ms'.MEM = ms.MEM /\ hand cx p base s ms'
 Proof
@@ -312,7 +313,7 @@ Proof
 QED
 
 Theorem stub_correct:
-  a64_st cx p s ms /\ ms.REG 15w = n2w s.fuel - n2w n /\ s.fuel < dimword (:64) /\ n < 4096 /\ s.stat = Running /\
+  low_base base /\ a64_st cx p s ms /\ ms.REG 15w = n2w s.fuel - n2w n /\ s.fuel < dimword (:64) /\ n < 4096 /\ s.stat = Running /\
   s.pc < 2 ** 25 /\ ms.PC = at base c /\ c + 3 < 2 ** 25 /\ code_at ms.MEM ms.PC (stub c n s.pc) ==>
   ?ms'. RTC a64_next ms ms' /\ ms'.MEM = ms.MEM /\ hand cx p base s ms'
 Proof
@@ -334,12 +335,13 @@ Proof
 QED
 
 Theorem branch_at_correct[local]:
-  a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 2 < 2 ** 25 /\ t1 < 2 ** 25 /\ t2 < 2 ** 25 /\
+  low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 2 < 2 ** 25 /\ t1 < 2 ** 25 /\ t2 < 2 ** 25 /\
   code_at ms.MEM ms.PC (zero_code a 2w ++ goto_at (h + 1) t1 ++ goto_at (h + 2) t2) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = at base (if s.regs a = 0w then t2 else t1)
 Proof
   `LENGTH (zero_code a 2w) = 1` by simp [zero_code_def] >>
   asm_simp_tac std_ss [code_at_append, LENGTH_APPEND, goto_len] >> strip_tac >>
+  `low (at base h + off19 2w)` by (rewrite_tac [off2] >> fs [low_base_def]) >>
   inst_mp zero_correct [`c` |-> `a`, `d` |-> `2w`] >> impl_tac >- asm_rewrite_tac [] >>
   asm_rewrite_tac [off2, at_add] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `a64_ok ms1` by fs [a64_rel_def, a64_st_def] >>
@@ -354,7 +356,7 @@ QED
 
 (* jr: the block of the pc in the register, the table with it in x17, or the hand-over when it is no pc at all. *)
 Theorem jr_correct[local]:
-  !rs h ms. a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 5 * LENGTH rs + 6 <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
+  !rs h ms. low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 5 * LENGTH rs + 6 <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
     n < 2 ** 25 /\ (!i. i < n ==> loc i < 2 ** 25) /\ EVERY (\r. r < n) rs /\
     code_at ms.MEM ms.PC (jr_code loc n h c a rs) ==>
     ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\
@@ -367,6 +369,7 @@ Proof
       `vreg a <> 31w /\ vreg a <> 16w /\ vreg a <> 17w` by metis_tac [vreg_not] >>
       qpat_x_assum `code_at _ _ _` mp_tac >> simp_tac std_ss [jr_code_def, code_at_append, cmpi_len, LENGTH_APPEND, LENGTH] >>
       strip_tac >>
+      `low (at base h + 12w + off19 (n2w (c - (h + 3))))` by (rewrite_tac [at_add] >> irule low_off19 >> fs []) >>
       inst_mp cmpi_lt [`r` |-> `vreg a`, `d` |-> `n2w (c - (h + 3))`] >>
       impl_tac >- (asm_rewrite_tac [] >> fs []) >>
       `h + 3 <= c /\ c < h + 3 + 2 ** 18` by (fs [] >> decide_tac) >>
@@ -400,7 +403,8 @@ Proof
   `vreg a <> 31w /\ vreg a <> 16w` by metis_tac [vreg_not] >>
   qpat_x_assum `code_at _ _ _` mp_tac >>
   simp_tac std_ss [jr_code_def, code_at_append, cmpi_len, goto_len, LENGTH_APPEND] >> strip_tac >> fs [] >>
-    inst_mp cmpi_ne [`r` |-> `vreg a`, `n` |-> `r`, `d` |-> `2w`] >> impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+    `low (at base k + 12w + off19 2w)` by (rewrite_tac [at_add, off2] >> fs [low_base_def]) >>
+  inst_mp cmpi_ne [`r` |-> `vreg a`, `n` |-> `r`, `d` |-> `2w`] >> impl_tac >- (asm_rewrite_tac [] >> fs []) >>
   asm_rewrite_tac [at_add, off2] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >> imp_res_tac same_ok >>
   `a64_rel cx p s ms1` by metis_tac [rel_same] >>
   Cases_on `w2n (s.regs a) = r`
@@ -421,7 +425,7 @@ QED
 (* The exit of the last instruction of a path: s1 is the state its operations leave. A jr has none, so its hand-over finds the state
    the jr itself started from. *)
 Theorem exit_correct[local]:
-  ok_ins p.code_len i ins /\ a64_rel cx p s1 ms /\ s1.stat = Running /\ ms.PC = at base h /\
+  low_base base /\ ok_ins p.code_len i ins /\ a64_rel cx p s1 ms /\ s1.stat = Running /\ ms.PC = at base h /\
   h + LENGTH (exit_code loc lk p.code_len h c (SND (tr_instr i ins))) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
   p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) /\
   code_at ms.MEM ms.PC (exit_code loc lk p.code_len h c (SND (tr_instr i ins))) ==>
@@ -508,7 +512,7 @@ QED
 Theorem body_correct[local]:
   !ps h c s ms.
     ps <> [] /\ chain p ps /\ s.stat = Running /\ s.pc = HD ps /\ LENGTH ps < 4096 /\ mid cx p (LENGTH ps) s ms /\
-    ms.PC = at base h /\ words_at ms.MEM base ws /\ code_safe cx p base ws /\
+    ms.PC = at base h /\ words_at ms.MEM base ws /\ code_safe cx p base ws /\ low_base base /\
     sub_at ws h (MAP enc (body loc lk p h c ps)) /\ sub_at ws c (MAP enc (stubs c ps)) /\
     h + LENGTH (body loc lk p h c ps) <= c /\ c + 4 * LENGTH ps < h + 2 ** 18 /\ c + 4 * LENGTH ps < 2 ** 25 /\
     p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) ==>
@@ -582,7 +586,7 @@ QED
    number of steps, none included. *)
 Theorem block_correct:
   s.stat = Running /\ s.pc < p.code_len /\ a64_rel cx p s ms /\ ms.PC = at base (loc s.pc) /\
-  words_at ms.MEM base ws /\ code_safe cx p base ws /\
+  words_at ms.MEM base ws /\ code_safe cx p base ws /\ low_base base /\
   sub_at ws (loc s.pc) (MAP enc (block loc lk cov p (loc s.pc) s.pc)) /\
   LENGTH (block (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ loc s.pc + LENGTH (block (K 0) lk cov p 0 s.pc) < 2 ** 25 /\
   p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) ==>
@@ -612,6 +616,7 @@ Proof
   `chain p ps` by metis_tac [path_chain] >>
   `HD ps = s.pc` by metis_tac [path_hd] >>
   `code_at ms.MEM ms.PC (charge_code (LENGTH ps) (n2w (c - (h + 1))))` by metis_tac [code_of_sub] >>
+  `low (ms.PC + 4w + off19 (n2w (c - (h + 1))))` by (asm_rewrite_tac [at_add] >> irule low_off19 >> fs []) >>
   drule_all charge_correct >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `s.fuel < dimword (:64)` by fs [a64_rel_def] >>
   `h + 1 <= c /\ c < h + 1 + 2 ** 18` by simp [] >>

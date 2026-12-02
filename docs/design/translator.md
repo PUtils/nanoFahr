@@ -374,11 +374,11 @@ What it assumes:
   one `step` leaves, and the world that step leaves. It keeps x19 to x29, the stack pointer, this function's stack and its code, as
   AAPCS64 asks. Whatever the host does in that call is a relation in the theorem, not steps of the model.
 - `lay_ok`: the control block, the registers, the memory, 96 bytes of stack and the code do not overlap, they are aligned, and an
-  instance's memory ends inside the address space.
+  instance's memory ends inside the address space. The code starts at least 128 MB below 2^55, and the hand-over and the return
+  address are below it, which any user-space address is.
 - `inv_ok`: what else `vm_step` needs of memory, the bytecode for one, lies outside what this function writes.
-- `a64_ok`: the processor is in user mode, little-endian, with no exception pending, and with the stack alignment check and address
-  tagging off. Systems do run programs with those two on; the paragraph
-  that starts "Four things" says why the theorem asks for them off and why it should not matter.
+- `a64_ok`: the processor is in user mode, little-endian, with no exception pending. The stack alignment check and address tagging
+  can be on or off, as the system has them.
 - The status codes: 0 for `Running`, and not 0 for any other.
 
 It says nothing of the vector registers, which the model does not have and the code does not use.
@@ -395,20 +395,19 @@ hardware. Each of these makes it slower than the prototype:
 - shorter constants, which are one instruction below 2^16 here and four otherwise, and no address instruction for an access whose
   offset is 0.
 
-Four things the model or its library asks for that hardware does not. `arm8_stepLib` gives its load and store theorems for aligned
+**What the model and its library ask for that hardware does not.** `arm8_stepLib` gives its load and store theorems for aligned
 addresses only, though the model itself faults on an unaligned access only when `SCTLR.A` is set, as hardware does. A VM access can
 be at any address. So a wider access tests its address (`tst`, `b.ne`, two instructions) and takes the proved aligned path when it
 is aligned, and otherwise hands the instruction over to `vm_step`, as a failed bounds check does, so the unaligned case needs no
 proof of its own beyond the hand-over's; a path of byte accesses, proved from the byte lemmas, can replace the hand-over if programs
 need unaligned accesses to be fast. The instance's memory starts 8-aligned, so the VM address decides. The other way is to prove the
 unaligned accesses from the model's `Mem` and `write'Mem` directly, with `SCTLR_EL1.A` off among the conditions: no test in the
-code, a larger proof. `arm8_stepLib` gives branches only with address tagging off (`TCR_EL1.TBI0` and `TBI1`), so `a64_ok` has that
-among its conditions. A system may run programs with it on. The model then clears the top byte of a branch's target, which is 0 in
-any user-space code address, so the target is the same; proving the branches from `BranchTo` with that as the condition would remove
-the gap. It gives loads and stores only with the stack alignment check off (`SCTLR_EL1.SA0`), whatever the base register, though the
-model itself checks only when the base is the stack pointer, which it never is here; proving the loads and stores from their
-definitions with that as the condition would remove that gap too. And the model has no floating point, so floats stay with `vm_step`
-until it has; translating them would mean extending the model first.
+code, a larger proof. `arm8_stepLib` also evaluates loads and stores with the stack alignment check off (`SCTLR_EL1.SA0`), and
+branches with address tagging off (`TCR_EL1.TBI0` and `TBI1`), and systems run programs with both on. So `a64StepScript.sml`
+evaluates those instructions from the model's definitions itself. The check is made only when the base is the stack pointer, which
+it never is here. Tagging changes a branch's target only when its top byte or bit 55 is set, so each branch lemma asks for a target
+below 2^55 (`low`). And the model has no floating point, so floats stay with `vm_step` until it has; translating them would mean
+extending the model first.
 
 What would remain trusted, beyond what TRUST.md trusts today: that L3's model is the M-series CPU for these instructions, and that a
 call from the native code to the exported `nf_pk_step` does what `vm_step` does. That second assumption is the one TRUST.md already

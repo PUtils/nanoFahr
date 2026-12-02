@@ -265,7 +265,7 @@ Proof
 QED
 
 Theorem cmpi_correct:
-  r <> 31w /\ r <> 16w /\ v <+ 0x100000000w /\ a64_ok ms /\ code_at ms.MEM ms.PC (cmpi_code r v cnd d) ==>
+  r <> 31w /\ r <> 16w /\ v <+ 0x100000000w /\ a64_ok ms /\ low (ms.PC + 12w + off19 d) /\ code_at ms.MEM ms.PC (cmpi_code r v cnd d) ==>
   ?ms' f. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 17w = ms.REG 17w /\ f = sub_flags ms.PSTATE (ms.REG r) v /\
           ms'.PC = if ConditionTest (cnd, f.N, f.Z, f.C, f.V) then ms.PC + 12w + off19 d else ms.PC + 16w
 Proof
@@ -277,6 +277,7 @@ Proof
     by (asm_simp_tac std_ss [combinTheory.APPLY_UPDATE_THM] >> simp_tac (srw_ss()) []) >>
   mp_tac (Q.INST [`rb` |-> `r`, `rc` |-> `16w`, `ms` |-> `ms1`] step_cmp) >>
   impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >> asm_rewrite_tac [] >> strip_tac >>
+  `low (ms.PC + 8w + 4w + off19 d)` by (qpat_x_assum `low _` mp_tac >> simp_tac (srw_ss()) []) >>
   mp_tac (Q.INST [`f` |-> `sub_flags ms1.PSTATE (ms.REG r) v`, `ms` |-> `ms1`] flags_bcond) >>
   impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) [sub_flags_def] >>
                qpat_x_assum `word_at _ _ (enc (Branch _))` mp_tac >> simp_tac (srw_ss()) []) >>
@@ -294,7 +295,7 @@ QED
 
 (* Whether the register holds a number below n, and whether it holds r itself. *)
 Theorem cmpi_lt:
-  r <> 31w /\ r <> 16w /\ n < 2 ** 32 /\ a64_ok ms /\ code_at ms.MEM ms.PC (cmpi_code r (n2w n) 2w d) ==>
+  r <> 31w /\ r <> 16w /\ n < 2 ** 32 /\ a64_ok ms /\ low (ms.PC + 12w + off19 d) /\ code_at ms.MEM ms.PC (cmpi_code r (n2w n) 2w d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 17w = ms.REG 17w /\
         ms'.PC = if w2n (ms.REG r) < n then ms.PC + 16w else ms.PC + 12w + off19 d
 Proof
@@ -308,7 +309,7 @@ Proof
 QED
 
 Theorem cmpi_ne:
-  r <> 31w /\ r <> 16w /\ n < 2 ** 32 /\ a64_ok ms /\ code_at ms.MEM ms.PC (cmpi_code r (n2w n) 1w d) ==>
+  r <> 31w /\ r <> 16w /\ n < 2 ** 32 /\ a64_ok ms /\ low (ms.PC + 12w + off19 d) /\ code_at ms.MEM ms.PC (cmpi_code r (n2w n) 1w d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 17w = ms.REG 17w /\
         ms'.PC = if w2n (ms.REG r) = n then ms.PC + 16w else ms.PC + 12w + off19 d
 Proof
@@ -349,7 +350,7 @@ QED
 
 Theorem jump_correct:
   a64_ok ms /\ code_at ms.MEM ms.PC (jump_code t) /\ base = ms.PC + sw2sw t /\ aligned 2 base /\
-  table_at ms.MEM base n tab /\ i < n /\ ms.REG 17w = n2w i /\ dest = base + sw2sw (tab i) /\ aligned 2 dest ==>
+  table_at ms.MEM base n tab /\ i < n /\ ms.REG 17w = n2w i /\ dest = base + sw2sw (tab i) /\ aligned 2 dest /\ low dest ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.PC = dest
 Proof
   rewrite_tac [jump_code_def, code_at_def] >> strip_tac >>
