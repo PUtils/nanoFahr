@@ -263,9 +263,10 @@ Inductive b_op_rel:
   (∀ w n. b_op_rel (Shr_ Unsigned W64) (I64 w) (I64 n) (I64 $ w >>> (w2n (n && 63w))) )
   ∧
   (* integer_words$word_rem *)
-  (∀ n d. d ≠ 0w ⇒ b_op_rel (Div_   Signed W32) (I32 n) (I32 d) (I32 $ n / d) )∧
+  (* nanoFahr: not for the most negative number divided by -1, whose quotient does not fit: WebAssembly traps. *)
+  (∀ n d. d ≠ 0w ∧ ¬(n = INT_MINw ∧ d = -1w) ⇒ b_op_rel (Div_   Signed W32) (I32 n) (I32 d) (I32 $ n / d) )∧
   (∀ n d. d ≠ 0w ⇒ b_op_rel (Rem_   Signed W32) (I32 n) (I32 d) (I32 $ word_rem n d) )∧
-  (∀ n d. d ≠ 0w ⇒ b_op_rel (Div_   Signed W64) (I64 n) (I64 d) (I64 $ n / d) )∧
+  (∀ n d. d ≠ 0w ∧ ¬(n = INT_MINw ∧ d = -1w) ⇒ b_op_rel (Div_   Signed W64) (I64 n) (I64 d) (I64 $ n / d) )∧
   (∀ n d. d ≠ 0w ⇒ b_op_rel (Rem_   Signed W64) (I64 n) (I64 d) (I64 $ word_rem n d) )
 End
 
@@ -392,6 +393,15 @@ Definition num_stk_op_def:
 End
 
 
+
+(* nanoFahr: a division or remainder of operands it accepts but has no result for, on which WebAssembly traps. *)
+Definition undefined_div_def:
+  (undefined_div (N_binary (Div_ _ W32)) (I32 _ :: I32 _ :: _) ⇔ T) ∧
+  (undefined_div (N_binary (Rem_ _ W32)) (I32 _ :: I32 _ :: _) ⇔ T) ∧
+  (undefined_div (N_binary (Div_ _ W64)) (I64 _ :: I64 _ :: _) ⇔ T) ∧
+  (undefined_div (N_binary (Rem_ _ W64)) (I64 _ :: I64 _ :: _) ⇔ T) ∧
+  (undefined_div _ _ ⇔ F)
+End
 
 (****************************)
 (*     Memories - loads     *)
@@ -568,7 +578,10 @@ Definition exec_def:
       | RReturn =>
           if LENGTH s1.stack < nr then (RInvalid,s1) else
             (RReturn, s1)
-      | RBreak _ => (RInvalid, s1)
+      | RBreak (SUC _) => (RInvalid, s1)
+      | RBreak 0 => (* nanoFahr: a branch to the function's body returns; invalid in the original *)
+          if LENGTH s1.stack < nr then (RInvalid,s1) else
+            (RReturn, s1)
       | _ => (res, s1)
   ) ∧
   (exec (ReturnCallIndirect n ft) s =
@@ -615,7 +628,10 @@ Definition exec_def:
       | RReturn =>
           if LENGTH s1.stack < nr then (RInvalid,s1) else
             (RNormal, s1 with <|stack := TAKE nr s1.stack ++ s.stack; locals:=s.locals|>)
-      | RBreak _ => (RInvalid, s1)
+      | RBreak (SUC _) => (RInvalid, s1)
+      | RBreak 0 => (* nanoFahr: as in ReturnCall *)
+          if LENGTH s1.stack < nr then (RInvalid,s1) else
+            (RNormal, s1 with <|stack := TAKE nr s1.stack ++ s.stack; locals:=s.locals|>)
       | _ => (res, s1)
   ) ∧
   (exec (CallIndirect n ft) s =
@@ -630,7 +646,9 @@ Definition exec_def:
   (*   Numerics   *)
   (****************)
   (exec (Numeric op) s =
-    case num_stk_op op s.stack of NONE => inv s | SOME stk =>
+    case num_stk_op op s.stack of
+    | NONE => if undefined_div op s.stack then (RTrap,s) else inv s (* nanoFahr: the original is invalid here, not a trap *)
+    | SOME stk =>
       (RNormal, s with stack := stk)
   ) ∧
   (*******************)

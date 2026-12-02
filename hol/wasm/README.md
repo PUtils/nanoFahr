@@ -13,6 +13,7 @@ result runs as the Pancake does, so a web page runs the proved runner and not th
 | `panToWasmMemScript.sml` | Memory: Pancake's words and WebAssembly's bytes stay the same memory through stores and host calls |
 | `panToWasmStmtScript.sml` | Statements: `compile_prog_correct`. Where Pancake's `evaluate` ends without an error and without running out of clock, the compiled code ends the same way, with the same memory, variables and host state, and at least as much clock left |
 | `panToWasmChecksScript.sml` | Fails the build if any theorem here rests on a cheat, an oracle or an axiom |
+| `test/` | The semantics run against node's engine on random programs: `test/semantics.py` |
 
 `compile_prog_correct` starts from related states: `glob` (memory, host and code match, Pancake's addresses in memory are multiples of 8, and
 WebAssembly's memory is under 4 GiB) and `locs` (every variable is a word, in a local of its own). That the runner starts in such states is
@@ -21,17 +22,32 @@ still to be proved. It says nothing about runs that Pancake's clock cuts short, 
 **Changes to the semantics.** The original has no imported functions. Here a function index below the number of imports is a host
 call with Pancake's `ExtCall` behaviour: four i32 arguments, two byte arrays read from memory, `call_FFI`, the second array written
 back. A host call that ends the program gives `RFinal`. From `ancillaryOps`, only what the semantics uses is kept; its theorems,
-four of them cheated in the original, and `load_store`, also cheated, are left out. Its `ctz` gives 63 for 0, where WebAssembly gives
-64; the compiled code uses neither `ctz` nor `clz`.
+four of them cheated in the original, and `load_store`, also cheated, are left out.
 
 The original's `Loop` did not follow the WebAssembly specification, and is changed to: falling off the end of the body leaves the loop,
 where the original repeated it, and a repeat keeps the stack below the loop, which the original lost. A host call's array of length 0
 is empty whatever its pointer, as in Pancake.
 
+Three more differences are corrected, all in what the compiled code does not use. `ctz` and `clz` of 0 gave one less than the width.
+Dividing by zero was invalid where WebAssembly traps, and the most negative number divided by -1 gave a result where it traps. A branch
+to a function's own body was invalid where WebAssembly returns.
+
 **What the semantics leaves trusted.** That it is WebAssembly's: the browser runs the module by the WebAssembly specification, and
-this semantics is meant to agree with the specification on the instructions the compiled code uses. That is read, not tested: running
-the semantics and an engine on the same programs is still to do. Validation is not modelled. A module the
-browser refuses does not run at all.
+this semantics is meant to agree with the specification on the instructions the compiled code uses. That is read and tested, not proved.
+Validation is not modelled. A module the browser refuses does not run at all.
+
+**The test.** `test/semantics.py` makes random programs, runs each in the semantics, by `EVAL` inside the logic, and in node,
+whose engine is Chrome's, and compares how it ended, its result, memory, globals and host calls. They agree on 3,000 programs of
+only the instructions `pan_to_wasm` emits, and on 3,000 of every instruction but the two named below, more than 260,000
+instructions in all. It fails if an instruction or a kind of trap never comes up. With the original's `Loop`, or any of three of
+the other corrections undone, it fails. It covers what it generates: small programs, 64 bytes of memory, no `call_indirect` or
+`return_call_indirect`, and one engine. In `test/`, with `HOLDIR` and `CAKEMLDIR` set:
+
+```
+$HOLDIR/bin/Holmake wasmEvalTheory
+python3 semantics.py --emitted      # only the instructions pan_to_wasm emits
+python3 semantics.py                # every instruction but the two above
+```
 
 ## Licence of the files from CakeML
 

@@ -84,11 +84,11 @@ return one word; `ExtCall`. Pancake's control flow is structured, as WebAssembly
 the proof needs none of the stack frames and labels that CakeML's stackLang to WebAssembly pass handles. Both semantics
 take a clock tick for a call and for each pass of a loop, Pancake's `While` before the body and WebAssembly's `loop` after it.
 
-It is built in [hol/wasm](../../hol/wasm/README.md): CakeML's WebAssembly semantics from its `wasm` branch, with imported functions
-added as Pancake's `ExtCall`, and `pan_to_wasm`, proved correct by `compile_prog_correct`. Left to do, in order: running the semantics and an engine
-on the same programs, the theorem for a whole program joined to the runner's Pancake theorem, `main_correct`, the module's binary encoding,
-and the page loading it in place of `web/`'s. What stays trusted is the semantics, as WebAssembly's, and the browser's
-engine, as the CPU is on Arm64.
+It is built in [hol/wasm](../../hol/wasm/README.md): CakeML's WebAssembly semantics from its `wasm` branch, with imported
+functions added as Pancake's `ExtCall`, and `pan_to_wasm`, proved correct by `compile_prog_correct`. The semantics agrees with
+node's engine on random programs, by `hol/wasm/test`. Left to do, in order: the theorem for a whole program joined to the runner's
+Pancake theorem, `main_correct`, the module's binary encoding, and the page loading it in place of `web/`'s. What stays trusted is
+the semantics, as WebAssembly's, and the browser's engine, as the CPU is on Arm64.
 
 ## Recommendation
 
