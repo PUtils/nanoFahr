@@ -37,6 +37,17 @@ list any assumption that is not an axiom.
   with `Holmake ./NAME.art` when its Holmakefile names the target. [`certificates/articles.sh`](../../certificates/articles.sh)
   does that for every theory of `hol/` in a copy of it under `build/certificates/hol`. `isolation.art` is 10 MB: 189,419 primitive
   inferences behind its 31 theorems, written in two minutes.
+- **One change to HOL4's evaluator,** [`certificates/otknl-eval.patch`](../../certificates/otknl-eval.patch); the logging kernel
+  itself is HOL4's own. `EVAL` is written as functions that call each other in tail position. In the `--otknl` build, Poly/ML
+  compiled those calls so that each left a frame on the ML stack; why only in that build is not known. A long evaluation then kept
+  everything it had computed alive, and spent nearly all its time in garbage collection: parsing `alu` from `vm.pnk` took 28 s
+  against 5 s under the standard kernel, and `vm_step` did not finish in an hour. The patch makes the evaluator one loop that takes
+  a step at a time, with the same steps in the same order, so the stack stays flat. It is outside the kernel, so nothing more is
+  trusted. With it, `alu` parses in 5 s, `vm_step` in 35 s and all of `vm.pnk` in 58 s.
+- **The parse is untraced.** `vmProg` parses `vm.pnk` under `TraceMode.NoTrace`, because a traced evaluation keeps every proof in
+  memory and no theorem rests on the parse. An untraced theorem holds no proof, so an article that used one would name it as an
+  assumption. [`certificates/untraced-check.sml`](../../certificates/untraced-check.sml) checks that it holds none, and
+  `articles.sh` runs it first.
 - **The checker.** CakeML's reader and `reader_sound` build in 22 minutes, and
   [`certificates/reader/`](../../certificates/reader/) compiles it to Arm64 in the logic, through `backend_arm8_cv`, as the runner
   is compiled: `reader_compiled`, in under three minutes.

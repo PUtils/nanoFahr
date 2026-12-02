@@ -1,0 +1,128 @@
+diff --git a/src/compute/src/computeLib.sml b/src/compute/src/computeLib.sml
+index a15c278..396c2fb 100644
+--- a/src/compute/src/computeLib.sml
++++ b/src/compute/src/computeLib.sml
+@@ -127,37 +127,49 @@ fun initial_state rws t =
+ 
+    `rws` is the compset, threaded through for use in wrapping conversion results.
+ *)
+-fun cbv_wk rws ((th,CLOS{Env, Term=App(a,args)}), stk) =
++(* The weak reduction is a loop: each step returns the next state, and
++   `cbv_run` takes the steps. Written as mutually recursive tail calls, Poly/ML
++   can compile them, depending on what it inlines, so that each leaves a frame
++   on the ML stack; a long evaluation then keeps everything it has computed
++   alive, and every garbage collection scans it. *)
++datatype cbv_state =
++    Wk of (thm * db fterm) * cbv_stack
++  | Up of (thm * db fterm) * cbv_stack
++  | Ants of thm * db fterm * thm list * (term * db fterm) list * (thm list -> thm) *
++            {Head : term, Args : (term * db fterm) list, Rws : db, Skip : int option} * cbv_stack
++  | Done of (thm * db fterm) * cbv_stack
++
++fun wk_step rws ((th,CLOS{Env, Term=App(a,args)}), stk) =
+   (* *Combination.* Descend into operator immediately. Descend into operand in
+-     the combination, i.e.: when applying `cbv_up`. *)
++     the combination, i.e.: when applying `up_step`. *)
+       let val (tha,stka) =
+             foldl (push_in_stk (curry mk_clos Env)) (th,stk) args in
+-      cbv_wk rws ((tha, mk_clos(Env,a)), stka)
++      Wk ((tha, mk_clos(Env,a)), stka)
+       end
+   (* *Abstraction.* Descend into the body. *)
+-  | cbv_wk rws ((th,CLOS{Env, Term=Abs body}),
++  | wk_step rws ((th,CLOS{Env, Term=Abs body}),
+             Cbv_rator{Rand=(mka,(thb,cl)), Ctx=s'}) =
+-      cbv_wk rws ((beta_thm(mka th thb), mk_clos(cl :: Env, body)), s')
++      Wk ((beta_thm(mka th thb), mk_clos(cl :: Env, body)), s')
+   (* Combination where the operator is a constant that we can reduce. *)
+-  | cbv_wk rws ((th,CST cargs), stk) =
++  | wk_step rws ((th,CST cargs), stk) =
+       let
+         val (reduced_p, t', cl', ants, mk_thm) = reduce_cst rws (th, cargs)
+       in
+         if reduced_p then
+-          prove_ants rws (th, cl', [], ants, mk_thm, cargs, stk)
++          Ants (th, cl', [], ants, mk_thm, cargs, stk)
+         else
+-          cbv_up rws ((th, cl'), stk)
++          Up ((th, cl'), stk)
+       end
+-  | cbv_wk rws (clos, stk) = cbv_up rws (clos,stk)
++  | wk_step rws (clos, stk) = Up (clos,stk)
+ 
+-and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, cargs, stk) =
++fun ants_step rws (th, cl, proved_acc, ants_left, mk_thm, cargs, stk) =
+   case ants_left of
+     (* All antecedents proved. *)
+-    [] => cbv_wk rws ((mk_thm (rev proved_acc), cl), stk)
++    [] => Wk ((mk_thm (rev proved_acc), cl), stk)
+   | ((ant, ant_cl)::ants_rest) =>
+     (* Try to prove the first remaining antecedent. Leave the rest in the
+     continuation. *)
+-    cbv_wk rws ((refl_thm ant, ant_cl),
++    Wk ((refl_thm ant, ant_cl),
+             Cbv_ant { Thm = th,
+                       Cl = cl,
+                       Proved = proved_acc,
+@@ -176,19 +188,19 @@ and prove_ants rws (th, cl, proved_acc, ants_left, mk_thm, cargs, stk) =
+    - An application to a NEUTR can be rebuilt only if the argument has been
+      strongly reduced, which we now for sure only if itself is a NEUTR.
+ *)
+-and cbv_up rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
++fun up_step rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
+   (* We have already descended into the operator. Now descend into the
+   operand. *)
+       let val new_state = (clos, Cbv_rand{Rator=(mka,false,hcl), Ctx=Ctx}) in
+-      if is_skip hcl then cbv_up rws new_state else cbv_wk rws new_state
++      if is_skip hcl then Up new_state else Wk new_state
+       end
+   (* We have already descended into the operator and operand. Schedule the
+   application for being reduced with the equation for the head constant. *)
+-  | cbv_up rws ((thb,v), Cbv_rand{Rator=(mka,false,(th,CST cargs)), Ctx=stk}) =
+-      cbv_wk rws ((mka th thb, comb_ct cargs (rhs_concl thb, v)), stk)
+-  | cbv_up rws ((thb,NEUTR), Cbv_rand{Rator=(mka,false,(th,NEUTR)), Ctx=stk}) =
+-      cbv_up rws ((mka th thb, NEUTR), stk)
+-  | cbv_up rws ((current_thm, _),
++  | up_step rws ((thb,v), Cbv_rand{Rator=(mka,false,(th,CST cargs)), Ctx=stk}) =
++      Wk ((mka th thb, comb_ct cargs (rhs_concl thb, v)), stk)
++  | up_step rws ((thb,NEUTR), Cbv_rand{Rator=(mka,false,(th,NEUTR)), Ctx=stk}) =
++      Up ((mka th thb, NEUTR), stk)
++  | up_step rws ((current_thm, _),
+             Cbv_ant {Thm=thm,Cl,Proved,Pending,Mk_thm,Const_info,Ctx}) =
+       let
+         fun next_rw () =
+@@ -197,7 +209,7 @@ and cbv_up rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
+           the stack. *)
+           case Const_info of
+             {Head, Args, Rws=Try{Hcst,Rws=Rewrite rls,Tail},Skip} =>
+-              cbv_wk rws ((thm, CST {Head=Head,Args=Args,Rws=Tail,Skip=Skip}),Ctx)
++              Wk ((thm, CST {Head=Head,Args=Args,Rws=Tail,Skip=Skip}),Ctx)
+           | _ => raise DEAD_CODE "cbv_wk"
+       in
+         case Ctx of
+@@ -205,14 +217,23 @@ and cbv_up rws (hcl, Cbv_rator{Rand=(mka,clos), Ctx}) =
+              (if aconv T (rhs (concl current_thm)) then
+                 (* This antecedent proved. Add it to the accumulator and try to
+                 prove next antecedent. *)
+-                prove_ants rws (thm,Cl,current_thm::Proved,Pending,Mk_thm,Const_info,Ctx)
++                Ants (thm,Cl,current_thm::Proved,Pending,Mk_thm,Const_info,Ctx)
+               else
+                 (* The current antecedent did not reduce to `T`; abandon this
+                 rewrite rule. *)
+                 next_rw ())
+          | _ => next_rw ()
+       end
+-  | cbv_up _ (clos, stk) = (clos,stk)
++  | up_step _ (clos, stk) = Done (clos,stk)
++
++fun cbv_run rws s =
++  case s of
++    Wk x => cbv_run rws (wk_step rws x)
++  | Up x => cbv_run rws (up_step rws x)
++  | Ants x => cbv_run rws (ants_step rws x)
++  | Done r => r
++
++fun cbv_wk rws x = cbv_run rws (Wk x)
+ 
+ (*---------------------------------------------------------------------------
+  * [strong] continues the reduction of a term in head normal form under
