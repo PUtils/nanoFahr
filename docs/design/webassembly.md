@@ -1,7 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly</h1>
 
 **Status: 2026-11-29. A tested, unproved route is built: `web/`, used by microFahr's `mfc --target web`. The proved route chosen is
-(d), below, and it is in progress in `hol/wasm`: the expression theorem is proved, and nothing yet about statements, calls or the runner.**
+(d), below, and it is in progress in `hol/wasm`: the compiler is proved, statements, calls and host calls included, and not yet applied to the runner, so no page runs proved code.**
 
 The proved runner is Arm64 code, and CakeML has no WebAssembly backend, so nothing proved runs in a web page. This page records what
 was measured, the routes to a page, what each costs, and which is recommended for a proved one. [TRUST.md](../../TRUST.md#what-a-web-page-has-and-does-not-have)
@@ -85,9 +85,9 @@ the proof needs none of the stack frames and labels that CakeML's stackLang to W
 take a clock tick for a call and for each pass of a loop, Pancake's `While` before the body and WebAssembly's `loop` after it.
 
 It is built in [hol/wasm](../../hol/wasm/README.md): CakeML's WebAssembly semantics from its `wasm` branch, with imported functions
-added as Pancake's `ExtCall`, and `pan_to_wasm`, with `compile_exp_correct` proved. Left to do, in order: the statement theorem,
-calls and `ExtCall`, the theorem for a whole program joined to `nfrun_compiled_correct`'s Pancake statement, the module's binary
-encoding, and the page loading it in place of `web/`'s. What stays trusted is the semantics, as WebAssembly's, and the browser's
+added as Pancake's `ExtCall`, and `pan_to_wasm`, proved correct by `compile_prog_correct`. Left to do, in order: running the semantics and an engine
+on the same programs, the theorem for a whole program joined to the runner's Pancake theorem, `main_correct`, the module's binary encoding,
+and the page loading it in place of `web/`'s. What stays trusted is the semantics, as WebAssembly's, and the browser's
 engine, as the CPU is on Arm64.
 
 ## Recommendation

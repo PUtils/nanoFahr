@@ -1,6 +1,7 @@
 <h1><img src="../../docs/logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly, in HOL4</h1>
 
-**In progress. `panToWasmProof` proves `compile_exp_correct`: every expression pan_to_wasm compiles pushes the word Pancake evaluates it to. Statements, calls and the whole runner are not done.** The aim, as
+**In progress. Proved: `compile_prog_correct`, that code `pan_to_wasm` compiles runs as its Pancake does, calls and host calls included.
+Not done: the runner itself, the module's bytes, and the page. No page runs code this is about.** The aim, as
 [webassembly.md](../../docs/design/webassembly.md) says: compile the Pancake the runner is written in to WebAssembly, and prove the
 result runs as the Pancake does, so a web page runs the proved runner and not the tested C in `web/`.
 
@@ -8,7 +9,14 @@ result runs as the Pancake does, so a web page runs the proved runner and not th
 |---|---|
 | `wasmLangScript.sml`, `wasm_sem_commonScript.sml`, `wasmSemScript.sml`, `ancillaryOpsScript.sml` | A WebAssembly 1.0 syntax and functional big-step semantics, from CakeML's `wasm` branch (commit `41bf4ae`). Changes are marked `nanoFahr:` |
 | `panToWasmScript.sml` | `pan_to_wasm`: the runner's Pancake subset to WebAssembly |
-| `panToWasmProofScript.sml` | Its correctness against `panSem` |
+| `panToWasmProofScript.sml` | Expressions: `compile_exp_correct`, the code for an expression pushes the word Pancake's `eval` gives |
+| `panToWasmMemScript.sml` | Memory: Pancake's words and WebAssembly's bytes stay the same memory through stores and host calls |
+| `panToWasmStmtScript.sml` | Statements: `compile_prog_correct`. Where Pancake's `evaluate` ends without an error and without running out of clock, the compiled code ends the same way, with the same memory, variables and host state, and at least as much clock left |
+| `panToWasmChecksScript.sml` | Fails the build if any theorem here rests on a cheat, an oracle or an axiom |
+
+`compile_prog_correct` starts from related states: `glob` (memory, host and code match, Pancake's addresses in memory are multiples of 8, and
+WebAssembly's memory is under 4 GiB) and `locs` (every variable is a word, in a local of its own). That the runner starts in such states is
+still to be proved. It says nothing about runs that Pancake's clock cuts short, so nothing yet about a program that never stops.
 
 **Changes to the semantics.** The original has no imported functions. Here a function index below the number of imports is a host
 call with Pancake's `ExtCall` behaviour: four i32 arguments, two byte arrays read from memory, `call_FFI`, the second array written
