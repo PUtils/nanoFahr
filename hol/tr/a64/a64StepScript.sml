@@ -19,11 +19,13 @@ Definition word_at_def:
     m a = (7 >< 0) w /\ m (a + 1w) = (15 >< 8) w /\ m (a + 2w) = (23 >< 16) w /\ m (a + 3w) = (31 >< 24) w
 End
 
-(* What every step lemma asks of the state: user mode, little-endian, no exception pending, the pc on an instruction, and stack
-   alignment checking off (the backend never uses the stack pointer as a base). *)
+(* What every step lemma asks of the state: user mode, little-endian, no exception pending, the pc on an instruction, stack
+   alignment checking off (the backend never uses the stack pointer as a base), and address tagging off, which arm8_stepLib asks of
+   branches. (With tagging on, the model clears a target's top byte, which is 0 already in any user-space code address.) *)
 Definition a64_ok_def:
   a64_ok (ms : arm8_state) <=>
-    aligned 2 ms.PC /\ ms.exception = NoException /\ ms.PSTATE.EL = 0w /\ ~ms.SCTLR_EL1.E0E /\ ~ms.SCTLR_EL1.SA0
+    aligned 2 ms.PC /\ ms.exception = NoException /\ ms.PSTATE.EL = 0w /\ ~ms.SCTLR_EL1.E0E /\ ~ms.SCTLR_EL1.SA0 /\
+    ~ms.TCR_EL1.TBI0 /\ ~ms.TCR_EL1.TBI1
 End
 
 (* An instruction's encoding; one the model cannot encode is 0w, which decodes to nothing the backend uses. *)
@@ -38,20 +40,50 @@ End
 
 (* ---- The machinery ---- *)
 
+(* What a branch's 19- or 26-bit field stands for: a distance in instructions, in bytes. *)
+Definition off19_def:
+  off19 (d : 19 word) : word64 = sw2sw ((d @@ (0w:word2)) : 21 word)
+End
+
+Definition off26_def:
+  off26 (d : 26 word) : word64 = sw2sw ((d @@ (0w:word2)) : 28 word)
+End
+
+Theorem field_eqs[local]:
+  (!w : 19 word. (20 >< 2) (sw2sw ((w @@ (0w:word2)) : 21 word) : word64) = w) /\
+  (!w : 26 word. (27 >< 2) (sw2sw ((w @@ (0w:word2)) : 28 word) : word64) = w) /\
+  (!w : word12. (11 >< 0) (w2w w : word64) = w) /\
+  (!w : word12. (w2w w : word64) && 0xFFFFFFFFFFFFF000w = 0w)
+Proof
+  rpt conj_tac >> BBLAST_TAC
+QED
+
+(* The masks the alignment tests use, as the model encodes and decodes them. *)
+val () = computeLib.add_funs [arm8Theory.CountTrailing_def, arm8Theory.EncodeBitMaskAux_def, arm8Theory.EncodeBitMask_def,
+  arm8Theory.DecodeBitMasks_def, arm8Theory.HighestSetBit_def, arm8Theory.Ones_def, arm8Theory.Replicate_def];
+val masks = map EVAL [``EncodeBitMask (7w:word64)``, ``EncodeBitMask (3w:word64)``, ``EncodeBitMask (1w:word64)``];
+
 val enc_rw = [arm8Theory.Encode_def, arm8Theory.e_data_def, arm8Theory.e_sf_def, arm8Theory.EncodeLogicalOp_def,
   arm8Theory.e_load_store_def, arm8Theory.e_LoadStoreRegister_def, arm8Theory.e_LoadStoreImmediate_def,
   arm8Theory.e_branch_def, arm8Theory.ShiftType2num_thm, arm8Theory.MemOp2num_thm, arm8Theory.ExtendType2num_thm,
-  arm8Theory.LogicalOp2num_thm, arm8Theory.MoveWideOp2num_thm, arm8Theory.BranchType2num_thm, LET_THM];
+  arm8Theory.LogicalOp2num_thm, arm8Theory.MoveWideOp2num_thm, arm8Theory.BranchType2num_thm, LET_THM, off19_def, off26_def,
+  field_eqs] @ masks;
 
 val bool1 = rhs o concl o blastLib.BBLAST_CONV o fcpSyntax.mk_fcp_index;
 fun bits w = List.tabulate (32, fn i => bool1 (w, numLib.term_of_int (31 - i)));
 fun enc_thm ast = SIMP_CONV (srw_ss()) enc_rw (mk_comb (prim_mk_const {Thy = "arm8", Name = "Encode"}, ast));
 
+(* A step theorem for a logical immediate asks what its mask decodes to: the answer, evaluated. *)
+fun mask_inst th =
+  case List.find (can (find_term (same_const ``DecodeBitMasks``))) (hyp th) of
+    NONE => th
+  | SOME h => let val ev = EVAL (lhs h) in PROVE_HYP ev (INST (fst (match_term (rhs h) (rhs (concl ev)))) th) end;
+
 (* The model's step theorems for ast, with its register fields as variables. *)
 fun step_thms ast =
   let val eth = enc_thm ast
       val w = rand (rhs (concl eth))
-  in (eth, arm8_stepLib.arm8_step (listSyntax.mk_list (bits w, Type.bool))) end;
+  in (eth, map mask_inst (arm8_stepLib.arm8_step (listSyntax.mk_list (bits w, Type.bool)))) end;
 
 Theorem v2w5[local]:
   !w:word5. v2w [w ' 4; w ' 3; w ' 2; w ' 1; w ' 0] = w
@@ -74,6 +106,27 @@ QED
 Theorem v2w16[local]:
   !w:word16. v2w [w ' 15; w ' 14; w ' 13; w ' 12; w ' 11; w ' 10; w ' 9; w ' 8; w ' 7; w ' 6; w ' 5; w ' 4; w ' 3; w ' 2;
                   w ' 1; w ' 0] = w
+Proof
+  BBLAST_TAC
+QED
+
+Theorem v2w12[local]:
+  !w : word12. v2w [w ' 11; w ' 10; w ' 9; w ' 8; w ' 7;
+      w ' 6; w ' 5; w ' 4; w ' 3; w ' 2; w ' 1; w ' 0] = w
+Proof
+  BBLAST_TAC
+QED
+
+Theorem v2w21[local]:
+  !w : 19 word. v2w [w ' 18; w ' 17; w ' 16; w ' 15; w ' 14; w ' 13; w ' 12; w ' 11; w ' 10; w ' 9; w ' 8; w ' 7;
+      w ' 6; w ' 5; w ' 4; w ' 3; w ' 2; w ' 1; w ' 0; F; F] = (w @@ (0w:word2)) : 21 word
+Proof
+  BBLAST_TAC
+QED
+
+Theorem v2w28[local]:
+  !w : 26 word. v2w [w ' 25; w ' 24; w ' 23; w ' 22; w ' 21; w ' 20; w ' 19; w ' 18; w ' 17; w ' 16; w ' 15; w ' 14; w ' 13; w ' 12; w ' 11; w ' 10; w ' 9; w ' 8; w ' 7;
+      w ' 6; w ' 5; w ' 4; w ' 3; w ' 2; w ' 1; w ' 0; F; F] = (w @@ (0w:word2)) : 28 word
 Proof
   BBLAST_TAC
 QED
@@ -107,7 +160,7 @@ End
 val flag_defs = List.map (#1 o #2) (List.filter (fn ((_, n), _) => String.isSuffix "_def" n)
                                       (DB.find "CARRY_OUT" @ DB.find "OVERFLOW"));
 
-val simp_rws = [v2w5, v2w4, v2w2, v2w16, ShiftValue_n, set_x_def, DecodeRegExtend3, arm8_stepTheory.ExtendValue_0,
+val simp_rws = [v2w5, v2w4, v2w2, v2w16, v2w12, v2w21, v2w28, off19_def, off26_def, ShiftValue_n, set_x_def, DecodeRegExtend3, arm8_stepTheory.ExtendValue_0,
                 arm8_stepTheory.ExtendWord, sub_flags_def];
 
 (* Proves a step lemma for the instruction ast: the bytes from word_at, the state from a64_ok, and the one step theorem whose
@@ -267,6 +320,108 @@ Theorem step_csinc:
     (if ConditionTest (cnd, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) then 0w else 1w))
 Proof
   step_tac [] ``Data (ConditionalSelect@64 (1w, F, T, cnd:word4, 31w, 31w, ra:word5))``
+QED
+
+(* ---- A 12-bit immediate added or subtracted ---- *)
+
+Theorem step_addi:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, F, F, w2w (i:word12), rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra (ms.REG rb + w2w i))
+Proof
+  step_tac [] ``Data (AddSubImmediate@64 (1w, F, F, w2w (i:word12), rb:word5, ra:word5))``
+QED
+
+(* subs xa, xb, #i: the difference and its flags. *)
+Theorem step_subsi:
+  ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, T, T, w2w (i:word12), rb, ra)))) ==>
+  NextStateARM8 ms =
+    SOME (ms with <| PC := ms.PC + 4w ; PSTATE := sub_flags ms.PSTATE (ms.REG rb) (w2w i) ;
+                     REG := (ra =+ ms.REG rb - w2w i) ms.REG ; branch_hint := NONE |>)
+Proof
+  step_tac [wordsTheory.ADD_WITH_CARRY_SUB, sub_zero] ``Data (AddSubImmediate@64 (1w, T, T, w2w (i:word12), rb:word5, ra:word5))``
+QED
+
+(* ---- tst xb, #m, for the low bits an aligned address has clear ---- *)
+
+Definition and_flags_def:
+  and_flags (p : ProcState) (x : word64) = p with <| N := word_msb x ; Z := (x = 0w) ; C := F ; V := F |>
+End
+
+Theorem step_tst1:
+  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 1w, rb, 31w)))) ==>
+  NextStateARM8 ms =
+    SOME (ms with <| PC := ms.PC + 4w ; PSTATE := and_flags ms.PSTATE (ms.REG rb && 1w) ; branch_hint := NONE |>)
+Proof
+  step_tac [and_flags_def] ``Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 1w, rb:word5, 31w))``
+QED
+
+Theorem step_tst3:
+  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 3w, rb, 31w)))) ==>
+  NextStateARM8 ms =
+    SOME (ms with <| PC := ms.PC + 4w ; PSTATE := and_flags ms.PSTATE (ms.REG rb && 3w) ; branch_hint := NONE |>)
+Proof
+  step_tac [and_flags_def] ``Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 3w, rb:word5, 31w))``
+QED
+
+Theorem step_tst7:
+  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 7w, rb, 31w)))) ==>
+  NextStateARM8 ms =
+    SOME (ms with <| PC := ms.PC + 4w ; PSTATE := and_flags ms.PSTATE (ms.REG rb && 7w) ; branch_hint := NONE |>)
+Proof
+  step_tac [and_flags_def] ``Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 7w, rb:word5, 31w))``
+QED
+
+(* ---- Branches ---- *)
+
+(* The state after a branch taken to t, and after one not taken. *)
+Definition goto_pc_def:
+  goto_pc (ms : arm8_state) t = ms with <| PC := t ; branch_hint := SOME BranchType_JMP |>
+End
+
+Definition next_pc_def:
+  next_pc (ms : arm8_state) = ms with <| PC := ms.PC + 4w ; branch_hint := NONE |>
+End
+
+Theorem step_b:
+  a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchImmediate (off26 d, BranchType_JMP)))) ==>
+  NextStateARM8 ms = SOME (goto_pc ms (ms.PC + off26 d))
+Proof
+  step_tac [goto_pc_def] ``Branch (BranchImmediate (off26 (d : 26 word), BranchType_JMP))``
+QED
+
+Theorem step_br:
+  rb <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchRegister (rb, BranchType_JMP)))) ==>
+  NextStateARM8 ms = SOME (goto_pc ms (ms.REG rb))
+Proof
+  step_tac [goto_pc_def] ``Branch (BranchRegister (rb:word5, BranchType_JMP))``
+QED
+
+Theorem step_bcond:
+  a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (BranchConditional (off19 d, cnd)))) ==>
+  NextStateARM8 ms =
+    SOME (if ConditionTest (cnd, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) then goto_pc ms (ms.PC + off19 d)
+          else next_pc ms)
+Proof
+  Cases_on `ConditionTest (cnd, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V)` >>
+  step_tac [goto_pc_def, next_pc_def] ``Branch (BranchConditional (off19 (d : 19 word), cnd:word4))``
+QED
+
+Theorem step_cbz:
+  rt <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (CompareAndBranch@64 (1w, T, off19 d, rt)))) ==>
+  NextStateARM8 ms = SOME (if ms.REG rt = 0w then goto_pc ms (ms.PC + off19 d) else next_pc ms)
+Proof
+  Cases_on `ms.REG rt = 0w` >>
+  step_tac [goto_pc_def, next_pc_def] ``Branch (CompareAndBranch@64 (1w, T, off19 (d : 19 word), rt:word5))``
+QED
+
+Theorem step_cbnz:
+  rt <> 31w /\ a64_ok ms /\ word_at ms.MEM ms.PC (enc (Branch (CompareAndBranch@64 (1w, F, off19 d, rt)))) ==>
+  NextStateARM8 ms = SOME (if ms.REG rt <> 0w then goto_pc ms (ms.PC + off19 d) else next_pc ms)
+Proof
+  Cases_on `ms.REG rt = 0w` >>
+  step_tac [goto_pc_def, next_pc_def] ``Branch (CompareAndBranch@64 (1w, F, off19 (d : 19 word), rt:word5))``
 QED
 
 (* ---- Byte loads and stores, at a base register plus an index register ---- *)

@@ -132,7 +132,7 @@ Definition ea_code_def:
     li_code 17w (sw2sw imm) ++ [Data (AddSubShiftedRegister@64 (1w, F, F, ShiftType_LSL, 17w, 0w, vreg b, 16w))]
 End
 
-Theorem code_at_append[local]:
+Theorem code_at_append:
   !xs a. code_at m a (xs ++ ys) <=> code_at m a xs /\ code_at m (a + n2w (4 * LENGTH xs)) ys
 Proof
   Induct >> rw [code_at_def, arithmeticTheory.MULT_SUC] >> eq_tac >> rw [] >> fs [GSYM wordsTheory.word_add_n2w] >>
@@ -165,7 +165,7 @@ Proof
   simp [arm8Theory.arm8_state_component_equality, combinTheory.UPDATE_COMMUTES]
 QED
 
-Theorem ea_len[local]:
+Theorem ea_len:
   LENGTH (ea_code b imm) = 5
 Proof
   simp [ea_code_def, li_code_def]
@@ -183,13 +183,13 @@ Definition store8_code_def:
     ea_code b imm ++ [LoadStore (LoadStoreRegister@8 (0w, F, MemOp_STORE, F, 16w, ExtendType_UXTX, 0, 1w, vreg a))]
 End
 
-Theorem mem_at[local]:
+Theorem mem_at:
   a64_mem p s ms /\ w2n (x : word64) < p.mem_size ==> ms.MEM (x + ms.REG 1w) = s.mem (w2n x)
 Proof
   rw [a64_mem_def] >> first_x_assum (qspec_then `w2n x` mp_tac) >> simp [wordsTheory.n2w_w2n, wordsTheory.WORD_ADD_COMM]
 QED
 
-Theorem load_le1[local]:
+Theorem load_le1:
   load_le m a 1 = w2w (m a)
 Proof
   rewrite_tac [arithmeticTheory.ONE, load_le_def] >> simp []
@@ -244,21 +244,21 @@ fun bytes_tac n =
   asm_rewrite_tac [];
 
 (* What the model reads at x through x1 is load_le of the instance's bytes from w2n x. *)
-Theorem mem_half_at[local]:
+Theorem mem_half_at:
   a64_mem p s ms /\ w2n (x : word64) + 2 <= p.mem_size ==>
   w2w (mem_half ms.MEM (x + ms.REG 1w)) : word64 = load_le s.mem (w2n x) 2
 Proof
   bytes_tac 2 >> CONV_TAC (RAND_CONV EVAL) >> simp [] >> BBLAST_TAC
 QED
 
-Theorem mem_word_at[local]:
+Theorem mem_word_at:
   a64_mem p s ms /\ w2n (x : word64) + 4 <= p.mem_size ==>
   w2w (mem_word ms.MEM (x + ms.REG 1w)) : word64 = load_le s.mem (w2n x) 4
 Proof
   bytes_tac 4 >> CONV_TAC (RAND_CONV EVAL) >> simp [] >> BBLAST_TAC
 QED
 
-Theorem mem_dword_at[local]:
+Theorem mem_dword_at:
   a64_mem p s ms /\ w2n (x : word64) + 8 <= p.mem_size ==>
   mem_dword ms.MEM (x + ms.REG 1w) = load_le s.mem (w2n x) 8
 Proof
@@ -345,7 +345,7 @@ Proof
 QED
 
 (* One byte written at x through x1 is mem_write of the instance's memory at w2n x. *)
-Theorem mem_write1[local]:
+Theorem mem_write1:
   a64_mem p s ms /\ w2n (x : word64) < p.mem_size /\ ms'.REG 1w = ms.REG 1w /\
   ms'.MEM = (x + ms.REG 1w =+ w2w v) ms.MEM ==>
   a64_mem p (s with mem := mem_write s.mem (w2n x) 1 v) ms'
@@ -424,7 +424,7 @@ fun write_tac n =
   rw [] >> fs [byte_of_def] >> TRY BBLAST_TAC >> rfs []
   end;
 
-Theorem mem_write2[local]:
+Theorem mem_write2:
   a64_mem p s ms /\ w2n (x : word64) + 2 <= p.mem_size /\ ms'.REG 1w = ms.REG 1w /\
   ms'.MEM = (x + ms.REG 1w + 1w =+ (15 >< 8) (w2w v : word16)) ((x + ms.REG 1w =+ (7 >< 0) (w2w v : word16)) (ms.MEM)) ==>
   a64_mem p (s with mem := mem_write s.mem (w2n x) 2 v) ms'
@@ -432,7 +432,7 @@ Proof
   write_tac 2
 QED
 
-Theorem mem_write4[local]:
+Theorem mem_write4:
   a64_mem p s ms /\ w2n (x : word64) + 4 <= p.mem_size /\ ms'.REG 1w = ms.REG 1w /\
   ms'.MEM = (x + ms.REG 1w + 3w =+ (31 >< 24) (w2w v : word32)) ((x + ms.REG 1w + 2w =+ (23 >< 16) (w2w v : word32)) ((x + ms.REG 1w + 1w =+ (15 >< 8) (w2w v : word32)) ((x + ms.REG 1w =+ (7 >< 0) (w2w v : word32)) (ms.MEM)))) ==>
   a64_mem p (s with mem := mem_write s.mem (w2n x) 4 v) ms'
@@ -440,7 +440,7 @@ Proof
   write_tac 4
 QED
 
-Theorem mem_write8[local]:
+Theorem mem_write8:
   a64_mem p s ms /\ w2n (x : word64) + 8 <= p.mem_size /\ ms'.REG 1w = ms.REG 1w /\
   ms'.MEM = (x + ms.REG 1w + 7w =+ (63 >< 56) v) ((x + ms.REG 1w + 6w =+ (55 >< 48) v) ((x + ms.REG 1w + 5w =+ (47 >< 40) v) ((x + ms.REG 1w + 4w =+ (39 >< 32) v) ((x + ms.REG 1w + 3w =+ (31 >< 24) v) ((x + ms.REG 1w + 2w =+ (23 >< 16) v) ((x + ms.REG 1w + 1w =+ (15 >< 8) v) ((x + ms.REG 1w =+ (7 >< 0) v) (ms.MEM)))))))) ==>
   a64_mem p (s with mem := mem_write s.mem (w2n x) 8 v) ms'
