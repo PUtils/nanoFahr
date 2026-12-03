@@ -48,7 +48,7 @@ QED
 
 Theorem blk_code_compute:
   blk_code p i l =
-    if l = 0 then handover (Const (n2w i)) else
+    if l = 0 then leave i else
     if l = 1 then last_code p.code_len i (tr_block p i) else
     Seq (mid_code i (FST (tr_block p i))) (blk_code p (i + 1) (l - 1))
 Proof

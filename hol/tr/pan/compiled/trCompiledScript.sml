@@ -28,7 +28,7 @@ Proof
   >> EVAL_TAC
 QED
 
-(* tr_main_correct at a clock above its bound, which depends only on the file, L and the fuel. *)
+(* tr_main_correct at a clock above its bound, which depends only on the file and the fuel. *)
 Theorem tr_semantics:
   (s : (64, 'ffi) panSem$state).code = FEMPTY /\ aligned 3 s.base_addr /\ s.top_addr = s.base_addr + n2w (8 * nw) /\
   w2n s.base_addr + 8 * nw < 18446744073709551616 /\ (!y. y < 8 * nw /\ y MOD 8 = 0 ==> s.base_addr + n2w y IN s.memaddrs) /\
@@ -45,7 +45,7 @@ Proof
   strip_tac >>
   qabbrev_tac `k = 3 * LENGTH fb + 100 +
     (case parse (args_lims ab) fb of
-       Accepted i => (300 + (L + 4) + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size +
+       Accepted i => (300 + 4 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size +
                      3 * i.i_code_len + 3 * LENGTH fb + 210
      | Rejected _ => 0)` >>
   qabbrev_tac `t = s with <| structs := []; code := tr_table L fb; clock := k; locals := FEMPTY |>` >>

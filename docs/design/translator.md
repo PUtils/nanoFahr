@@ -130,7 +130,9 @@ place, so the shape of the code matters more than anything else. Two shapes, mea
 
 - **A dispatch loop.** One `while` over a `pc` local; a binary tree on the pc picks the block; registers are locals, written back to
   `vm.pnk`'s control block only when an instruction the block does not translate is handed to `vm_step`, which also takes every trap
-  and every block the fuel does not cover, at the instruction concerned. One loop invariant proves it (`tr_body_correct`). `bench/ntl_proto.py` writes
+  and every block the fuel does not cover, at the instruction concerned. The program has one hand-over: such an instruction leaves the
+  blocks' loop with its pc, and the hand-over stands behind that loop, inside an outer one that starts the blocks again. `tr_body_correct`
+  proves it, with one invariant for both loops. `bench/ntl_proto.py` writes
   this shape from a `.nfb`, with blocks merged up to each jump and each jump target, and is checked against `vm_run` by `bench/check`.
 - **Structured loops**, as `bench/translated.pnk` is written by hand: the program's loops as Pancake `while` loops, so a loop's jumps
   cost no dispatch. Faster, but finding the loops in arbitrary control flow, and proving that, is the hardest part.
@@ -169,12 +171,13 @@ Ahead of time: no writable and executable memory at run time, which some platfor
   that the compiler gives code for it, so the second hypothesis is met, and `sieve_compiled_correct` is the theorem for those bytes, with
   one number for the heap it needs. [`run.sh`](../../hol/tr/pan/compiled/run.sh) links them with the runner's C side and compares them
   with `nfrun`: the same output and exit status on 311 runs, at every fuel from 0 to 300, at fuels across the run, and on a refusal. The
-  whole run takes 0.58 s of CPU time against `nfrun`'s 0.79 (best of 15, load 12, 2026-12-02), the 1.4 times the prototype measured.
+  whole run takes 0.51 s of CPU time against `nfrun`'s 0.75 (best of 15, load 6, 2026-12-03), 1.5 times as fast.
   The translated program is built for its one file. Given another, it would load that file and then run the code of the first, which is
   outside the theorem, so `nftr` must put the file in the program, or check it.
-- **What the compile costs.** Evaluating the translation and compiling it took about 27 minutes with the machine swapping, at 4.4 GB, and the
-  assembly is twice the size of `nfrun`'s. Every segment carries its own hand-over, which writes 18 words and reads 19 back, and a pc
-  inside a block has a block of its own. Sharing one hand-over is the first thing to change before larger files.
+- **What the compile costs.** Evaluating sieve's translation and compiling it in the logic takes 43 s, and the program is 49,944 bytes of
+  machine code, against `nfrun`'s 46,552. While every segment carried its own hand-over, which writes 18 words and reads 19 back, it took
+  6 minutes 49 of CPU time and gave 97,784 bytes. A pc inside a block still has a block of its own, so straight code is written several
+  times over, up to the block length.
 - **Code that arrives at run time**, such as a plugin, still runs on the proved interpreter. A JIT would be a separate, larger proof.
 - **Several instances.** `sys_run` interleaves single steps. A translated instance can run a schedule's steps only by running one step
   at a time, which is the interpreter's job; so `nf_sys_run` stays on `vm_step` until a schedule of whole slices is designed.

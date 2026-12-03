@@ -60,7 +60,7 @@ QED
 Theorem tr_body_spare:
   rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\
   core_in t.code /\ float_in t.code /\ t.locals = FEMPTY |+ («k», ValWord k) /\ host_ok t.ffi.oracle /\
-  (step_clock h p + L + 3) * (s.fuel + 1) + x <= t.clock ==>
+  (step_clock h p + 3) * (s.fuel + 1) + x <= t.clock ==>
   ?ck M'. x <= ck /\ ck <= t.clock /\ evaluate (tr_body L p, t) =
       (SOME (Return (ValWord 0w)),
        t with <| locals := FEMPTY; memory := M'; clock := ck; ffi := SND (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi) |>) /\
@@ -68,7 +68,6 @@ Theorem tr_body_spare:
     (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
 Proof
   strip_tac >>
-  `(step_clock h p + 3) * (s.fuel + 1) <= (step_clock h p + L + 3) * (s.fuel + 1)` by simp[LE_MULT_RCANCEL] >>
   qspecl_then [`k`, `r`, `m`, `c`, `h`, `t with clock := t.clock - x`, `p`, `s`] mp_tac
     (Q.GENL [`k`, `r`, `m`, `c`, `h`, `t`, `p`, `s`] vm_run_implements_run) >>
   impl_tac >- (simp_tac (srw_ss()) [] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> decide_tac) >>
@@ -119,7 +118,7 @@ Proof
 QED
 
 Theorem tr_runner:
-  core_in code /\ float_in code /\ tr_in L p code ==> runner_ok (:'ffi) (\pt p M. T) (L + 4) code p s
+  core_in code /\ float_in code /\ tr_in L p code ==> runner_ok (:'ffi) (\pt p M. T) 4 code p s
 Proof
   strip_tac >> simp_tac std_ss [runner_ok_def] >> conj_tac >> rpt strip_tac
   >- (qexistsl_tac [`t.clock - 1`, `t.memory`] >>
@@ -134,9 +133,9 @@ Proof
   `lookup_code t.code «vm_fast» [ValWord k; ValWord pt] =
      SOME (tr_fast_body, FEMPTY |+ («k», ValWord k) |+ («pt», ValWord pt), One) /\
    lookup_code t.code «tr» [ValWord k] = SOME (tr_body L p, FEMPTY |+ («k», ValWord k), One)` by metis_tac[lookup_tr] >>
-  `(step_clock h p + (L + 4)) * (s.fuel + 1) = (step_clock h p + L + 3) * (s.fuel + 1) + (s.fuel + 1)` by
+  `(step_clock h p + 4) * (s.fuel + 1) = (step_clock h p + 3) * (s.fuel + 1) + (s.fuel + 1)` by
     simp[RIGHT_ADD_DISTRIB, LEFT_ADD_DISTRIB] >>
-  `2 <= t.clock /\ (step_clock h p + L + 3) * (s.fuel + 1) + x <= t.clock - 2` by decide_tac >>
+  `2 <= t.clock /\ (step_clock h p + 3) * (s.fuel + 1) + x <= t.clock - 2` by decide_tac >>
   qspecl_then [`k`, `r`, `m`, `c`, `h`, `t with <| clock := t.clock - 2; locals := FEMPTY |+ («k», ValWord k) |>`, `p`, `s`, `x`] mp_tac
     (Q.GENL [`k`, `r`, `m`, `c`, `h`, `t`, `p`, `s`, `x`] tr_body_spare) >>
   impl_tac >- (simp_tac (srw_ss()) [] >> metis_tac[]) >>
@@ -176,18 +175,18 @@ Theorem tr_main_correct:
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
-       (300 + (L + 4) + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len +
+       (300 + 4 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len +
          3 * LENGTH fb + 210 <= t.clock) ==>
   ?ffi0 t'. ffi0.oracle = t.ffi.oracle /\
     evaluate (main_body, t) = (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)), t') /\
     t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
 Proof
   strip_tac >>
-  qspecl_then [`t`, `nw`, `ab`, `allow`, `fb`, `\pt p M. T`, `L + 4`] mp_tac
+  qspecl_then [`t`, `nw`, `ab`, `allow`, `fb`, `\pt p M. T`, `4`] mp_tac
     (Q.GENL [`t`, `nw`, `ab`, `allow`, `fb`, `prepd`, `rc`] main_runs) >>
   impl_tac
   >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> gen_tac >> strip_tac >> first_x_assum drule >> strip_tac >>
       rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
-      drule parse_image >> disch_then SUBST1_TAC >> irule tr_runner >> rpt conj_tac >> first_assum ACCEPT_TAC) >>
+      drule parse_image >> disch_then SUBST1_TAC >> irule tr_runner >> rpt conj_tac >> TRY (qexists_tac `L`) >> first_assum ACCEPT_TAC) >>
   rewrite_tac[]
 QED

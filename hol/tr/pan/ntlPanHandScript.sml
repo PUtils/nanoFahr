@@ -195,24 +195,18 @@ QED
 
 (* ---- One pass of the loop's body ---- *)
 
-(* What a pass leaves: the machine some steps on, the memory changed only where the VM writes, no more clock than bc spent; and either
+(* What a pass leaves: the machine some steps on, the memory changed only where the VM writes, no more clock than bc a step; and either
    the machine still runs, with its registers, pc and fuel in the locals, and the loop goes on, or it stopped, with memory representing
    it, and the loop ends. *)
 Definition iter_ok_def:
   iter_ok fo k r m c h p bc s (t : (64, 'ffi) panSem$state) (res : 64 result option # (64, 'ffi) panSem$state) <=>
     ?L M ck n s' w'. SND res = t with <| locals := L; memory := M; clock := ck; ffi := w' |> /\
-      ck <= t.clock /\ t.clock <= ck + bc /\ frame k r m h p M t.memory /\ 0 < n /\
+      ck <= t.clock /\ t.clock <= ck + bc * n /\ frame k r m h p M t.memory /\ 0 < n /\
       run fo ffi_hosts n p s t.ffi = (s', w') /\
       ((FST res = SOME Continue /\ s'.stat = Running /\ n + s'.fuel <= s.fuel /\ s'.pc < 2 ** 64 /\ trel k r m c h p s' (SND res) /\
         FLOOKUP L «pc» = SOME (ValWord (n2w s'.pc))) \/
        (FST res = SOME Break /\ s'.stat <> Running /\ n <= s.fuel + 1 /\ rep k r m c h M t.memaddrs t.be p s'))
 End
-
-Theorem iter_ok_mono:
-  iter_ok fo k r m c h p bc s t res /\ bc <= bc' ==> iter_ok fo k r m c h p bc' s t res
-Proof
-  rw[iter_ok_def] >> qexistsl_tac [`L`, `M`, `ck`, `n`, `s'`, `w'`] >> fs[]
-QED
 
 Theorem run_one:
   run fo host 1 p s w = step fo host p s w

@@ -58,6 +58,12 @@ Proof
   simp ([handover_def, flush_def, reload_def, EVAL ``COUNT_LIST 16``, seqs_def] @ good)
 QED
 
+Theorem leave_good[local]:
+  gp (leave j)
+Proof
+  simp (leave_def :: good)
+QED
+
 Theorem op_code_good[local]:
   op_code op = SOME b ==> gp b
 Proof
@@ -86,19 +92,19 @@ Theorem last_good[local]:
   gp (last_code n j b)
 Proof
   Cases_on `b` >> simp[last_code_def] >> every_case_tac >> imp_res_tac seg_body_good >> imp_res_tac exit_code_good >>
-  simp (handover_good :: good)
+  simp (leave_good :: good)
 QED
 
 Theorem mid_good[local]:
   gp (mid_code j ops)
 Proof
-  simp[mid_code_def] >> every_case_tac >> imp_res_tac seg_body_good >> simp (handover_good :: good)
+  simp[mid_code_def] >> every_case_tac >> imp_res_tac seg_body_good >> simp (leave_good :: good)
 QED
 
 Theorem blk_good[local]:
   !l i. gp (blk_code p i l)
 Proof
-  Induct >- simp (blk_code_def :: handover_good :: good) >> Cases_on `l` >> simp [blk_code_def, last_good, mid_good, gp_progs]
+  Induct >- simp (blk_code_def :: leave_good :: good) >> Cases_on `l` >> simp [blk_code_def, last_good, mid_good, gp_progs]
 QED
 
 Theorem tree_good[local]:
@@ -110,7 +116,7 @@ QED
 Theorem tr_body_good:
   gp (tr_body L p)
 Proof
-  simp ([tr_body_def, loop_body_def, EVAL ``COUNT_LIST 16``, decs_def, handover_good, tree_good, blk_good] @ good)
+  simp ([tr_body_def, loop_body_def, blocks_def, EVAL ``COUNT_LIST 16``, decs_def, handover_good, tree_good, blk_good] @ good)
 QED
 
 (* ---- The code side conditions ---- *)

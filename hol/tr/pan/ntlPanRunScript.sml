@@ -1,5 +1,5 @@
-(* Backend A's function, proved: a segment is one machine step or a hand-over; a block is as many steps as it covers; the tree finds
-   the block for the pc; the loop runs the machine until it stops; and tr_body leaves the control block as run leaves the machine. *)
+(* Backend A's function, proved: a segment is one machine step or leaves the blocks' loop; a block is as many steps as it covers; the
+   tree finds the block for the pc; the blocks' loop and the hand-over behind it run the machine until it stops; and tr_body leaves the control block as run leaves the machine. *)
 Theory ntlPanRun
 Ancestors
   panSem panLang vmProg machine theorems vmStep vmLoop ntl ntlMerge ntlPan ntlPanOps ntlPanStep ntlPanHand
@@ -146,7 +146,7 @@ QED
 
 (* A segment: its guard, and when the guard is 0, its body inline. *)
 Theorem seg_correct:
-  trel k r m c h p s t /\ seg_body (NCharge 1 j :: rest) = SOME (g, b) /\ core_in t.code /\ t.clock <> 0 ==>
+  trel k r m c h p s t /\ seg_body (NCharge 1 j :: rest) = SOME (g, b) /\ core_in t.code /\ s.fuel <= t.clock ==>
   ?w. eval t g = SOME (ValWord w) /\ (w = 0w ==> inl_ok fo ffi_hosts k r m c h p (NCharge 1 j :: rest) s t.ffi t (evaluate (b, t)))
 Proof
   rpt strip_tac >> `s.fuel < 2 ** 64` by fs[trel_def] >>
@@ -158,17 +158,28 @@ Proof
   drule_all oob_eval >> disch_then (qspec_then `imm` strip_assume_tac) >>
   rename1 `eval t (oob bb imm nb) = SOME (ValWord w2)` >>
   qexists_tac `(if s.fuel = 0 then 1w else 0w) || w2` >> simp[or_eval, or_zero] >> rw[] >>
-  irule seg_c >> fs[]
+  `s.fuel <> 0` by (strip_tac >> fs[]) >> `t.clock <> 0` by decide_tac >> irule seg_c >> fs[]
 QED
 
 (* ---- Segments, blocks ---- *)
 
-Theorem iter_ok_cons:
-  step fo ffi_hosts p s t.ffi = (s1, t.ffi) /\ s1.stat = Running /\ s1.fuel + 1 = s.fuel /\ ck1 <= t.clock /\ t.clock <= ck1 + 1 /\
-  frame k r m h p M1 t.memory /\ iter_ok fo k r m c h p bc s1 (t with <| locals := L1; memory := M1; clock := ck1 |>) res ==>
-  iter_ok fo k r m c h p (bc + 1) s t res
+(* What a block leaves: the machine some steps on, all of them inline, so nothing of the host and at most a tick a step, with its
+   registers, pc and fuel in the locals; and it goes round the blocks' loop, having taken a step, or leaves it. *)
+Definition blk_ok_def:
+  blk_ok fo k r m c h p s (t : (64, 'ffi) panSem$state) (res : 64 result option # (64, 'ffi) panSem$state) <=>
+    ?lc M ck n s'. SND res = t with <| locals := lc; memory := M; clock := ck |> /\
+      ck <= t.clock /\ t.clock <= ck + n /\ frame k r m h p M t.memory /\
+      run fo ffi_hosts n p s t.ffi = (s', t.ffi) /\ n + s'.fuel = s.fuel /\ s'.pc < 2 ** 64 /\
+      trel k r m c h p s' (SND res) /\ FLOOKUP lc «pc» = SOME (ValWord (n2w s'.pc)) /\
+      (FST res = SOME Continue /\ 0 < n \/ FST res = SOME Break)
+End
+
+Theorem blk_ok_cons:
+  step fo ffi_hosts p s t.ffi = (s1, t.ffi) /\ s1.fuel + 1 = s.fuel /\ ck1 <= t.clock /\ t.clock <= ck1 + 1 /\
+  frame k r m h p M1 t.memory /\ blk_ok fo k r m c h p s1 (t with <| locals := L1; memory := M1; clock := ck1 |>) res ==>
+  blk_ok fo k r m c h p s t res
 Proof
-  rw[iter_ok_def] >> qexistsl_tac [`L`, `M`, `ck`, `SUC n`, `s'`, `w'`] >> fs[run_def] >>
+  rw[blk_ok_def] >> qexistsl_tac [`lc`, `M`, `ck`, `SUC n`, `s'`] >> fs[run_def] >>
   `frame k r m h p M t.memory` by metis_tac[frame_trans] >> simp[]
 QED
 
@@ -178,28 +189,37 @@ Proof
   rw[trel_def, layout_def] >> decide_tac
 QED
 
+(* Leaving takes no step: the machine is as it was, at the pc given. *)
+Theorem leave_correct:
+  trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ s.pc < 2 ** 64 ==>
+  FST (evaluate (leave s.pc, t)) = SOME Break /\ blk_ok fo k r m c h p s t (evaluate (leave s.pc, t))
+Proof
+  strip_tac >> `?v. FLOOKUP t.locals «pc» = SOME (ValWord v)` by fs[trel_def] >>
+  `evaluate (leave s.pc, t) = (SOME Break, t with locals := t.locals |+ («pc», ValWord (n2w s.pc)))`
+    by (simp[leave_def, seq_eval] >> simp run_ss) >>
+  simp[blk_ok_def] >>
+  qexistsl_tac [`t.locals |+ («pc», ValWord (n2w s.pc))`, `t.memory`, `t.clock`, `0`, `s`] >>
+  simp[run_def, FLOOKUP_UPDATE, trel_set_pc_local, frame_def] >> simp[panSemTheory.state_component_equality] >> fs[]
+QED
+
 Theorem mid_correct:
-  vm_step_ok fo (:'ffi) /\ trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ s.pc = i /\ i < p.code_len /\ i + 1 < p.code_len /\
-  SND (tr_block p i) = XGoto (i + 1) pc0 /\ core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\
-  step_clock h p + 1 <= t.clock ==>
+  trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ s.pc = i /\ i < p.code_len /\ i + 1 < p.code_len /\
+  SND (tr_block p i) = XGoto (i + 1) pc0 /\ core_in t.code /\ s.fuel <= t.clock ==>
   (FST (evaluate (mid_code i (FST (tr_block p i)), t)) <> NONE /\
-   iter_ok fo k r m c h p (step_clock h p + 1) s t (evaluate (mid_code i (FST (tr_block p i)), t))) \/
-  (?s1 L M ck. evaluate (mid_code i (FST (tr_block p i)), t) = (NONE, t with <| locals := L; memory := M; clock := ck |>) /\
+   blk_ok fo k r m c h p s t (evaluate (mid_code i (FST (tr_block p i)), t))) \/
+  (?s1 lc M ck. evaluate (mid_code i (FST (tr_block p i)), t) = (NONE, t with <| locals := lc; memory := M; clock := ck |>) /\
      ck <= t.clock /\ t.clock <= ck + 1 /\ frame k r m h p M t.memory /\
-     step fo ffi_hosts p s t.ffi = (s1, t.ffi) /\ s1.stat = Running /\ s1.pc = i + 1 /\ s1.fuel + 1 = s.fuel /\
-     trel k r m c h p s1 (t with <| locals := L; memory := M; clock := ck |>))
+     step fo ffi_hosts p s t.ffi = (s1, t.ffi) /\ s1.pc = i + 1 /\ s1.fuel + 1 = s.fuel /\
+     trel k r m c h p s1 (t with <| locals := lc; memory := M; clock := ck |>))
 Proof
   rpt strip_tac >> `s.pc < p.code_len` by simp[] >> drule_all pc_bound >> strip_tac >>
   `?rest. FST (tr_block p i) = NCharge 1 i :: rest` by metis_tac[tr_block_charge] >>
   `tr_block p s.pc = (NCharge 1 i :: rest, XGoto (i + 1) pc0)` by metis_tac[pairTheory.PAIR] >>
-  `iter_ok fo k r m c h p (step_clock h p + 1) s t (evaluate (handover (Const (n2w i)), t))`
-    by (irule handover_correct >> simp[eval_def]) >>
-  `FST (evaluate (handover (Const (n2w i)), t)) <> NONE` by (fs[iter_ok_def]) >>
+  `FST (evaluate (leave i, t)) = SOME Break /\ blk_ok fo k r m c h p s t (evaluate (leave i, t))` by metis_tac[leave_correct] >>
   simp[mid_code_def] >> Cases_on `seg_body (NCharge 1 i :: rest)` >> simp[] >>
   rename1 `seg_body _ = SOME gb` >> Cases_on `gb` >> rename1 `seg_body _ = SOME (g, b)` >> simp[] >>
-  `t.clock <> 0` by decide_tac >>
   drule_all seg_correct >> disch_then (qspec_then `fo` strip_assume_tac) >>
-  `evaluate (If g (handover (Const (n2w i))) b, t) = if w = 0w then evaluate (b, t) else evaluate (handover (Const (n2w i)), t)`
+  `evaluate (If g (leave i) b, t) = if w = 0w then evaluate (b, t) else evaluate (leave i, t)`
     by (simp[Once evaluate_def] >> rw[]) >> pop_assum SUBST1_TAC >> Cases_on `w = 0w` >> fs[] >>
   fs[inl_ok_def] >> rpt disj2_tac >>
   qexistsl_tac [`s1 with pc := i + 1`, `L`, `M`, `ck`] >> simp[] >>
@@ -208,22 +228,19 @@ Proof
 QED
 
 Theorem last_correct:
-  vm_step_ok fo (:'ffi) /\ trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ s.pc = i /\ i < p.code_len /\
-  core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ step_clock h p + 2 <= t.clock ==>
-  iter_ok fo k r m c h p (step_clock h p + 2) s t (evaluate (last_code p.code_len i (tr_block p i), t))
+  trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ s.pc = i /\ i < p.code_len /\ core_in t.code /\ s.fuel <= t.clock ==>
+  blk_ok fo k r m c h p s t (evaluate (last_code p.code_len i (tr_block p i), t))
 Proof
   rpt strip_tac >> `s.pc < p.code_len` by simp[] >> drule_all pc_bound >> strip_tac >>
   `?rest. FST (tr_block p i) = NCharge 1 i :: rest` by metis_tac[tr_block_charge] >>
   `?x. tr_block p s.pc = (NCharge 1 i :: rest, x)` by metis_tac[pairTheory.PAIR] >>
-  `iter_ok fo k r m c h p (step_clock h p + 2) s t (evaluate (handover (Const (n2w i)), t))`
-    by (irule iter_ok_mono >> qexists_tac `step_clock h p + 1` >> simp[] >> irule handover_correct >> simp[eval_def]) >>
+  `blk_ok fo k r m c h p s t (evaluate (leave i, t))` by metis_tac[leave_correct] >>
   `tr_block p i = (NCharge 1 i :: rest, x)` by metis_tac[] >> pop_assum SUBST1_TAC >> simp[last_code_def] >>
   Cases_on `seg_body (NCharge 1 i :: rest)` >> fs[] >> rename1 `seg_body _ = SOME gb` >> Cases_on `gb` >>
   rename1 `seg_body _ = SOME (g, b)` >>
   Cases_on `exit_code p.code_len x` >> fs[] >> rename1 `exit_code _ _ = SOME ge` >> Cases_on `ge` >>
   rename1 `exit_code _ _ = SOME (g', e)` >> simp[] >>
   IF_CASES_TAC >> fs[] >>
-  `t.clock <> 0` by decide_tac >>
   drule_all seg_correct >> disch_then (qspec_then `fo` strip_assume_tac) >>
   drule_all exit_guard >> strip_tac >> rename1 `eval t g' = SOME (ValWord w')` >>
   `eval t (Op Or [g; g']) = SOME (ValWord (w || w'))` by metis_tac[or_eval] >>
@@ -233,33 +250,29 @@ Proof
   `!a pc. x = XJump a pc ==> w2n (s1.regs a) < p.code_len` by (rw[] >> fs[]) >>
   drule_all exit_body >> strip_tac >> simp[] >>
   `s.pc < p.code_len` by simp[] >> drule_all step_inline >> strip_tac >>
-  simp[iter_ok_def, panSemTheory.state_component_equality] >>
+  simp[blk_ok_def, panSemTheory.state_component_equality] >>
   qexistsl_tac [`1`, `nexit_eval p s1 x`] >> simp[run_one] >>
-  `s1.stat = Running` by fs[trel_def] >>
   qabbrev_tac `pc' = (nexit_eval p s1 x).pc` >> fs[FLOOKUP_UPDATE] >>
   irule trel_pc >> qpat_x_assum `trel _ _ _ _ _ _ s1 _` (mp_tac o Q.SPEC `n2w pc'` o GEN_ALL o MATCH_MP trel_set_pc_local) >> simp[]
 QED
 
 Theorem blk_correct:
-  !l i s t. vm_step_ok fo (:'ffi) /\ trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ s.pc = i /\ i < p.code_len /\
-    core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ step_clock h p + 2 + l <= t.clock /\
+  !l i s t. trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ s.pc = i /\ i < p.code_len /\ core_in t.code /\ s.fuel <= t.clock /\
     (!d. d < l ==> ?pc. SND (tr_block p (i + d)) = XGoto (i + d + 1) pc /\ i + d + 1 < p.code_len) ==>
-    iter_ok fo k r m c h p (step_clock h p + 2 + l) s t (evaluate (blk_code p i (SUC l), t))
+    blk_ok fo k r m c h p s t (evaluate (blk_code p i (SUC l), t))
 Proof
   Induct >- (rpt strip_tac >> simp[blk_code_def] >> irule last_correct >> simp[]) >>
   rpt strip_tac >> simp[blk_code_def, seq_eval] >>
   first_assum (qspec_then `0` mp_tac) >> impl_tac >- simp[] >> strip_tac >> fs[] >>
   mp_tac (Q.INST [`pc0` |-> `pc`] (SPEC_ALL mid_correct)) >> impl_tac >- fs[] >> strip_tac
-  >- (Cases_on `evaluate (mid_code i (FST (tr_block p i)), t)` >> Cases_on `q` >> fs[] >>
-      irule iter_ok_mono >> qexists_tac `step_clock h p + 1` >> fs[]) >>
+  >- (Cases_on `evaluate (mid_code i (FST (tr_block p i)), t)` >> Cases_on `q` >> fs[]) >>
   fs[] >>
-  `iter_ok fo k r m c h p (l + (step_clock h p + 2)) s1 (t with <|locals := L; memory := M; clock := ck|>)
-     (evaluate (blk_code p s1.pc (SUC l), t with <|locals := L; memory := M; clock := ck|>))`
+  `blk_ok fo k r m c h p s1 (t with <|locals := lc; memory := M; clock := ck|>)
+     (evaluate (blk_code p s1.pc (SUC l), t with <|locals := lc; memory := M; clock := ck|>))`
     by (first_x_assum irule >> fs[] >> rpt strip_tac >>
         first_x_assum (qspec_then `SUC d` mp_tac) >> simp[ADD1]) >>
   `i + 1 = s1.pc` by simp[] >> pop_assum SUBST1_TAC >>
-  `SUC l + (step_clock h p + 2) = (l + (step_clock h p + 2)) + 1` by simp[] >> pop_assum SUBST1_TAC >>
-  irule iter_ok_cons >> metis_tac[]
+  irule blk_ok_cons >> metis_tac[]
 QED
 
 (* ---- The tree, the loop's body, the loop ---- *)
@@ -277,54 +290,98 @@ Proof
   Cases_on `v < lo + n DIV 2` >> simp[] >> first_x_assum irule >> fs[] >> decide_tac
 QED
 
+(* The blocks' loop: it ends with the machine some steps on, n of them, still running, and its registers, pc and fuel in the locals. *)
+Theorem blocks_correct:
+  !f s t. s.fuel = f /\ trel k r m c h p s (t : (64, 'ffi) panSem$state) /\
+    FLOOKUP t.locals «pc» = SOME (ValWord (n2w s.pc)) /\ s.pc < 2 ** 64 /\ core_in t.code /\ 2 * f + 1 <= t.clock ==>
+    ?lc M ck n s'. evaluate (blocks L p, t) = (NONE, t with <| locals := lc; memory := M; clock := ck |>) /\
+      ck <= t.clock /\ t.clock <= ck + 2 * n + 1 /\ frame k r m h p M t.memory /\
+      run fo ffi_hosts n p s t.ffi = (s', t.ffi) /\ n + s'.fuel = s.fuel /\ s'.pc < 2 ** 64 /\
+      trel k r m c h p s' (t with <| locals := lc; memory := M; clock := ck |>) /\ FLOOKUP lc «pc» = SOME (ValWord (n2w s'.pc))
+Proof
+  completeInduct_on `f` >> rpt strip_tac >>
+  `p.code_len < 2 ** 64` by (fs[trel_def, layout_def] >> decide_tac) >>
+  `s.pc MOD 18446744073709551616 = s.pc /\ p.code_len MOD 18446744073709551616 = p.code_len` by fs[] >>
+  `eval t (Cmp Lower (lv «pc») (Const (n2w p.code_len))) = SOME (ValWord (if s.pc < p.code_len then 1w else 0w))`
+    by simp ([lv_def, word_lo_n2w] @ run_ss) >>
+  rewrite_tac[blocks_def] >> ONCE_REWRITE_TAC [evaluate_def] >> asm_rewrite_tac[] >>
+  reverse (Cases_on `s.pc < p.code_len`) >> simp[]
+  >- (qexistsl_tac [`t.locals`, `t.memory`, `t.clock`, `0`, `s`] >>
+      `t with <|locals := t.locals; memory := t.memory; clock := t.clock|> = t` by simp[panSemTheory.state_component_equality] >>
+      simp[run_def, frame_def] >> fs[]) >>
+  `t.clock <> 0` by decide_tac >> simp[] >>
+  `evaluate (tree (\i. blk_code p i (mlen L p i)) 0 p.code_len, dec_clock t) = evaluate (blk_code p s.pc (mlen L p s.pc), dec_clock t)`
+    by (mp_tac (Q.SPECL [`p.code_len`, `\i. blk_code p i (mlen L p i)`, `0`]
+                  (Q.INST [`v` |-> `s.pc`, `t` |-> `dec_clock t`] (INST_TYPE [alpha |-> ``:'ffi``] tree_correct))) >>
+        impl_tac >- fs[dec_clock_def] >> simp[]) >>
+  pop_assum SUBST1_TAC >>
+  `?l. mlen L p s.pc = SUC l` by (qexists_tac `mlen L p s.pc - 1` >> `0 < mlen L p s.pc` by simp[mlen_pos] >> decide_tac) >>
+  drule mlen_chain >> strip_tac >>
+  `blk_ok fo k r m c h p s (dec_clock t) (evaluate (blk_code p s.pc (mlen L p s.pc), dec_clock t))`
+    by (asm_rewrite_tac[] >> irule blk_correct >> simp[dec_clock_def, trel_clock]) >>
+  rewrite_tac[fix_clock_eval] >>
+  Cases_on `evaluate (blk_code p s.pc (mlen L p s.pc), dec_clock t)` >>
+  qpat_x_assum `blk_ok _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [blk_ok_def]) >>
+  fs[] >> gvs[dec_clock_def]
+  >- (rewrite_tac[GSYM blocks_def] >>
+      qpat_x_assum `!m'. m' < s.fuel ==> _` (qspec_then `s'.fuel` mp_tac) >> impl_tac >- decide_tac >>
+      disch_then (qspecl_then [`s'`, `t with <|locals := lc; memory := M; clock := ck|>`] mp_tac) >>
+      impl_tac >- (fs[] >> decide_tac) >> simp[] >> strip_tac >>
+      rename1 `run fo ffi_hosts n2 p s' t.ffi = (s2, t.ffi)` >>
+      `frame k r m h p M' t.memory` by (irule frame_trans >> qexists_tac `M` >> fs[]) >>
+      qexistsl_tac [`lc'`, `M'`, `ck'`, `n + n2`, `s2`] >> fs[run_add]) >>
+  qexistsl_tac [`lc`, `M`, `ck`, `n`, `s'`] >> fs[]
+QED
+
 Theorem body_correct:
   vm_step_ok fo (:'ffi) /\ trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ FLOOKUP t.locals «pc» = SOME (ValWord (n2w s.pc)) /\
-  s.pc < 2 ** 64 /\ core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ step_clock h p + L + 2 <= t.clock ==>
-  iter_ok fo k r m c h p (step_clock h p + L + 2) s t (evaluate (loop_body L p, t))
+  s.pc < 2 ** 64 /\ core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ step_clock h p + 2 * s.fuel + 2 <= t.clock ==>
+  iter_ok fo k r m c h p (step_clock h p + 2) s t (evaluate (loop_body L p, t))
 Proof
-  rpt strip_tac >> `p.code_len < 2 ** 64` by (fs[trel_def, layout_def] >> decide_tac) >>
-  `s.pc MOD 18446744073709551616 = s.pc /\ p.code_len MOD 18446744073709551616 = p.code_len` by fs[] >>
-  simp[loop_body_def] >> simp ([lv_def, word_lo_n2w] @ run_ss) >>
-  reverse (Cases_on `s.pc < p.code_len`) >> simp[]
-  >- (irule iter_ok_mono >> qexists_tac `step_clock h p + 1` >> simp[] >> irule handover_correct >> simp[lv_def, eval_def]) >>
-  `evaluate (tree (\i. blk_code p i (mlen L p i)) 0 p.code_len, t) = evaluate (blk_code p s.pc (mlen L p s.pc), t)`
-    by (mp_tac (Q.SPECL [`p.code_len`, `\i. blk_code p i (mlen L p i)`, `0`] (Q.INST [`v` |-> `s.pc`] (INST_TYPE [alpha |-> ``:'ffi``] tree_correct))) >>
-        impl_tac >- fs[] >> simp[]) >> simp[] >>
-  `?l. mlen L p s.pc = SUC l` by (qexists_tac `mlen L p s.pc - 1` >> `0 < mlen L p s.pc` by simp[mlen_pos] >> decide_tac) >>
-  drule mlen_chain >> strip_tac >> simp[] >>
-  irule iter_ok_mono >> qexists_tac `step_clock h p + 2 + l` >> simp[] >>
-  mp_tac (Q.SPECL [`l`, `s.pc`, `s`, `t`] blk_correct) >> impl_tac >- fs[] >> simp[]
+  rpt strip_tac >> mp_tac (Q.SPECL [`s.fuel`, `s`, `t`] blocks_correct) >> impl_tac >- (fs[] >> decide_tac) >> strip_tac >>
+  simp[loop_body_def, seq_eval] >>
+  qabbrev_tac `t1 = t with <|locals := lc; memory := M; clock := ck|>` >>
+  `iter_ok fo k r m c h p (step_clock h p + 1) s' t1 (evaluate (handover (lv «pc»), t1))`
+    by (irule handover_correct >> simp[Abbr `t1`, lv_def, eval_def] >> fs[] >> decide_tac) >>
+  Cases_on `evaluate (handover (lv «pc»), t1)` >>
+  qpat_x_assum `iter_ok _ _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [iter_ok_def]) >>
+  `frame k r m h p M' t.memory` by (irule frame_trans >> qexists_tac `M` >> fs[Abbr `t1`]) >>
+  `run fo ffi_hosts (n + n') p s t.ffi = (s'', w')` by fs[run_add, Abbr `t1`] >>
+  `t.clock <= ck' + (step_clock h p + 2) * (n + n')`
+    by (`t.clock <= ck' + (step_clock h p + 1) * n' + 2 * n + 1` by (fs[Abbr `t1`] >> decide_tac) >>
+        `(step_clock h p + 2) * (n + n') = (step_clock h p + 1) * n' + n' + (step_clock h p * n + 2 * n)`
+          by simp[LEFT_ADD_DISTRIB, RIGHT_ADD_DISTRIB] >>
+        decide_tac) >>
+  rewrite_tac[iter_ok_def] >> qexistsl_tac [`L'`, `M'`, `ck'`, `n + n'`, `s''`, `w'`] >> fs[Abbr `t1`]
 QED
 
 Theorem loop_correct:
   !f s t. vm_step_ok fo (:'ffi) /\ s.fuel = f /\ trel k r m c h p s (t : (64, 'ffi) panSem$state) /\
     FLOOKUP t.locals «pc» = SOME (ValWord (n2w s.pc)) /\ s.pc < 2 ** 64 /\
-    core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ (step_clock h p + L + 3) * (f + 1) <= t.clock ==>
+    core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ (step_clock h p + 3) * (f + 1) <= t.clock ==>
     ?lc M ck. evaluate (While (Const 1w) (loop_body L p), t) =
         (NONE, t with <| locals := lc; memory := M; clock := ck; ffi := SND (run fo ffi_hosts (SUC f) p s t.ffi) |>) /\
       frame k r m h p M t.memory /\ rep k r m c h M t.memaddrs t.be p (FST (run fo ffi_hosts (SUC f) p s t.ffi))
 Proof
   completeInduct_on `f` >> rpt strip_tac >>
-  qabbrev_tac `B = step_clock h p + L + 3` >>
-  `B * 1 <= B * (f + 1)` by simp[LE_MULT_LCANCEL] >>
-  `B * (f + 1) = B * f + B` by simp[LEFT_ADD_DISTRIB] >>
-  `step_clock h p + L + 2 <= t.clock - 1 /\ t.clock <> 0` by (fs[Abbr `B`] >> decide_tac) >>
-  `iter_ok fo k r m c h p (step_clock h p + L + 2) s (dec_clock t) (evaluate (loop_body L p, dec_clock t))`
-    by (irule body_correct >> simp[dec_clock_def, trel_clock]) >>
+  `(step_clock h p + 3) * (f + 1) = step_clock h p * f + 3 * f + step_clock h p + 3` by simp[LEFT_ADD_DISTRIB, RIGHT_ADD_DISTRIB] >>
+  `step_clock h p + 2 * f + 2 <= t.clock - 1 /\ t.clock <> 0` by decide_tac >>
+  `iter_ok fo k r m c h p (step_clock h p + 2) s (dec_clock t) (evaluate (loop_body L p, dec_clock t))`
+    by (irule body_correct >> fs[dec_clock_def, trel_clock]) >>
   ONCE_REWRITE_TAC [evaluate_def] >> simp[eval_def] >>
   qpat_x_assum `iter_ok _ _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [iter_ok_def]) >>
   Cases_on `evaluate (loop_body L p, dec_clock t)` >> fs[] >> gvs[dec_clock_def] >>
   simp[fix_clock_def] >>
   `SUC s.fuel = n + (SUC s.fuel - n)` by decide_tac
   >- (`s'.fuel < s.fuel` by decide_tac >>
+      `(step_clock h p + 3) * (s'.fuel + 1) <= ck`
+        by (`(step_clock h p + 3) * (n + (s'.fuel + 1)) <= (step_clock h p + 3) * (s.fuel + 1)` by (simp[LE_MULT_LCANCEL] >> decide_tac) >>
+            `(step_clock h p + 3) * (n + (s'.fuel + 1)) = (step_clock h p + 2) * n + n + (step_clock h p + 3) * (s'.fuel + 1)`
+              by simp[LEFT_ADD_DISTRIB, RIGHT_ADD_DISTRIB] >>
+            decide_tac) >>
       first_x_assum (qspec_then `s'.fuel` mp_tac) >> simp[] >>
       disch_then (qspecl_then [`s'`, `t with <|locals := L'; memory := M; clock := ck; ffi := w'|>`] mp_tac) >>
-      impl_tac
-      >- (fs[] >> rpt conj_tac
-          >- metis_tac[run_oracle, pairTheory.SND]
-          >> `B * (s'.fuel + 1) <= B * s.fuel` by (simp[LE_MULT_LCANCEL] >> fs[] >> decide_tac) >>
-             `B * (s.fuel + 1) = B * s.fuel + B` by simp[LEFT_ADD_DISTRIB] >>
-             qpat_x_assum `Abbrev _` (assume_tac o REWRITE_RULE [markerTheory.Abbrev_def]) >> decide_tac) >>
+      impl_tac >- (fs[] >> metis_tac[run_oracle, pairTheory.SND]) >>
       strip_tac >> simp[] >>
       `run fo ffi_hosts (SUC s.fuel) p s t.ffi = run fo ffi_hosts (SUC s'.fuel) p s' w'`
         by (qpat_x_assum `SUC s.fuel = _` SUBST1_TAC >> simp[run_add] >> irule run_long >> decide_tac) >>
@@ -340,7 +397,7 @@ QED
 Theorem main_correct:
   vm_step_ok fo (:'ffi) /\ trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ FLOOKUP t.locals «pc» = SOME (ValWord (n2w s.pc)) /\
   s.pc < 2 ** 64 /\ t.memory (k + 16w) = Word 0w /\ k + 16w IN t.memaddrs /\
-  core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ (step_clock h p + L + 3) * (s.fuel + 1) <= t.clock ==>
+  core_in t.code /\ float_in t.code /\ host_ok t.ffi.oracle /\ (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
   ?ck M. evaluate (Seq (If (Cmp Equal (kw 16w) (Const 0w)) (While (Const 1w) (loop_body L p)) panLang$Skip) (Return (Const 0w)), t) =
       (SOME (Return (ValWord 0w)),
        t with <| locals := FEMPTY; memory := M; clock := ck; ffi := SND (run fo ffi_hosts (SUC s.fuel) p s t.ffi) |>) /\
@@ -372,7 +429,7 @@ QED
 Theorem tr_body_correct:
   vm_step_ok fo (:'ffi) /\ rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\
   s.stat = Running /\ core_in t.code /\ float_in t.code /\ t.locals = FEMPTY |+ («k», ValWord k) /\ host_ok t.ffi.oracle /\
-  (step_clock h p + L + 3) * (s.fuel + 1) <= t.clock ==>
+  (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
   ?ck M. evaluate (tr_body L p, t) =
       (SOME (Return (ValWord 0w)),
        t with <| locals := FEMPTY; memory := M; clock := ck; ffi := SND (run fo ffi_hosts (SUC s.fuel) p s t.ffi) |>) /\
@@ -397,9 +454,9 @@ QED
 
 (* ---- The end of the code ---- *)
 
-(* An instruction whose next pc is outside the code is never run inline: its block hands it to vm_step, which runs it once. *)
+(* An instruction whose next pc is outside the code is never run inline: its block leaves it to vm_step, which runs it once. *)
 Theorem last_falls_off:
-  SND (tr_block p i) = XGoto t pc /\ p.code_len <= t ==> last_code p.code_len i (tr_block p i) = handover (Const (n2w i))
+  SND (tr_block p i) = XGoto t pc /\ p.code_len <= t ==> last_code p.code_len i (tr_block p i) = leave i
 Proof
   Cases_on `tr_block p i` >> rw[] >> simp[last_code_def, exit_code_def] >> every_case_tac >> fs[]
 QED
@@ -418,7 +475,7 @@ QED
 Theorem tr_body_vm_run:
   vm_step_ok fo (:'ffi) /\ rep k r m c h (t : (64, 'ffi) panSem$state).memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\
   s.stat = Running /\ core_in t.code /\ float_in t.code /\ t.locals = FEMPTY |+ («k», ValWord k) /\ host_ok t.ffi.oracle /\
-  (step_clock h p + L + 3) * (s.fuel + 1) <= t.clock ==>
+  (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
   ?ck M ck' M'.
     evaluate (tr_body L p, t) =
       (SOME (Return (ValWord 0w)), t with <| locals := FEMPTY; memory := M; clock := ck; ffi := SND (run fo ffi_hosts (SUC s.fuel) p s t.ffi) |>) /\
@@ -429,7 +486,5 @@ Theorem tr_body_vm_run:
     rep k r m c h M' t.memaddrs t.be p (FST (run fo ffi_hosts (SUC s.fuel) p s t.ffi))
 Proof
   rpt strip_tac >> drule_all tr_body_correct >> strip_tac >>
-  `(step_clock h p + 3) * (s.fuel + 1) <= t.clock` by
-    (irule LESS_EQ_TRANS >> qexists_tac `(step_clock h p + L + 3) * (s.fuel + 1)` >> simp[LE_MULT_RCANCEL]) >>
   drule_all vm_run_correct >> strip_tac >> metis_tac[]
 QED

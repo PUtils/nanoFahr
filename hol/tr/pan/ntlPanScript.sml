@@ -3,8 +3,9 @@
    The generated function runs on vm.pnk's control block at k, as vm_fast does. The sixteen registers, the pc and the fuel live in
    locals. A while loop picks the block for the pc by a binary tree. A block is one segment per instruction it covers, each the Pancake
    for that instruction's NTL operations behind one guard: the fuel test and, for an access, the bounds test. When a guard fails, or a
-   segment is one the backend does not translate, the segment is handed over: the registers, the pc and the fuel are written back, and
-   vm.pnk's vm_step, already proved to take exactly the machine's step, takes it. A stopped machine ends the loop. *)
+   segment is one the backend does not translate, the segment leaves the loop with its pc, and so does a pc outside the code. Behind the
+   loop is the program's one hand-over: the registers, the pc and the fuel are written back, and vm.pnk's vm_step, already proved to take
+   exactly the machine's step, takes it. An outer loop then starts the blocks again, until the machine stops. *)
 Theory ntlPan
 Ancestors
   panSem panLang vmProg machine vmStep vmLoop ntl ntlMerge
@@ -63,6 +64,11 @@ End
 
 Definition handover_def:
   handover pcx = Seq (flush pcx) (DecCall «z» One «vm_step» [lv «k»] reload)
+End
+
+(* What a segment does instead of a hand-over of its own: out of the blocks' loop, to the hand-over behind it. *)
+Definition leave_def:
+  leave j : 64 panLang$prog = Seq (Assign Local «pc» (Const (n2w j))) Break
 End
 
 (* ---- One segment ---- *)
@@ -153,8 +159,8 @@ End
 Definition mid_code_def:
   mid_code j ops =
     case seg_body ops of
-    | SOME (g, b) => If g (handover (Const (n2w j))) b
-    | NONE => handover (Const (n2w j))
+    | SOME (g, b) => If g (leave j) b
+    | NONE => leave j
 End
 
 (* The last segment of a block, with the block's exit. A jump to a register is evaluated before the body, so it is taken inline only
@@ -163,16 +169,16 @@ Definition last_code_def:
   last_code n j (ops, x) =
     case (seg_body ops, exit_code n x) of
     | (SOME (g, b), SOME (g', e)) =>
-        if (case x of XJump _ _ => LENGTH ops = 1 | _ => T) then If (Op asm$Or [g; g']) (handover (Const (n2w j))) (Seq b e)
-        else handover (Const (n2w j))
-    | _ => handover (Const (n2w j))
+        if (case x of XJump _ _ => LENGTH ops = 1 | _ => T) then If (Op asm$Or [g; g']) (leave j) (Seq b e)
+        else leave j
+    | _ => leave j
 End
 
 (* ---- Blocks, the tree, the loop ---- *)
 
 (* The block at i covering l instructions: i, i + 1, ..., each instruction's NTL block from the translator. *)
 Definition blk_code_def:
-  blk_code p i 0 = handover (Const (n2w i)) /\
+  blk_code p i 0 = leave i /\
   blk_code p i (SUC 0) = last_code p.code_len i (tr_block p i) /\
   blk_code p i (SUC (SUC l)) = Seq (mid_code i (FST (tr_block p i))) (blk_code p (i + 1) (SUC l))
 End
@@ -188,11 +194,14 @@ Termination
   `0 < n DIV 2` by ((simp[X_LT_DIV] >> NO_TAC) ORELSE (rw[X_LT_DIV] >> decide_tac)) >> decide_tac
 End
 
+(* The blocks' loop: while the pc is in the code and no segment leaves. *)
+Definition blocks_def:
+  blocks L p =
+    While (Cmp Lower (lv «pc») (Const (n2w p.code_len))) (tree (\i. blk_code p i (mlen L p i)) 0 p.code_len)
+End
+
 Definition loop_body_def:
-  loop_body L p =
-    If (Cmp Lower (lv «pc») (Const (n2w p.code_len)))
-       (tree (\i. blk_code p i (mlen L p i)) 0 p.code_len)
-       (handover (lv «pc»))
+  loop_body L p = Seq (blocks L p) (handover (lv «pc»))
 End
 
 Definition decs_def:
