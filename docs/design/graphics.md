@@ -397,9 +397,22 @@ same loop on the hardware's floats, over two runs:
 
 That is 10 to 24 billion operations a second on that GPU: enough for a kernel with some float work in it, not for one that is all
 floats. The hardware's loops, with Metal's default fast math, gave other bits
-than binary32's in every case but the first. The faster way is the hardware's addition and
-multiplication with integer code only for the operands the hardware may get wrong, subnormals and results near them, which needs each
-target's model to say what its float instructions promise. The exactness is not optional: a backend that skipped any row
+than binary32's in every case but the first.
+
+**The faster way, not built,** is the hardware's operation when the operands' exponents rule out a subnormal or overflowing result, and
+the integer code otherwise. A prototype of it on Metal, with fused and fast math off and `precise::sqrt`, matched binary32 on the edge
+pairs and 90,000 random pairs for each operation. It took 5 to 11 times less time than the integer code in the loops above, and 2 to 3
+times as long as the hardware's loops with fast math. Operands outside the range still cost what the integer code does. It would rest
+on what each specification promises for normal operands and results:
+
+| Target | Add, subtract, multiply | Divide, square root |
+|---|---|---|
+| SPIR-V for Vulkan | Nearest even only with the `RoundingModeRTE` execution mode, which a device may lack, and `NoContraction` against fusing | Not exact: 2.5 ULP for division |
+| HLSL on D3D | Nearest even, in the D3D11.3 functional specification; what `precise` promises against fusing is still to be read | Not exact |
+| WGSL | No rounding direction is promised, so they stay integer code | Not exact |
+| MSL | Still to be read | Still to be read |
+
+So each target's model would have to say what its float instructions promise, which today none has to. The exactness is not optional: a backend that skipped any row
 would give a different frame on a different card, which is what the design exists to rule out.
 
 ## How much a program trusts the GPU

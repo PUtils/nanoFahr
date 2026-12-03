@@ -27,10 +27,6 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
 | HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Not run |
 | HLSL | D3D12 on WARP, on a Windows runner | **Not run yet** | **Not run yet** | Not run |
 
-The integer and fahrdraw columns are code written before the lowering had float operations, which also changed the variables integer
-kernels use. Since then the same 300 integer kernels, written by the tests' Python port of the lowering (`lower.py`), are equal on Metal
-and the three Vulkan drivers.
-
 Every SPIR-V module also passes `spirv-val`. What testing found that the proofs do not cover:
 
 - **The MSL printer declared no locals,** so no kernel with a local compiled. The theorem is about the program, not its text.
