@@ -1,7 +1,8 @@
 <h1><img src="../../docs/logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly, in HOL4</h1>
 
-**In progress. Proved: `compile_prog_correct`, that code `pan_to_wasm` compiles runs as its Pancake does, calls and host calls included.
-Not done: the runner itself, the module's bytes, and the page. No page runs code this is about.** The aim, as
+**In progress. Proved: `compile_prog_correct`, that code `pan_to_wasm` compiles runs as its Pancake does, and `nfrun_wasm_correct`, that the
+runner it compiles does what `main_correct` says of `nfrun.pnk`.
+Not done: the module's bytes, and the page. No page runs code this is about.** The aim, as
 [webassembly.md](../../docs/design/webassembly.md) says: compile the Pancake the runner is written in to WebAssembly, and prove the
 result runs as the Pancake does, so a web page runs the proved runner and not the tested C in `web/`.
 
@@ -12,12 +13,21 @@ result runs as the Pancake does, so a web page runs the proved runner and not th
 | `panToWasmProofScript.sml` | Expressions: `compile_exp_correct`, the code for an expression pushes the word Pancake's `eval` gives |
 | `panToWasmMemScript.sml` | Memory: Pancake's words and WebAssembly's bytes stay the same memory through stores and host calls |
 | `panToWasmStmtScript.sml` | Statements: `compile_prog_correct`. Where Pancake's `evaluate` ends without an error and without running out of clock, the compiled code ends the same way, with the same memory, variables and host state, and at least as much clock left |
+| `panToWasmModuleScript.sml` | A whole program as a module: its functions, its imports, and its starting state, whose memory is all 0. `module_call`: calling a function of the module does what the Pancake does |
 | `panToWasmChecksScript.sml` | Fails the build if any theorem here rests on a cheat, an oracle or an axiom |
+| `runner/` | The runner's module. `nfrunWasmCodeScript.sml` compiles `nfrun.pnk`, the VM, the f64 module and the prepared interpreter, 48 functions, by evaluation. `nfrunWasmScript.sml` proves `nfrun_wasm_correct` |
 | `test/` | The semantics run against node's engine on random programs: `test/semantics.py` |
 
-`compile_prog_correct` starts from related states: `glob` (memory, host and code match, Pancake's addresses in memory are multiples of 8, and
-WebAssembly's memory is under 4 GiB) and `locs` (every variable is a word, in a local of its own). That the runner starts in such states is
-still to be proved. It says nothing about runs that Pancake's clock cuts short, so nothing yet about a program that never stops.
+`compile_prog_correct` starts from related states: `glob` (memory, host and code match, Pancake's addresses in memory are
+multiples of 8, and WebAssembly's memory is under 4 GiB) and `locs` (every variable is a word, in a local of its own).
+`module_call` shows that a module starts in such a state. Neither says anything about runs that Pancake's clock cuts short.
+
+**The runner.** `nfrun_wasm_correct` is `main_correct` for the module: instantiated with `nw` words of memory and its `main`,
+function 10, called, it calls `done` with the outcome `nfrun_out` gives for the file, then returns 0 or ends as the host ends it.
+So the same `nfrun_out_safe` holds of it as of the native runner. It assumes what `nfrun_compiled_correct` assumes of the host,
+that the file and what it asks for fit in the memory, and that the memory is under 4 GiB. The clock it asks for is finite, since a
+program's fuel is, and an engine has none. `nw` is a constant in the code, as `TopAddr` is compiled to it, so a module is for one
+size of memory. The theorem is about the module as a term in the logic: it has no binary encoding yet, so no engine has run it.
 
 **Changes to the semantics.** The original has no imported functions. Here a function index below the number of imports is a host
 call with Pancake's `ExtCall` behaviour: four i32 arguments, two byte arrays read from memory, `call_FFI`, the second array written

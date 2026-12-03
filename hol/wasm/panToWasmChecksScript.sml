@@ -4,9 +4,10 @@
    not asked about names. *)
 Theory panToWasmChecks
 Ancestors
-  wasmLang wasm_sem_common ancillaryOps wasmSem panToWasm panToWasmProof panToWasmMem panToWasmStmt
+  wasmLang wasm_sem_common ancillaryOps wasmSem panToWasm panToWasmProof panToWasmMem panToWasmStmt panToWasmModule
 
-val theories = ["wasmLang", "wasm_sem_common", "ancillaryOps", "wasmSem", "panToWasm", "panToWasmProof", "panToWasmMem", "panToWasmStmt"];
+val theories = ["wasmLang", "wasm_sem_common", "ancillaryOps", "wasmSem", "panToWasm", "panToWasmProof", "panToWasmMem", "panToWasmStmt",
+                "panToWasmModule"];
 
 fun suspicious th =
   List.filter (fn v => let val n = fst (dest_var v) in
