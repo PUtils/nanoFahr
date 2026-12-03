@@ -400,8 +400,11 @@ written as HOL functions and turned into a CakeML program:
   for up to 32 instructions. A `jr` tries the return addresses first when there are at most four.
 - `nftr/nftrProgScript.sml` is the program. `nftr_semantics`: run on a file, it writes what the HOL function says. A file it cannot
   translate gets a message on standard error, and an `#error` line as its output, so that a build using it stops.
-- `nftr/compiled/` compiles it to Arm64 in the logic, with CakeML's compiler (`nftr_compiled`). The theorem that joins this to
-  `nftr_semantics`, as `nfrun_compiled_correct` does for `nfrun`, is not written. The assembler reading `.long` lines is trusted.
+- `nftr/compiled/` compiles it to Arm64 in the logic, with CakeML's compiler (`nftr_compiled`), and joins all of it
+  (`nftr_compiled_correct`). The binary, given a C identifier and a file the machine's `parse` accepts, writes that file's bytecode and
+  then the words `a64_run_correct` is about, or stops early for lack of stack or heap. It refuses no such file. What is assumed is how
+  the loader and CakeML's start-up code set up the machine, as in every CakeML end-to-end theorem. The assembler reading `.long` lines
+  is trusted.
 
 `NFTR=hol/tr/a64/nftr/compiled/nftr bench/run_a64.sh` checks and times its code. On an M1 Pro the six programs in `bench/a64/` leave
 the VM's state at every fuel from 0 to 59, and the four workloads leave it at the end and at ten points out of fuel.
@@ -464,9 +467,8 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 5. The end-to-end theorem for a file, joined to CakeML's.
 6. Benchmarks against the interpreter, Lua and C.
 7. Structured loops, then optimisations 3 and 4, each with its theorem; benchmarks after each.
-8. Backend B: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model and the run theorem are done. So is
-   `nftr`, the program that writes the code out, which runs on an M1 Pro. `nf_run_native` runs it
-   from C. Left: `nftr`'s end-to-end theorem.
+8. Backend B: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model and the run theorem are done. So are
+   `nftr`, the program that writes the code out, its end-to-end theorem, and `nf_run_native`, which runs the code from C.
 
 Steps 1 to 5 give a proved translator at the prototype's speed, 1.4 to 3.1 times `vm_fast`. The hand translation's speed needs
 structured loops.

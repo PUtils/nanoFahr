@@ -1,6 +1,7 @@
-# nftr, compiled to Arm64 in the logic: Holmake nftr builds the program.
+# nftr, compiled to Arm64 in the logic: Holmake nftr builds the program, and Holmake nftrCompiledTheory its theorem.
 INCLUDES = .. ../.. ../../.. ../../../.. $(HOLDIR)/examples/l3-machine-code/arm8/step $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point \
-           $(CAKEMLDIR)/compiler/backend/arm8 $(CAKEMLDIR)/cv_translator $(CAKEMLDIR)/compiler/backend/cv_compute \
+           $(CAKEMLDIR)/compiler/backend/arm8 $(CAKEMLDIR)/compiler/backend/arm8/proofs \
+           $(CAKEMLDIR)/cv_translator $(CAKEMLDIR)/compiler/backend/cv_compute \
            $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
 HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
 
