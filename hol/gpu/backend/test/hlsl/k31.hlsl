@@ -4,18 +4,26 @@ int si(uint x) { return asint(x); }
 uint srem(uint a, uint b) { return a - asuint(si(a) / si(b)) * b; }
 groupshared uint sh[4];
 
-[numthreads(3, 1, 1)]
+[numthreads(2, 1, 1)]
 void main(uint3 lid : SV_GroupThreadID, uint3 gid : SV_GroupID)
 {
-uint v0 = 0u;
-uint v1 = 0u;
-uint v2 = 0u;
 uint v3 = 0u;
+uint v4 = 0u;
+uint v1 = 0u;
+uint v5 = 0u;
 [loop] for (uint z = lid.x; z < 4u; z = z + info[0]) { sh[z] = 0; }
 GroupMemoryBarrierWithGroupSync();
+{
+const uint n4 = info[3];
+[loop] for (v4 = 0u; v4 < n4; v4 = v4 + 1u) {
+v3 = v4;
+{
+const uint n5 = info[4];
+[loop] for (v5 = 0u; v5 < n5; v5 = v5 + 1u) {
+v1 = v5;
 GroupMemoryBarrierWithGroupSync();
-if (uint(((gid.x * info[0]) + lid.x) < info[2]) != 0u) {
-b0[((gid.x * info[0]) + lid.x)] = (v0 ^ ((v1 * 3u) + (v2 << (v3 & 31u))));
-} else {
+}
+}
+}
 }
 }

@@ -1,5 +1,7 @@
 """The lowering from FahrGPU to the IR, gpuLowerScript.sml's lower_k written out in Python, for tests. Kernels are check.py's tuples;
-binops and unops are check.py's numbers. Test code only: the proved lowering is the HOL definition."""
+binops and unops are check.py's numbers, the float ones blocks of soft.py's. Test code only: the proved lowering is the HOL definition."""
+
+import soft
 
 # check.py's binop numbering, by name
 BIN = ['IAdd', 'ISub', 'IMul', 'UDiv', 'SDiv', 'URem', 'SRem', 'IAnd', 'IOr', 'IXor', 'IShl', 'UShr', 'SShr',
@@ -28,22 +30,39 @@ def lower_bin(op, x, y):
     if name == 'URem': return ('LSel', eq0(y), C(0), B('LRemU', x, ('LSel', eq0(y), C(1), y)))
     if name == 'SDiv': return ('LSel', scase(x, y), x, B('LDivS', x, ('LSel', scase(x, y), C(1), y)))
     if name == 'SRem': return ('LSel', scase(x, y), C(0), B('LRemS', x, ('LSel', scase(x, y), C(1), y)))
-    raise Refused('float operation %s' % name)
+    raise ValueError(name)
 
 
-def lower_e(cb, e):
-    t = e[0]
-    if t == 'Const': return C(e[1])
-    if t == 'Reg':
-        if e[1] < cb: return ('LVar', e[1])
+SKIP = ('LSkip',)
+
+
+def nseq(a, b): return b if a == SKIP else a if b == SKIP else ('LSeq', a, b)
+
+
+def lower_e(rb, t, e):
+    """Code to run first, the expression over what it leaves, and the next free variable."""
+    k = e[0]
+    if k == 'Const': return SKIP, C(e[1]), t
+    if k == 'Reg':
+        if e[1] < rb: return SKIP, ('LVar', e[1]), t
         raise Refused('register')
-    if t == 'GlobalId': return B('LAdd', B('LMul', ('LGroupId',), ('LGroupSize',)), ('LLocalId',))
-    if t in ('LocalId', 'GroupId', 'GroupSize', 'NumGroups'): return ('L' + t,)
-    if t == 'Un':
-        if e[1] == 0: return ('LUn', 'LNeg', lower_e(cb, e[2]))
-        if e[1] == 1: return ('LUn', 'LNot', lower_e(cb, e[2]))
-        raise Refused('float operation')
-    return lower_bin(e[1], lower_e(cb, e[2]), lower_e(cb, e[3]))
+    if k == 'GlobalId': return SKIP, B('LAdd', B('LMul', ('LGroupId',), ('LGroupSize',)), ('LLocalId',)), t
+    if k in ('LocalId', 'GroupId', 'GroupSize', 'NumGroups'): return SKIP, ('L' + k,), t
+    if k == 'Un':
+        p, x, t1 = lower_e(rb, t, e[2])
+        if e[1] < 2: return p, ('LUn', ('LNeg', 'LNot')[e[1]], x), t1
+        return nseq(p, ('LSeq', ('LSet', t1 + 1, x), soft.UN[e[1]](t1))), ('LVar', t1), t1 + 1
+    p1, x1, t1 = lower_e(rb, t, e[2])
+    p2, x2, t2 = lower_e(rb, t1, e[3])
+    if e[1] < len(BIN): return nseq(p1, p2), lower_bin(e[1], x1, x2), t2
+    return (nseq(nseq(p1, p2), ('LSeq', ('LSet', t2 + 1, x1), ('LSeq', ('LSet', t2 + 2, x2), soft.BIN[e[1]](t2)))),
+            ('LVar', t2), t2 + 1)
+
+
+def lower_e2(rb, e1, e2):
+    p1, x1, t1 = lower_e(rb, rb, e1)
+    p2, x2, _ = lower_e(rb, t1, e2)
+    return nseq(p1, p2), x1, x2
 
 
 def lspace_of(nh, sp):
@@ -55,32 +74,51 @@ def inside(ws, lsp, x):
     return B('LLtU', x, ('LLen', lsp[1]) if lsp[0] == 'LBuf' else C(ws))
 
 
-def lower_s(cb, nh, ws, d, s):
+def lower_s(rb, cb, nh, ws, d, s):
     k = s[0]
-    if k == 'Skip': return ('LSkip',)
+    if k == 'Skip': return SKIP
     if k == 'Set':
-        if s[1] >= cb: raise Refused('register')
-        return ('LSet', s[1], lower_e(cb, s[2]))
+        p, x, _ = lower_e(rb, rb, s[2])
+        return nseq(p, ('LSet', s[1], x))
     if k == 'Load':
-        if s[1] >= cb: raise Refused('register')
-        x, lsp = lower_e(cb, s[3]), lspace_of(nh, s[2])
+        (p, x, _), lsp = lower_e(rb, rb, s[3]), lspace_of(nh, s[2])
         if lsp is None: return ('LSet', s[1], C(0))
-        return ('LIf', inside(ws, lsp, x), ('LLoad', s[1], lsp, x), ('LSet', s[1], C(0)))
+        return nseq(p, ('LIf', inside(ws, lsp, x), ('LLoad', s[1], lsp, x), ('LSet', s[1], C(0))))
     if k == 'Store':
-        x, v, lsp = lower_e(cb, s[2]), lower_e(cb, s[3]), lspace_of(nh, s[1])
-        if lsp is None: return ('LSkip',)
-        return ('LIf', inside(ws, lsp, x), ('LStore', lsp, x, v), ('LSkip',))
+        (p, x, v), lsp = lower_e2(rb, s[2], s[3]), lspace_of(nh, s[1])
+        if lsp is None: return SKIP
+        return nseq(p, ('LIf', inside(ws, lsp, x), ('LStore', lsp, x, v), SKIP))
     if k == 'Atomic':
-        x, v, lsp = lower_e(cb, s[3]), lower_e(cb, s[4]), lspace_of(nh, s[2])
-        if lsp is None: return ('LSkip',)
-        return ('LIf', inside(ws, lsp, x), ('LAtomic', s[1], lsp, x, v), ('LSkip',))
+        (p, x, v), lsp = lower_e2(rb, s[3], s[4]), lspace_of(nh, s[2])
+        if lsp is None: return SKIP
+        return nseq(p, ('LIf', inside(ws, lsp, x), ('LAtomic', s[1], lsp, x, v), SKIP))
     if k == 'Barrier': return ('LBarrier',)
-    if k == 'Seq': return ('LSeq', lower_s(cb, nh, ws, d, s[1]), lower_s(cb, nh, ws, d, s[2]))
-    if k == 'If': return ('LIf', lower_e(cb, s[1]), lower_s(cb, nh, ws, d, s[2]), lower_s(cb, nh, ws, d, s[3]))
+    if k == 'Seq': return ('LSeq', lower_s(rb, cb, nh, ws, d, s[1]), lower_s(rb, cb, nh, ws, d, s[2]))
+    if k == 'If':
+        p, x, _ = lower_e(rb, rb, s[1])
+        return nseq(p, ('LIf', x, lower_s(rb, cb, nh, ws, d, s[2]), lower_s(rb, cb, nh, ws, d, s[3])))
     if k == 'Loop':
-        if s[1] >= cb: raise Refused('register')
-        return ('LFor', cb + d, ('LBound', s[2]), ('LSeq', ('LSet', s[1], ('LVar', cb + d)), lower_s(cb, nh, ws, d + 1, s[3])))
+        return ('LFor', cb + d, ('LBound', s[2]), ('LSeq', ('LSet', s[1], ('LVar', cb + d)), lower_s(rb, cb, nh, ws, d + 1, s[3])))
     raise ValueError(k)
+
+
+def efl(e):
+    if e[0] == 'Un': return efl(e[2]) + (e[1] >= 2)
+    if e[0] == 'Bin': return efl(e[2]) + efl(e[3]) + (e[1] >= len(BIN))
+    return 0
+
+
+def stemps(s):
+    """The variables the float operations need, at most: one for each result, and ten more for the last one's block."""
+    tmps = lambda n: n + 10 if n else 0
+    k = s[0]
+    if k in ('Set', 'Load'): return tmps(efl(s[-1]))
+    if k == 'Store': return tmps(efl(s[2]) + efl(s[3]))
+    if k == 'Atomic': return tmps(efl(s[3]) + efl(s[4]))
+    if k == 'Seq': return max(stemps(s[1]), stemps(s[2]))
+    if k == 'If': return max(tmps(efl(s[1])), stemps(s[2]), stemps(s[3]))
+    if k == 'Loop': return stemps(s[3])
+    return 0
 
 
 def eregs(e):
@@ -102,5 +140,6 @@ def sregs(s):
 
 
 def lower_k(body, shared, nh):
-    """The IR kernel (body, shared) for a dispatch that binds nh buffers; raises Refused where HOL's lower_k is NONE."""
-    return lower_s(sregs(body) + 1, nh, shared, 0, body), shared
+    """The IR kernel (body, shared) for a dispatch that binds nh buffers."""
+    rb = sregs(body) + 1
+    return lower_s(rb, rb + stemps(body), nh, shared, 0, body), shared

@@ -14,7 +14,7 @@ Ancestors
 Libs
   wordsLib
 
-(* Integer operations only, for now; floats follow with their rows. *)
+(* Integer operations only: a float operation is integer code by the time it is here (gpuSoft). *)
 Datatype: lun = LNeg | LNot
 End
 

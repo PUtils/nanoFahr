@@ -1,2 +1,2 @@
-INCLUDES = .. ../interp $(CAKEMLDIR)/pancake/semantics $(CAKEMLDIR)/pancake/parser $(CAKEMLDIR)/misc
+INCLUDES = .. ../float ../interp $(CAKEMLDIR)/pancake/semantics $(CAKEMLDIR)/pancake/parser $(CAKEMLDIR)/misc
 HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap

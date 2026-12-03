@@ -8,14 +8,15 @@
    - global_id is group_id * group_size + local_id;
    - a loop is a counted loop over a variable of its own, one per depth of nesting, above every register, that copies its count into
      the loop's register at the start of each pass.
-   Floats are refused for now (NONE): their rows come with the float targets.
+   - a float operation is a block of integer code (gpuSoft), run before the statement whose expression has it, its result in a variable
+     of its own between the registers and the loops' counters. The rest of the expression stays an expression.
 
-   `lower_lsim` is the proof: each IR thread runs in lockstep with a FahrGPU thread, the guards' steps matched by nothing. With
+   `lower_lsim` is the proof: each IR thread runs in lockstep with a FahrGPU thread, the guards' steps and the float blocks' matched by nothing. With
    `sim_dispatch` it says that every finished interleaving of the lowered kernel leaves the buffers `dispatch` gives, and no thread
    ever does an undefined step. *)
 Theory gpuLower
 Ancestors
-  gpuMachine gpuSched gpuBackend gpuLir words arithmetic list relation
+  gpuMachine gpuSched gpuBackend gpuLir gpuSoft words arithmetic list relation
 Libs
   wordsLib blastLib
 
@@ -59,18 +60,50 @@ Definition lower_un_def:
   lower_un _ x = NONE
 End
 
-(* cb is the first variable above every register. *)
+(* One statement after another, without the skips. *)
+Definition nseq_def:
+  nseq a b = case a of LSkip => b | _ => (case b of LSkip => a | _ => LSeq a b)
+End
+
+(* An expression, as code to run first, an expression over what it leaves, and the next free variable. The registers are the variables
+   below rb, and the code uses variables from t up to cb. *)
 Definition lower_e_def:
-  lower_e cb (Const w) = SOME (LConst w) /\
-  lower_e cb (Reg r) = (if r < cb then SOME (LVar r) else NONE) /\
-  lower_e cb GlobalId = SOME (LBin LAdd (LBin LMul LGroupId LGroupSize) LLocalId) /\
-  lower_e cb LocalId = SOME LLocalId /\
-  lower_e cb GroupId = SOME LGroupId /\
-  lower_e cb GroupSize = SOME LGroupSize /\
-  lower_e cb NumGroups = SOME LNumGroups /\
-  lower_e cb (Un op e) = OPTION_BIND (lower_e cb e) (lower_un op) /\
-  lower_e cb (Bin op e1 e2) =
-    (case (lower_e cb e1, lower_e cb e2) of (SOME x, SOME y) => lower_bin op x y | _ => NONE)
+  lower_e rb cb t (Const w) = SOME (LSkip, LConst w, t) /\
+  lower_e rb cb t (Reg r) = (if r < rb then SOME (LSkip, LVar r, t) else NONE) /\
+  lower_e rb cb t GlobalId = SOME (LSkip, LBin LAdd (LBin LMul LGroupId LGroupSize) LLocalId, t) /\
+  lower_e rb cb t LocalId = SOME (LSkip, LLocalId, t) /\
+  lower_e rb cb t GroupId = SOME (LSkip, LGroupId, t) /\
+  lower_e rb cb t GroupSize = SOME (LSkip, LGroupSize, t) /\
+  lower_e rb cb t NumGroups = SOME (LSkip, LNumGroups, t) /\
+  lower_e rb cb t (Un op e) =
+    (case lower_e rb cb t e of
+       NONE => NONE
+     | SOME (p, x, t1) =>
+         case soft_un op of
+           NONE => OPTION_MAP (\z. (p, z, t1)) (lower_un op x)
+         | SOME blk =>
+             if t1 + 11 <= cb then SOME (nseq p (LSeq (LSet (t1 + 1) x) (blk t1)), LVar t1, t1 + 1) else NONE) /\
+  lower_e rb cb t (Bin op e1 e2) =
+    (case lower_e rb cb t e1 of
+       NONE => NONE
+     | SOME (p1, x1, t1) =>
+         case lower_e rb cb t1 e2 of
+           NONE => NONE
+         | SOME (p2, x2, t2) =>
+             case soft_bin op of
+               NONE => OPTION_MAP (\z. (nseq p1 p2, z, t2)) (lower_bin op x1 x2)
+             | SOME blk =>
+                 if t2 + 11 <= cb then
+                   SOME (nseq (nseq p1 p2) (LSeq (LSet (t2 + 1) x1) (LSeq (LSet (t2 + 2) x2) (blk t2))), LVar t2, t2 + 1)
+                 else NONE)
+End
+
+(* Two expressions, the second's code after the first's. *)
+Definition lower_e2_def:
+  lower_e2 rb cb e1 e2 =
+    (case lower_e rb cb rb e1 of
+       NONE => NONE
+     | SOME (p1, x1, t1) => case lower_e rb cb t1 e2 of NONE => NONE | SOME (p2, x2, t2) => SOME (nseq p1 p2, x1, x2))
 End
 
 (* nh buffers are bound; a space past them is no space. *)
@@ -90,38 +123,43 @@ End
 
 (* d is the depth of loops around the statement: its loops count in variable cb + d. *)
 Definition lower_s_def:
-  lower_s cb nh ws d Skip = SOME LSkip /\
-  lower_s cb nh ws d (Set r e) = (if r < cb then OPTION_MAP (LSet r) (lower_e cb e) else NONE) /\
-  lower_s cb nh ws d (Load r sp e) =
-    (if r < cb then
-       case lower_e cb e of
+  lower_s rb cb nh ws d Skip = SOME LSkip /\
+  lower_s rb cb nh ws d (Set r e) =
+    (if r < rb then (case lower_e rb cb rb e of NONE => NONE | SOME (p, x, t) => SOME (nseq p (LSet r x))) else NONE) /\
+  lower_s rb cb nh ws d (Load r sp e) =
+    (if r < rb then
+       case lower_e rb cb rb e of
          NONE => NONE
-       | SOME x => (case lspace_of nh sp of
-                      NONE => SOME (LSet r (LConst 0w))
-                    | SOME lsp => SOME (LIf (inside ws lsp x) (LLoad r lsp x) (LSet r (LConst 0w))))
+       | SOME (p, x, t) =>
+           (case lspace_of nh sp of
+              NONE => SOME (LSet r (LConst 0w))
+            | SOME lsp => SOME (nseq p (LIf (inside ws lsp x) (LLoad r lsp x) (LSet r (LConst 0w)))))
      else NONE) /\
-  lower_s cb nh ws d (Store sp e1 e2) =
-    (case (lower_e cb e1, lower_e cb e2) of
-       (SOME x, SOME v) => (case lspace_of nh sp of
-                              NONE => SOME LSkip
-                            | SOME lsp => SOME (LIf (inside ws lsp x) (LStore lsp x v) LSkip))
-     | _ => NONE) /\
-  lower_s cb nh ws d (Atomic op sp e1 e2) =
-    (case (lower_e cb e1, lower_e cb e2) of
-       (SOME x, SOME v) => (case lspace_of nh sp of
-                              NONE => SOME LSkip
-                            | SOME lsp => SOME (LIf (inside ws lsp x) (LAtomic op lsp x v) LSkip))
-     | _ => NONE) /\
-  lower_s cb nh ws d Barrier = SOME LBarrier /\
-  lower_s cb nh ws d (Seq s1 s2) =
-    (case (lower_s cb nh ws d s1, lower_s cb nh ws d s2) of (SOME a, SOME b) => SOME (LSeq a b) | _ => NONE) /\
-  lower_s cb nh ws d (If e s1 s2) =
-    (case (lower_e cb e, lower_s cb nh ws d s1, lower_s cb nh ws d s2) of
-       (SOME x, SOME a, SOME b) => SOME (LIf x a b)
-     | _ => NONE) /\
-  lower_s cb nh ws d (Loop r k s) =
-    (if r < cb then
-       OPTION_MAP (\b. LFor (cb + d) (LBound k) (LSeq (LSet r (LVar (cb + d))) b)) (lower_s cb nh ws (d + 1) s)
+  lower_s rb cb nh ws d (Store sp e1 e2) =
+    (case lower_e2 rb cb e1 e2 of
+       NONE => NONE
+     | SOME (p, x, v) => (case lspace_of nh sp of
+                            NONE => SOME LSkip
+                          | SOME lsp => SOME (nseq p (LIf (inside ws lsp x) (LStore lsp x v) LSkip)))) /\
+  lower_s rb cb nh ws d (Atomic op sp e1 e2) =
+    (case lower_e2 rb cb e1 e2 of
+       NONE => NONE
+     | SOME (p, x, v) => (case lspace_of nh sp of
+                            NONE => SOME LSkip
+                          | SOME lsp => SOME (nseq p (LIf (inside ws lsp x) (LAtomic op lsp x v) LSkip)))) /\
+  lower_s rb cb nh ws d Barrier = SOME LBarrier /\
+  lower_s rb cb nh ws d (Seq s1 s2) =
+    (case (lower_s rb cb nh ws d s1, lower_s rb cb nh ws d s2) of (SOME a, SOME b) => SOME (LSeq a b) | _ => NONE) /\
+  lower_s rb cb nh ws d (If e s1 s2) =
+    (case lower_e rb cb rb e of
+       NONE => NONE
+     | SOME (p, x, t) =>
+         case (lower_s rb cb nh ws d s1, lower_s rb cb nh ws d s2) of
+           (SOME a, SOME b) => SOME (nseq p (LIf x a b))
+         | _ => NONE) /\
+  lower_s rb cb nh ws d (Loop r k s) =
+    (if r < rb then
+       OPTION_MAP (\b. LFor (cb + d) (LBound k) (LSeq (LSet r (LVar (cb + d))) b)) (lower_s rb cb nh ws (d + 1) s)
      else NONE)
 End
 
@@ -144,10 +182,34 @@ Definition sregs_def:
   sregs _ = 0
 End
 
-(* The lowering of a kernel for a dispatch that binds nh buffers. *)
+(* The variables a statement's float operations need, at most: one for each result, and ten more for the last one's block. *)
+Definition efl_def:
+  efl (Un op e) = efl e + (if IS_SOME (soft_un op) then 1 else 0n) /\
+  efl (Bin op e1 e2) = efl e1 + efl e2 + (if IS_SOME (soft_bin op) then 1 else 0) /\
+  efl _ = 0
+End
+
+Definition tmps_def:
+  tmps n = if n = 0 then 0 else n + 10n
+End
+
+Definition stemps_def:
+  stemps (Set r e) = tmps (efl e) /\
+  stemps (Load r sp e) = tmps (efl e) /\
+  stemps (Store sp e1 e2) = tmps (efl e1 + efl e2) /\
+  stemps (Atomic op sp e1 e2) = tmps (efl e1 + efl e2) /\
+  stemps (Seq s1 s2) = MAX (stemps s1) (stemps s2) /\
+  stemps (If e s1 s2) = MAX (tmps (efl e)) (MAX (stemps s1) (stemps s2)) /\
+  stemps (Loop r k s) = stemps s /\
+  stemps _ = 0
+End
+
+(* The lowering of a kernel for a dispatch that binds nh buffers: its registers, then its float blocks' variables, then its loops'
+   counters. *)
 Definition lower_k_def:
   lower_k k nh =
-    OPTION_MAP (\b. <| lbody := b ; lshared := k.shared |>) (lower_s (sregs k.body + 1) nh k.shared 0 k.body)
+    let rb = sregs k.body + 1 in
+      OPTION_MAP (\b. <| lbody := b ; lshared := k.shared |>) (lower_s rb (rb + stemps k.body) nh k.shared 0 k.body)
 End
 
 (* What the dispatch binds, in the IR's terms. *)
@@ -166,12 +228,6 @@ Definition fits_ir_def:
 End
 
 (* ---- Expressions ---- *)
-
-Theorem b2w_ne0[local]:
-  (b2w b <> 0w) = b
-Proof
-  rw[b2w_def]
-QED
 
 Theorem mask_lt[local]:
   w2n ((y : word32) && 31w) < 32
@@ -205,20 +261,92 @@ Proof
   rpt (qpat_x_assum `(if _ then _ else _) = _` mp_tac) >> rw[] >> fs[]
 QED
 
-Theorem lower_e_correct:
-  !e x. lower_e cb e = SOME x /\ (!r. r < cb ==> th.vars r = b.regs r) /\ th.ltid = b.tid /\
-        ienv = lenv_of env /\ 0 < env.gs ==>
-        leval ienv th x = SOME (eval env b e)
+Theorem nseq_lblk[simp]:
+  lblk env (nseq a b) th = lblk env (LSeq a b) th
 Proof
-  Induct >> rpt gen_tac >> strip_tac >> fs[lower_e_def] >> rw[] >>
-  TRY (rw[leval_def, lbin_def, eval_def, lenv_of_def] >> NO_TAC)
-  >- (rw[leval_def, lbin_def, eval_def, lenv_of_def, word_mul_n2w, word_add_n2w] >>
+  Cases_on `a` >> Cases_on `b` >> rw[nseq_def, lblk_def] >> rpt (CASE_TAC >> rw[])
+QED
+
+Theorem nseq_within[simp]:
+  within lo hi (nseq a b) <=> within lo hi a /\ within lo hi b
+Proof
+  Cases_on `a` >> Cases_on `b` >> rw[nseq_def, within_def]
+QED
+
+Theorem lower_e_correct:
+  !e t p x t1 th.
+    lower_e rb cb t e = SOME (p, x, t1) /\ rb <= t /\ (!r. r < rb ==> th.vars r = b.regs r) /\ th.ltid = b.tid /\
+    ienv = lenv_of env /\ 0 < env.gs ==>
+    t <= t1 /\ within t cb p /\
+    ?th1. lblk ienv p th = SOME th1 /\
+          !th2. (!v. v < t1 ==> th2.vars v = th1.vars v) /\ th2.ltid = b.tid ==> leval ienv th2 x = SOME (eval env b e)
+Proof
+  Induct >> rpt gen_tac >> strip_tac >> qpat_x_assum `lower_e _ _ _ _ = _` mp_tac >> simp[lower_e_def]
+  >- (strip_tac >> gvs[] >> simp[within_def, lblk_def, leval_def, eval_def])
+  >- (strip_tac >> gvs[] >> simp[within_def, lblk_def, leval_def, eval_def])
+  >- (strip_tac >> gvs[] >> simp[within_def, lblk_def, leval_def, lbin_def, eval_def, lenv_of_def, word_mul_n2w, word_add_n2w] >>
       `env.gs * (b.tid DIV env.gs) + b.tid MOD env.gs = b.tid` by
         (qspec_then `env.gs` mp_tac DIVISION >> simp[] >> disch_then (qspec_then `b.tid` mp_tac) >> simp[]) >>
       simp[])
-  >- (res_tac >> Cases_on `u` >> fs[lower_un_def] >> rw[leval_def, lun_def, unop_def, eval_def])
-  >> Cases_on `lower_e cb e` >> Cases_on `lower_e cb e'` >> fs[] >> res_tac >> rw[eval_def] >>
-  irule lower_bin_correct >> qexistsl_tac [`x'`, `x''`] >> asm_rewrite_tac[]
+  >- (strip_tac >> gvs[] >> simp[within_def, lblk_def, leval_def, eval_def, lenv_of_def])
+  >- (strip_tac >> gvs[] >> simp[within_def, lblk_def, leval_def, eval_def, lenv_of_def])
+  >- (strip_tac >> gvs[] >> simp[within_def, lblk_def, leval_def, eval_def, lenv_of_def])
+  >- (strip_tac >> gvs[] >> simp[within_def, lblk_def, leval_def, eval_def, lenv_of_def])
+  >- ((* one operand *)
+      simp[AllCaseEqs()] >> strip_tac >> gvs[] >> rename1 `lower_e rb cb t e = SOME (p1, x1, t2)` >>
+      qpat_x_assum `!t p x t1 th. _` (qspecl_then [`t`, `p1`, `x1`, `t2`, `th`] mp_tac) >> simp[] >> strip_tac
+      >- (qexists_tac `th1` >> simp[] >> rpt strip_tac >> `leval (lenv_of env) th2 x1 = SOME (eval env b e)` by (first_x_assum irule >> simp[]) >>
+          Cases_on `u` >> fs[lower_un_def] >> rw[leval_def, lun_def, unop_def, eval_def])
+      >> `same_but t cb th th1` by metis_tac[within_same] >> `th1.ltid = b.tid` by fs[same_but_def] >>
+      `leval (lenv_of env) th1 x1 = SOME (eval env b e)` by (first_x_assum irule >> simp[]) >>
+      `within t2 (t2 + 11) (blk t2)` by metis_tac[soft_within] >>
+      mp_tac (Q.GENL [`env`, `t`, `th`, `op`, `blk`, `x`] soft_un_correct) >>
+      disch_then (qspecl_then [`lenv_of env`, `t2`, `setvar (t2 + 1) (eval env b e) th1`, `u`, `blk`, `eval env b e`] mp_tac) >>
+      impl_tac >- simp[setvar_def, combinTheory.APPLY_UPDATE_THM] >> strip_tac >>
+      simp[within_def, lblk_def] >> conj_tac >- (irule within_mono >> qexistsl_tac [`t2 + 11`, `t2`] >> simp[]) >>
+      simp[leval_def, eval_def])
+  >> (* two *)
+  simp[AllCaseEqs()] >> strip_tac >> gvs[] >>
+  rename1 `lower_e rb cb _ e' = SOME (p2, x2, t3)` >> rename1 `lower_e rb cb t e = SOME (p1, x1, t2)` >>
+  qpat_x_assum `!t p x t1 th. lower_e _ _ _ e = _ /\ _ ==> _` (qspecl_then [`t`, `p1`, `x1`, `t2`, `th`] mp_tac) >> simp[] >> strip_tac >>
+  `same_but t cb th th1` by metis_tac[within_same] >> `th1.ltid = b.tid` by fs[same_but_def] >>
+  qpat_x_assum `!t p x t1 th. lower_e _ _ _ e' = _ /\ _ ==> _` (qspecl_then [`t2`, `p2`, `x2`, `t3`, `th1`] mp_tac) >>
+  (impl_tac >- (simp[] >> fs[same_but_def])) >> strip_tac >>
+  rename1 `lblk (lenv_of env) p2 th1 = SOME th3` >>
+  `same_but t2 cb th1 th3` by metis_tac[within_same] >> `th3.ltid = b.tid` by fs[same_but_def] >>
+  `within t cb p2` by (irule within_mono >> qexistsl_tac [`cb`, `t2`] >> simp[])
+  >- (simp[within_def, lblk_def] >> rpt strip_tac >>
+      `leval (lenv_of env) th2 x1 = SOME (eval env b e)` by (qpat_x_assum `!th2. _ ==> leval _ _ x1 = _` irule >> fs[same_but_def]) >>
+      `leval (lenv_of env) th2 x2 = SOME (eval env b e')` by (qpat_x_assum `!th2. _ ==> leval _ _ x2 = _` irule >> simp[]) >>
+      simp[eval_def] >> irule lower_bin_correct >> metis_tac[])
+  >> `leval (lenv_of env) th3 x1 = SOME (eval env b e)` by (qpat_x_assum `!th2. _ ==> leval _ _ x1 = _` irule >> fs[same_but_def]) >>
+  `within t3 (t3 + 11) (blk t3)` by metis_tac[soft_within] >>
+  `leval (lenv_of env) (setvar (t3 + 1) (eval env b e) th3) x2 = SOME (eval env b e')`
+    by (qpat_x_assum `!th2. _ ==> leval _ _ x2 = _` irule >> simp[setvar_def, combinTheory.APPLY_UPDATE_THM]) >>
+  mp_tac (Q.GENL [`env`, `t`, `th`, `op`, `blk`, `x`, `y`] soft_bin_correct) >>
+  disch_then (qspecl_then [`lenv_of env`, `t3`, `setvar (t3 + 2) (eval env b e') (setvar (t3 + 1) (eval env b e) th3)`, `b'`, `blk`,
+                           `eval env b e`, `eval env b e'`] mp_tac) >>
+  impl_tac >- simp[setvar_def, combinTheory.APPLY_UPDATE_THM] >> strip_tac >>
+  simp[within_def, lblk_def] >> conj_tac >- (irule within_mono >> qexistsl_tac [`t3 + 11`, `t3`] >> simp[]) >>
+  simp[leval_def, eval_def]
+QED
+
+Theorem lower_e2_correct:
+  lower_e2 rb cb e1 e2 = SOME (p, x, v) /\ (!r. r < rb ==> th.vars r = b.regs r) /\ th.ltid = b.tid /\
+  ienv = lenv_of env /\ 0 < env.gs ==>
+  within rb cb p /\
+  ?th1. lblk ienv p th = SOME th1 /\
+        !th2. th2.vars = th1.vars /\ th2.ltid = b.tid ==>
+              leval ienv th2 x = SOME (eval env b e1) /\ leval ienv th2 v = SOME (eval env b e2)
+Proof
+  simp[lower_e2_def, AllCaseEqs()] >> strip_tac >> gvs[] >> rename1 `lower_e rb cb rb e1 = SOME (p1, x, t1)` >>
+  mp_tac (Q.SPECL [`e1`, `rb`, `p1`, `x`, `t1`, `th`] (Q.INST [`ienv` |-> `lenv_of env`] lower_e_correct)) >> simp[] >> strip_tac >>
+  `same_but rb cb th th1` by metis_tac[within_same] >> rename1 `lower_e rb cb t1 e2 = SOME (p2, v, t2)` >>
+  mp_tac (Q.SPECL [`e2`, `t1`, `p2`, `v`, `t2`, `th1`] (Q.INST [`ienv` |-> `lenv_of env`] lower_e_correct)) >>
+  impl_tac >- (simp[] >> fs[same_but_def]) >> strip_tac >> rename1 `lblk (lenv_of env) p2 th1 = SOME th3` >>
+  `same_but t1 cb th1 th3` by metis_tac[within_same] >>
+  simp[lblk_def] >> conj_tac >- (irule within_mono >> qexistsl_tac [`cb`, `t1`] >> simp[]) >>
+  rpt strip_tac >> first_x_assum irule >> fs[same_but_def]
 QED
 
 (* ---- Accesses ---- *)
@@ -258,79 +386,99 @@ End
    their counter variable holding how many passes have started. *)
 Inductive ftail:
 [~nil:]
-  ftail cb nh ws vars [] []
+  ftail rb cb nh ws vars [] []
 [~run:]
-  lower_s cb nh ws (iters c) s = SOME ls /\ ftail cb nh ws vars lc c ==>
-  ftail cb nh ws vars (LRun ls :: lc) (Run s :: c)
+  lower_s rb cb nh ws (iters c) s = SOME ls /\ ftail rb cb nh ws vars lc c ==>
+  ftail rb cb nh ws vars (LRun ls :: lc) (Run s :: c)
 [~iter:]
-  r < cb /\ lower_s cb nh ws (iters c + 1) s = SOME ls /\ vars (cb + iters c) = n2w i /\ i <= n /\ n < 4294967296 /\
-  ftail cb nh ws vars lc c ==>
-  ftail cb nh ws vars (LIter (cb + iters c) (n2w n) (LSeq (LSet r (LVar (cb + iters c))) ls) :: lc) (Iter r i n s :: c)
+  r < rb /\ lower_s rb cb nh ws (iters c + 1) s = SOME ls /\ vars (cb + iters c) = n2w i /\ i <= n /\ n < 4294967296 /\
+  ftail rb cb nh ws vars lc c ==>
+  ftail rb cb nh ws vars (LIter (cb + iters c) (n2w n) (LSeq (LSet r (LVar (cb + iters c))) ls) :: lc) (Iter r i n s :: c)
 [~next:]
-  r < cb /\ lower_s cb nh ws (iters c + 1) s = SOME ls /\ 0 < i /\ vars (cb + iters c) = n2w (i - 1) /\ i <= n /\
-  n < 4294967296 /\ ftail cb nh ws vars lc c ==>
-  ftail cb nh ws vars (LNext (cb + iters c) (n2w n) (LSeq (LSet r (LVar (cb + iters c))) ls) :: lc) (Iter r i n s :: c)
+  r < rb /\ lower_s rb cb nh ws (iters c + 1) s = SOME ls /\ 0 < i /\ vars (cb + iters c) = n2w (i - 1) /\ i <= n /\
+  n < 4294967296 /\ ftail rb cb nh ws vars lc c ==>
+  ftail rb cb nh ws vars (LNext (cb + iters c) (n2w n) (LSeq (LSet r (LVar (cb + iters c))) ls) :: lc) (Iter r i n s :: c)
 End
 
-(* Whether an access is inside, as the IR thread sees it. *)
-Definition inr_def:
-  inr ienv th lsp x <=> ?i. leval ienv th x = SOME i /\ IS_SOME (lres ienv th lsp (w2n i))
+(* A statement whose code for its expressions has run, so that they evaluate to FahrGPU's values. *)
+Definition ready_def:
+  ready rb cb env th b d ls s <=>
+    (?r e x. s = Set r e /\ ls = LSet r x /\ r < rb /\ leval (lenv_of env) th x = SOME (eval env b e)) \/
+    (?r sp e x lsp. s = Load r sp e /\ ls = LIf (inside env.wsize lsp x) (LLoad r lsp x) (LSet r (LConst 0w)) /\ r < rb /\
+       lspace_of (LENGTH env.handles) sp = SOME lsp /\ leval (lenv_of env) th x = SOME (eval env b e)) \/
+    (?sp e1 e2 x v lsp. s = Store sp e1 e2 /\ ls = LIf (inside env.wsize lsp x) (LStore lsp x v) LSkip /\
+       lspace_of (LENGTH env.handles) sp = SOME lsp /\ leval (lenv_of env) th x = SOME (eval env b e1) /\
+       leval (lenv_of env) th v = SOME (eval env b e2)) \/
+    (?op sp e1 e2 x v lsp. s = Atomic op sp e1 e2 /\ ls = LIf (inside env.wsize lsp x) (LAtomic op lsp x v) LSkip /\
+       lspace_of (LENGTH env.handles) sp = SOME lsp /\ leval (lenv_of env) th x = SOME (eval env b e1) /\
+       leval (lenv_of env) th v = SOME (eval env b e2)) \/
+    (?e s1 s2 x l1 l2. s = If e s1 s2 /\ ls = LIf x l1 l2 /\ leval (lenv_of env) th x = SOME (eval env b e) /\
+       lower_s rb cb (LENGTH env.handles) env.wsize d s1 = SOME l1 /\ lower_s rb cb (LENGTH env.handles) env.wsize d s2 = SOME l2)
 End
 
-(* The whole frame list: a tail, or a head halfway through a guard or a loop's pass, then a tail. *)
+(* An access whose guard has been passed: the access inside, what FahrGPU defines outside. *)
+Definition passed_def:
+  passed rb env th b ls s <=>
+    (?r sp e x l. s = Load r sp e /\ r < rb /\ leval (lenv_of env) th x = SOME (eval env b e) /\
+       resolve env b sp (w2n (eval env b e)) = SOME l /\
+       ?lsp. ls = LLoad r lsp x /\ lres (lenv_of env) th lsp (w2n (eval env b e)) = SOME l) \/
+    (?r sp e. s = Load r sp e /\ r < rb /\ ls = LSet r (LConst 0w) /\ resolve env b sp (w2n (eval env b e)) = NONE) \/
+    (?sp e1 e2 x v l. s = Store sp e1 e2 /\ leval (lenv_of env) th x = SOME (eval env b e1) /\
+       leval (lenv_of env) th v = SOME (eval env b e2) /\ resolve env b sp (w2n (eval env b e1)) = SOME l /\
+       ?lsp. ls = LStore lsp x v /\ lres (lenv_of env) th lsp (w2n (eval env b e1)) = SOME l) \/
+    (?sp e1 e2. s = Store sp e1 e2 /\ ls = LSkip /\ resolve env b sp (w2n (eval env b e1)) = NONE) \/
+    (?op sp e1 e2 x v l. s = Atomic op sp e1 e2 /\ leval (lenv_of env) th x = SOME (eval env b e1) /\
+       leval (lenv_of env) th v = SOME (eval env b e2) /\ resolve env b sp (w2n (eval env b e1)) = SOME l /\
+       ?lsp. ls = LAtomic op lsp x v /\ lres (lenv_of env) th lsp (w2n (eval env b e1)) = SOME l) \/
+    (?op sp e1 e2. s = Atomic op sp e1 e2 /\ ls = LSkip /\ resolve env b sp (w2n (eval env b e1)) = NONE)
+End
+
+(* The whole frame list: a tail, or a head halfway through a statement or a loop's pass, then a tail. *)
 Definition frel_def:
-  frel cb nh ienv th lc c <=>
-    ftail cb nh ienv.lwsize th.vars lc c \/
-    (?r sp e x lsp lc' c'. lc = LRun (LLoad r lsp x) :: lc' /\ c = Run (Load r sp e) :: c' /\
-       r < cb /\ lower_e cb e = SOME x /\ lspace_of nh sp = SOME lsp /\ inr ienv th lsp x /\
-       ftail cb nh ienv.lwsize th.vars lc' c') \/
-    (?r sp e x lsp lc' c'. lc = LRun (LSet r (LConst 0w)) :: lc' /\ c = Run (Load r sp e) :: c' /\
-       r < cb /\ lower_e cb e = SOME x /\ lspace_of nh sp = SOME lsp /\ ~inr ienv th lsp x /\
-       ftail cb nh ienv.lwsize th.vars lc' c') \/
-    (?sp e1 e2 x v lsp lc' c'. lc = LRun (LStore lsp x v) :: lc' /\ c = Run (Store sp e1 e2) :: c' /\
-       lower_e cb e1 = SOME x /\ lower_e cb e2 = SOME v /\ lspace_of nh sp = SOME lsp /\ inr ienv th lsp x /\
-       ftail cb nh ienv.lwsize th.vars lc' c') \/
-    (?sp e1 e2 x v lsp lc' c'. lc = LRun LSkip :: lc' /\ c = Run (Store sp e1 e2) :: c' /\
-       lower_e cb e1 = SOME x /\ lower_e cb e2 = SOME v /\ lspace_of nh sp = SOME lsp /\ ~inr ienv th lsp x /\
-       ftail cb nh ienv.lwsize th.vars lc' c') \/
-    (?op sp e1 e2 x v lsp lc' c'. lc = LRun (LAtomic op lsp x v) :: lc' /\ c = Run (Atomic op sp e1 e2) :: c' /\
-       lower_e cb e1 = SOME x /\ lower_e cb e2 = SOME v /\ lspace_of nh sp = SOME lsp /\ inr ienv th lsp x /\
-       ftail cb nh ienv.lwsize th.vars lc' c') \/
-    (?op sp e1 e2 x v lsp lc' c'. lc = LRun LSkip :: lc' /\ c = Run (Atomic op sp e1 e2) :: c' /\
-       lower_e cb e1 = SOME x /\ lower_e cb e2 = SOME v /\ lspace_of nh sp = SOME lsp /\ ~inr ienv th lsp x /\
-       ftail cb nh ienv.lwsize th.vars lc' c') \/
+  frel rb cb env th b lc c <=>
+    ftail rb cb (LENGTH env.handles) env.wsize th.vars lc c \/
+    (?ls s lc' c'. lc = LRun ls :: lc' /\ c = Run s :: c' /\ (ready rb cb env th b (iters c') ls s \/ passed rb env th b ls s) /\
+       ftail rb cb (LENGTH env.handles) env.wsize th.vars lc' c') \/
     (?r i n s ls lc' c'. lc = LRun (LSeq (LSet r (LVar (cb + iters c'))) ls) ::
                               LNext (cb + iters c') (n2w n) (LSeq (LSet r (LVar (cb + iters c'))) ls) :: lc' /\
-       c = Iter r i n s :: c' /\ r < cb /\ lower_s cb nh ienv.lwsize (iters c' + 1) s = SOME ls /\
-       th.vars (cb + iters c') = n2w i /\ i < n /\ n < 4294967296 /\ ftail cb nh ienv.lwsize th.vars lc' c') \/
+       c = Iter r i n s :: c' /\ r < rb /\ lower_s rb cb (LENGTH env.handles) env.wsize (iters c' + 1) s = SOME ls /\
+       th.vars (cb + iters c') = n2w i /\ i < n /\ n < 4294967296 /\
+       ftail rb cb (LENGTH env.handles) env.wsize th.vars lc' c') \/
     (?r i n s ls lc' c'. lc = LRun (LSet r (LVar (cb + iters c'))) :: LRun ls ::
                               LNext (cb + iters c') (n2w n) (LSeq (LSet r (LVar (cb + iters c'))) ls) :: lc' /\
-       c = Iter r i n s :: c' /\ r < cb /\ lower_s cb nh ienv.lwsize (iters c' + 1) s = SOME ls /\
-       th.vars (cb + iters c') = n2w i /\ i < n /\ n < 4294967296 /\ ftail cb nh ienv.lwsize th.vars lc' c')
+       c = Iter r i n s :: c' /\ r < rb /\ lower_s rb cb (LENGTH env.handles) env.wsize (iters c' + 1) s = SOME ls /\
+       th.vars (cb + iters c') = n2w i /\ i < n /\ n < 4294967296 /\
+       ftail rb cb (LENGTH env.handles) env.wsize th.vars lc' c')
 End
 
+Definition lblks_def:
+  lblks env [] th = SOME th /\
+  lblks env (s :: ss) th = (case lblk env s th of NONE => NONE | SOME th1 => lblks env ss th1)
+End
+
+(* An IR thread and a FahrGPU thread: float blocks ss still to run, which set only their own variables, then frames that are related
+   once they have. *)
 Definition lrel_def:
-  lrel cb env (t : num) th b <=>
-    ~th.ub /\ th.ltid = b.tid /\ (!r. r < cb ==> th.vars r = b.regs r) /\
-    frel cb (LENGTH env.handles) (lenv_of env) th th.lcont b.cont
+  lrel rb env (t : num) th b <=>
+    ~th.ub /\ th.ltid = b.tid /\ (!r. r < rb ==> th.vars r = b.regs r) /\
+    ?cb ss lc th1.
+      rb <= cb /\ th.lcont = MAP LRun ss ++ lc /\ EVERY (within rb cb) ss /\ lblks (lenv_of env) ss th = SOME th1 /\
+      frel rb cb env th1 b lc b.cont
 End
 
 (* A tail stays a tail when variables change that are neither its loops' counters. *)
 Theorem ftail_vars:
-  !lc c. ftail cb nh ws vars lc c ==>
-         !vars'. (!d. d < iters c ==> vars' (cb + d) = vars (cb + d)) ==> ftail cb nh ws vars' lc c
+  !lc c. ftail rb cb nh ws vars lc c ==>
+         !vars'. (!d. d < iters c ==> vars' (cb + d) = vars (cb + d)) ==> ftail rb cb nh ws vars' lc c
 Proof
   Induct_on `ftail` >> rw[iters_def] >> simp[Once ftail_cases] >> fs[iters_def] >>
   first_x_assum irule >> rw[]
 QED
 
-Theorem setvar_reg_ftail:
-  ftail cb nh ws vs lc c /\ r < cb ==>
-  (!th'. th'.vars = vs ==> ftail cb nh ws (setvar r v th').vars lc c) /\ ftail cb nh ws ((r =+ v) vs) lc c
+Theorem ftail_reg:
+  ftail rb cb nh ws vs lc c /\ r < cb ==> ftail rb cb nh ws ((r =+ v) vs) lc c
 Proof
-  strip_tac >> `ftail cb nh ws ((r =+ v) vs) lc c`
-    by (irule ftail_vars >> qexists_tac `vs` >> rw[combinTheory.APPLY_UPDATE_THM]) >>
-  rw[setvar_def]
+  strip_tac >> irule ftail_vars >> qexists_tac `vs` >> rw[combinTheory.APPLY_UPDATE_THM]
 QED
 
 (* ---- The proof ---- *)
@@ -347,151 +495,249 @@ Proof
   Cases_on `sp` >> rw[lres_def, setvar_def]
 QED
 
-Theorem inr_thread[simp]:
-  inr env (th with lcont := c) lsp x = inr env th lsp x
-Proof
-  rw[inr_def]
-QED
-
 Theorem w2n_lt[local]:
   i < 4294967296 /\ n < 4294967296 ==> (n2w i <+ (n2w n : word32) <=> i < n)
 Proof
   rw[WORD_LO]
 QED
 
-(* A guarded access: the guard's word is whether the access is inside, as FahrGPU resolves it. The names are those the case split
-   of lower_tail gives. *)
-val guard_tac =
-  irule lmatch_stutter >> simp[lstep_def] >>
-  `leval (lenv_of env) a (inside env.wsize lsp x) = SOME (b2w (IS_SOME (resolve env b0 s' (w2n (eval env b0 e)))))`
-    by (irule inside_eval >> simp[] >> metis_tac[]) >>
-  simp[b2w_ne0, lrel_def, frel_def] >>
-  `leval (lenv_of env) a x = SOME (eval env b0 e)` by res_tac >>
-  `lres (lenv_of env) a lsp (w2n (eval env b0 e)) = resolve env b0 s' (w2n (eval env b0 e))`
-    by (irule lres_resolve >> simp[]) >>
-  `inr (lenv_of env) a lsp x <=> IS_SOME (resolve env b0 s' (w2n (eval env b0 e)))` by simp[inr_def] >>
-  Cases_on `IS_SOME (resolve env b0 s' (w2n (eval env b0 e)))` >> fs[];
+(* With no block to run, related frames are related threads. *)
+Theorem lrel_intro:
+  ~th.ub /\ th.ltid = b.tid /\ (!r. r < rb ==> th.vars r = b.regs r) /\ rb <= cb /\ frel rb cb env th b th.lcont b.cont ==>
+  lrel rb env t th b
+Proof
+  rw[lrel_def] >> qexistsl_tac [`cb`, `[]`] >> simp[lblks_def]
+QED
+
+Theorem frel_tail:
+  ftail rb cb (LENGTH env.handles) env.wsize th.vars lc c ==> frel rb cb env th b lc c
+Proof
+  rw[frel_def]
+QED
+
+Theorem frel_head:
+  (ready rb cb env th b (iters c) ls s \/ passed rb env th b ls s) /\ ftail rb cb (LENGTH env.handles) env.wsize th.vars lc c ==>
+  frel rb cb env th b (LRun ls :: lc) (Run s :: c)
+Proof
+  rw[frel_def] >> metis_tac[]
+QED
+
+Theorem lblk_lcont:
+  !s th th1. lblk env s th = SOME th1 ==> !c. lblk env s (th with lcont := c) = SOME (th1 with lcont := c)
+Proof
+  Induct >> rw[lblk_def, AllCaseEqs()] >> fs[] >> res_tac >> fs[setvar_def]
+QED
+
+Theorem lblks_lcont:
+  !ss th th1. lblks env ss th = SOME th1 ==> !c. lblks env ss (th with lcont := c) = SOME (th1 with lcont := c)
+Proof
+  Induct >> rw[lblks_def, AllCaseEqs()] >> fs[] >> metis_tac[lblk_lcont]
+QED
+
+Theorem ready_lcont[simp]:
+  ready rb cb env (th with lcont := c) b d ls s = ready rb cb env th b d ls s
+Proof
+  simp[ready_def]
+QED
+
+Theorem passed_lcont[simp]:
+  passed rb env (th with lcont := c) b ls s = passed rb env th b ls s
+Proof
+  simp[passed_def]
+QED
+
+Theorem frel_lcont[simp]:
+  frel rb cb env (th with lcont := x) b lc c = frel rb cb env th b lc c
+Proof
+  simp[frel_def]
+QED
+
+(* A step of a block is matched by nothing. *)
+Theorem block_step:
+  lrel rb env t a b0 /\ a.lcont = MAP LRun (s :: ss) ++ lc /\ rb <= cb /\ EVERY (within rb cb) (s :: ss) /\
+  lblks (lenv_of env) (s :: ss) a = SOME th1 /\ frel rb cb env th1 b0 lc b0.cont ==>
+  lmatch (kstep env) (lstep (lenv_of env)) (lrel rb env) t a b0
+Proof
+  strip_tac >> `~a.ub /\ a.ltid = b0.tid /\ !r. r < rb ==> a.vars r = b0.regs r` by fs[lrel_def] >>
+  irule lmatch_stutter >> qpat_x_assum `lblks _ _ _ = _` mp_tac >> qpat_x_assum `EVERY _ _` mp_tac >>
+  simp[lblks_def] >> Cases_on `s` >> simp[within_def, lblk_def, AllCaseEqs()] >> rpt strip_tac >> gvs[] >> simp[lstep_def] >>
+  simp[lrel_def, setvar_def, combinTheory.APPLY_UPDATE_THM]
+  >- (qexistsl_tac [`cb`, `ss`, `lc`] >> simp[] >> drule lblks_lcont >> disch_then (fn th => simp[th]))
+  >- (qexistsl_tac [`cb`, `ss`, `lc`] >> simp[] >> drule lblks_lcont >>
+      disch_then (qspec_then `MAP LRun ss ++ lc` mp_tac) >> simp[setvar_def] >> strip_tac >> simp[])
+  >- (qexistsl_tac [`cb`, `l :: l0 :: ss`, `lc`] >> simp[lblks_def] >>
+      imp_res_tac lblk_lcont >> simp[] >> drule lblks_lcont >> disch_then (fn th => simp[th]))
+  >- (qexistsl_tac [`cb`, `l :: ss`, `lc`] >> simp[lblks_def] >> imp_res_tac lblk_lcont >> simp[] >>
+      drule lblks_lcont >> disch_then (fn th => simp[th]))
+  >> qexistsl_tac [`cb`, `l0 :: ss`, `lc`] >> simp[lblks_def] >> imp_res_tac lblk_lcont >> simp[] >>
+  drule lblks_lcont >> disch_then (fn th => simp[th])
+QED
+
+(* A statement whose expressions are ready. *)
+Theorem ready_step:
+  fits_ir env /\ ~a.ub /\ a.ltid = b0.tid /\ (!r. r < rb ==> a.vars r = b0.regs r) /\ rb <= cb /\
+  a.lcont = LRun ls :: lc /\ b0.cont = Run s :: c /\ ready rb cb env a b0 (iters c) ls s /\
+  ftail rb cb (LENGTH env.handles) env.wsize a.vars lc c ==>
+  lmatch (kstep env) (lstep (lenv_of env)) (lrel rb env) t a b0
+Proof
+  strip_tac >> qpat_x_assum `ready _ _ _ _ _ _ _ _` mp_tac >> simp[ready_def] >> strip_tac >> gvs[]
+  >- (irule lmatch_local >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >>
+      simp[setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >> irule frel_tail >> simp[] >> irule ftail_reg >> simp[])
+  >- (irule lmatch_stutter >> simp[lstep_def] >>
+      `leval (lenv_of env) a (inside env.wsize lsp x) = SOME (b2w (IS_SOME (resolve env b0 sp (w2n (eval env b0 e)))))`
+        by (irule inside_eval >> simp[]) >>
+      `lres (lenv_of env) a lsp (w2n (eval env b0 e)) = resolve env b0 sp (w2n (eval env b0 e))` by (irule lres_resolve >> simp[]) >>
+      simp[b2w_ne0] >> match_mp_tac lrel_intro >> simp[] >> irule frel_head >> simp[] >> disj2_tac >>
+      Cases_on `resolve env b0 sp (w2n (eval env b0 e))` >> simp[passed_def] >> metis_tac[])
+  >- (irule lmatch_stutter >> simp[lstep_def] >>
+      `leval (lenv_of env) a (inside env.wsize lsp x) = SOME (b2w (IS_SOME (resolve env b0 sp (w2n (eval env b0 e1)))))`
+        by (irule inside_eval >> simp[]) >>
+      `lres (lenv_of env) a lsp (w2n (eval env b0 e1)) = resolve env b0 sp (w2n (eval env b0 e1))` by (irule lres_resolve >> simp[]) >>
+      simp[b2w_ne0] >> match_mp_tac lrel_intro >> simp[] >> irule frel_head >> simp[] >> disj2_tac >>
+      Cases_on `resolve env b0 sp (w2n (eval env b0 e1))` >> simp[passed_def])
+  >- (irule lmatch_stutter >> simp[lstep_def] >>
+      `leval (lenv_of env) a (inside env.wsize lsp x) = SOME (b2w (IS_SOME (resolve env b0 sp (w2n (eval env b0 e1)))))`
+        by (irule inside_eval >> simp[]) >>
+      `lres (lenv_of env) a lsp (w2n (eval env b0 e1)) = resolve env b0 sp (w2n (eval env b0 e1))` by (irule lres_resolve >> simp[]) >>
+      simp[b2w_ne0] >> match_mp_tac lrel_intro >> simp[] >> irule frel_head >> simp[] >> disj2_tac >>
+      Cases_on `resolve env b0 sp (w2n (eval env b0 e1))` >> simp[passed_def])
+  >> irule lmatch_local >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[] >>
+  irule frel_tail >> simp[] >> irule ftail_run >> rw[]
+QED
+
+(* An access past its guard: inside, the same access; outside, what FahrGPU defines. *)
+Theorem passed_step:
+  ~a.ub /\ a.ltid = b0.tid /\ (!r. r < rb ==> a.vars r = b0.regs r) /\ rb <= cb /\
+  a.lcont = LRun ls :: lc /\ b0.cont = Run s :: c /\ passed rb env a b0 ls s /\
+  ftail rb cb (LENGTH env.handles) env.wsize a.vars lc c ==>
+  lmatch (kstep env) (lstep (lenv_of env)) (lrel rb env) t a b0
+Proof
+  strip_tac >> qpat_x_assum `passed _ _ _ _ _ _` mp_tac >> simp[passed_def] >> strip_tac >> gvs[]
+  >- (irule lmatch_read >> simp[lstep_def, kstep_def] >> gen_tac >> match_mp_tac lrel_intro >>
+      simp[setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >> irule frel_tail >> simp[] >> irule ftail_reg >> simp[])
+  >- (irule lmatch_local >> simp[lstep_def, kstep_def, leval_def] >> match_mp_tac lrel_intro >>
+      simp[setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >> irule frel_tail >> simp[] >> irule ftail_reg >> simp[])
+  >- (irule lmatch_update >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[] >>
+      irule frel_tail >> simp[])
+  >- (irule lmatch_local >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[] >>
+      irule frel_tail >> simp[])
+  >- (irule lmatch_update >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[] >>
+      irule frel_tail >> simp[])
+  >> irule lmatch_local >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[] >>
+  irule frel_tail >> simp[]
+QED
+
+(* A statement with its expressions' code in front: run the code, or, with none, the statement itself. *)
+Theorem code_step:
+  fits_ir env /\ ~a.ub /\ a.ltid = b0.tid /\ (!r. r < rb ==> a.vars r = b0.regs r) /\ rb <= cb /\
+  a.lcont = LRun (nseq p ls) :: lc /\ ls <> LSkip /\ b0.cont = Run s :: c /\ within rb cb p /\
+  lblk (lenv_of env) p a = SOME th1 /\ ready rb cb env th1 b0 (iters c) ls s /\
+  ftail rb cb (LENGTH env.handles) env.wsize a.vars lc c ==>
+  lmatch (kstep env) (lstep (lenv_of env)) (lrel rb env) t a b0
+Proof
+  strip_tac >> Cases_on `p = LSkip`
+  >- (gvs[nseq_def, lblk_def] >> irule ready_step >> metis_tac[])
+  >> `nseq p ls = LSeq p ls` by (Cases_on `p` >> Cases_on `ls` >> fs[nseq_def]) >>
+  irule lmatch_stutter >> simp[lstep_def] >> simp[lrel_def] >>
+  qexistsl_tac [`cb`, `[p]`, `LRun ls :: lc`] >> simp[lblks_def] >> drule lblk_lcont >> disch_then (fn th => simp[th]) >>
+  irule frel_head >> simp[] >> irule ftail_vars >> qexists_tac `a.vars` >> simp[] >>
+  drule_all within_same >> simp[same_but_def]
+QED
 
 (* The tail case: a statement lowered at its depth, or a loop at its test or its increment. *)
-Theorem lower_tail:
-  fits_ir env /\ lrel cb env t a b0 /\ ftail cb (LENGTH env.handles) env.wsize a.vars a.lcont b0.cont ==>
-  lmatch (kstep env) (lstep (lenv_of env)) (lrel cb env) t a b0
+Theorem tail_step:
+  fits_ir env /\ ~a.ub /\ a.ltid = b0.tid /\ (!r. r < rb ==> a.vars r = b0.regs r) /\ rb <= cb /\
+  ftail rb cb (LENGTH env.handles) env.wsize a.vars a.lcont b0.cont ==>
+  lmatch (kstep env) (lstep (lenv_of env)) (lrel rb env) t a b0
 Proof
   strip_tac >> `0 < env.gs` by fs[fits_ir_def] >>
-  `(lenv_of env).lwsize = env.wsize /\ (lenv_of env).lhandles = env.handles` by simp[lenv_of_def] >>
-  `~a.ub /\ a.ltid = b0.tid /\ !r. r < cb ==> a.vars r = b0.regs r` by fs[lrel_def] >>
-  `!e x. lower_e cb e = SOME x ==> leval (lenv_of env) a x = SOME (eval env b0 e)`
-    by (rpt strip_tac >> irule lower_e_correct >> asm_rewrite_tac[] >> qexists_tac `cb` >> asm_rewrite_tac[]) >>
-  qpat_x_assum `ftail _ _ _ _ _ _` mp_tac >> simp[Once ftail_cases] >> strip_tac
-  >- ((* both finished *)
-      irule lmatch_done >> simp[lstep_def, kstep_def])
+  qpat_x_assum `ftail _ _ _ _ _ _ _` mp_tac >> simp[Once ftail_cases] >> strip_tac
+  >- (irule lmatch_done >> simp[lstep_def, kstep_def])
   >- ((* a statement *)
       Cases_on `s` >> fs[lower_s_def, AllCaseEqs()] >> rw[]
-      >- (irule lmatch_local >> simp[lstep_def, kstep_def, lrel_def, frel_def])
-      >- (irule lmatch_local >> simp[lstep_def, kstep_def, lrel_def, frel_def] >> res_tac >>
-          simp[setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >> disj1_tac >> metis_tac[setvar_reg_ftail])
+      >- (irule lmatch_local >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[frel_tail])
+      >- ((* set *)
+          mp_tac (Q.SPECL [`e`, `rb`, `p`, `x`, `t'`, `a`] (Q.INST [`ienv` |-> `lenv_of env`, `b` |-> `b0`] lower_e_correct)) >>
+          impl_tac >- simp[] >> strip_tac >>
+          mp_tac (Q.INST [`ls` |-> `LSet n x`, `s` |-> `Set n e`] code_step) >> impl_tac
+          >- (simp[] >> simp[ready_def] >> first_x_assum irule >> drule_all within_same >> simp[same_but_def]) >>
+          simp[])
       >- ((* load from a buffer not bound *)
-          irule lmatch_local >> simp[lstep_def, kstep_def, resolve_none] >>
-          simp[lrel_def, frel_def, setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >> simp[leval_def] >>
-          conj_tac >- rw[combinTheory.APPLY_UPDATE_THM] >> disj1_tac >> metis_tac[setvar_reg_ftail])
-      >- ((* load: the guard *) guard_tac)
-      >- ((* store to a buffer not bound *)
-          irule lmatch_local >> simp[lstep_def, kstep_def, resolve_none, lrel_def, frel_def])
-      >- ((* store: the guard *) guard_tac)
-      >- ((* atomic on a buffer not bound *)
-          irule lmatch_local >> simp[lstep_def, kstep_def, resolve_none, lrel_def, frel_def])
-      >- ((* atomic: the guard *) guard_tac)
-      >- ((* barrier *)
-          irule lmatch_bar >> simp[lstep_def, kstep_def, lrel_def, frel_def])
+          irule lmatch_local >> simp[lstep_def, kstep_def, resolve_none, leval_def] >> match_mp_tac lrel_intro >>
+          simp[setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >> irule frel_tail >> simp[] >> irule ftail_reg >> simp[])
+      >- ((* load *)
+          mp_tac (Q.SPECL [`e`, `rb`, `p`, `x`, `t'`, `a`] (Q.INST [`ienv` |-> `lenv_of env`, `b` |-> `b0`] lower_e_correct)) >>
+          impl_tac >- simp[] >> strip_tac >>
+          mp_tac (Q.INST [`ls` |-> `LIf (inside env.wsize lsp x) (LLoad n lsp x) (LSet n (LConst 0w))`, `s` |-> `Load n s' e`] code_step) >> impl_tac
+          >- (simp[] >> simp[ready_def] >> first_x_assum irule >> drule_all within_same >> simp[same_but_def]) >>
+          simp[])
+      >- (irule lmatch_local >> simp[lstep_def, kstep_def, resolve_none] >> match_mp_tac lrel_intro >> simp[frel_tail])
+      >- ((* store *)
+          mp_tac (Q.INST [`e1` |-> `e`, `e2` |-> `e0`, `th` |-> `a`, `ienv` |-> `lenv_of env`, `b` |-> `b0`] lower_e2_correct) >>
+          impl_tac >- simp[] >> strip_tac >>
+          mp_tac (Q.INST [`ls` |-> `LIf (inside env.wsize lsp x) (LStore lsp x v) LSkip`, `s` |-> `Store s' e e0`] code_step) >> impl_tac
+          >- (simp[] >> simp[ready_def] >> first_x_assum irule >> drule_all within_same >> simp[same_but_def]) >>
+          simp[])
+      >- (irule lmatch_local >> simp[lstep_def, kstep_def, resolve_none] >> match_mp_tac lrel_intro >> simp[frel_tail])
+      >- ((* atomic *)
+          mp_tac (Q.INST [`e1` |-> `e`, `e2` |-> `e0`, `th` |-> `a`, `ienv` |-> `lenv_of env`, `b` |-> `b0`] lower_e2_correct) >>
+          impl_tac >- simp[] >> strip_tac >>
+          mp_tac (Q.INST [`ls` |-> `LIf (inside env.wsize lsp x) (LAtomic a' lsp x v) LSkip`, `s` |-> `Atomic a' s' e e0`] code_step) >> impl_tac
+          >- (simp[] >> simp[ready_def] >> first_x_assum irule >> drule_all within_same >> simp[same_but_def]) >>
+          simp[])
+      >- (irule lmatch_bar >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[frel_tail])
       >- ((* seq *)
-          irule lmatch_local >> simp[lstep_def, kstep_def, lrel_def, frel_def] >>
-          disj1_tac >> irule ftail_run >> simp[iters_def] >> irule ftail_run >> simp[])
+          irule lmatch_local >> simp[lstep_def, kstep_def] >> match_mp_tac lrel_intro >> simp[] >>
+          irule frel_tail >> simp[] >> irule ftail_run >> simp[iters_def] >> irule ftail_run >> simp[])
       >- ((* if *)
-          irule lmatch_local >> simp[lstep_def, kstep_def, lrel_def, frel_def] >> res_tac >> simp[] >>
-          disj1_tac >> irule ftail_run >> rw[])
+          mp_tac (Q.SPECL [`e`, `rb`, `p`, `x`, `t'`, `a`] (Q.INST [`ienv` |-> `lenv_of env`, `b` |-> `b0`] lower_e_correct)) >>
+          impl_tac >- simp[] >> strip_tac >>
+          mp_tac (Q.INST [`ls` |-> `LIf x a' b`, `s` |-> `If e s' s0`] code_step) >> impl_tac
+          >- (simp[] >> simp[ready_def] >> first_x_assum irule >> drule_all within_same >> simp[same_but_def]) >>
+          simp[])
       >> (* loop *)
-      irule lmatch_local >> simp[lstep_def, kstep_def, leval_def, lenv_of_def] >>
-      simp[lrel_def, frel_def, setvar_def, combinTheory.APPLY_UPDATE_THM, lenv_of_def] >>
-      `bound env n < 4294967296` by fs[fits_ir_def] >>
-      `ftail cb (LENGTH env.handles) env.wsize ((cb + iters c =+ 0w) a.vars) lc c`
-        by (irule ftail_vars >> qexists_tac `a.vars` >> rw[combinTheory.APPLY_UPDATE_THM]) >>
-      irule ftail_iter >> simp[combinTheory.APPLY_UPDATE_THM])
+      irule lmatch_local >> simp[lstep_def, kstep_def, leval_def] >> match_mp_tac lrel_intro >>
+      simp[setvar_def, combinTheory.APPLY_UPDATE_THM, lenv_of_def] >>
+      `bound env n < 4294967296` by fs[fits_ir_def] >> irule frel_tail >> simp[] >>
+      irule ftail_iter >> simp[combinTheory.APPLY_UPDATE_THM] >>
+      irule ftail_vars >> qexists_tac `a.vars` >> rw[combinTheory.APPLY_UPDATE_THM])
   >- ((* a loop's test *)
       `i < 4294967296` by fs[] >> Cases_on `i < n`
-      >- (irule lmatch_stutter >> simp[lstep_def, w2n_lt] >> simp[lrel_def, frel_def])
+      >- (irule lmatch_stutter >> simp[lstep_def, w2n_lt] >> match_mp_tac lrel_intro >> simp[frel_def])
       >> `i = n` by fs[] >> rw[] >>
-      irule lmatch_local >> simp[lstep_def, kstep_def, lrel_def, frel_def, w2n_lt])
+      irule lmatch_local >> simp[lstep_def, kstep_def, w2n_lt] >> match_mp_tac lrel_intro >> simp[frel_tail])
   >> (* a loop's increment *)
-  irule lmatch_stutter >> simp[lstep_def, lrel_def, frel_def, setvar_def, combinTheory.APPLY_UPDATE_THM] >>
+  irule lmatch_stutter >> simp[lstep_def] >> match_mp_tac lrel_intro >>
+  simp[setvar_def, combinTheory.APPLY_UPDATE_THM] >> irule frel_tail >> simp[] >>
   irule ftail_iter >> simp[combinTheory.APPLY_UPDATE_THM, word_add_n2w] >>
   irule ftail_vars >> qexists_tac `a.vars` >> rw[combinTheory.APPLY_UPDATE_THM]
 QED
 
-(* A store or an atomic whose guard has been passed: inside, it is the same update; outside, a skip. *)
-val access_facts =
-  `leval (lenv_of env) a x = SOME (eval env b0 e1)` by res_tac >>
-  `lres (lenv_of env) a lsp (w2n (eval env b0 e1)) = resolve env b0 sp (w2n (eval env b0 e1))`
-    by (irule lres_resolve >> simp[]);
-val access_in_tac = access_facts >>
-  `?l. resolve env b0 sp (w2n (eval env b0 e1)) = SOME l`
-    by (fs[inr_def] >> Cases_on `resolve env b0 sp (w2n (eval env b0 e1))` >> fs[]) >>
-  irule lmatch_update >> simp[lstep_def, kstep_def] >> res_tac >> simp[lrel_def, frel_def];
-val access_out_tac = access_facts >>
-  `resolve env b0 sp (w2n (eval env b0 e1)) = NONE`
-    by (fs[inr_def] >> Cases_on `resolve env b0 sp (w2n (eval env b0 e1))` >> fs[]) >>
-  irule lmatch_local >> simp[lstep_def, kstep_def] >> res_tac >> simp[lrel_def, frel_def];
-
-(* The head cases: halfway through a guard, or through the start of a loop's pass. *)
 Theorem lower_lsim:
-  fits_ir env /\ ienv = lenv_of env ==> lsim (kstep env) (lstep ienv) (lrel cb env)
+  fits_ir env /\ ienv = lenv_of env ==> lsim (kstep env) (lstep ienv) (lrel rb env)
 Proof
   rw[] >> irule lsim_intro >> rw[] >>
-  `0 < env.gs` by fs[fits_ir_def] >>
-  `(lenv_of env).lwsize = env.wsize /\ (lenv_of env).lhandles = env.handles` by simp[lenv_of_def] >>
-  `~a.ub /\ a.ltid = b0.tid /\ (!r. r < cb ==> a.vars r = b0.regs r) /\
-   frel cb (LENGTH env.handles) (lenv_of env) a a.lcont b0.cont` by fs[lrel_def] >>
-  `!e x. lower_e cb e = SOME x ==> leval (lenv_of env) a x = SOME (eval env b0 e)`
-    by (rpt strip_tac >> irule lower_e_correct >> asm_rewrite_tac[] >> qexists_tac `cb` >> asm_rewrite_tac[]) >>
-  qpat_x_assum `frel _ _ _ _ _ _` mp_tac >> simp[frel_def] >> strip_tac
-  >- (irule lower_tail >> fs[])
-  >- ((* load, inside *)
-      `leval (lenv_of env) a x = SOME (eval env b0 e)` by res_tac >>
-      `lres (lenv_of env) a lsp (w2n (eval env b0 e)) = resolve env b0 sp (w2n (eval env b0 e))`
-        by (irule lres_resolve >> simp[]) >>
-      `?l. resolve env b0 sp (w2n (eval env b0 e)) = SOME l`
-        by (fs[inr_def] >> Cases_on `resolve env b0 sp (w2n (eval env b0 e))` >> fs[]) >>
-      irule lmatch_read >> simp[lstep_def, kstep_def] >>
-      simp[lrel_def, frel_def, setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >>
-      rpt strip_tac >> TRY (rw[] >> NO_TAC) >> disj1_tac >> metis_tac[setvar_reg_ftail])
-  >- ((* load, outside *)
-      `leval (lenv_of env) a x = SOME (eval env b0 e)` by res_tac >>
-      `lres (lenv_of env) a lsp (w2n (eval env b0 e)) = resolve env b0 sp (w2n (eval env b0 e))`
-        by (irule lres_resolve >> simp[]) >>
-      `resolve env b0 sp (w2n (eval env b0 e)) = NONE`
-        by (fs[inr_def] >> Cases_on `resolve env b0 sp (w2n (eval env b0 e))` >> fs[]) >>
-      irule lmatch_local >> simp[lstep_def, kstep_def, leval_def] >>
-      simp[lrel_def, frel_def, setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >>
-      rpt strip_tac >> TRY (rw[] >> NO_TAC) >> disj1_tac >> metis_tac[setvar_reg_ftail])
-  >- ((* store, inside *) access_in_tac)
-  >- ((* store, outside *) access_out_tac)
-  >- ((* atomic, inside *) access_in_tac)
-  >- ((* atomic, outside *) access_out_tac)
+  qpat_assum `lrel _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [lrel_def]) >> reverse (Cases_on `ss`)
+  >- (irule block_step >> metis_tac[])
+  >> gvs[lblks_def] >> qpat_x_assum `frel _ _ _ _ _ _ _` mp_tac >> simp[frel_def] >> strip_tac
+  >- (irule tail_step >> metis_tac[])
+  >- (irule ready_step >> metis_tac[])
+  >- (irule passed_step >> metis_tac[])
   >- ((* a pass begins: its block *)
-      irule lmatch_stutter >> simp[lstep_def, lrel_def, frel_def])
+      irule lmatch_stutter >> simp[lstep_def] >> match_mp_tac lrel_intro >> simp[frel_def])
   >> (* a pass begins: the count into the loop's register *)
-  `cb + iters c' <> r` by simp[] >>
-  irule lmatch_local >> simp[lstep_def, kstep_def, leval_def] >>
-  simp[lrel_def, frel_def, setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >>
-  disj1_tac >> irule ftail_run >> simp[iters_def] >>
-  irule ftail_next >> simp[combinTheory.APPLY_UPDATE_THM] >> metis_tac[setvar_reg_ftail]
+  irule lmatch_local >> simp[lstep_def, kstep_def, leval_def] >> match_mp_tac lrel_intro >>
+  simp[setvar_def, setreg_def, combinTheory.APPLY_UPDATE_THM] >> irule frel_tail >> simp[] >>
+  irule ftail_run >> simp[iters_def] >> irule ftail_next >> simp[combinTheory.APPLY_UPDATE_THM] >> irule ftail_reg >> simp[]
 QED
 
 Theorem lower_init:
   lower_k k (LENGTH env.handles) = SOME lk /\ env.wsize = k.shared ==>
   lrel (sregs k.body + 1) env t (linit lk t) (init_thread k t)
 Proof
-  rw[lower_k_def, lrel_def, linit_def, init_thread_def, frel_def] >>
-  simp[Once ftail_cases, iters_def, lenv_of_def] >> simp[Once ftail_cases]
+  rw[lower_k_def, LET_THM] >> irule lrel_intro >> rw[linit_def, init_thread_def] >>
+  qexists_tac `sregs k.body + 1 + stemps k.body` >> simp[] >> irule frel_tail >> simp[] >>
+  irule ftail_run >> simp[iters_def, ftail_nil]
 QED
 
 (* ---- The IR as a backend ---- *)
@@ -536,4 +782,66 @@ Proof
     mp_tac (GEN_ALL (INST_TYPE [alpha |-> mk_vartype "'z"] sim_dispatch)) >>
   impl_tac >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> rpt strip_tac >> first_assum (qspec_then `t` ACCEPT_TAC)) >>
   disch_then ACCEPT_TAC
+QED
+
+(* ---- No kernel is refused ---- *)
+
+Theorem ops_total:
+  (soft_un op = NONE ==> ?z. lower_un op x = SOME z) /\ (soft_bin bop = NONE ==> ?z. lower_bin bop x y = SOME z)
+Proof
+  conj_tac >- (Cases_on `op` >> simp[soft_un_def, lower_un_def]) >>
+  Cases_on `bop` >> simp[soft_bin_def, lower_bin_def]
+QED
+
+Theorem lower_e_total:
+  !e t. eregs e < rb /\ (efl e <> 0 ==> t + efl e + 10 <= cb) ==> ?p x. lower_e rb cb t e = SOME (p, x, t + efl e)
+Proof
+  Induct >> TRY (simp[lower_e_def, eregs_def, efl_def] >> NO_TAC)
+  >- (rpt gen_tac >> Cases_on `soft_un u` >> asm_simp_tac std_ss [eregs_def, efl_def, lower_e_def, optionTheory.IS_SOME_DEF] >> strip_tac >>
+      `?p x. lower_e rb cb t e = SOME (p, x, t + efl e)` by (first_x_assum irule >> simp[] >> fs[]) >> simp[] >> metis_tac[ops_total])
+  >> rpt gen_tac >> Cases_on `soft_bin b` >> asm_simp_tac std_ss [eregs_def, efl_def, lower_e_def, optionTheory.IS_SOME_DEF] >> strip_tac >>
+  `eregs e < rb /\ eregs e' < rb` by fs[] >>
+  `?p x. lower_e rb cb t e = SOME (p, x, t + efl e)` by (first_x_assum irule >> asm_rewrite_tac[] >> decide_tac) >>
+  `?p2 x2. lower_e rb cb (t + efl e) e' = SOME (p2, x2, t + efl e + efl e')`
+    by (first_x_assum irule >> asm_rewrite_tac[] >> decide_tac) >> simp[] >> metis_tac[ops_total]
+QED
+
+Theorem lower_e1_total[local]:
+  eregs e < rb /\ rb + tmps (efl e) <= cb ==> ?p x t. lower_e rb cb rb e = SOME (p, x, t)
+Proof
+  rw[tmps_def] >> metis_tac[lower_e_total, ADD_ASSOC]
+QED
+
+Theorem lower_e2_total[local]:
+  eregs e1 < rb /\ eregs e2 < rb /\ rb + tmps (efl e1 + efl e2) <= cb ==> ?p x v. lower_e2 rb cb e1 e2 = SOME (p, x, v)
+Proof
+  rewrite_tac[tmps_def] >> strip_tac >>
+  `(efl e1 <> 0 ==> rb + efl e1 + 10 <= cb) /\ (efl e2 <> 0 ==> rb + efl e1 + efl e2 + 10 <= cb)`
+    by (Cases_on `efl e1 + efl e2 = 0` >> fs[]) >>
+  `?p x. lower_e rb cb rb e1 = SOME (p, x, rb + efl e1)` by (irule lower_e_total >> asm_rewrite_tac[]) >>
+  `?p2 x2. lower_e rb cb (rb + efl e1) e2 = SOME (p2, x2, rb + efl e1 + efl e2)` by (irule lower_e_total >> asm_rewrite_tac[]) >>
+  asm_simp_tac std_ss [lower_e2_def, pairTheory.pair_case_thm, optionTheory.option_case_def]
+QED
+
+Theorem lower_s_total:
+  !s d. sregs s < rb /\ rb + stemps s <= cb ==> ?ls. lower_s rb cb nh ws d s = SOME ls
+Proof
+  Induct >> rpt strip_tac >> fs[sregs_def, stemps_def] >> simp[lower_s_def]
+  >- (imp_res_tac lower_e1_total >> simp[])
+  >- (imp_res_tac lower_e1_total >> simp[] >> CASE_TAC >> simp[])
+  >- (`?p x v. lower_e2 rb cb e e0 = SOME (p, x, v)` by (irule lower_e2_total >> simp[]) >> simp[] >> CASE_TAC >> simp[])
+  >- (`?p x v. lower_e2 rb cb e e0 = SOME (p, x, v)` by (irule lower_e2_total >> simp[]) >> simp[] >> CASE_TAC >> simp[])
+  >- (`rb + stemps s <= cb /\ rb + stemps s' <= cb` by fs[MAX_DEF] >> 
+      `?a b. lower_s rb cb nh ws d s = SOME a /\ lower_s rb cb nh ws d s' = SOME b` by metis_tac[] >> simp[])
+  >- (`rb + stemps s <= cb /\ rb + stemps s' <= cb /\ rb + tmps (efl e) <= cb` by (fs[MAX_DEF] >> rpt (pop_assum mp_tac) >> rw[]) >>
+      imp_res_tac lower_e1_total >> simp[] >>
+      `?a b. lower_s rb cb nh ws d s = SOME a /\ lower_s rb cb nh ws d s' = SOME b` by metis_tac[] >> simp[])
+  >> qpat_x_assum `!d. _` (qspec_then `d + 1` strip_assume_tac) >> simp[]
+QED
+
+(* Every kernel lowers, floats and all. *)
+Theorem lower_total:
+  ?lk. lower_k k nh = SOME lk
+Proof
+  rw[lower_k_def, LET_THM] >> irule lower_s_total >> simp[]
 QED

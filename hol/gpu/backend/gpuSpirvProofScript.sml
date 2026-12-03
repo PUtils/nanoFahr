@@ -1548,7 +1548,7 @@ Proof
   `env.handles = handles /\ env.wsize = k.shared /\ env.gs = gs` by simp[denv_def] >>
   `0 < gs` by (qpat_x_assum `fits_ir _` mp_tac >> simp[fits_ir_def]) >>
   `ienv.lwsize = k.shared /\ ienv.lgs = gs` by simp[Abbr `ienv`, lenv_of_def] >>
-  `lk.lshared = k.shared` by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def] >> strip_tac >> gvs[]) >>
+  `lk.lshared = k.shared` by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, LET_THM] >> strip_tac >> gvs[]) >>
   sg `siso pn ss Q`
   >- (mp_tac spirv_siso >> simp[Abbr `pn`, Abbr `ss`, Abbr `Q`]) >>
   qabbrev_tac `sa0 = <| ls := (\t. PZero t (t MOD gs) (linit lk t)) ; nb := K 0 ; m := md |>` >>

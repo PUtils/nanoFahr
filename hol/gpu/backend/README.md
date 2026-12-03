@@ -1,6 +1,6 @@
 # FahrGPU's GPU backends
 
-Translations of FahrGPU's integer kernels to SPIR-V, MSL, WGSL and HLSL, proved against [`dispatch`](../README.md). No cheats.
+Translations of FahrGPU's kernels, floats included, to SPIR-V, MSL, WGSL and HLSL, proved against [`dispatch`](../README.md). No cheats.
 [graphics.md](../../../docs/design/graphics.md#running-it) has the design, [gpu-testing.md](../../../docs/design/gpu-testing.md#what-has-run)
 what has run on which driver.
 
@@ -8,7 +8,8 @@ what has run on which driver.
 |---|---|
 | [`gpuBackendScript.sml`](gpuBackendScript.sml) | **The standard**, for any target: `sim`, one thread simulating another, and `sim_dispatch`, which gives a target's finished runs `dispatch`'s buffers |
 | [`gpuIsoScript.sml`](gpuIsoScript.sml), [`gpuSisoScript.sml`](gpuSisoScript.sml) | Two threads in step, without and with local steps between |
-| [`gpuLirScript.sml`](gpuLirScript.sml), [`gpuLowerScript.sml`](gpuLowerScript.sml) | **The IR,** where what shader languages leave undefined is undefined, and the lowering to it, which writes out the guards: `lower_correct` |
+| [`gpuLirScript.sml`](gpuLirScript.sml), [`gpuLowerScript.sml`](gpuLowerScript.sml) | **The IR,** where what shader languages leave undefined is undefined, and the lowering to it, which writes out the guards and the float operations: `lower_correct`. It refuses no kernel: `lower_total` |
+| [`gpuSoftScript.sml`](gpuSoftScript.sml) | **The float operations** as IR code on 32-bit integers, each proved to give `machine_ieee`'s bits: `soft_un_correct`, `soft_bin_correct` |
 | [`gpuPrologueScript.sml`](gpuPrologueScript.sml) | Zeroing workgroup memory behind a barrier makes undefined memory as good as zeroed: `prologue_runs` |
 | [`gpuMslScript.sml`](gpuMslScript.sml), [`gpuMslProofScript.sml`](gpuMslProofScript.sml) | **MSL:** model, printer, `msl_correct` |
 | [`gpuSpirvScript.sml`](gpuSpirvScript.sml), [`gpuSpirvProofScript.sml`](gpuSpirvProofScript.sml) | **SPIR-V:** model, module builder, `spirv_correct` |
@@ -22,7 +23,11 @@ memory holds at the start, no thread reaches a step the language leaves undefine
 and the workgroup size to add up to at most 2^32.
 
 **Not proved:** that each model reads its language's specification rightly, that a language's memory model gives the results of
-interleavings for dispatches that keep the rules, and the three text printers. Kernels with float operations are refused.
+interleavings for dispatches that keep the rules, and the three text printers.
 
-[`test`](test) runs code written by these definitions on real drivers: `check_gpu.py` on random kernels, `fahrdraw_gpu.py` on
-fahrdraw's. To build, as in [`hol/gpu`](../README.md#building).
+**Floats use no float instruction.** The code written for them is integers only, so a GPU that flushes subnormals, fuses `a * b + c`,
+divides inexactly or makes its own NaNs computes the same bits, and no target's model says anything about floats. Its cost is in
+[graphics.md](../../../docs/design/graphics.md#what-exactness-costs-on-a-gpu).
+
+[`test`](test) runs code written by these definitions on real drivers: `check_gpu.py` on random kernels (`--floats` for float
+operations in them, `--ops` for each float operation on edge values), `fahrdraw_gpu.py` on fahrdraw's. To build, as in [`hol/gpu`](../README.md#building).

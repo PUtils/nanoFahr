@@ -2,9 +2,9 @@
 Run it with hol in hol/gpu/backend, after the theories are built: hol < FILE. Test code only."""
 import json
 
-UN = ['INeg', 'INot']
+UN = ['INeg', 'INot', 'FNeg', 'FAbs', 'FSqrt', 'FToI', 'FToU', 'IToF', 'UToF']
 BIN = ['IAdd', 'ISub', 'IMul', 'UDiv', 'SDiv', 'URem', 'SRem', 'IAnd', 'IOr', 'IXor', 'IShl', 'UShr', 'SShr',
-       'IEq', 'INe', 'ULt', 'SLt', 'ULe', 'SLe']
+       'IEq', 'INe', 'ULt', 'SLt', 'ULe', 'SLe', 'FAdd', 'FSub', 'FMul', 'FDiv', 'FEq', 'FLt', 'FLe']
 AOP = ['AAdd', 'AUMin', 'AUMax', 'ASMin', 'ASMax', 'AAnd', 'AOr', 'AXor']
 
 

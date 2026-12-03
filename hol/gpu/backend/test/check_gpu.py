@@ -9,7 +9,9 @@ Kept ones are printed, run by the target's runner and compared word for word. Th
 them has two steps: --hol writes the kernels as a HOL script (see holgen.py) that writes each one's code, and --code runs that code.
 Without --code the Python ports print instead (lower.py with msl.py or spirv.py), which is quicker and covers more kernels.
 Test code only.
-Usage: check_gpu.py --target metal|wgsl|hlsl|spirv [--count N] [--seed S] (--hol FILE --code DIR | --run 'runner command' [--code DIR])"""
+--floats mixes float operations into the random kernels' expressions, checked against numpy's binary32. --ops runs instead one kernel
+for each float operation, over every pair of checkops.py's edge values and --count random pairs.
+Usage: check_gpu.py --target metal|wgsl|hlsl|spirv [--count N] [--seed S] [--floats | --ops] (--hol FILE --code DIR | --run 'runner command' [--code DIR])"""
 import argparse
 import os
 import random
@@ -21,6 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..', 'interp', 'test'))
 import check                      # noqa: E402
 from checkload import kok         # noqa: E402
+import checkops                   # noqa: E402
 import lower                      # noqa: E402
 import msl                        # noqa: E402
 import holgen                     # noqa: E402
@@ -78,6 +81,36 @@ def kstep_kind(env, th):
 check.kstep = kstep_kind
 
 
+# check.py runs the integer operations, and checkops.py says what the float ones give.
+_unop, _binop, _gen_exp = check.unop, check.binop, check.gen_exp
+check.unop = lambda op, x: _unop(op, x) if op < 4 else checkops.expect(0, op, x, 0)
+check.binop = lambda op, x, y: _binop(op, x, y) if op < 19 else checkops.expect(1, op, x, y)
+
+
+def gen_exp_floats(r, d):
+    c = r.random()
+    if d == 0 or c < 0.3: return ('Const', checkops.rnd_val(r)) if r.random() < 0.3 else _gen_exp(r, 0)
+    if c < 0.45: return ('Un', r.randrange(9), check.gen_exp(r, d - 1))
+    if c < 0.8: return ('Bin', r.randrange(19, 26), check.gen_exp(r, d - 1), check.gen_exp(r, d - 1))
+    return ('Bin', r.randrange(19), check.gen_exp(r, d - 1), check.gen_exp(r, d - 1))
+
+
+def ops_tests(r, count):
+    """For each float operation, a thread for each pair of operands."""
+    pairs = [(a, b) for a in checkops.EDGE for b in checkops.EDGE]
+    for _ in range(count):
+        a = checkops.rnd_val(r)
+        pairs.append((a, (a + r.randrange(-3, 4)) & check.M if r.random() < 0.2 else checkops.rnd_val(r)))
+    while len(pairs) % 4: pairs.append((0, 0))
+    xs, ys = [a for a, _ in pairs], [b for _, b in pairs]
+    G = ('GlobalId',)
+    for kind, op in [(0, k) for k in range(2, 9)] + [(1, k) for k in range(19, 26)]:
+        e = ('Un', op, ('Reg', 0)) if kind == 0 else ('Bin', op, ('Reg', 0), ('Reg', 1))
+        body = ('Seq', ('Load', 0, ('Buf', 0), G), ('Seq', ('Load', 1, ('Buf', 1), G), ('Store', ('Buf', 2), G, e)))
+        want = [check.unop(op, a) if kind == 0 else check.binop(op, a, b) for a, b in pairs]
+        yield dict(body=body, wsize=0, bufs=[xs, ys, [0] * len(xs)], handles=[0, 1, 2], bounds=[], ngroups=len(xs) // 4, gs=4), [xs, ys, want]
+
+
 def fits(t):
     return t['gs'] > 0 and len(set(t['handles'])) == len(t['handles'])
 
@@ -127,19 +160,23 @@ def main():
     ap.add_argument('--code')
     ap.add_argument('--count', type=int, default=500)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--floats', action='store_true')
+    ap.add_argument('--ops', action='store_true')
     a = ap.parse_args()
     r = random.Random(a.seed)
     tmp = tempfile.mkdtemp()
-    tests, kept = [], 0
-    while len(tests) < a.count:
+    if a.floats: check.gen_exp = gen_exp_floats
+    tests = []
+    for t, want in ops_tests(r, a.count) if a.ops else ():
+        path = os.path.join(a.code or tmp, 'k%d.%s' % (len(tests), a.target))
+        if not a.code: write_kernel(a.target, path, lower.lower_k(t['body'], t['wsize'], len(t['handles'])), len(t['handles']))
+        tests.append((t, want, path))
+    while not a.ops and len(tests) < a.count:
         t = check.gen_test(r)
         if not fits(t) or not kok(t['body']): continue
         want, ok = traced(t['body'], t['wsize'], t['bufs'], t['handles'], t['bounds'], t['ngroups'], t['gs'])
         if not ok: continue
-        try:
-            lk = lower.lower_k(t['body'], t['wsize'], len(t['handles']))
-        except lower.Refused:
-            continue
+        lk = lower.lower_k(t['body'], t['wsize'], len(t['handles']))
         if a.target in ('wgsl', 'hlsl') and mixed(lk[0]): continue
         path = os.path.join(a.code or tmp, 'k%d.%s' % (len(tests), a.target))
         if not a.code: write_kernel(a.target, path, lk, len(t['handles']))
@@ -160,7 +197,10 @@ def main():
         exp = [want[h] for h in t['handles']]
         if res != exp:
             bad += 1
-            if bad <= 3: print('MISMATCH', path, t, '\n want', exp, '\n got ', res)
+            if bad <= 3 and not a.ops: print('MISMATCH', path, t, '\n want', exp, '\n got ', res)
+            if a.ops:
+                d = [i for i in range(len(exp[2])) if res[2][i] != exp[2][i]]
+                print('MISMATCH', t['body'][2][2][3], len(d), [tuple(map(hex, (exp[0][i], exp[1][i], res[2][i], exp[2][i]))) for i in d[:4]])
     print('%d dispatches on the GPU, %d mismatches' % (len(tests), bad))
     return 1 if bad else 0
 

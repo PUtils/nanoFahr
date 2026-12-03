@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Testing FahrGPU on GPUs</h1>
 
-**Status: the integer kernels run on this Mac's drivers, [below](#what-has-run).** The rest is design: the float probes, CI, phones,
+**Status: kernels run on this Mac's drivers, floats included, [below](#what-has-run).** The rest is design: the probes, CI, phones,
 the WebGPU page, and the self-test in the host. It belongs to step 5 of [graphics.md](graphics.md), the GPU backends. Steps 2 to 4 run
 on the CPU and are covered by `hol/gpu/interp/test/run.sh` on any machine. Prices and quotas below were read from each provider's own
 page on 2026-11-19, and change.
@@ -8,19 +8,28 @@ page on 2026-11-19, and change.
 ## What has run
 
 Code written by the HOL definitions themselves, the proved lowering and each backend's printer or encoder, evaluated in HOL
-(`hol/gpu/backend/test/holgen.py`). Each dispatch is compared word for word with FahrGPU's definition. 300 random integer kernels
-(`check_gpu.py --seed 7`), and fahrdraw's two rendering kernels on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`):
+(`hol/gpu/backend/test/holgen.py`). Each dispatch is compared word for word with FahrGPU's definition:
 
-| Backend | Through | 300 random kernels | fahrdraw's kernels |
-|---|---|---|---|
-| SPIR-V | KosmicKrisp, Vulkan on Metal | Equal | Equal |
-| SPIR-V | lavapipe, Vulkan on the CPU | Equal | Not run |
-| SPIR-V | MoltenVK, Vulkan on Metal | Equal | Not run |
-| MSL | Metal | Equal | Equal |
-| WGSL | wgpu on Metal | Equal | Equal |
-| HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal |
-| HLSL | glslang to SPIR-V, then lavapipe and MoltenVK | Equal | Not run |
-| HLSL | D3D12 on WARP, on a Windows runner | **Not run yet** | Not run |
+- **Integer kernels:** 300 random ones (`check_gpu.py --seed 7`).
+- **Float operations:** a kernel for each of the 14, on every pair of edge values and 3,000 random pairs (`--ops --count 3000`), and 60
+  random kernels with float operations among the integer ones (`--floats --count 60 --seed 7`). The expected values are numpy's.
+- **fahrdraw's** two rendering kernels, on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`).
+
+| Backend | Through | Integer kernels | Float operations | fahrdraw's kernels |
+|---|---|---|---|---|
+| SPIR-V | KosmicKrisp, Vulkan on Metal | Equal | Equal | Equal |
+| SPIR-V | lavapipe, Vulkan on the CPU | Equal | Equal | Not run |
+| SPIR-V | MoltenVK, Vulkan on Metal | Equal | Equal | Not run |
+| MSL | Metal | Equal | Equal | Equal |
+| WGSL | wgpu on Metal | Equal | Equal | Equal |
+| HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal | Equal |
+| HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Not run |
+| HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Not run |
+| HLSL | D3D12 on WARP, on a Windows runner | **Not run yet** | **Not run yet** | Not run |
+
+The integer and fahrdraw columns are code written before the lowering had float operations, which also changed the variables integer
+kernels use. Since then the same 300 integer kernels, written by the tests' Python port of the lowering (`lower.py`), are equal on Metal
+and the three Vulkan drivers.
 
 Every SPIR-V module also passes `spirv-val`. What testing found that the proofs do not cover:
 
@@ -28,14 +37,17 @@ Every SPIR-V module also passes `spirv-val`. What testing found that the proofs 
 - **HLSL defines `%` only for operands of the same sign.** The printer now writes a remainder as `a - (a / b) * b`.
 - **glslang 16 folds `asint` of a literal to a wrong constant.** The HLSL printer keeps `asint` in a function, away from literals.
 - **MoltenVK computed one kernel wrong** in an earlier set of 300 (seed 1), and KosmicKrisp and lavapipe, given the same module, did not.
+- **MoltenVK refused every float operation's kernel compiled from HLSL.** glslang names a buffer's type and the buffer alike, and the
+  Metal code MoltenVK makes from that does not compile when two buffers share the type. Without the debug names
+  (`spirv-opt --strip-debug`) the same modules run.
 
 **D3D12.** `test/d3d12_run.cpp` runs the kernels through D3D12, and `.github/workflows/gpu-d3d12.yml`, started by hand, builds it on a
-Windows runner, compiles the 40 kernels in `test/hlsl` with dxc, and runs them on WARP.
+Windows runner, compiles the 40 random kernels in `test/hlsl` and the 14 float operations' in `test/hlsl/ops` with dxc, and runs them on WARP.
 
 ## What is tested, and what is not
 
 **Our side is proved, not tested per platform.** FahrGPU's interpreter is proved against the definition, and so are the translations
-to SPIR-V, MSL, WGSL and HLSL for integer kernels, given each language's specification as its model reads it. Testing adds nothing to
+to SPIR-V, MSL, WGSL and HLSL, floats included, given each language's specification as its model reads it. Testing adds nothing to
 those claims.
 
 **Everything below that line is tested, and can only be sampled.** That is each backend's host code, the MSL, WGSL and HLSL printers,
@@ -54,7 +66,7 @@ bit, with FahrGPU's interpreter running the same dispatch on the CPU. There is n
 | **Random kernels** | The generator behind `hol/gpu/interp/test/check.py`: structured kernels with loops, barriers, atomics and shared memory, on random buffers | A printer, shader compiler or driver that computes something else |
 | **Fixed kernels** | `graphics.md`'s examples, a reduction, a prefix sum, a histogram, the rendering library's kernels once they exist | Real workloads, and the patterns games use |
 | **Edge values** | Each operation on its corner cases: division by zero, `int_min / -1`, shifts of 32 or more, NaN, infinities, subnormals, float to integer out of range, loads and stores out of range | The rows of [the exactness table](graphics.md#what-exactness-costs-on-a-gpu) |
-| **Probes** | One small kernel per exactness row, run first: does the device fuse `a * b + c`, flush subnormals, give approximate division or square root | Which emulation the translator must emit on this device, before anything else runs |
+| **Probes** | One small kernel per exactness row, run first: does the device fuse `a * b + c`, flush subnormals, give approximate division or square root | Which emulation the translator must emit on this device, before anything else runs. Not needed while floats are integer code |
 | **Frames** | Whole frames, compared by hash with the interpreter's | `present` and the pixel copy |
 
 The probes are what the backend chooser runs at start. The rest is what a device's self-test, CI and the field run.

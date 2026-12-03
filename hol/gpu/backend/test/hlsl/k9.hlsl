@@ -1,52 +1,131 @@
 RWStructuredBuffer<uint> b0 : register(u0);
+RWStructuredBuffer<uint> b1 : register(u1);
 StructuredBuffer<uint> info : register(t0);
 int si(uint x) { return asint(x); }
 uint srem(uint a, uint b) { return a - asuint(si(a) / si(b)) * b; }
-groupshared int sh[1];
+groupshared uint sh[4];
 
-[numthreads(3, 1, 1)]
+[numthreads(2, 1, 1)]
 void main(uint3 lid : SV_GroupThreadID, uint3 gid : SV_GroupID)
 {
 uint v4 = 0u;
 uint v5 = 0u;
+uint v8 = 0u;
+uint v7 = 0u;
+uint v11 = 0u;
+uint v15 = 0u;
+uint v16 = 0u;
+uint v12 = 0u;
+uint v13 = 0u;
+uint v10 = 0u;
+uint v9 = 0u;
+uint v14 = 0u;
+uint v6 = 0u;
 uint v0 = 0u;
 uint v1 = 0u;
 uint v2 = 0u;
 uint v3 = 0u;
-[loop] for (uint z = lid.x; z < 0u; z = z + info[0]) { sh[z] = 0; }
+[loop] for (uint z = lid.x; z < 4u; z = z + info[0]) { sh[z] = 0; }
 GroupMemoryBarrierWithGroupSync();
+v5 = ((gid.x * info[0]) + lid.x);
+v6 = (v5 & 2147483647u);
+v4 = ((2143289344u & (0u - uint(uint(2139095040u < (v6 & 2147483647u)) != 0u))) | (v6 & (~(0u - uint(uint(2139095040u < (v6 & 2147483647u)) != 0u)))));
+v6 = gid.x;
+v7 = (v6 & 2147483647u);
+v5 = ((2143289344u & (0u - uint(uint(2139095040u < (v7 & 2147483647u)) != 0u))) | (v7 & (~(0u - uint(uint(2139095040u < (v7 & 2147483647u)) != 0u)))));
+v7 = v4;
+v8 = v5;
+v8 = (v8 ^ 2147483648u);
+v11 = (v7 & 2147483647u);
+v12 = (v8 & 2147483647u);
+if ((uint(2139095040u < v11) | uint(2139095040u < v12)) != 0u) {
+v6 = 2143289344u;
+} else {
+if (uint(v11 == 2139095040u) != 0u) {
+v6 = ((2143289344u & (0u - uint((uint(v12 == 2139095040u) & uint(v7 != v8)) != 0u))) | (v7 & (~(0u - uint((uint(v12 == 2139095040u) & uint(v7 != v8)) != 0u)))));
+} else {
+if (uint(v12 == 2139095040u) != 0u) {
+v6 = v8;
+} else {
+v6 = ((v7 & v8) & 2147483648u);
+v9 = (((v8 & (0u - uint(uint(v11 < v12) != 0u))) | (v7 & (~(0u - uint(uint(v11 < v12) != 0u))))) & 2147483648u);
+v10 = ((v7 ^ v8) & 2147483648u);
+v7 = ((v12 & (0u - uint(uint(v11 < v12) != 0u))) | (v11 & (~(0u - uint(uint(v11 < v12) != 0u)))));
+v8 = ((v11 & (0u - uint(uint(v11 < v12) != 0u))) | (v12 & (~(0u - uint(uint(v11 < v12) != 0u)))));
+v12 = (v7 >> 23u);
+if (uint(v12 == 0u) != 0u) {
+v12 = 1u;
+} else {
+v7 = ((v7 & 8388607u) | 8388608u);
+}
+v13 = (v8 >> 23u);
+if (uint(v13 == 0u) != 0u) {
+v13 = 1u;
+} else {
+v8 = ((v8 & 8388607u) | 8388608u);
+}
+v7 = (v7 << 6u);
+v8 = (v8 << 6u);
+v13 = (v12 - v13);
+v14 = ((0u & (0u - uint(uint(31u < v13) != 0u))) | ((v8 >> (v13 & 31u)) & (~(0u - uint(uint(31u < v13) != 0u)))));
+v15 = uint((v14 << (v13 & 31u)) != v8);
+v11 = (((v7 + v14) & (0u - uint(uint(v10 == 0u) != 0u))) | (((v7 - v14) - v15) & (~(0u - uint(uint(v10 == 0u) != 0u)))));
+v11 = ((v11 << 1u) | v15);
+v12 = (v12 + 355u);
+v10 = 0u;
+if (uint(v11 == 0u) != 0u) {
+} else {
+if (uint(v11 < 65536u) != 0u) {
+v11 = (v11 << 16u);
+v12 = (v12 - 16u);
+} else {
+}
+if (uint(v11 < 16777216u) != 0u) {
+v11 = (v11 << 8u);
+v12 = (v12 - 8u);
+} else {
+}
+if (uint(v11 < 268435456u) != 0u) {
+v11 = (v11 << 4u);
+v12 = (v12 - 4u);
+} else {
+}
+if (uint(v11 < 1073741824u) != 0u) {
+v11 = (v11 << 2u);
+v12 = (v12 - 2u);
+} else {
+}
+if (uint(v11 < 2147483648u) != 0u) {
+v11 = (v11 << 1u);
+v12 = (v12 - 1u);
+} else {
+}
+v13 = (((362u - v12) & (0u - uint(uint(v12 < 355u) != 0u))) | (7u & (~(0u - uint(uint(v12 < 355u) != 0u)))));
+if (uint(31u < v13) != 0u) {
+v6 = v10;
+} else {
+v14 = (v11 >> v13);
+v15 = uint((v14 << v13) != v11);
+v16 = (v14 >> 1u);
+v14 = (v16 + (v14 & (v15 | (v16 & 1u))));
+v14 = ((((v12 + v13) - 362u) << 23u) + v14);
+v6 = ((v10 & (0u - uint(uint(v14 == 0u) != 0u))) | ((v9 | ((2139095040u & (0u - uint(uint(2139095040u < v14) != 0u))) | (v14 & (~(0u - uint(uint(2139095040u < v14) != 0u)))))) & (~(0u - uint(uint(v14 == 0u) != 0u)))));
+}
+}
+}
+}
+}
+v0 = v6;
+GroupMemoryBarrierWithGroupSync();
+GroupMemoryBarrierWithGroupSync();
+if (uint((lid.x + 1u) < info[2]) != 0u) {
+b0[(lid.x + 1u)] = 31u;
+} else {
+}
 {
-const uint n4 = info[5];
-[loop] for (v4 = 0u; v4 < n4; v4 = v4 + 1u) {
-v0 = v4;
-if (uint((v0 + 3u) < info[2]) != 0u) {
-v3 = b0[(v0 + 3u)];
+if (uint((((gid.x * info[0]) + lid.x) + 0u) < info[2]) != 0u) {
+b0[(((gid.x * info[0]) + lid.x) + 0u)] = ((gid.x * info[0]) + lid.x);
 } else {
-v3 = 0u;
-}
-{
-const uint n5 = info[4];
-[loop] for (v5 = 0u; v5 < n5; v5 = v5 + 1u) {
-v0 = v5;
-v0 = 2u;
-if (uint((lid.x + 2u) < info[2]) != 0u) {
-InterlockedAnd(b0[(lid.x + 2u)], lid.x);
-} else {
-}
-if (uint((lid.x + 2u) < 0u) != 0u) {
-InterlockedMax(sh[(lid.x + 2u)], si(uint(((v2 & (0u - uint((uint(lid.x == 0u) | (uint(v2 == 2147483648u) & uint(lid.x == 4294967295u))) != 0u))) | (asuint(si(v2) / si(((1u & (0u - uint((uint(lid.x == 0u) | (uint(v2 == 2147483648u) & uint(lid.x == 4294967295u))) != 0u))) | (lid.x & (~(0u - uint((uint(lid.x == 0u) | (uint(v2 == 2147483648u) & uint(lid.x == 4294967295u))) != 0u))))))) & (~(0u - uint((uint(lid.x == 0u) | (uint(v2 == 2147483648u) & uint(lid.x == 4294967295u))) != 0u))))) <= info[0])));
-} else {
-}
-if (uint(((info[0] - gid.x) >> (((gid.x * info[0]) + lid.x) & 31u)) < 0u) != 0u) {
-sh[((info[0] - gid.x) >> (((gid.x * info[0]) + lid.x) & 31u))] = si(uint(si(((gid.x * info[0]) + lid.x)) < si(((v0 & (0u - uint((uint(gid.x == 0u) | (uint(v0 == 2147483648u) & uint(gid.x == 4294967295u))) != 0u))) | (asuint(si(v0) / si(((1u & (0u - uint((uint(gid.x == 0u) | (uint(v0 == 2147483648u) & uint(gid.x == 4294967295u))) != 0u))) | (gid.x & (~(0u - uint((uint(gid.x == 0u) | (uint(v0 == 2147483648u) & uint(gid.x == 4294967295u))) != 0u))))))) & (~(0u - uint((uint(gid.x == 0u) | (uint(v0 == 2147483648u) & uint(gid.x == 4294967295u))) != 0u))))))));
-} else {
-}
-if (uint((gid.x + 3u) < info[2]) != 0u) {
-b0[(gid.x + 3u)] = ((0u & (0u - uint(uint((gid.x & info[0]) == 0u) != 0u))) | ((((((gid.x * info[0]) + lid.x) & 0u) | ((((gid.x * info[0]) + lid.x) / 2u) & (~0u))) % ((1u & (0u - uint(uint((gid.x & info[0]) == 0u) != 0u))) | ((gid.x & info[0]) & (~(0u - uint(uint((gid.x & info[0]) == 0u) != 0u)))))) & (~(0u - uint(uint((gid.x & info[0]) == 0u) != 0u)))));
-} else {
-}
-}
-}
 }
 }
 if (uint(((gid.x * info[0]) + lid.x) < info[2]) != 0u) {

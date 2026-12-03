@@ -4,41 +4,720 @@ int si(uint x) { return asint(x); }
 uint srem(uint a, uint b) { return a - asuint(si(a) / si(b)) * b; }
 groupshared uint sh[1];
 
-[numthreads(2, 1, 1)]
+[numthreads(1, 1, 1)]
 void main(uint3 lid : SV_GroupThreadID, uint3 gid : SV_GroupID)
 {
-uint v4 = 0u;
 uint v0 = 0u;
-uint v1 = 0u;
 uint v2 = 0u;
 uint v3 = 0u;
-[loop] for (uint z = lid.x; z < 0u; z = z + info[0]) { sh[z] = 0; }
+uint v5 = 0u;
+uint v6 = 0u;
+uint v9 = 0u;
+uint v13 = 0u;
+uint v14 = 0u;
+uint v10 = 0u;
+uint v11 = 0u;
+uint v8 = 0u;
+uint v7 = 0u;
+uint v12 = 0u;
+uint v4 = 0u;
+uint v1 = 0u;
+uint v15 = 0u;
+[loop] for (uint z = lid.x; z < 1u; z = z + info[0]) { sh[z] = 0; }
 GroupMemoryBarrierWithGroupSync();
-v1 = gid.x;
-{
-const uint n4 = info[5];
-[loop] for (v4 = 0u; v4 < n4; v4 = v4 + 1u) {
+v3 = info[0];
+v4 = info[1];
+v5 = ((v3 ^ v4) & 2147483648u);
+v6 = v5;
+v3 = (v3 & 2147483647u);
+v4 = (v4 & 2147483647u);
+if ((uint(2139095040u < v3) | uint(2139095040u < v4)) != 0u) {
+v2 = 2143289344u;
+} else {
+if ((uint(v3 == 2139095040u) | uint(v4 == 2139095040u)) != 0u) {
+v2 = ((2143289344u & (0u - uint((uint(v3 == 0u) | uint(v4 == 0u)) != 0u))) | ((v5 | 2139095040u) & (~(0u - uint((uint(v3 == 0u) | uint(v4 == 0u)) != 0u)))));
+} else {
+if ((uint(v3 == 0u) | uint(v4 == 0u)) != 0u) {
+v2 = v5;
+} else {
+if (uint(v3 < 8388608u) != 0u) {
+v8 = 65u;
+if (uint(v3 < 256u) != 0u) {
+v3 = (v3 << 16u);
+v8 = (v8 - 16u);
+} else {
+}
+if (uint(v3 < 65536u) != 0u) {
+v3 = (v3 << 8u);
+v8 = (v8 - 8u);
+} else {
+}
+if (uint(v3 < 1048576u) != 0u) {
+v3 = (v3 << 4u);
+v8 = (v8 - 4u);
+} else {
+}
+if (uint(v3 < 4194304u) != 0u) {
+v3 = (v3 << 2u);
+v8 = (v8 - 2u);
+} else {
+}
+if (uint(v3 < 8388608u) != 0u) {
+v3 = (v3 << 1u);
+v8 = (v8 - 1u);
+} else {
+}
+} else {
+v8 = ((v3 >> 23u) + 64u);
+v3 = ((v3 & 8388607u) | 8388608u);
+}
+if (uint(v4 < 8388608u) != 0u) {
+v9 = 65u;
+if (uint(v4 < 256u) != 0u) {
+v4 = (v4 << 16u);
+v9 = (v9 - 16u);
+} else {
+}
+if (uint(v4 < 65536u) != 0u) {
+v4 = (v4 << 8u);
+v9 = (v9 - 8u);
+} else {
+}
+if (uint(v4 < 1048576u) != 0u) {
+v4 = (v4 << 4u);
+v9 = (v9 - 4u);
+} else {
+}
+if (uint(v4 < 4194304u) != 0u) {
+v4 = (v4 << 2u);
+v9 = (v9 - 2u);
+} else {
+}
+if (uint(v4 < 8388608u) != 0u) {
+v4 = (v4 << 1u);
+v9 = (v9 - 1u);
+} else {
+}
+} else {
+v9 = ((v4 >> 23u) + 64u);
+v4 = ((v4 & 8388607u) | 8388608u);
+}
+v10 = ((v3 & 65535u) * (v4 & 65535u));
+v7 = ((((v3 >> 16u) * (v4 >> 16u)) << 16u) + ((((v3 >> 16u) * (v4 & 65535u)) + ((v3 & 65535u) * (v4 >> 16u))) + (v10 >> 16u)));
+v7 = (v7 | uint((v10 & 65535u) != 0u));
+v8 = ((v8 + v9) + 100u);
+if (uint(v7 < 65536u) != 0u) {
+v7 = (v7 << 16u);
+v8 = (v8 - 16u);
+} else {
+}
+if (uint(v7 < 16777216u) != 0u) {
+v7 = (v7 << 8u);
+v8 = (v8 - 8u);
+} else {
+}
+if (uint(v7 < 268435456u) != 0u) {
+v7 = (v7 << 4u);
+v8 = (v8 - 4u);
+} else {
+}
+if (uint(v7 < 1073741824u) != 0u) {
+v7 = (v7 << 2u);
+v8 = (v8 - 2u);
+} else {
+}
+if (uint(v7 < 2147483648u) != 0u) {
+v7 = (v7 << 1u);
+v8 = (v8 - 1u);
+} else {
+}
+v9 = (((362u - v8) & (0u - uint(uint(v8 < 355u) != 0u))) | (7u & (~(0u - uint(uint(v8 < 355u) != 0u)))));
+if (uint(31u < v9) != 0u) {
+v2 = v6;
+} else {
+v10 = (v7 >> v9);
+v11 = uint((v10 << v9) != v7);
+v12 = (v10 >> 1u);
+v10 = (v12 + (v10 & (v11 | (v12 & 1u))));
+v10 = ((((v8 + v9) - 362u) << 23u) + v10);
+v2 = ((v6 & (0u - uint(uint(v10 == 0u) != 0u))) | ((v5 | ((2139095040u & (0u - uint(uint(2139095040u < v10) != 0u))) | (v10 & (~(0u - uint(uint(2139095040u < v10) != 0u)))))) & (~(0u - uint(uint(v10 == 0u) != 0u)))));
+}
+}
+}
+}
+if (v2 != 0u) {
+v3 = 317u;
+v4 = 4227898321u;
+v7 = (v3 & 2147483647u);
+v8 = (v4 & 2147483647u);
+if ((uint(2139095040u < v7) | uint(2139095040u < v8)) != 0u) {
+v2 = 2143289344u;
+} else {
+if (uint(v7 == 2139095040u) != 0u) {
+v2 = ((2143289344u & (0u - uint((uint(v8 == 2139095040u) & uint(v3 != v4)) != 0u))) | (v3 & (~(0u - uint((uint(v8 == 2139095040u) & uint(v3 != v4)) != 0u)))));
+} else {
+if (uint(v8 == 2139095040u) != 0u) {
 v2 = v4;
-v1 = (7u | ((gid.x & (0u - uint((uint(v1 == 0u) | (uint(gid.x == 2147483648u) & uint(v1 == 4294967295u))) != 0u))) | (asuint(si(gid.x) / si(((1u & (0u - uint((uint(v1 == 0u) | (uint(gid.x == 2147483648u) & uint(v1 == 4294967295u))) != 0u))) | (v1 & (~(0u - uint((uint(v1 == 0u) | (uint(gid.x == 2147483648u) & uint(v1 == 4294967295u))) != 0u))))))) & (~(0u - uint((uint(v1 == 0u) | (uint(gid.x == 2147483648u) & uint(v1 == 4294967295u))) != 0u))))));
+} else {
+v2 = ((v3 & v4) & 2147483648u);
+v5 = (((v4 & (0u - uint(uint(v7 < v8) != 0u))) | (v3 & (~(0u - uint(uint(v7 < v8) != 0u))))) & 2147483648u);
+v6 = ((v3 ^ v4) & 2147483648u);
+v3 = ((v8 & (0u - uint(uint(v7 < v8) != 0u))) | (v7 & (~(0u - uint(uint(v7 < v8) != 0u)))));
+v4 = ((v7 & (0u - uint(uint(v7 < v8) != 0u))) | (v8 & (~(0u - uint(uint(v7 < v8) != 0u)))));
+v8 = (v3 >> 23u);
+if (uint(v8 == 0u) != 0u) {
+v8 = 1u;
+} else {
+v3 = ((v3 & 8388607u) | 8388608u);
 }
+v9 = (v4 >> 23u);
+if (uint(v9 == 0u) != 0u) {
+v9 = 1u;
+} else {
+v4 = ((v4 & 8388607u) | 8388608u);
 }
-{
-const uint n4 = info[3];
-[loop] for (v4 = 0u; v4 < n4; v4 = v4 + 1u) {
-v3 = v4;
-if (uint(((0u & (0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u))) | ((uint(si(v1) < si(lid.x)) % ((1u & (0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u))) | (((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) & (~(0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u)))))) & (~(0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u))))) < info[2]) != 0u) {
-b0[((0u & (0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u))) | ((uint(si(v1) < si(lid.x)) % ((1u & (0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u))) | (((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) & (~(0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u)))))) & (~(0u - uint(uint(((info[0] & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | ((info[0] / ((1u & (0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))) | (((gid.x * info[0]) + lid.x) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u)))))) & (~(0u - uint(uint(((gid.x * info[0]) + lid.x) == 0u) != 0u))))) == 0u) != 0u)))))] = 2u;
+v3 = (v3 << 6u);
+v4 = (v4 << 6u);
+v9 = (v8 - v9);
+v10 = ((0u & (0u - uint(uint(31u < v9) != 0u))) | ((v4 >> (v9 & 31u)) & (~(0u - uint(uint(31u < v9) != 0u)))));
+v11 = uint((v10 << (v9 & 31u)) != v4);
+v7 = (((v3 + v10) & (0u - uint(uint(v6 == 0u) != 0u))) | (((v3 - v10) - v11) & (~(0u - uint(uint(v6 == 0u) != 0u)))));
+v7 = ((v7 << 1u) | v11);
+v8 = (v8 + 355u);
+v6 = 0u;
+if (uint(v7 == 0u) != 0u) {
+} else {
+if (uint(v7 < 65536u) != 0u) {
+v7 = (v7 << 16u);
+v8 = (v8 - 16u);
 } else {
 }
-if (uint((lid.x + 3u) < info[2]) != 0u) {
-v2 = b0[(lid.x + 3u)];
+if (uint(v7 < 16777216u) != 0u) {
+v7 = (v7 << 8u);
+v8 = (v8 - 8u);
 } else {
-v2 = 0u;
+}
+if (uint(v7 < 268435456u) != 0u) {
+v7 = (v7 << 4u);
+v8 = (v8 - 4u);
+} else {
+}
+if (uint(v7 < 1073741824u) != 0u) {
+v7 = (v7 << 2u);
+v8 = (v8 - 2u);
+} else {
+}
+if (uint(v7 < 2147483648u) != 0u) {
+v7 = (v7 << 1u);
+v8 = (v8 - 1u);
+} else {
+}
+v9 = (((362u - v8) & (0u - uint(uint(v8 < 355u) != 0u))) | (7u & (~(0u - uint(uint(v8 < 355u) != 0u)))));
+if (uint(31u < v9) != 0u) {
+v2 = v6;
+} else {
+v10 = (v7 >> v9);
+v11 = uint((v10 << v9) != v7);
+v12 = (v10 >> 1u);
+v10 = (v12 + (v10 & (v11 | (v12 & 1u))));
+v10 = ((((v8 + v9) - 362u) << 23u) + v10);
+v2 = ((v6 & (0u - uint(uint(v10 == 0u) != 0u))) | ((v5 | ((2139095040u & (0u - uint(uint(2139095040u < v10) != 0u))) | (v10 & (~(0u - uint(uint(2139095040u < v10) != 0u)))))) & (~(0u - uint(uint(v10 == 0u) != 0u)))));
+}
+}
+}
+}
+}
+if (uint(v2 < info[2]) != 0u) {
+v0 = b0[v2];
+} else {
+v0 = 0u;
+}
+} else {
+v3 = 1u;
+v4 = lid.x;
+v5 = ((v3 ^ v4) & 2147483648u);
+v6 = v5;
+v3 = (v3 & 2147483647u);
+v4 = (v4 & 2147483647u);
+if ((uint(2139095040u < v3) | uint(2139095040u < v4)) != 0u) {
+v2 = 2143289344u;
+} else {
+if (uint(v3 == 2139095040u) != 0u) {
+v2 = ((2143289344u & (0u - uint(uint(v4 == 2139095040u) != 0u))) | ((v5 | 2139095040u) & (~(0u - uint(uint(v4 == 2139095040u) != 0u)))));
+} else {
+if (uint(v4 == 2139095040u) != 0u) {
+v2 = v5;
+} else {
+if (uint(v4 == 0u) != 0u) {
+v2 = ((2143289344u & (0u - uint(uint(v3 == 0u) != 0u))) | ((v5 | 2139095040u) & (~(0u - uint(uint(v3 == 0u) != 0u)))));
+} else {
+if (uint(v3 == 0u) != 0u) {
+v2 = v5;
+} else {
+if (uint(v3 < 8388608u) != 0u) {
+v8 = 65u;
+if (uint(v3 < 256u) != 0u) {
+v3 = (v3 << 16u);
+v8 = (v8 - 16u);
+} else {
+}
+if (uint(v3 < 65536u) != 0u) {
+v3 = (v3 << 8u);
+v8 = (v8 - 8u);
+} else {
+}
+if (uint(v3 < 1048576u) != 0u) {
+v3 = (v3 << 4u);
+v8 = (v8 - 4u);
+} else {
+}
+if (uint(v3 < 4194304u) != 0u) {
+v3 = (v3 << 2u);
+v8 = (v8 - 2u);
+} else {
+}
+if (uint(v3 < 8388608u) != 0u) {
+v3 = (v3 << 1u);
+v8 = (v8 - 1u);
+} else {
+}
+} else {
+v8 = ((v3 >> 23u) + 64u);
+v3 = ((v3 & 8388607u) | 8388608u);
+}
+if (uint(v4 < 8388608u) != 0u) {
+v9 = 65u;
+if (uint(v4 < 256u) != 0u) {
+v4 = (v4 << 16u);
+v9 = (v9 - 16u);
+} else {
+}
+if (uint(v4 < 65536u) != 0u) {
+v4 = (v4 << 8u);
+v9 = (v9 - 8u);
+} else {
+}
+if (uint(v4 < 1048576u) != 0u) {
+v4 = (v4 << 4u);
+v9 = (v9 - 4u);
+} else {
+}
+if (uint(v4 < 4194304u) != 0u) {
+v4 = (v4 << 2u);
+v9 = (v9 - 2u);
+} else {
+}
+if (uint(v4 < 8388608u) != 0u) {
+v4 = (v4 << 1u);
+v9 = (v9 - 1u);
+} else {
+}
+} else {
+v9 = ((v4 >> 23u) + 64u);
+v4 = ((v4 & 8388607u) | 8388608u);
+}
+v7 = 0u;
+v10 = (v3 << 0u);
+v11 = (v10 / v4);
+v3 = (v10 - (v11 * v4));
+v7 = ((v7 << 0u) + v11);
+v10 = (v3 << 8u);
+v11 = (v10 / v4);
+v3 = (v10 - (v11 * v4));
+v7 = ((v7 << 8u) + v11);
+v10 = (v3 << 8u);
+v11 = (v10 / v4);
+v3 = (v10 - (v11 * v4));
+v7 = ((v7 << 8u) + v11);
+v10 = (v3 << 8u);
+v11 = (v10 / v4);
+v3 = (v10 - (v11 * v4));
+v7 = ((v7 << 8u) + v11);
+v10 = (v3 << 6u);
+v11 = (v10 / v4);
+v3 = (v10 - (v11 * v4));
+v7 = ((v7 << 6u) + v11);
+v7 = (v7 | uint(v3 != 0u));
+v8 = ((v8 + 482u) - v9);
+if (uint(v7 < 65536u) != 0u) {
+v7 = (v7 << 16u);
+v8 = (v8 - 16u);
+} else {
+}
+if (uint(v7 < 16777216u) != 0u) {
+v7 = (v7 << 8u);
+v8 = (v8 - 8u);
+} else {
+}
+if (uint(v7 < 268435456u) != 0u) {
+v7 = (v7 << 4u);
+v8 = (v8 - 4u);
+} else {
+}
+if (uint(v7 < 1073741824u) != 0u) {
+v7 = (v7 << 2u);
+v8 = (v8 - 2u);
+} else {
+}
+if (uint(v7 < 2147483648u) != 0u) {
+v7 = (v7 << 1u);
+v8 = (v8 - 1u);
+} else {
+}
+v9 = (((362u - v8) & (0u - uint(uint(v8 < 355u) != 0u))) | (7u & (~(0u - uint(uint(v8 < 355u) != 0u)))));
+if (uint(31u < v9) != 0u) {
+v2 = v6;
+} else {
+v10 = (v7 >> v9);
+v11 = uint((v10 << v9) != v7);
+v12 = (v10 >> 1u);
+v10 = (v12 + (v10 & (v11 | (v12 & 1u))));
+v10 = ((((v8 + v9) - 362u) << 23u) + v10);
+v2 = ((v6 & (0u - uint(uint(v10 == 0u) != 0u))) | ((v5 | ((2139095040u & (0u - uint(uint(2139095040u < v10) != 0u))) | (v10 & (~(0u - uint(uint(2139095040u < v10) != 0u)))))) & (~(0u - uint(uint(v10 == 0u) != 0u)))));
+}
+}
+}
 }
 }
 }
 if (uint(((gid.x * info[0]) + lid.x) < info[2]) != 0u) {
-b0[((gid.x * info[0]) + lid.x)] = (v0 ^ ((v1 * 3u) + (v2 << (v3 & 31u))));
+b0[((gid.x * info[0]) + lid.x)] = (0u - v2);
 } else {
+}
+v3 = 3u;
+v4 = 5u;
+v7 = (v3 & 2147483647u);
+v8 = (v4 & 2147483647u);
+if ((uint(2139095040u < v7) | uint(2139095040u < v8)) != 0u) {
+v2 = 2143289344u;
+} else {
+if (uint(v7 == 2139095040u) != 0u) {
+v2 = ((2143289344u & (0u - uint((uint(v8 == 2139095040u) & uint(v3 != v4)) != 0u))) | (v3 & (~(0u - uint((uint(v8 == 2139095040u) & uint(v3 != v4)) != 0u)))));
+} else {
+if (uint(v8 == 2139095040u) != 0u) {
+v2 = v4;
+} else {
+v2 = ((v3 & v4) & 2147483648u);
+v5 = (((v4 & (0u - uint(uint(v7 < v8) != 0u))) | (v3 & (~(0u - uint(uint(v7 < v8) != 0u))))) & 2147483648u);
+v6 = ((v3 ^ v4) & 2147483648u);
+v3 = ((v8 & (0u - uint(uint(v7 < v8) != 0u))) | (v7 & (~(0u - uint(uint(v7 < v8) != 0u)))));
+v4 = ((v7 & (0u - uint(uint(v7 < v8) != 0u))) | (v8 & (~(0u - uint(uint(v7 < v8) != 0u)))));
+v8 = (v3 >> 23u);
+if (uint(v8 == 0u) != 0u) {
+v8 = 1u;
+} else {
+v3 = ((v3 & 8388607u) | 8388608u);
+}
+v9 = (v4 >> 23u);
+if (uint(v9 == 0u) != 0u) {
+v9 = 1u;
+} else {
+v4 = ((v4 & 8388607u) | 8388608u);
+}
+v3 = (v3 << 6u);
+v4 = (v4 << 6u);
+v9 = (v8 - v9);
+v10 = ((0u & (0u - uint(uint(31u < v9) != 0u))) | ((v4 >> (v9 & 31u)) & (~(0u - uint(uint(31u < v9) != 0u)))));
+v11 = uint((v10 << (v9 & 31u)) != v4);
+v7 = (((v3 + v10) & (0u - uint(uint(v6 == 0u) != 0u))) | (((v3 - v10) - v11) & (~(0u - uint(uint(v6 == 0u) != 0u)))));
+v7 = ((v7 << 1u) | v11);
+v8 = (v8 + 355u);
+v6 = 0u;
+if (uint(v7 == 0u) != 0u) {
+} else {
+if (uint(v7 < 65536u) != 0u) {
+v7 = (v7 << 16u);
+v8 = (v8 - 16u);
+} else {
+}
+if (uint(v7 < 16777216u) != 0u) {
+v7 = (v7 << 8u);
+v8 = (v8 - 8u);
+} else {
+}
+if (uint(v7 < 268435456u) != 0u) {
+v7 = (v7 << 4u);
+v8 = (v8 - 4u);
+} else {
+}
+if (uint(v7 < 1073741824u) != 0u) {
+v7 = (v7 << 2u);
+v8 = (v8 - 2u);
+} else {
+}
+if (uint(v7 < 2147483648u) != 0u) {
+v7 = (v7 << 1u);
+v8 = (v8 - 1u);
+} else {
+}
+v9 = (((362u - v8) & (0u - uint(uint(v8 < 355u) != 0u))) | (7u & (~(0u - uint(uint(v8 < 355u) != 0u)))));
+if (uint(31u < v9) != 0u) {
+v2 = v6;
+} else {
+v10 = (v7 >> v9);
+v11 = uint((v10 << v9) != v7);
+v12 = (v10 >> 1u);
+v10 = (v12 + (v10 & (v11 | (v12 & 1u))));
+v10 = ((((v8 + v9) - 362u) << 23u) + v10);
+v2 = ((v6 & (0u - uint(uint(v10 == 0u) != 0u))) | ((v5 | ((2139095040u & (0u - uint(uint(2139095040u < v10) != 0u))) | (v10 & (~(0u - uint(uint(2139095040u < v10) != 0u)))))) & (~(0u - uint(uint(v10 == 0u) != 0u)))));
+}
+}
+}
+}
+}
+v4 = 182350920u;
+v5 = 2u;
+v6 = ((v4 ^ v5) & 2147483648u);
+v7 = v6;
+v4 = (v4 & 2147483647u);
+v5 = (v5 & 2147483647u);
+if ((uint(2139095040u < v4) | uint(2139095040u < v5)) != 0u) {
+v3 = 2143289344u;
+} else {
+if ((uint(v4 == 2139095040u) | uint(v5 == 2139095040u)) != 0u) {
+v3 = ((2143289344u & (0u - uint((uint(v4 == 0u) | uint(v5 == 0u)) != 0u))) | ((v6 | 2139095040u) & (~(0u - uint((uint(v4 == 0u) | uint(v5 == 0u)) != 0u)))));
+} else {
+if ((uint(v4 == 0u) | uint(v5 == 0u)) != 0u) {
+v3 = v6;
+} else {
+if (uint(v4 < 8388608u) != 0u) {
+v9 = 65u;
+if (uint(v4 < 256u) != 0u) {
+v4 = (v4 << 16u);
+v9 = (v9 - 16u);
+} else {
+}
+if (uint(v4 < 65536u) != 0u) {
+v4 = (v4 << 8u);
+v9 = (v9 - 8u);
+} else {
+}
+if (uint(v4 < 1048576u) != 0u) {
+v4 = (v4 << 4u);
+v9 = (v9 - 4u);
+} else {
+}
+if (uint(v4 < 4194304u) != 0u) {
+v4 = (v4 << 2u);
+v9 = (v9 - 2u);
+} else {
+}
+if (uint(v4 < 8388608u) != 0u) {
+v4 = (v4 << 1u);
+v9 = (v9 - 1u);
+} else {
+}
+} else {
+v9 = ((v4 >> 23u) + 64u);
+v4 = ((v4 & 8388607u) | 8388608u);
+}
+if (uint(v5 < 8388608u) != 0u) {
+v10 = 65u;
+if (uint(v5 < 256u) != 0u) {
+v5 = (v5 << 16u);
+v10 = (v10 - 16u);
+} else {
+}
+if (uint(v5 < 65536u) != 0u) {
+v5 = (v5 << 8u);
+v10 = (v10 - 8u);
+} else {
+}
+if (uint(v5 < 1048576u) != 0u) {
+v5 = (v5 << 4u);
+v10 = (v10 - 4u);
+} else {
+}
+if (uint(v5 < 4194304u) != 0u) {
+v5 = (v5 << 2u);
+v10 = (v10 - 2u);
+} else {
+}
+if (uint(v5 < 8388608u) != 0u) {
+v5 = (v5 << 1u);
+v10 = (v10 - 1u);
+} else {
+}
+} else {
+v10 = ((v5 >> 23u) + 64u);
+v5 = ((v5 & 8388607u) | 8388608u);
+}
+v11 = ((v4 & 65535u) * (v5 & 65535u));
+v8 = ((((v4 >> 16u) * (v5 >> 16u)) << 16u) + ((((v4 >> 16u) * (v5 & 65535u)) + ((v4 & 65535u) * (v5 >> 16u))) + (v11 >> 16u)));
+v8 = (v8 | uint((v11 & 65535u) != 0u));
+v9 = ((v9 + v10) + 100u);
+if (uint(v8 < 65536u) != 0u) {
+v8 = (v8 << 16u);
+v9 = (v9 - 16u);
+} else {
+}
+if (uint(v8 < 16777216u) != 0u) {
+v8 = (v8 << 8u);
+v9 = (v9 - 8u);
+} else {
+}
+if (uint(v8 < 268435456u) != 0u) {
+v8 = (v8 << 4u);
+v9 = (v9 - 4u);
+} else {
+}
+if (uint(v8 < 1073741824u) != 0u) {
+v8 = (v8 << 2u);
+v9 = (v9 - 2u);
+} else {
+}
+if (uint(v8 < 2147483648u) != 0u) {
+v8 = (v8 << 1u);
+v9 = (v9 - 1u);
+} else {
+}
+v10 = (((362u - v9) & (0u - uint(uint(v9 < 355u) != 0u))) | (7u & (~(0u - uint(uint(v9 < 355u) != 0u)))));
+if (uint(31u < v10) != 0u) {
+v3 = v7;
+} else {
+v11 = (v8 >> v10);
+v12 = uint((v11 << v10) != v8);
+v13 = (v11 >> 1u);
+v11 = (v13 + (v11 & (v12 | (v13 & 1u))));
+v11 = ((((v9 + v10) - 362u) << 23u) + v11);
+v3 = ((v7 & (0u - uint(uint(v11 == 0u) != 0u))) | ((v6 | ((2139095040u & (0u - uint(uint(2139095040u < v11) != 0u))) | (v11 & (~(0u - uint(uint(2139095040u < v11) != 0u)))))) & (~(0u - uint(uint(v11 == 0u) != 0u)))));
+}
+}
+}
+}
+v5 = v2;
+v6 = v3;
+v7 = ((v5 ^ v6) & 2147483648u);
+v8 = v7;
+v5 = (v5 & 2147483647u);
+v6 = (v6 & 2147483647u);
+if ((uint(2139095040u < v5) | uint(2139095040u < v6)) != 0u) {
+v4 = 2143289344u;
+} else {
+if ((uint(v5 == 2139095040u) | uint(v6 == 2139095040u)) != 0u) {
+v4 = ((2143289344u & (0u - uint((uint(v5 == 0u) | uint(v6 == 0u)) != 0u))) | ((v7 | 2139095040u) & (~(0u - uint((uint(v5 == 0u) | uint(v6 == 0u)) != 0u)))));
+} else {
+if ((uint(v5 == 0u) | uint(v6 == 0u)) != 0u) {
+v4 = v7;
+} else {
+if (uint(v5 < 8388608u) != 0u) {
+v10 = 65u;
+if (uint(v5 < 256u) != 0u) {
+v5 = (v5 << 16u);
+v10 = (v10 - 16u);
+} else {
+}
+if (uint(v5 < 65536u) != 0u) {
+v5 = (v5 << 8u);
+v10 = (v10 - 8u);
+} else {
+}
+if (uint(v5 < 1048576u) != 0u) {
+v5 = (v5 << 4u);
+v10 = (v10 - 4u);
+} else {
+}
+if (uint(v5 < 4194304u) != 0u) {
+v5 = (v5 << 2u);
+v10 = (v10 - 2u);
+} else {
+}
+if (uint(v5 < 8388608u) != 0u) {
+v5 = (v5 << 1u);
+v10 = (v10 - 1u);
+} else {
+}
+} else {
+v10 = ((v5 >> 23u) + 64u);
+v5 = ((v5 & 8388607u) | 8388608u);
+}
+if (uint(v6 < 8388608u) != 0u) {
+v11 = 65u;
+if (uint(v6 < 256u) != 0u) {
+v6 = (v6 << 16u);
+v11 = (v11 - 16u);
+} else {
+}
+if (uint(v6 < 65536u) != 0u) {
+v6 = (v6 << 8u);
+v11 = (v11 - 8u);
+} else {
+}
+if (uint(v6 < 1048576u) != 0u) {
+v6 = (v6 << 4u);
+v11 = (v11 - 4u);
+} else {
+}
+if (uint(v6 < 4194304u) != 0u) {
+v6 = (v6 << 2u);
+v11 = (v11 - 2u);
+} else {
+}
+if (uint(v6 < 8388608u) != 0u) {
+v6 = (v6 << 1u);
+v11 = (v11 - 1u);
+} else {
+}
+} else {
+v11 = ((v6 >> 23u) + 64u);
+v6 = ((v6 & 8388607u) | 8388608u);
+}
+v12 = ((v5 & 65535u) * (v6 & 65535u));
+v9 = ((((v5 >> 16u) * (v6 >> 16u)) << 16u) + ((((v5 >> 16u) * (v6 & 65535u)) + ((v5 & 65535u) * (v6 >> 16u))) + (v12 >> 16u)));
+v9 = (v9 | uint((v12 & 65535u) != 0u));
+v10 = ((v10 + v11) + 100u);
+if (uint(v9 < 65536u) != 0u) {
+v9 = (v9 << 16u);
+v10 = (v10 - 16u);
+} else {
+}
+if (uint(v9 < 16777216u) != 0u) {
+v9 = (v9 << 8u);
+v10 = (v10 - 8u);
+} else {
+}
+if (uint(v9 < 268435456u) != 0u) {
+v9 = (v9 << 4u);
+v10 = (v10 - 4u);
+} else {
+}
+if (uint(v9 < 1073741824u) != 0u) {
+v9 = (v9 << 2u);
+v10 = (v10 - 2u);
+} else {
+}
+if (uint(v9 < 2147483648u) != 0u) {
+v9 = (v9 << 1u);
+v10 = (v10 - 1u);
+} else {
+}
+v11 = (((362u - v10) & (0u - uint(uint(v10 < 355u) != 0u))) | (7u & (~(0u - uint(uint(v10 < 355u) != 0u)))));
+if (uint(31u < v11) != 0u) {
+v4 = v8;
+} else {
+v12 = (v9 >> v11);
+v13 = uint((v12 << v11) != v9);
+v14 = (v12 >> 1u);
+v12 = (v14 + (v12 & (v13 | (v14 & 1u))));
+v12 = ((((v10 + v11) - 362u) << 23u) + v12);
+v4 = ((v8 & (0u - uint(uint(v12 == 0u) != 0u))) | ((v7 | ((2139095040u & (0u - uint(uint(2139095040u < v12) != 0u))) | (v12 & (~(0u - uint(uint(2139095040u < v12) != 0u)))))) & (~(0u - uint(uint(v12 == 0u) != 0u)))));
+}
+}
+}
+}
+if (uint((lid.x + 3u) < info[2]) != 0u) {
+InterlockedAnd(b0[(lid.x + 3u)], v4);
+} else {
+}
+{
+const uint n15 = info[4];
+[loop] for (v15 = 0u; v15 < n15; v15 = v15 + 1u) {
+v1 = v15;
+if (uint((gid.x + 1u) < 1u) != 0u) {
+sh[(gid.x + 1u)] = info[0];
+} else {
+}
+}
+}
 }
 }

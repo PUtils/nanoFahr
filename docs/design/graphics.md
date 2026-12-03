@@ -355,7 +355,10 @@ leaves undefined, and a finished dispatch leaves the buffers `dispatch` gives. W
 ways, since the structured code emitted means the same in both. SPIR-V is proved down to the words of the binary: what the encoder
 writes decodes to the module the proof is about. MSL, WGSL and HLSL are printed as text, and the printers are read, not proved.
 
-**Integers only so far.** The lowering refuses a kernel with a float operation. The float rows below are the next part.
+**Floats are integer code.** The lowering writes each float operation out on 32-bit integers (`gpuSoft`), proved to give binary32's
+bits, and no shader it produces holds a float instruction. So a target's model has no floats in it, what a GPU does to them cannot
+reach a result, and no kernel is refused for its floats. It is slower than the hardware's floats; the
+[next section](#what-exactness-costs-on-a-gpu) has how much, and the way to the hardware's.
 
 **Drawing** is kernels writing a buffer that `present` shows: rasterization by tiles, sampling and blending, in a rendering library over
 FahrGPU, with every rule exact. The library's command format is language-neutral, so that ENOUGH!'s mix of languages in one game, through
@@ -366,7 +369,8 @@ the web runtime, all speak it. Frames are presented from GPU buffers and never c
 FahrGPU gives the same bits everywhere, and GPU APIs do not promise that. The SPIR-V and WGSL specifications allow division to be
 2.5 ULP off and square root to be approximate, let subnormals be flushed to zero, let `a * b + c` be fused into one rounding, and leave
 some integer cases undefined. So the translator writes out what the hardware does not guarantee. Each row is a cost a kernel pays on
-a GPU and not in the definition:
+a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; today all of them
+are integer code instead:
 
 | What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
 |---|---|---|---|
@@ -379,9 +383,23 @@ a GPU and not in the definition:
 | Shifts take the amount modulo 32 | Undefined for 32 or more | The amount masked with `& 31` | One instruction |
 | Float to integer truncates and saturates, NaN gives 0 | Undefined when out of range | A clamp before the conversion | A few instructions |
 
-Most rows are a compare or a mask, cheap on a GPU, whose cost is memory and not arithmetic. Division and square root are the real
-cost, and subnormals on a device without the feature bit. A kernel heavy in those runs slower than the same shader written by hand;
-how much slower is the first thing to measure on real cards (step 5). The exactness is not optional: a backend that skipped any row
+The integer rows are a compare or a mask, cheap on a GPU, whose cost is memory and not arithmetic. The floats are the real cost. On an
+M1 Pro through Metal, a loop of one or two float operations, 65,536 threads of 10,000 passes each, took this many times as long as the
+same loop on the hardware's floats, over two runs:
+
+| Loop | Times as long |
+|---|---|
+| `a = a + y` | 9 to 10 |
+| `a = a * x` | 7 to 10 |
+| `a = a * x + y` | 19 to 21 |
+| `a = y / (a + y)` | 20 to 32 |
+| `a = sqrt(a + y)` | 21 to 30 |
+
+That is 10 to 24 billion operations a second on that GPU: enough for a kernel with some float work in it, not for one that is all
+floats. The hardware's loops, with Metal's default fast math, gave other bits
+than binary32's in every case but the first. The faster way is the hardware's addition and
+multiplication with integer code only for the operands the hardware may get wrong, subnormals and results near them, which needs each
+target's model to say what its float instructions promise. The exactness is not optional: a backend that skipped any row
 would give a different frame on a different card, which is what the design exists to rule out.
 
 ## How much a program trusts the GPU
@@ -468,7 +486,7 @@ Correctness does not wait on it.
 | Any conformant thread schedule gives the definition's result | Proved: schedule independence |
 | A program cannot reach outside its memory, its buffers or its grant through FahrGPU | Proved: the two frame theorems and the channel |
 | The nanoFahr side of the channel, and FahrGPU's interpreter, compute the definitions | Proved, in Pancake, as the VM is |
-| The translations to SPIR-V, MSL, WGSL and HLSL compute the definition | Proved for integer kernels, given each language's specification as its model reads it |
+| The translations to SPIR-V, MSL, WGSL and HLSL compute the definition | Proved, floats included, given each language's specification as its model reads it |
 | The MSL, WGSL and HLSL printers write the program the proof is about | Read and tested. SPIR-V's encoder is proved |
 | For dispatches that keep the rules, a language's memory model gives the results of interleavings | Assumed, from each specification |
 | Shader compilers, drivers and GPUs do what their specifications say | Their authors and the vendors |
@@ -497,9 +515,9 @@ We still test the vendors' side, because a bug is ours to notice even when it is
 3. **The channel** in the nanoFahr VM, with the three trust levels and display buffers, and its proof as a two-machine system, after step 3 of the HOL4 rewrite, whose frame theorem and
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
-5. **The GPU backends.** The translations to SPIR-V, MSL, WGSL and HLSL are **done and proved for integer kernels**
-   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). Left: the float
-   operations, each API's host code, and the chooser.
+5. **The GPU backends.** The translations to SPIR-V, MSL, WGSL and HLSL are **done and proved**, floats included
+   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). Left: the hardware's
+   floats where they are exact, each API's host code, and the chooser.
 6. Compilers to FahrGPU from Fahr and the other languages ENOUGH! will mix.
 
 ## Problems still open
