@@ -6,8 +6,8 @@
 the same state with the same fuel, both return with the same world and memory representing the same machine, for any program and any
 fuel, the code's last instruction included. Joined to CakeML's compiler theorem, that gives `tr_compiled_correct` in
 [`hol/tr/pan/compiled/trCompiledScript.sml`](../../hol/tr/pan/compiled/trCompiledScript.sml): a translated file's Arm64 machine code
-behaves as `nfrun` does on that file. One file has been taken all the way, the sieve benchmark: `sieve_compiled_correct` in
-[`trSieveScript.sml`](../../hol/tr/pan/compiled/trSieveScript.sml). The tool that writes and compiles the translation is not built yet. The decisions at the end are
+behaves as `nfrun` does on that file. Four files have been taken all the way, the benchmarks sieve, matmul, fib and hash:
+[`trFilesScript.sml`](../../hol/tr/pan/compiled/trFilesScript.sml). The tool that writes and compiles the translation is not built yet. The decisions at the end are
 open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
@@ -167,17 +167,27 @@ Ahead of time: no writable and executable memory at run time, which some platfor
   for every file and every block length, and has `nfrun_compiled_correct`'s hypotheses and conclusion: the same result, the same host
   calls, the same refusals, or an early stop for lack of stack or heap. It adds two hypotheses: `@file` gives the file that was translated,
   and CakeML's compiler, run in the logic on the translation, gives code.
-- **One file taken all the way**, `bench/programs/sieve.nfahr`: 29 instructions, with blocks of up to nine. `sieve_compile` shows
-  that the compiler gives code for it, so the second hypothesis is met, and `sieve_compiled_correct` is the theorem for those bytes, with
-  one number for the heap it needs. [`run.sh`](../../hol/tr/pan/compiled/run.sh) links them with the runner's C side and compares them
-  with `nfrun`: the same output and exit status on 311 runs, at every fuel from 0 to 300, at fuels across the run, and on a refusal. The
-  whole run takes 0.51 s of CPU time against `nfrun`'s 0.75 (best of 15, load 6, 2026-12-03), 1.5 times as fast.
+- **Four files taken all the way**, the benchmarks in `bench/programs`. For each, CakeML's compiler, run in the logic, gives code for the
+  translation, so the second hypothesis is met, and `sieve_compiled_correct`, `matmul_compiled_correct`, `fib_compiled_correct` and
+  `hash_compiled_correct` are the theorem for those bytes, with one number for the heap each needs (`file_heaps`). A further file takes
+  its bytes, a block length and a few lines: [`trFileLib`](../../hol/tr/pan/compiled/trFileLib.sml) compiles it, and `tr_file_correct`
+  gives its theorem. [`run.sh`](../../hol/tr/pan/compiled/run.sh) links the code with the runner's C side and compares it with `nfrun`: the
+  same output and exit status on 311 runs of each file, at every fuel from 0 to 300, at fuels across the run, and on a refusal.
   The translated program is built for its one file. Given another, it would load that file and then run the code of the first, which is
   outside the theorem, so `nftr` must put the file in the program, or check it.
-- **What the compile costs.** Evaluating sieve's translation and compiling it in the logic takes 43 s, and the program is 49,944 bytes of
-  machine code, against `nfrun`'s 46,552. While every segment carried its own hand-over, which writes 18 words and reads 19 back, it took
-  6 minutes 49 of CPU time and gave 97,784 bytes. A pc inside a block still has a block of its own, so straight code is written several
-  times over, up to the block length.
+- **What it gives and what it costs.** CPU seconds for a whole run, best of 5, load 4, 2026-12-03; the machine code of the whole program, of
+  which `nfrun` itself is 46,552 bytes; and the CPU time of evaluating the translation and compiling it in the logic:
+
+  | File | Instructions | `nfrun` | Translated | Faster by | Machine code, bytes | Compile |
+  |---|---|---|---|---|---|---|
+  | sieve | 29 | 0.72 | 0.49 | 1.5 | 49,944 | 47 s |
+  | matmul | 55 | 0.91 | 0.51 | 1.8 | 105,296 | 5 min 34 s |
+  | fib | 25 | 1.24 | 0.81 | 1.5 | 49,880 | 1 min |
+  | hash | 43 | 0.71 | 0.33 | 2.2 | 68,040 | 2 min 56 s |
+
+  Code and compile time grow faster than the file. A pc inside a block has a block of its own, so straight code is written several times
+  over, up to the block length: matmul has blocks of up to 11 instructions, the others of up to 9. Giving blocks only to the pcs a jump
+  can reach is the next thing to change before larger files.
 - **Code that arrives at run time**, such as a plugin, still runs on the proved interpreter. A JIT would be a separate, larger proof.
 - **Several instances.** `sys_run` interleaves single steps. A translated instance can run a schedule's steps only by running one step
   at a time, which is the interpreter's job; so `nf_sys_run` stays on `vm_step` until a schedule of whole slices is designed.

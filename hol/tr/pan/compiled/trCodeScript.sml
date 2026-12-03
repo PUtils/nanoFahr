@@ -230,3 +230,24 @@ Proof
    s with <|locals := FEMPTY; structs := []; code := tr_table L fb; clock := k|>` by simp[state_component_equality] >>
   fs[] >> metis_tac[]
 QED
+
+(* ---- The translation's functions, as EVAL can run them ---- *)
+
+Theorem mlen_compute:
+  mlen L p i =
+    if L = 0 then 1 else
+    case SND (tr_block p i) of
+    | XGoto t pc => if t = i + 1 /\ i + 1 < p.code_len then 1 + mlen (L - 1) p (i + 1) else 1
+    | _ => 1
+Proof
+  Cases_on `L` >> simp[mlen_def]
+QED
+
+Theorem blk_code_compute:
+  blk_code p i l =
+    if l = 0 then leave i else
+    if l = 1 then last_code p.code_len i (tr_block p i) else
+    Seq (mid_code i (FST (tr_block p i))) (blk_code p (i + 1) (l - 1))
+Proof
+  Cases_on `l` >- simp[blk_code_def] >> rename1 `SUC n` >> Cases_on `n` >> simp[blk_code_def]
+QED

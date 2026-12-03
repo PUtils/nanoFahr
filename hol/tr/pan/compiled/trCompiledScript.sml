@@ -146,10 +146,81 @@ Proof
   asm_rewrite_tac[] >> simp[]
 QED
 
+(* ---- For one file ---- *)
+
+(* The heap a file asks for: the file itself, and what its header does. The allow list comes on top. *)
+Definition file_heap_def:
+  file_heap fb =
+    320 + 8 * ((LENGTH fb + 7) DIV 8) + 8 * (file_image fb).i_cap_count + 8 * (((file_image fb).i_io_cap + 31) DIV 8) +
+    8 * (((file_image fb).i_io_cap + 23) DIV 8) + 8 * (((file_image fb).i_mem_size + 7) DIV 8) + 16 * (file_image fb).i_code_len
+End
+
+Definition file_ok_def:
+  file_ok fb <=> LENGTH fb < 2 ** 56 /\ (file_image fb).i_io_cap < 2 ** 32 /\ (file_image fb).i_mem_size < 2 ** 56
+End
+
+(* CakeML's compiler gives these bytes for the file's translation, and they behave as nfrun does on the file. *)
+Definition tr_correct_def:
+  tr_correct (:'ffi) mc orc L fb bytes bitmaps <=>
+  ?c'. FST (compile_prog_max (tr_config orc) mc (tr_decls L fb)) = SOME (bytes, bitmaps, c') /\
+    !ms (s : (64, 'ffi) panSem$state) nw ab allow cbspace data_sp.
+      (* How the loader and CakeML's start-up code leave the machine and the heap: pan_to_target_compile_semantics's hypotheses. *)
+      s.code = FEMPTY /\ s.locals = FEMPTY /\ s.globals = FEMPTY /\ s.eshapes = FEMPTY /\
+      0w <+ mc.target.get_reg ms mc.len_reg /\ mc.target.get_reg ms mc.len_reg <+ mc.target.get_reg ms mc.ptr2_reg /\
+      s.base_addr = mc.target.get_reg ms mc.len_reg /\
+      nw = w2n (mc.target.get_reg ms mc.ptr2_reg + -1w * s.base_addr) DIV 8 /\
+      s.top_addr = s.base_addr + bytes_in_word * n2w nw /\ s.memaddrs = addresses s.base_addr nw /\
+      aligned 4 (mc.target.get_reg ms mc.ptr2_reg + -1w * mc.target.get_reg ms mc.len_reg) /\
+      mc.target.get_reg ms mc.len_reg + bytes_in_word * n2w max_stack_alloc <=+ mc.target.get_reg ms mc.ptr2_reg /\
+      mc.target.get_reg ms mc.ptr2_reg <=+ mc.target.get_reg ms mc.len2_reg - bytes_in_word * n2w max_stack_alloc /\
+      w2n (mc.target.get_reg ms mc.ptr2_reg + -1w * mc.target.get_reg ms mc.len_reg) <=
+        w2n (bytes_in_word : word64) * (2 * max_heap_limit (:64) (tr_config orc).data_conf - 1) /\
+      ~s.be /\
+      pan_installed bytes cbspace bitmaps data_sp c'.lab_conf.ffi_names (heap_regs (tr_config orc).stack_conf.reg_names)
+        mc c'.lab_conf.shmem_extra ms (wlab_wloc o s.memory) s.memaddrs s.sh_memaddrs /\
+      (* The C side: its hosts, and what @args, @allow and @file give. *)
+      host_ok s.ffi.oracle /\ LENGTH ab = 64 /\
+      fills s.ffi.oracle «args» ab /\ fills s.ffi.oracle «allow» allow /\ fills s.ffi.oracle «file» fb /\
+      le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
+      (* The file, and what it asks for, fit in the heap. *)
+      file_heap fb + 8 * ((LENGTH allow + 7) DIV 8) <= 8 * nw ==>
+      ?ffi0. ffi0.oracle = s.ffi.oracle /\
+        machine_sem mc s.ffi ms SUBSET
+          extend_with_resource_limit'
+            (option_lt (SND (compile_prog_max (tr_config orc) mc (tr_decls L fb)))
+               (SOME (FST (read_limits mc.target.config (tr_config orc) mc ms))))
+            {nfrun_behaviour ab allow fb ffi0}
+End
+
+(* The compiler's result, as panCompileLib computes it, is enough: the rest is tr_compiled_correct. *)
+Theorem tr_file_correct:
+  from_word_0_arm8 (tr_config orc, pan_to_word$compile_prog ARMv8 (tr_decls L fb), LN) =
+    SOME (bytes,bytes_len,bitmaps,bm_len,ffi_names,shmem_len,syms,conf_str) /\ file_ok fb /\ is_arm8_machine_config mc ==>
+  tr_correct (:'ffi) mc orc L fb bytes bitmaps
+Proof
+  strip_tac >>
+  `mc.target.config = arm8_config` by fs[is_arm8_machine_config_def, arm8_targetTheory.arm8_target_def] >>
+  `~(tr_config orc).stack_conf.perf_calls` by (simp[tr_config_def] >> EVAL_TAC) >>
+  drule_all compile_prog_max_arm8 >> strip_tac >>
+  rewrite_tac[tr_correct_def] >> qexists_tac `c1` >> conj_tac >- first_assum ACCEPT_TAC >>
+  rpt gen_tac >> strip_tac >>
+  mp_tac (Q.INST [`c'` |-> `c1`] tr_compiled_correct) >>
+  impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >>
+  disch_then (qspecl_then [`ms`, `s`, `nw`, `ab`, `allow`, `cbspace`, `data_sp`] mp_tac) >>
+  `320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw` by
+    (qpat_x_assum `file_heap _ + _ <= _` mp_tac >> rewrite_tac[file_heap_def] >> decide_tac) >>
+  impl_tac
+  >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> gen_tac >> strip_tac >> drule parse_image >> disch_then SUBST1_TAC >>
+      qpat_x_assum `file_ok _` (strip_assume_tac o REWRITE_RULE [file_ok_def]) >>
+      qpat_x_assum `file_heap _ + _ <= _` mp_tac >> rewrite_tac[file_heap_def] >> strip_tac >>
+      rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> decide_tac) >>
+  rewrite_tac[]
+QED
+
 (* No cheat and no oracle. DISK_THM only marks a theorem read back from a stored theory. *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
               val bad = List.filter (fn t => t <> "DISK_THM") oracles
           in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
           [("tr_body_vm_run", ntlPanRunTheory.tr_body_vm_run), ("tr_main_correct", tr_main_correct), ("tr_semantics", tr_semantics),
-           ("tr_compiled_correct", tr_compiled_correct)];
+           ("tr_compiled_correct", tr_compiled_correct), ("tr_file_correct", tr_file_correct)];
