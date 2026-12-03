@@ -325,10 +325,10 @@ no way to name a piece of a definition's body. No programmer has read this port.
 Each of [`hol/vm/`](../hol/vm/)'s `vmOpT<n>Script.sml` proves one theorem: one pass of `vm_step` for an instruction with that
 opcode, against one machine step. Their ports are in [`ops/`](ops/), one `.fp` file each, and each is compared with its
 original by its own `vm/vmOpT<n>FpCheckScript.sml`, through [`vm/fpCheckLib.sml`](vm/fpCheckLib.sml), the same check as
-the others' written once. Ported so far: opcodes 1 to 8, Halt, Li, Mov, the four extensions, and 8, which no instruction
+the others' written once. All of them are ported: opcodes 1 to 8, Halt, Li, Mov, the four extensions, and 8, which no instruction
 has; the sixteen ALU opcodes, 16 to 25, 28, 29 and 80 to 83; the four divisions, 26, 27, 30 and 31; the loads and stores, 32
-to 39; the jumps, 48 to 51; and `vmOpIllScript.sml`, every byte `decode` does not know. The host calls, 64 and 65, and the
-float opcodes, 96 to 108, are not ported.
+to 39; the jumps, 48 to 51; the host calls, 64 and 65; the float opcodes, 96 to 102 and 104 to 108; and `vmOpIllScript.sml`,
+every byte `decode` does not know.
 
 What the opcodes share is [`ops/vmOps.fp`](ops/vmOps.fp). The original has no theory of it: it is
 [`hol/vm/vmOpsLib.sml`](../hol/vm/vmOpsLib.sml)'s local lemmas and what its tactics do. `op_setup` states what every opcode
@@ -365,6 +365,20 @@ there, as the original's lemmas of those names do. `call_store_upd` also says th
 which the run needs for the jump after it. Then `rep_store` and `frame_store` say what a store does to the block, from
 `data_store`, that the bytes it leaves are the machine's `mem_write`. A jump has `rep_goto`, to the next instruction, or
 `rep_jump`, to any target, and `frame_goto`; `imm_num` relates a target in the immediate to the VM's word.
+
+The host calls share [`ops/vmHostOps.fp`](ops/vmHostOps.fp), what [`hol/vm/vmHostLib.sml`](../hol/vm/vmHostLib.sml)'s tactics do:
+`host_setup` states what a host call reads besides what every opcode does, `granted_imm` that the machine grants the immediate's
+capability when the table holds it, and `rep_host` and `frame_host` that the block still holds the machine when only the scratch
+buffers and the instance's memory changed. Their code is run by `run_host`, in [`vm/vmHostRunLib.sml`](vm/vmHostRunLib.sml), which
+is `run_op` with the capability scan and the load of the answer, and tries each call lemma in full, since several match a call to
+`store_le`. The word call's `word_call` states everything about the foreign call before the run: what the host is given, that it
+answers, and what memory holds afterwards. The byte call's run stops where the checks have passed, at `hostio_seg`, in a state the
+`have` describes by its variables, and `vmHostIo.fp`'s `hostio_seg_correct` does the rest; a refused call is a second run.
+
+The float opcodes' code is run by `run_float`, in [`vm/vmFloatRunLib.sml`](vm/vmFloatRunLib.sml): `run_op` with the call to `fop`,
+`float.pnk`'s entry point, where the run splits on whether `fop` accepts the instruction. What `fop` computes is
+`vmFloatCallsScript.sml`'s, which the ports import as it is, as they do `calls` and `funs`. Their first nine conditions are one
+`requires`, since the original groups them and the check compares terms exactly.
 
 ## Limits of this slice
 

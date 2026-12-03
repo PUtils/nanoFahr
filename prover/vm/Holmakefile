@@ -5,6 +5,7 @@ vmStepFpTheory.sml: ../vmStep.fp
 vmHostFpTheory.sml: ../vmHost.fp
 vmHostIoFpTheory.sml: ../vmHostIo.fp
 vmOpsFpTheory.sml: ../ops/vmOps.fp
+vmHostOpsFpTheory.sml: ../ops/vmHostOps.fp
 vmOpT1FpTheory.sml: ../ops/vmOpT1.fp
 vmOpT2FpTheory.sml: ../ops/vmOpT2.fp
 vmOpT3FpTheory.sml: ../ops/vmOpT3.fp
@@ -46,3 +47,17 @@ vmOpT48FpTheory.sml: ../ops/vmOpT48.fp
 vmOpT49FpTheory.sml: ../ops/vmOpT49.fp
 vmOpT50FpTheory.sml: ../ops/vmOpT50.fp
 vmOpT51FpTheory.sml: ../ops/vmOpT51.fp
+vmOpT96FpTheory.sml: ../ops/vmOpT96.fp
+vmOpT97FpTheory.sml: ../ops/vmOpT97.fp
+vmOpT98FpTheory.sml: ../ops/vmOpT98.fp
+vmOpT99FpTheory.sml: ../ops/vmOpT99.fp
+vmOpT100FpTheory.sml: ../ops/vmOpT100.fp
+vmOpT101FpTheory.sml: ../ops/vmOpT101.fp
+vmOpT102FpTheory.sml: ../ops/vmOpT102.fp
+vmOpT104FpTheory.sml: ../ops/vmOpT104.fp
+vmOpT105FpTheory.sml: ../ops/vmOpT105.fp
+vmOpT106FpTheory.sml: ../ops/vmOpT106.fp
+vmOpT107FpTheory.sml: ../ops/vmOpT107.fp
+vmOpT108FpTheory.sml: ../ops/vmOpT108.fp
+vmOpT64FpTheory.sml: ../ops/vmOpT64.fp
+vmOpT65FpTheory.sml: ../ops/vmOpT65.fp
