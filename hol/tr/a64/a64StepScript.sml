@@ -52,7 +52,7 @@ Definition off26_def:
   off26 (d : 26 word) : word64 = sw2sw ((d @@ (0w:word2)) : 28 word)
 End
 
-Theorem field_eqs[local]:
+Theorem field_eqs:
   (!w : 19 word. (20 >< 2) (sw2sw ((w @@ (0w:word2)) : 21 word) : word64) = w) /\
   (!w : 26 word. (27 >< 2) (sw2sw ((w @@ (0w:word2)) : 28 word) : word64) = w) /\
   (!w : word12. (11 >< 0) (w2w w : word64) = w) /\
@@ -76,7 +76,7 @@ val enc_rw = [arm8Theory.Encode_def, arm8Theory.e_data_def, arm8Theory.e_sf_def,
   field_eqs] @ masks;
 
 (* The masks of sxtb, sxth and sxtw. *)
-Theorem sxt_masks[local]:
+Theorem sxt_masks:
   (DecodeBitMasks (v2w [T], 7w, 0w, F) = SOME (0xFFw : word64, 0xFFw : word64)) /\
   (DecodeBitMasks (v2w [T], 15w, 0w, F) = SOME (0xFFFFw : word64, 0xFFFFw : word64)) /\
   (DecodeBitMasks (v2w [T], 31w, 0w, F) = SOME (0xFFFFFFFFw : word64, 0xFFFFFFFFw : word64))
