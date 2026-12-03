@@ -3,8 +3,8 @@
 **Status: in progress. NTL and the per-instruction translation are proved (`translate_run` in
 [`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)) and so is block merging. Backend B has its run theorem against the ARMv8 model
 (`a64_run_correct` in [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), and a proved program, `nftr`, writes its
-code out for a file (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 11 to 19 times faster than `vm_fast`. The C
-runtime has no call that runs it yet. Backend A is measured by a prototype, not yet proved. The decisions at the end are open.**
+code out for a file (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 11 to 19 times faster than `vm_fast`, through
+`nf_run_native` in the C API. Backend A is measured by a prototype, not yet proved. The decisions at the end are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -275,13 +275,13 @@ every Arm64 binary on macOS must be; a release is signed, hardened and notarised
 at all, works the same way. Code that arrives at run time stays on the interpreter. Neither PAC (no `arm64e` slice is needed) nor BTI
 (macOS does not enforce it) constrains the code; on Linux with BTI on, each table entry would start with `bti j`.
 
-**Linking with the C runtime.** `nftr` writes, per program, one function `nf_a64_<name>(nf_state *k)` under the AAPCS64 calling
-convention, in an assembly file or object linked with `hol/vm/rt/nf_vm.c` and the CakeML-compiled `api.S`. It runs on the control
+**Linking with the C runtime.** `nftr` writes, per program, one function under the AAPCS64 calling convention, in an assembly file
+linked with `hol/vm/rt/nf_vm.c` and the CakeML-compiled `api.S`. It runs on the control
 block `nf_vm.c` lays out: pc at k, fuel at k + 8, status at k + 16, halt value at k + 24, and the register block, memory and memory
 size it points to at k + 32, k + 40 and k + 48. It uses the C stack, 112 bytes of it (96 in the proved code), never CakeML's.
-`nf_vm.c` would gain one entry, `nf_run_native(inst, fn)`, which takes the same `busy` guard as `nf_run` and compares the instance's
-code with the code `fn` was translated from, kept next to it, byte for byte. If the code has changed since (fact 1 above: the host
-may change it between runs), it runs `nf_run` instead. The proved function is position-independent, with no relocation at all: the
+The host calls it through `nf_run_native(inst, fn)`, which takes the same `busy` guard as `nf_run`. Just before the function, `nftr`
+puts the bytecode it was made from, the bytecode's length and modules, and the eight bytes `nftr-a64`. `nf_run_native` compares these
+with the instance's. If they differ (fact 1 above: the host may change the code between runs), it runs `nf_run` instead. The proved function is position-independent, with no relocation at all: the
 hand-over's address is passed in as a second argument, rather than reached by a branch the linker fixes up.
 
 **How it is proved.** Two routes.
@@ -389,14 +389,14 @@ more, gets the shared code alone, which hands over every instruction. It is then
 for it as well.
 
 **The program that writes the code.** `nftr NAME < program.nfb > name.S` writes one function,
-`void NAME(nf_state *k, void (*step)(nf_state *))`, as `.long` words. `step` is `nf_pk_step`. It is written as HOL functions and
-turned into a CakeML program:
+`void NAME(nf_state *k, void (*step)(nf_state *))`, as `.long` words, for `nf_run_native`, which passes `nf_pk_step` as `step`. It is
+written as HOL functions and turned into a CakeML program:
 
 - `a64EmitScript.sml` computes each instruction as a number, and proves the numbers are the model's `Encode` of the proved code's
   instructions.
 - `nftr/a64NftrScript.sml` reads the file, chooses the blocks, lays them out and writes the text. `nftr_thm`: when it writes code, the
-  file is one the machine's `parse` accepts, with no limits set and the float module allowed, and the words are `a64_words` for that
-  file's program, so `a64_run_correct` is about them. Blocks start at jump targets and after control transfers, and follow the program
+  file is one the machine's `parse` accepts, with no limits set and the float module allowed, the bytecode before the function is the
+  file's, and the function's words are `a64_words` for that file's program, so `a64_run_correct` is about them. Blocks start at jump targets and after control transfers, and follow the program
   for up to 32 instructions. A `jr` tries the return addresses first when there are at most four.
 - `nftr/nftrProgScript.sml` is the program. `nftr_semantics`: run on a file, it writes what the HOL function says. A file it cannot
   translate gets a message on standard error, and an `#error` line as its output, so that a build using it stops.
@@ -404,8 +404,9 @@ turned into a CakeML program:
   `nftr_semantics`, as `nfrun_compiled_correct` does for `nfrun`, is not written. The assembler reading `.long` lines is trusted.
 
 `NFTR=hol/tr/a64/nftr/compiled/nftr bench/run_a64.sh` checks and times its code. On an M1 Pro the six programs in `bench/a64/` leave
-the VM's state at every fuel from 0 to 59, and the four workloads leave it at the end and at ten points out of fuel. Seconds, best of
-3, load 5, 2026-12-03:
+the VM's state at every fuel from 0 to 59, and the four workloads leave it at the end and at ten points out of fuel.
+`bench/a64/run_native.c` does the same for a program that calls the host, with the host's calls compared, and for instances whose code
+is not the code translated, with each of its bytes changed in turn. Seconds, best of 3, load 5, 2026-12-03:
 
 | Workload | `vm_fast` | Arm64 (`nftr`) | Native C | Times `vm_fast` | Times C |
 |---|---|---|---|---|---|
@@ -464,7 +465,8 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 6. Benchmarks against the interpreter, Lua and C.
 7. Structured loops, then optimisations 3 and 4, each with its theorem; benchmarks after each.
 8. Backend B: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model and the run theorem are done. So is
-   `nftr`, the program that writes the code out, which runs on an M1 Pro. Left: `nf_run_native`, and `nftr`'s end-to-end theorem.
+   `nftr`, the program that writes the code out, which runs on an M1 Pro. `nf_run_native` runs it
+   from C. Left: `nftr`'s end-to-end theorem.
 
 Steps 1 to 5 give a proved translator at the prototype's speed, 1.4 to 3.1 times `vm_fast`. The hand translation's speed needs
 structured loops.

@@ -88,10 +88,12 @@ val res = translate s_sorted_def;
 val res = translate s_parse_def;
 val res = translate s_fetch_def;
 val res = translate ft_of_def;
-val res = translate file_nums_def;
 val res = translate name_ok_def;
 val res = translate line_def;
+val res = translate quad_def;
 val res = translate head_def;
+val res = translate code_words_def;
+val res = translate marks_def;
 val res = translate nftr_def;
 
 (* ---- The program ---- *)

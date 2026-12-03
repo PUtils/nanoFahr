@@ -13,14 +13,12 @@
 #include "nf_file.h"
 
 uint64_t native_sieve(void), native_matmul(void), native_fib(void), native_hash(void);
-/* nftr's functions take the address of nf_pk_step too; the prototype's call it by name. */
 #ifdef NFTR
-void nf_pk_step(uint64_t k);
-typedef void code_fn(nf_state *, void (*)(uint64_t));
-#define RUN(f, k) (f)((k), nf_pk_step)
+typedef nf_native_fn code_fn;
+#define RUN(f, in) nf_run_native(in, f)
 #else
 typedef void code_fn(nf_state *);
-#define RUN(f, k) (f)(k)
+#define RUN(f, in) (f)(nf_state_of(in))
 #endif
 code_fn a64_sieve, a64_matmul, a64_fib, a64_hash;
 static const char *names[] = {"sieve", "matmul", "fib", "hash"};
@@ -90,7 +88,7 @@ int main(int argc, char **argv) {
       double t0 = now();
       nf_run(v);
       double t1 = now();
-      RUN(a64[p], nf_state_of(a));
+      RUN(a64[p], a);
       double t2 = now();
       nv = natives[p]();
       double t3 = now();
@@ -106,7 +104,7 @@ int main(int argc, char **argv) {
       nf_clear();
       nf_instance *v = fresh(file, &im, cuts[c]), *a = fresh(file, &im, cuts[c]);
       nf_run(v);
-      RUN(a64[p], nf_state_of(a));
+      RUN(a64[p], a);
       if (!same(v, a, im.mem_size) || nf_state_of(a)->status != NF_OUT_OF_FUEL) {
         ok = 0;
         fprintf(stderr, "%s: fuel %llu: pc %llu/%llu status %llu/%llu\n", names[p], (unsigned long long)cuts[c],

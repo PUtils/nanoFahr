@@ -1,0 +1,24 @@
+; Calls the host in a loop, with a word each way and then with bytes, and keeps the answers in memory.
+.mem 256
+.io 64
+.code
+        li r8, 3
+        li r9, 1
+        li r10, 0
+loop:   mov r1, r8
+        mov r2, r10
+        host 0
+        add r10, r10, r0
+        store64 r10, r10, 0
+        sub r8, r8, r9
+        bnz r8, loop
+        li r1, 0
+        li r2, 16
+        li r3, 128
+        li r4, 32
+        li r5, 9
+        hostio 1
+        load64 r11, r3, 0
+        add r10, r10, r11
+        add r10, r10, r0
+        halt r10

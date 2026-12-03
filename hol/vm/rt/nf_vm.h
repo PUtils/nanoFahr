@@ -96,6 +96,14 @@ int nf_step(nf_instance *inst);
 /* Steps until the status is not NF_RUNNING, as run. Returns an NF_API_ value. */
 int nf_run(nf_instance *inst);
 
+/* A function nftr wrote from a .nfb file (docs/design/translator.md), for Arm64. It takes the instance's state and the VM's step. */
+typedef void nf_native_fn(nf_state *k, void (*step)(nf_state *));
+
+/* The same as nf_run, by fn, which must be a function nftr wrote, or NULL. nftr keeps the bytecode it translated beside the function.
+   When that is not the instance's code, byte for byte, or the modules differ, this is nf_run. So changing the code through nf_code is
+   safe, and only slower. Returns an NF_API_ value. */
+int nf_run_native(nf_instance *inst, nf_native_fn *fn);
+
 /* The same as nf_run, by vm.pnk's vm_run instead of the prepared interpreter: for comparing against. */
 int nf_run_slow(nf_instance *inst);
 

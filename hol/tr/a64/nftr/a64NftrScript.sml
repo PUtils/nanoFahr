@@ -336,26 +336,51 @@ Definition line_def:
   line w = concat [strlit "\t.long "; num_to_str w; strlit "\n"]
 End
 
+Definition quad_def:
+  quad w = concat [strlit "\t.quad "; num_to_str w; strlit "\n"]
+End
+
 Definition head_def:
   head name =
-    [strlit "/* Written by nftr. void "; name; strlit "(nf_state *k, void (*step)(nf_state *)), where step is nf_pk_step. */\n";
+    [strlit "/* Written by nftr, for nf_run_native: the bytecode, its length, its modules, a mark, and the function made from it. */\n";
      strlit "#if defined(__APPLE__)\n#define "; name; strlit " _"; name; strlit "\n#else\n\t.section .note.GNU-stack,\"\",%progbits\n#endif\n";
-     strlit "\t.text\n\t.globl "; name; strlit "\n\t.p2align 2\n"; name; strlit ":\n"]
+     strlit "\t.text\n\t.p2align 3\n"]
+End
+
+(* The file's bytecode, as 32-bit words. *)
+Definition code_words_def:
+  code_words s (off : num) (n : num) = GENLIST (\i. s32 s (off + 4 * i)) (2 * n)
+End
+
+(* Just before the function: the bytecode's length in instructions, its modules, and the mark, which is "nftr-a64" as bytes. *)
+Definition marks_def:
+  marks name n ms = [quad n; quad ms; quad 3762301386536281710; strlit "\t.globl "; name; strlit "\n"; name; strlit ":\n"]
 End
 
 Definition nftr_def:
   nftr name s =
     if ~name_ok name then INL (strlit "nftr: the name must be a C identifier\n")
-    else case file_nums s of
+    else case s_parse s of
          | INL e => INL (concat [strlit "nftr: this file cannot be translated: "; e; strlit "\n"])
-         | INR ws => INR (head name ++ MAP line ws)
+         | INR (n, off, ms) =>
+             INR (head name ++ MAP line (code_words s off n) ++ marks name n ms ++
+                  MAP line (code_nums (ft_of (Vector (GENLIST (s_fetch s off ms) n))) n))
 End
 
+(* What nftr writes: the file's bytecode, length and modules, then the words of a64_run_correct for the file's program. *)
 Theorem nftr_thm:
   nftr name s = INR ls ==>
-  ?im lk cov ws.
-    parse no_limits (bytes s) = Accepted im /\ ls = head name ++ MAP line ws /\
+  ?im lk cov cs ws.
+    parse no_limits (bytes s) = Accepted im /\
+    ls = head name ++ MAP line cs ++ marks name im.i_code_len (w2n im.i_modules) ++ MAP line ws /\
+    LENGTH cs = 2 * im.i_code_len /\ (!i. i < LENGTH cs ==> EL i cs = le32 (bytes s) (code_off im + 4 * i)) /\
     MAP n2w ws = a64_words lk cov (loaded_prog (bytes s) im)
 Proof
-  rw [nftr_def] >> Cases_on `file_nums s` >> fs [] >> imp_res_tac file_nums_words >> metis_tac []
+  strip_tac >> fs [nftr_def] >> Cases_on `name_ok name` >> fs [] >> mp_tac s_parse_thm >> Cases_on `s_parse s` >> fs [] >>
+  PairCases_on `y` >> rename1 `s_parse s = INR (n, off, ms)` >> fs [] >> strip_tac >>
+  qabbrev_tac `ws = code_nums (ft_of (Vector (GENLIST (s_fetch s off ms) n))) n` >>
+  `file_nums s = INR ws` by simp [file_nums_def, Abbr `ws`] >>
+  drule file_nums_words >> strip_tac >>
+  qexistsl_tac [`im`, `lk`, `cov`, `code_words s off n`, `ws`] >>
+  fs [] >> simp [code_words_def, s32_le] >> fs []
 QED

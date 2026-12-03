@@ -44,6 +44,11 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
   and has no theorem for calling an exported function from C. The library is compiled by the `cake` binary, not in the logic.
 - **Not proved:** that `nf_vm.c` lays instances out as `rep` and `sys_layout` ask. It does so by construction, one block per instance
   allocated in the VM's own memory, and the tests run every conformance vector and `tests/system.py` through it.
+- **`nf_run_native`** runs Arm64 code `nftr` wrote. `nftr_thm` (`hol/tr/a64/nftr/a64NftrScript.sml`) says that code is the code
+  `a64_run_correct` (`hol/tr/a64/a64RunScript.sml`) is about, which does what `run` does under HOL4's L3 model of ARMv8. That theorem
+  assumes what `nf_vm.c` does by construction, where things lie in memory, and that calling `nf_pk_step` does one `step`. **Not
+  proved:** the check in `nf_vm.c` that the instance's code is the code translated; that the `nftr` binary does what its theorems say,
+  which is proved of the program and not yet joined to its compilation; and that the processor is as L3 models it.
 - **Assumed:** that a host function does not call the API (it is refused if it does), keeps no pointer to its buffers, and writes no
   more than its output limit.
 

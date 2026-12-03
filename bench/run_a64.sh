@@ -20,7 +20,7 @@ for p in sieve matmul fib hash; do
   build/nfas bench/programs/$p.nfahr -o $B/$p.nfb
   emit $B/$p.nfb a64_$p $B/a64_$p
 done
-for t in mem div jrbad jrmid end loop; do
+for t in mem div jrbad jrmid end loop host; do
   build/nfas bench/a64/$t.nfahr -o $B/a64/$t.nfb
   emit $B/a64/$t.nfb a64_t_$t $B/a64/$t
 done
@@ -28,5 +28,9 @@ RT="hol/vm/rt/nf_vm.c tools/nf_file.c $B/api.S"
 cc -O2 -std=c11 $D -Ihol/vm/rt -Itools -o $B/check_a64 bench/a64/check.c $RT $B/a64/*.[sS]
 cc -O2 -std=c11 $D -Ihol/vm/rt -Itools -o $B/bench_a64 bench/bench_a64.c bench/native.c $RT $B/a64_*.[sS]
 $B/check_a64 $B/a64
+if [ -n "$NFTR" ]; then
+  cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -Itools -o $B/run_native bench/a64/run_native.c $RT $B/a64/*.[sS]
+  $B/run_native $B/a64
+fi
 uptime
 $B/bench_a64 $B "$RUNS"
