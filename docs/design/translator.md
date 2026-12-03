@@ -2,8 +2,9 @@
 
 **Status: in progress. NTL and the per-instruction translation are proved (`translate_run` in
 [`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)) and so is block merging. Backend B has its run theorem against the ARMv8 model
-(`a64_run_correct` in [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), but no program writes its code out yet.
-Backend A is measured by a prototype, not yet proved. The decisions at the end are open.**
+(`a64_run_correct` in [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), and a proved program, `nftr`, writes its
+code out for a file (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 11 to 19 times faster than `vm_fast`. The C
+runtime has no call that runs it yet. Backend A is measured by a prototype, not yet proved. The decisions at the end are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
 [speed.md](speed.md), and 1.8 to 2.4 times slower than Lua 5.5 (`bench/other/`). An interpreter cannot go much further. The translator
@@ -280,8 +281,8 @@ block `nf_vm.c` lays out: pc at k, fuel at k + 8, status at k + 16, halt value a
 size it points to at k + 32, k + 40 and k + 48. It uses the C stack, 112 bytes of it (96 in the proved code), never CakeML's.
 `nf_vm.c` would gain one entry, `nf_run_native(inst, fn)`, which takes the same `busy` guard as `nf_run` and compares the instance's
 code with the code `fn` was translated from, kept next to it, byte for byte. If the code has changed since (fact 1 above: the host
-may change it between runs), it runs `nf_run` instead. In the proved version the function would be position-independent, with no
-relocation at all: the hand-over's address is passed in as a second argument, rather than reached by a branch the linker fixes up.
+may change it between runs), it runs `nf_run` instead. The proved function is position-independent, with no relocation at all: the
+hand-over's address is passed in as a second argument, rather than reached by a branch the linker fixes up.
 
 **How it is proved.** Two routes.
 
@@ -387,8 +388,34 @@ A direct branch reaches 128 MB, and a conditional one 1 MB. A program whose code
 more, gets the shared code alone, which hands over every instruction. It is then slower than the interpreter, but the theorem holds
 for it as well.
 
-**What the proved code leaves out that the prototype has.** The prototype's timings are not this code's, which has not been run on
-hardware. Each of these makes it slower than the prototype:
+**The program that writes the code.** `nftr NAME < program.nfb > name.S` writes one function,
+`void NAME(nf_state *k, void (*step)(nf_state *))`, as `.long` words. `step` is `nf_pk_step`. It is written as HOL functions and
+turned into a CakeML program:
+
+- `a64EmitScript.sml` computes each instruction as a number, and proves the numbers are the model's `Encode` of the proved code's
+  instructions.
+- `nftr/a64NftrScript.sml` reads the file, chooses the blocks, lays them out and writes the text. `nftr_thm`: when it writes code, the
+  file is one the machine's `parse` accepts, with no limits set and the float module allowed, and the words are `a64_words` for that
+  file's program, so `a64_run_correct` is about them. Blocks start at jump targets and after control transfers, and follow the program
+  for up to 32 instructions. A `jr` tries the return addresses first when there are at most four.
+- `nftr/nftrProgScript.sml` is the program. `nftr_semantics`: run on a file, it writes what the HOL function says. A file it cannot
+  translate gets a message on standard error, and an `#error` line as its output, so that a build using it stops.
+- `nftr/compiled/` compiles it to Arm64 in the logic, with CakeML's compiler (`nftr_compiled`). The theorem that joins this to
+  `nftr_semantics`, as `nfrun_compiled_correct` does for `nfrun`, is not written. The assembler reading `.long` lines is trusted.
+
+`NFTR=hol/tr/a64/nftr/compiled/nftr bench/run_a64.sh` checks and times its code. On an M1 Pro the six programs in `bench/a64/` leave
+the VM's state at every fuel from 0 to 59, and the four workloads leave it at the end and at ten points out of fuel. Seconds, best of
+3, load 5, 2026-12-03:
+
+| Workload | `vm_fast` | Arm64 (`nftr`) | Native C | Times `vm_fast` | Times C |
+|---|---|---|---|---|---|
+| sieve | 0.589 | 0.045 | 0.026 | 13.2 | 1.7 |
+| matmul | 0.683 | 0.037 | 0.009 | 18.6 | 4.1 |
+| fib | 0.980 | 0.072 | 0.030 | 13.6 | 2.4 |
+| hash | 0.598 | 0.052 | 0.051 | 11.5 | 1.0 |
+
+**What the proved code leaves out that the prototype has.** The proved code takes as long as the prototype's on sieve and hash, and 1.4
+to 1.5 times as long on matmul and fib. Each of these makes it slower than the prototype:
 
 - the fused compare and branch: here a compare sets its register, and the branch tests that register;
 - unaligned accesses of 2, 4 and 8 bytes, which are handed over here, after a test of the address on every such access;
@@ -436,8 +463,8 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 5. The end-to-end theorem for a file, joined to CakeML's.
 6. Benchmarks against the interpreter, Lua and C.
 7. Structured loops, then optimisations 3 and 4, each with its theorem; benchmarks after each.
-8. Backend B: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model and the run theorem are done. Left: the
-   function as a program that writes the words out, `nf_run_native`, and the timings of the proved code.
+8. Backend B: the lowering as a HOL function, a lemma per lowering against the L3 ARMv8 model and the run theorem are done. So is
+   `nftr`, the program that writes the code out, which runs on an M1 Pro. Left: `nf_run_native`, and `nftr`'s end-to-end theorem.
 
 Steps 1 to 5 give a proved translator at the prototype's speed, 1.4 to 3.1 times `vm_fast`. The hand translation's speed needs
 structured loops.

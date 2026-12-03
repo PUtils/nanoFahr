@@ -1,5 +1,5 @@
-/* Runs bench/ntl_a64.py's Arm64 code for each program here against vm.pnk's vm_run (nf_run_slow), from the program's start with every
-   fuel from 0 to 59, and compares the whole final state: pc, fuel, status, halt value, registers and memory. Between them the programs
+/* Runs the Arm64 code of nftr (with NFTR defined) or bench/ntl_a64.py for each program here against vm.pnk's vm_run (nf_run_slow),
+   from the program's start with every fuel from 0 to 59, and compares the whole final state: pc, fuel, status, halt value, registers and memory. Between them the programs
    stop in every way a block can: out of fuel at each instruction, on each kind of trap, and halted. Usage: check_a64 DIR */
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,10 +7,18 @@
 #include "nf_vm.h"
 #include "nf_file.h"
 
-#define T(x) void a64_t_##x(nf_state *);
-T(mem) T(div) T(jrbad) T(jrmid) T(end) T(loop)
+/* nftr's functions take the address of nf_pk_step too; the prototype's call it by name. */
+#ifdef NFTR
+void nf_pk_step(uint64_t k);
+typedef void code_fn(nf_state *, void (*)(uint64_t));
+#define RUN(f, k) (f)((k), nf_pk_step)
+#else
+typedef void code_fn(nf_state *);
+#define RUN(f, k) (f)(k)
+#endif
+code_fn a64_t_mem, a64_t_div, a64_t_jrbad, a64_t_jrmid, a64_t_end, a64_t_loop;
 static const char *names[] = {"mem", "div", "jrbad", "jrmid", "end", "loop"};
-static void (*fns[])(nf_state *) = {a64_t_mem, a64_t_div, a64_t_jrbad, a64_t_jrmid, a64_t_end, a64_t_loop};
+static code_fn *fns[] = {a64_t_mem, a64_t_div, a64_t_jrbad, a64_t_jrmid, a64_t_end, a64_t_loop};
 
 int main(int argc, char **argv) {
   if (argc < 2 || nf_init(16ULL << 20) != 0) return 2;
@@ -37,7 +45,7 @@ int main(int argc, char **argv) {
         nf_state_of(in[j])->fuel = fuel;
       }
       nf_run_slow(in[0]);
-      fns[p](nf_state_of(in[1]));
+      RUN(fns[p], nf_state_of(in[1]));
       if (memcmp(nf_state_of(in[0]), nf_state_of(in[1]), sizeof(nf_state)) != 0 ||
           memcmp(nf_regs(in[0]), nf_regs(in[1]), NF_NUM_REGS * 8) != 0 ||
           memcmp(nf_mem(in[0]), nf_mem(in[1]), im.mem_size) != 0) {
