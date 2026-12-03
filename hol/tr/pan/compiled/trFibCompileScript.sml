@@ -1,12 +1,12 @@
-(* bench/programs/fib.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 25 instructions, in
-   blocks of up to 9. run.sh checks that nfas still gives these bytes. *)
+(* bench/programs/fib.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 25 instructions.
+   run.sh checks that nfas still gives these bytes. *)
 Theory trFibCompile
 Ancestors
   trCode backend_arm8_cv arm8_config ntl ntlMerge ntlPan ntlPanMain file
 Libs
   preamble cv_transLib trFileLib
 
-val _ = trFileLib.compile {name = "fib", block = 8, bytes =
+val _ = trFileLib.compile {name = "fib", block = 63, bytes =
     ["4e46414801000000190000000000000000000100000000000000000000000000",
      "000000000000000000000000000000000000000000000000020e0000f8ff0000",
      "020d000018000000020c000001000000020a0000020000000201000023000000",

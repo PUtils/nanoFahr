@@ -1,12 +1,12 @@
-(* bench/programs/hash.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 43 instructions, in
-   blocks of up to 9. run.sh checks that nfas still gives these bytes. *)
+(* bench/programs/hash.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 43 instructions.
+   run.sh checks that nfas still gives these bytes. *)
 Theory trHashCompile
 Ancestors
   trCode backend_arm8_cv arm8_config ntl ntlMerge ntlPan ntlPanMain file
 Libs
   preamble cv_transLib trFileLib
 
-val _ = trFileLib.compile {name = "hash", block = 8, bytes =
+val _ = trFileLib.compile {name = "hash", block = 63, bytes =
     ["4e464148010000002b0000000000000000000100000000000000000000000000",
      "000000000000000000000000000000000000000000000000020c000001000000",
      "02060000ffff00001006060c00000000020a0000010000000209000028000000",

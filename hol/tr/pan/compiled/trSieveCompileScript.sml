@@ -1,12 +1,12 @@
-(* bench/programs/sieve.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 29 instructions, in
-   blocks of up to 9. run.sh checks that nfas still gives these bytes. *)
+(* bench/programs/sieve.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 29 instructions.
+   run.sh checks that nfas still gives these bytes. *)
 Theory trSieveCompile
 Ancestors
   trCode backend_arm8_cv arm8_config ntl ntlMerge ntlPan ntlPanMain file
 Libs
   preamble cv_transLib trFileLib
 
-val _ = trFileLib.compile {name = "sieve", block = 8, bytes =
+val _ = trFileLib.compile {name = "sieve", block = 63, bytes =
     ["4e464148010000001d0000000000000000000100000000000000000000000000",
      "000000000000000000000000000000000000000000000000020c000001000000",
      "02060000ffff00001006060c0000000002050000c80000000207000000000000",

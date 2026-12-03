@@ -1,11 +1,12 @@
 (* Backend A: NTL to Pancake, as a dispatch loop (docs/design/translator.md).
 
    The generated function runs on vm.pnk's control block at k, as vm_fast does. The sixteen registers, the pc and the fuel live in
-   locals. A while loop picks the block for the pc by a binary tree. A block is one segment per instruction it covers, each the Pancake
-   for that instruction's NTL operations behind one guard: the fuel test and, for an access, the bounds test. When a guard fails, or a
-   segment is one the backend does not translate, the segment leaves the loop with its pc, and so does a pc outside the code. Behind the
-   loop is the program's one hand-over: the registers, the pc and the fuel are written back, and vm.pnk's vm_step, already proved to take
-   exactly the machine's step, takes it. An outer loop then starts the blocks again, until the machine stops. *)
+   locals. A while loop picks the block for the pc by a binary tree over the pcs where a block starts, those a jump can reach. A block is
+   one segment per instruction it covers, up to its exit or the next start, each the Pancake for that instruction's NTL operations behind
+   one guard: the fuel test and, for an access, the bounds test. When a guard fails, or a segment is one the backend does not translate,
+   the segment leaves the loop with its pc, and so does a pc where no block starts. Behind the loop is the program's one hand-over: the
+   registers, the pc and the fuel are written back, and vm.pnk's vm_step, already proved to take exactly the machine's step, takes it. An
+   outer loop then starts the blocks again, until the machine stops. *)
 Theory ntlPan
 Ancestors
   panSem panLang vmProg machine vmStep vmLoop ntl ntlMerge
@@ -183,21 +184,60 @@ Definition blk_code_def:
   blk_code p i (SUC (SUC l)) = Seq (mid_code i (FST (tr_block p i))) (blk_code p (i + 1) (SUC l))
 End
 
-(* The block for the pc, which is known to be one of the n from lo. *)
-Definition tree_def:
-  tree f lo n =
-    if n <= 1 then f lo
-    else let h = n DIV 2 in If (Cmp Lower (lv «pc») (Const (n2w (lo + h)))) (tree f lo h) (tree f (lo + h) (n - h))
-Termination
-  WF_REL_TAC `measure (\(f, lo, n). n)` >> rw[] >>
-  `n DIV 2 < n` by (irule DIV_LESS >> decide_tac) >>
-  `0 < n DIV 2` by ((simp[X_LT_DIV] >> NO_TAC) ORELSE (rw[X_LT_DIV] >> decide_tac)) >> decide_tac
+(* Where the code can go after instruction i, other than from inside its block to the next one: a jump's targets, the return address of
+   one that links, and the next instruction when vm_step takes i. *)
+Definition succs_def:
+  succs p i =
+    let (ops, x) = tr_block p i in
+    let link = if LENGTH ops <= 1 then [] else [i + 1] in
+      case x of
+      | XGoto t pc => if t = i + 1 /\ IS_SOME (seg_body ops) then [] else t :: link
+      | XBranch a t1 t2 pc => [t1; t2]
+      | XJump a pc => link
+      | _ => []
 End
 
-(* The blocks' loop: while the pc is in the code and no segment leaves. *)
+Definition starts_in_def:
+  starts_in n ts = FILTER (\i. i = 0 \/ MEM i ts) (COUNT_LIST n)
+End
+
+(* The pcs where a block starts. The proof asks nothing of the choice but that they are in the code: any other pc goes to vm_step, until
+   the machine comes to a start. *)
+Definition starts_def:
+  starts p = starts_in p.code_len (FLAT (MAP (succs p) (COUNT_LIST p.code_len)))
+End
+
+(* How many instructions the block at i covers: those it falls through, up to the next start, and at most L beyond the first. *)
+Definition blk_len_def:
+  blk_len es 0 p i = 1n /\
+  blk_len es (SUC L) p i =
+    case SND (tr_block p i) of
+    | XGoto t pc => if t = i + 1 /\ i + 1 < p.code_len /\ ~MEM (i + 1) es then 1 + blk_len es L p (i + 1) else 1
+    | _ => 1
+End
+
+(* The block for the pc, if it is one of the starts es; else out of the blocks' loop, with the pc as it is. *)
+Definition tree_def:
+  tree f es =
+    if LENGTH es <= 1 then
+      case es of
+      | [] => Break
+      | e :: _ => If (Cmp Equal (lv «pc») (Const (n2w e))) (f e) Break
+    else
+      let h = LENGTH es DIV 2 in If (Cmp Lower (lv «pc») (Const (n2w (EL h es)))) (tree f (TAKE h es)) (tree f (DROP h es))
+Termination
+  WF_REL_TAC `measure (\(f, es). LENGTH es)` >> rw[] >>
+  `LENGTH es DIV 2 < LENGTH es` by (irule DIV_LESS >> decide_tac) >>
+  `0 < LENGTH es DIV 2` by ((simp[X_LT_DIV] >> NO_TAC) ORELSE (rw[X_LT_DIV] >> decide_tac)) >> simp[LENGTH_TAKE_EQ]
+End
+
+Definition blk_tree_def:
+  blk_tree L p es = tree (\i. blk_code p i (blk_len es L p i)) es
+End
+
+(* The blocks' loop: while the pc is in the code and nothing leaves. *)
 Definition blocks_def:
-  blocks L p =
-    While (Cmp Lower (lv «pc») (Const (n2w p.code_len))) (tree (\i. blk_code p i (mlen L p i)) 0 p.code_len)
+  blocks L p = While (Cmp Lower (lv «pc») (Const (n2w p.code_len))) (blk_tree L p (starts p))
 End
 
 Definition loop_body_def:

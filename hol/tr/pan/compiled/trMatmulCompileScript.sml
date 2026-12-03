@@ -1,12 +1,12 @@
-(* bench/programs/matmul.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 55 instructions, in
-   blocks of up to 11. run.sh checks that nfas still gives these bytes. *)
+(* bench/programs/matmul.nfahr, assembled, through the translator and CakeML's compiler, in the logic (trFileLib). 55 instructions.
+   run.sh checks that nfas still gives these bytes. *)
 Theory trMatmulCompile
 Ancestors
   trCode backend_arm8_cv arm8_config ntl ntlMerge ntlPan ntlPanMain file
 Libs
   preamble cv_transLib trFileLib
 
-val _ = trFileLib.compile {name = "matmul", block = 10, bytes =
+val _ = trFileLib.compile {name = "matmul", block = 63, bytes =
     ["4e46414801000000370000000000000080a90300000000000000000000000000",
      "000000000000000000000000000000000000000000000000020f000001000000",
      "020e000008000000020d000064000000020c000020030000020b000019000000",

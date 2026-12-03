@@ -11,8 +11,8 @@ open preamble panCompileLib;
 (* As in nfrunCompile. *)
 val _ = Feedback.set_trace "TheoryPP.include_html_docs" 0;
 
-val _ = computeLib.del_consts [prim_mk_const {Name = "mlen", Thy = "ntlMerge"}, prim_mk_const {Name = "blk_code", Thy = "ntlPan"}];
-val _ = computeLib.add_funs [trCodeTheory.mlen_compute, trCodeTheory.blk_code_compute];
+val _ = computeLib.del_consts [prim_mk_const {Name = "blk_len", Thy = "ntlPan"}, prim_mk_const {Name = "blk_code", Thy = "ntlPan"}];
+val _ = computeLib.add_funs [trCodeTheory.blk_len_compute, trCodeTheory.blk_code_compute];
 val _ = add_bodies ["vmProg", "vmFloatProg", "nfrunProg"];
 
 fun hex s =

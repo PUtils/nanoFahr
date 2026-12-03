@@ -128,7 +128,9 @@ Two ways to make each one safe:
 it to machine code for every CakeML target, as `nfrun_compiled_correct` does for the runner today. Pancake has no jump to a computed
 place, so the shape of the code matters more than anything else. Two shapes, measured:
 
-- **A dispatch loop.** One `while` over a `pc` local; a binary tree on the pc picks the block; registers are locals, written back to
+- **A dispatch loop.** One `while` over a `pc` local; a binary tree on the pc picks the block, and a block starts only where the
+  code can arrive: a jump's target, a return address, or behind an instruction `vm_step` takes. Any other pc goes to `vm_step` until
+  the machine comes to a start, so the proof asks nothing of the choice. Registers are locals, written back to
   `vm.pnk`'s control block only when an instruction the block does not translate is handed to `vm_step`, which also takes every trap
   and every block the fuel does not cover, at the instruction concerned. The program has one hand-over: such an instruction leaves the
   blocks' loop with its pc, and the hand-over stands behind that loop, inside an outer one that starts the blocks again. `tr_body_correct`
@@ -175,19 +177,19 @@ Ahead of time: no writable and executable memory at run time, which some platfor
   same output and exit status on 311 runs of each file, at every fuel from 0 to 300, at fuels across the run, and on a refusal.
   The translated program is built for its one file. Given another, it would load that file and then run the code of the first, which is
   outside the theorem, so `nftr` must put the file in the program, or check it.
-- **What it gives and what it costs.** CPU seconds for a whole run, best of 5, load 4, 2026-12-03; the machine code of the whole program, of
-  which `nfrun` itself is 46,552 bytes; and the CPU time of evaluating the translation and compiling it in the logic:
+- **What it gives and what it costs.** CPU seconds for a whole run, best of 15, load 6 to 10, 2026-12-03; the machine code of the whole
+  program, where `nfrun`'s, with its prepared interpreter, is 46,552 bytes; and the CPU time of evaluating the translation and compiling it
+  in the logic:
 
   | File | Instructions | `nfrun` | Translated | Faster by | Machine code, bytes | Compile |
   |---|---|---|---|---|---|---|
-  | sieve | 29 | 0.72 | 0.49 | 1.5 | 49,944 | 47 s |
-  | matmul | 55 | 0.91 | 0.51 | 1.8 | 105,296 | 5 min 34 s |
-  | fib | 25 | 1.24 | 0.81 | 1.5 | 49,880 | 1 min |
-  | hash | 43 | 0.71 | 0.33 | 2.2 | 68,040 | 2 min 56 s |
+  | sieve | 29 | 0.74 | 0.50 | 1.5 | 43,332 | 26 s |
+  | matmul | 55 | 0.92 | 0.52 | 1.8 | 47,248 | 43 s |
+  | fib | 25 | 1.27 | 0.80 | 1.6 | 43,804 | 24 s |
+  | hash | 43 | 0.71 | 0.31 | 2.3 | 43,760 | 33 s |
 
-  Code and compile time grow faster than the file. A pc inside a block has a block of its own, so straight code is written several times
-  over, up to the block length: matmul has blocks of up to 11 instructions, the others of up to 9. Giving blocks only to the pcs a jump
-  can reach is the next thing to change before larger files.
+  Each instruction is written at most once, in the block that covers it. While every pc had a block of its own, matmul gave 105,296 bytes
+  and took 5 minutes 34, at the same speed.
 - **Code that arrives at run time**, such as a plugin, still runs on the proved interpreter. A JIT would be a separate, larger proof.
 - **Several instances.** `sys_run` interleaves single steps. A translated instance can run a schedule's steps only by running one step
   at a time, which is the interpreter's job; so `nf_sys_run` stays on `vm_step` until a schedule of whole slices is designed.

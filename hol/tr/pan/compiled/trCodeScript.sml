@@ -108,15 +108,16 @@ Proof
 QED
 
 Theorem tree_good[local]:
-  !f lo n. (!i. gp (f i)) ==> gp (tree f lo n)
+  !f es. (!i. gp (f i)) ==> gp (tree f es)
 Proof
-  ho_match_mp_tac tree_ind >> rpt strip_tac >> once_rewrite_tac[tree_def] >> IF_CASES_TAC >> fs[] >> simp good
+  ho_match_mp_tac tree_ind >> rpt strip_tac >> once_rewrite_tac[tree_def] >> IF_CASES_TAC >> fs[]
+  >- (CASE_TAC >> simp good) >> simp good
 QED
 
 Theorem tr_body_good:
   gp (tr_body L p)
 Proof
-  simp ([tr_body_def, loop_body_def, blocks_def, EVAL ``COUNT_LIST 16``, decs_def, handover_good, tree_good, blk_good] @ good)
+  simp ([tr_body_def, loop_body_def, blocks_def, blk_tree_def, EVAL ``COUNT_LIST 16``, decs_def, handover_good, tree_good, blk_good] @ good)
 QED
 
 (* ---- The code side conditions ---- *)
@@ -233,14 +234,14 @@ QED
 
 (* ---- The translation's functions, as EVAL can run them ---- *)
 
-Theorem mlen_compute:
-  mlen L p i =
+Theorem blk_len_compute:
+  blk_len es L p i =
     if L = 0 then 1 else
     case SND (tr_block p i) of
-    | XGoto t pc => if t = i + 1 /\ i + 1 < p.code_len then 1 + mlen (L - 1) p (i + 1) else 1
+    | XGoto t pc => if t = i + 1 /\ i + 1 < p.code_len /\ ~MEM (i + 1) es then 1 + blk_len es (L - 1) p (i + 1) else 1
     | _ => 1
 Proof
-  Cases_on `L` >> simp[mlen_def]
+  Cases_on `L` >> simp[blk_len_def]
 QED
 
 Theorem blk_code_compute:

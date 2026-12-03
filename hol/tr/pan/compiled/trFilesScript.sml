@@ -15,25 +15,25 @@ fun file_tac file pan_to_word from_word_0 =
   in MATCH_ACCEPT_TAC (MATCH_MP (MATCH_MP (REWRITE_RULE [GSYM AND_IMP_INTRO] tr_file_correct) compiled) ok) end;
 
 Theorem sieve_compiled_correct:
-  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc sieve_oracle 8 sieve_file sieve_bytes sieve_bitmaps
+  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc sieve_oracle 63 sieve_file sieve_bytes sieve_bitmaps
 Proof
   file_tac ``sieve_file`` sieve_pan_to_word sieve_from_word_0
 QED
 
 Theorem matmul_compiled_correct:
-  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc matmul_oracle 10 matmul_file matmul_bytes matmul_bitmaps
+  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc matmul_oracle 63 matmul_file matmul_bytes matmul_bitmaps
 Proof
   file_tac ``matmul_file`` matmul_pan_to_word matmul_from_word_0
 QED
 
 Theorem fib_compiled_correct:
-  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc fib_oracle 8 fib_file fib_bytes fib_bitmaps
+  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc fib_oracle 63 fib_file fib_bytes fib_bitmaps
 Proof
   file_tac ``fib_file`` fib_pan_to_word fib_from_word_0
 QED
 
 Theorem hash_compiled_correct:
-  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc hash_oracle 8 hash_file hash_bytes hash_bitmaps
+  is_arm8_machine_config mc ==> tr_correct (:'ffi) mc hash_oracle 63 hash_file hash_bytes hash_bitmaps
 Proof
   file_tac ``hash_file`` hash_pan_to_word hash_from_word_0
 QED

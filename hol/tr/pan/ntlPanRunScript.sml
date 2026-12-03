@@ -41,21 +41,27 @@ Proof
   Induct >> simp[run_def] >> rpt gen_tac >> Cases_on `step fo ffi_hosts p s w` >> simp[] >> metis_tac[step_oracle, pairTheory.SND]
 QED
 
-Theorem mlen_pos:
-  !L i. 0 < mlen L p i
+Theorem blk_len_pos:
+  !L i. 0 < blk_len es L p i
 Proof
-  Induct >> rw[mlen_def] >> CASE_TAC >> rw[]
+  Induct >> rw[blk_len_def] >> CASE_TAC >> rw[]
 QED
 
-Theorem mlen_chain:
-  !L i l. mlen L p i = SUC l ==> l <= L /\ !d. d < l ==> ?pc. SND (tr_block p (i + d)) = XGoto (i + d + 1) pc /\ i + d + 1 < p.code_len
+Theorem blk_len_chain:
+  !L i l. blk_len es L p i = SUC l ==> !d. d < l ==> ?pc. SND (tr_block p (i + d)) = XGoto (i + d + 1) pc /\ i + d + 1 < p.code_len
 Proof
-  Induct >- simp[mlen_def] >> rpt gen_tac >> simp[mlen_def] >>
+  Induct >- simp[blk_len_def] >> rpt gen_tac >> simp[blk_len_def] >>
   Cases_on `SND (tr_block p i)` >> simp[] >> rw[] >>
-  `?l'. mlen L p (i + 1) = l'` by simp[] >> `0 < l'` by metis_tac[mlen_pos] >>
+  `?l'. blk_len es L p (i + 1) = l'` by simp[] >> `0 < l'` by metis_tac[blk_len_pos] >>
   `?l0. l' = SUC l0` by (qexists_tac `l' - 1` >> decide_tac) >> gvs[] >>
-  first_x_assum (qspecl_then [`i + 1`, `l0`] mp_tac) >> simp[] >> strip_tac >> rpt strip_tac >>
+  first_x_assum (qspecl_then [`i + 1`, `l0`] mp_tac) >> simp[] >> strip_tac >>
   Cases_on `d` >> simp[] >> first_x_assum (qspec_then `n` mp_tac) >> simp[ADD1]
+QED
+
+Theorem starts_bound:
+  MEM e (starts p) ==> e < p.code_len
+Proof
+  simp[starts_def, starts_in_def, MEM_FILTER, MEM_COUNT_LIST]
 QED
 
 (* ---- Pancake facts ---- *)
@@ -277,17 +283,42 @@ QED
 
 (* ---- The tree, the loop's body, the loop ---- *)
 
+(* The tree runs the block for the pc, or leaves with nothing done. *)
 Theorem tree_correct:
-  !n f lo. lo <= v /\ v < lo + n /\ lo + n < 2 ** 64 /\ FLOOKUP t.locals «pc» = SOME (ValWord (n2w v)) ==>
-    evaluate (tree f lo n, t) = evaluate (f v, t)
+  !f es. v < 2 ** 64 /\ (!e. MEM e es ==> e < 2 ** 64) /\ FLOOKUP t.locals «pc» = SOME (ValWord (n2w v)) ==>
+    evaluate (tree f es, t) = evaluate (f v, t) \/ evaluate (tree f es, t) = (SOME Break, t)
 Proof
-  completeInduct_on `n` >> rpt strip_tac >> ONCE_REWRITE_TAC [tree_def] >> Cases_on `n <= 1` >> simp[]
-  >- (`v = lo` by decide_tac >> simp[]) >>
-  `n DIV 2 < n` by (irule DIV_LESS >> decide_tac) >>
-  `0 < n DIV 2` by simp[X_LT_DIV] >>
-  `v < 18446744073709551616 /\ lo + n DIV 2 < 18446744073709551616` by (fs[] >> decide_tac) >>
-  simp ([lv_def, word_lo_n2w, LET_THM] @ run_ss) >>
-  Cases_on `v < lo + n DIV 2` >> simp[] >> first_x_assum irule >> fs[] >> decide_tac
+  ho_match_mp_tac tree_ind >> rpt gen_tac >> strip_tac >> strip_tac >> ONCE_REWRITE_TAC [tree_def] >> Cases_on `LENGTH es <= 1` >> simp[]
+  >- (Cases_on `es` >> simp[evaluate_def] >>
+      `h < 18446744073709551616 /\ v < 18446744073709551616` by fs[] >>
+      simp ([lv_def] @ run_ss) >> Cases_on `v = h` >> simp[evaluate_def]) >>
+  `?w. eval t (Cmp Lower (lv «pc») (Const (n2w (EL (LENGTH es DIV 2) es)))) = SOME (ValWord w)` by simp ([lv_def] @ run_ss) >>
+  `!c1 c2. evaluate (If (Cmp Lower (lv «pc») (Const (n2w (EL (LENGTH es DIV 2) es)))) c1 c2, t) =
+           if w = 0w then evaluate (c2, t) else evaluate (c1, t)` by (rpt gen_tac >> simp[Once evaluate_def] >> rw[]) >>
+  simp[] >>
+  `(!e. MEM e (TAKE (LENGTH es DIV 2) es) ==> e < 2 ** 64) /\ (!e. MEM e (DROP (LENGTH es DIV 2) es) ==> e < 2 ** 64)`
+    by metis_tac[MEM_TAKE, MEM_DROP_IMP] >>
+  Cases_on `w = 0w` >> fs[]
+QED
+
+(* One pass of the blocks' loop: the pc's block, or nothing. *)
+Theorem blk_tree_correct:
+  trel k r m c h p s (t : (64, 'ffi) panSem$state) /\ FLOOKUP t.locals «pc» = SOME (ValWord (n2w s.pc)) /\ s.pc < p.code_len /\
+  core_in t.code /\ s.fuel <= t.clock ==>
+  blk_ok fo k r m c h p s t (evaluate (blk_tree L p (starts p), t))
+Proof
+  strip_tac >> drule_all pc_bound >> strip_tac >>
+  `!e. MEM e (starts p) ==> e < 2 ** 64` by metis_tac[starts_bound, LESS_TRANS] >>
+  qspecl_then [`\i. blk_code p i (blk_len (starts p) L p i)`, `starts p`] mp_tac
+    (Q.INST [`v` |-> `s.pc`] (INST_TYPE [alpha |-> ``:'ffi``] tree_correct)) >>
+  impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> rewrite_tac[GSYM blk_tree_def] >> BETA_TAC >> strip_tac >>
+  pop_assum SUBST1_TAC
+  >- (`?l. blk_len (starts p) L p s.pc = SUC l`
+        by (qexists_tac `blk_len (starts p) L p s.pc - 1` >> `0 < blk_len (starts p) L p s.pc` by simp[blk_len_pos] >> decide_tac) >>
+      drule blk_len_chain >> strip_tac >> asm_rewrite_tac[] >> irule blk_correct >> simp[]) >>
+  simp[blk_ok_def] >> qexistsl_tac [`t.locals`, `t.memory`, `t.clock`, `0`, `s`] >>
+  `t with <|locals := t.locals; memory := t.memory; clock := t.clock|> = t` by simp[panSemTheory.state_component_equality] >>
+  fs[run_def, frame_def]
 QED
 
 (* The blocks' loop: it ends with the machine some steps on, n of them, still running, and its registers, pc and fuel in the locals. *)
@@ -310,17 +341,10 @@ Proof
       `t with <|locals := t.locals; memory := t.memory; clock := t.clock|> = t` by simp[panSemTheory.state_component_equality] >>
       simp[run_def, frame_def] >> fs[]) >>
   `t.clock <> 0` by decide_tac >> simp[] >>
-  `evaluate (tree (\i. blk_code p i (mlen L p i)) 0 p.code_len, dec_clock t) = evaluate (blk_code p s.pc (mlen L p s.pc), dec_clock t)`
-    by (mp_tac (Q.SPECL [`p.code_len`, `\i. blk_code p i (mlen L p i)`, `0`]
-                  (Q.INST [`v` |-> `s.pc`, `t` |-> `dec_clock t`] (INST_TYPE [alpha |-> ``:'ffi``] tree_correct))) >>
-        impl_tac >- fs[dec_clock_def] >> simp[]) >>
-  pop_assum SUBST1_TAC >>
-  `?l. mlen L p s.pc = SUC l` by (qexists_tac `mlen L p s.pc - 1` >> `0 < mlen L p s.pc` by simp[mlen_pos] >> decide_tac) >>
-  drule mlen_chain >> strip_tac >>
-  `blk_ok fo k r m c h p s (dec_clock t) (evaluate (blk_code p s.pc (mlen L p s.pc), dec_clock t))`
-    by (asm_rewrite_tac[] >> irule blk_correct >> simp[dec_clock_def, trel_clock]) >>
+  `blk_ok fo k r m c h p s (dec_clock t) (evaluate (blk_tree L p (starts p), dec_clock t))`
+    by (irule blk_tree_correct >> simp[dec_clock_def, trel_clock]) >>
   rewrite_tac[fix_clock_eval] >>
-  Cases_on `evaluate (blk_code p s.pc (mlen L p s.pc), dec_clock t)` >>
+  Cases_on `evaluate (blk_tree L p (starts p), dec_clock t)` >>
   qpat_x_assum `blk_ok _ _ _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [blk_ok_def]) >>
   fs[] >> gvs[dec_clock_def]
   >- (rewrite_tac[GSYM blocks_def] >>
