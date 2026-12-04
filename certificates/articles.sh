@@ -17,6 +17,7 @@ out=build/certificates/$dir
 mkdir -p "$out"
 # The whole directory, its libraries and the Pancake sources its scripts read included; not what the ordinary build made.
 rsync -a --exclude .hol --exclude '*Theory.*' --exclude '*.uo' --exclude '*.ui' "$dir"/ "$out"/
+certificates/unfinished.sh "$out"
 rm -rf "$out/.hol/make-deps"   # an earlier copy's dependency analysis can miss a library copied since
 theories=$(cd "$dir" && ls *Script.sml | sed 's/Script\.sml$//' | grep -v '^checks$')
 { printf '\n# Written by certificates/articles.sh: the article of each theory.\narticles:'

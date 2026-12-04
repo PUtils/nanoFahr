@@ -10,14 +10,20 @@ usage: article.py FILE...      prints each file's definitions, axioms and theore
 import functools
 import re
 import sys
+import threading
+
+
+# A dot inside a namespace component, as the article's \\. writes it: kept apart from the dots between components, so that the
+# name is written back as it was read (HOL4's record constructors, such as asm's recordtype.asm_config, have one).
+ESC_DOT = "\u2024"
 
 
 def name_of(tok):
-    """A quoted article name, unescaped: \\. \\" and \\\\ stand for themselves."""
+    """A quoted article name, unescaped: \\" and \\\\ stand for themselves, and \\. for ESC_DOT."""
     s, out, i = tok[1:-1], [], 0
     while i < len(s):
         if s[i] == "\\" and i + 1 < len(s):
-            out.append(s[i + 1])
+            out.append(ESC_DOT if s[i + 1] == "." else s[i + 1])
             i += 2
         else:
             out.append(s[i])
@@ -183,6 +189,20 @@ def read(path, rename=None, terms=False):
             else:
                 raise ValueError("%s: unknown command %r" % (path, c))
     return events
+
+
+def deep(f):
+    """f(), on a thread with a stack large enough for the recursion terms need: CakeML's articles have terms nested thousands
+    deep, past Python's default limit."""
+    sys.setrecursionlimit(1000000)
+    threading.stack_size(1 << 29)
+    result = []
+    t = threading.Thread(target=lambda: result.append(f()))
+    t.start()
+    t.join()
+    if not result:
+        sys.exit(1)
+    return result[0]
 
 
 def main():

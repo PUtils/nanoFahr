@@ -5,6 +5,8 @@
 #   make tools      build/nfas, the assembler, and build/nfrun, the runner compiled in the logic
 #   make lib        build/libnfvm.a, the VM for embedding, with hol/vm/rt/nf_vm.h
 #   make trust      TRUST.md, from TRUST.in.md and the built theories: needs make proofs done here, or BUILT=/a/checkout/hol
+#   make certificates   the proofs of hol/ and of Pancake's semantics written out and checked again, by CakeML's proved reader:
+#                   certificates/certify.sh, which says what it needs (a day, once)
 #   make test       that TRUST.md is generated and every theorem it cites is proved (no HOL needed), then hol/vm/test/run.sh
 
 HOLMAKE ?= Holmake
@@ -13,7 +15,7 @@ CC      ?= cc
 BUILD    = build
 HOLJ     = -j2
 
-.PHONY: all proofs tools lib trust test clean
+.PHONY: all proofs tools lib trust certificates test clean
 
 all: proofs tools lib test
 
@@ -55,6 +57,9 @@ trust:
 	python3 tools/trust.py cited
 	cd tools/trust && BUILT="$(BUILT)" $(HOLMAKE) -j1 --no_prereqs trustReportTheory
 	python3 tools/trust.py render
+
+certificates:
+	certificates/certify.sh
 
 test:
 	python3 tools/trust.py check

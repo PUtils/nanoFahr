@@ -1,0 +1,99 @@
+diff --git a/basis/pure/Holmakefile b/basis/pure/Holmakefile
+--- a/basis/pure/Holmakefile
++++ b/basis/pure/Holmakefile
+@@ -6,3 +6,7 @@
+ ifdef POLY
+ HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: mlstring.art mllist.art mlint.art mlmap.art
++.PHONY: nanofahr_vm_articles
+diff --git a/compiler/backend/Holmakefile b/compiler/backend/Holmakefile
+--- a/compiler/backend/Holmakefile
++++ b/compiler/backend/Holmakefile
+@@ -6,3 +6,7 @@
+ ifdef POLY
+ HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: backend_common.art wordLang.art stackLang.art
++.PHONY: nanofahr_vm_articles
+diff --git a/compiler/encoders/asm/Holmakefile b/compiler/encoders/asm/Holmakefile
+--- a/compiler/encoders/asm/Holmakefile
++++ b/compiler/encoders/asm/Holmakefile
+@@ -2,3 +2,7 @@
+ .PHONY: all
+ 
+ sinclude $(CAKEMLDIR)/developers/readme.mk
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: asm.art
++.PHONY: nanofahr_vm_articles
+diff --git a/misc/Holmakefile b/misc/Holmakefile
+--- a/misc/Holmakefile
++++ b/misc/Holmakefile
+@@ -14,3 +14,7 @@
+ cakeml-heap: preamble.uo
+ 	$(HOLDIR)/bin/hol buildheap -o $@ $<
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: misc.art
++.PHONY: nanofahr_vm_articles
+diff --git a/pancake/Holmakefile b/pancake/Holmakefile
+--- a/pancake/Holmakefile
++++ b/pancake/Holmakefile
+@@ -7,3 +7,7 @@
+ ifdef POLY
+ HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: pan_common.art panLang.art
++.PHONY: nanofahr_vm_articles
+diff --git a/pancake/parser/Holmakefile b/pancake/parser/Holmakefile
+--- a/pancake/parser/Holmakefile
++++ b/pancake/parser/Holmakefile
+@@ -6,3 +6,7 @@
+ ifdef POLY
+ HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: panLexer.art panPEG.art panPtreeConversion.art
++.PHONY: nanofahr_vm_articles
+diff --git a/pancake/semantics/Holmakefile b/pancake/semantics/Holmakefile
+--- a/pancake/semantics/Holmakefile
++++ b/pancake/semantics/Holmakefile
+@@ -6,3 +6,7 @@
+ ifdef POLY
+ HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: panSem.art pan_commonProps.art panProps.art
++.PHONY: nanofahr_vm_articles
+diff --git a/semantics/Holmakefile b/semantics/Holmakefile
+--- a/semantics/Holmakefile
++++ b/semantics/Holmakefile
+@@ -7,3 +7,7 @@
+ ifdef POLY
+ HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: namespace.art ast.art
++.PHONY: nanofahr_vm_articles
+diff --git a/semantics/ffi/Holmakefile b/semantics/ffi/Holmakefile
+--- a/semantics/ffi/Holmakefile
++++ b/semantics/ffi/Holmakefile
+@@ -3,3 +3,7 @@
+ 
+ README_SOURCES = $(wildcard *Script.sml) $(wildcard *Lib.sml) $(wildcard *Syntax.sml) $(wildcard *.lem)
+ sinclude $(CAKEMLDIR)/developers/readme.mk
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: ffi.art
++.PHONY: nanofahr_vm_articles

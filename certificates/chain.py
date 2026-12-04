@@ -22,6 +22,8 @@ SPEC is a file of lines, each one of the following, where $VARIABLES in paths ar
   report FILE                   one article whose theorems the reader prints at the end; other articles' theorems it checks
                                 but does not print
   articles FILE                 the articles FILE lists, each after the ones defining the names it uses
+  reports FILE                  the same, each a report
+  include FILE                  another SPEC, in its place
   bridge DIR                    the articles certificates/bridge.sh has HOL4 write in DIR, round-N.art, proving the
                                 assumptions of what follows from what comes before
 """
@@ -39,7 +41,7 @@ KEY = 10 ** 12   # dictionary keys above any an article uses
 def quote_name(name):
     """A name with its namespace: dots between components stay, dots inside a component are escaped. Names here come
     already split, so only quotes and backslashes need escaping."""
-    return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return '"' + name.replace("\\", "\\\\").replace('"', '\\"').replace(article.ESC_DOT, "\\.") + '"'
 
 
 def package_articles(root, name, seen=None):
@@ -115,7 +117,13 @@ def rounds(d):
 
 def spec(path):
     """The articles a SPEC names, each with the renaming in force for it."""
-    items, rename = [], {}
+    return spec_from(path, {})[0]
+
+
+def spec_from(path, rename):
+    """spec, from the renaming in force where the SPEC begins; and the renaming in force where it ends. An include line reads
+    another SPEC in its place."""
+    items, rename = [], dict(rename)
     base = os.path.dirname(os.path.abspath(path))
     for line in open(path, encoding="utf8"):
         w = line.split()
@@ -135,14 +143,18 @@ def spec(path):
             items.append((p(w[1]), dict(rename)))
         elif w[0] == "report":
             items.append((p(w[1]), dict(rename), "report"))
-        elif w[0] == "articles":
-            items += [(a, dict(rename)) for a in in_order([p(x) for x in open(p(w[1])).read().split()])]
+        elif w[0] in ("articles", "reports"):
+            report = ("report",) if w[0] == "reports" else ()
+            items += [(a, dict(rename)) + report for a in in_order([p(x) for x in open(p(w[1])).read().split()])]
         elif w[0] == "bridge":
             items.append((p(w[1]), dict(rename), "bridge"))
             items += [(r, dict(rename)) for r in rounds(p(w[1]))]
+        elif w[0] == "include":
+            more, rename = spec_from(p(w[1]), rename)
+            items += more
         else:
             raise ValueError("%s: unknown line %r" % (path, line))
-    return items
+    return items, rename
 
 
 def emit_type(ty):
@@ -757,4 +769,4 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(article.deep(main))

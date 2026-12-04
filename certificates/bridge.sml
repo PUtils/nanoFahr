@@ -172,7 +172,9 @@ fun base_taut g =
 val _ = print (Int.toString (length clauses) ^ " truth-table equations from base\n");
 
 val _ = metisTools.limit := {time = SOME 10.0, infs = NONE};
-fun within (_ : real) f x = f x;
+(* Metis's own limit is not one: its retry with types runs on past it. *)
+val _ = load "Timeout";
+fun within (secs : real) f x = Timeout.apply (Time.fromReal secs) f x;
 
 fun by_match g =
   tryfind (fn th => TAC_PROOF (([], g), MATCH_ACCEPT_TAC th)) (Net.match g net);

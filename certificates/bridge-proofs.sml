@@ -340,7 +340,121 @@ fun neq_sym_tac (g as (_, w)) =
       val flipped = mk_neg (mk_eq (b, a))
       val th = valOf (List.find (fn th => aconv (concl th) flipped) (List.concat (map CONJUNCTS base)))
   in ACCEPT_TAC (CONV_RULE (RAND_CONV SYM_CONV) th) g end;
-val special_tactics = special_tactics @ case_tactics @ [neq_sym_tac];
+(* HOL4 defines bool's RES_SELECT, and no article does: as RES_ABSTRACT, defined here by HOL4's own definition, and only where a
+   proof cites it does certificates/chain.py make it the definition, which the reader accepts only for a constant nothing has
+   defined. *)
+val res_select_def = mk_thm ([], ``RES_SELECT = \(p:'a -> bool) m. @x. x IN p /\ m x``);
+fun res_select_tac (g as (_, w)) =
+  if can (find_term (fn t => is_const t andalso fst (dest_const t) = "RES_SELECT")) w
+  then (PURE_REWRITE_TAC [res_select_def] \\ BETA_TAC \\ rpt gen_tac \\ REFL_TAC) g else NO_TAC g;
+(* Any datatype's case theorem, !f. f (T_CASE x ...) <=> (?a. x = C a /\ f (...)) \/ ..., as HOL4's TypeBase states it: by
+   cases on x, with base's theorems about T's constructors (its nchotomy, case equations, distinctness and injectivity, which
+   mention nothing the goal does not). *)
+fun gen_case_tac (g as (_, w)) =
+  let
+    val (_, body) = dest_forall w
+    val (c, args) = strip_comb (rand (lhs body))
+    val _ = if is_const c andalso String.isSuffix "_5fCASE" (fst (dest_const c)) then () else raise Fail "not a case"
+    val x = hd args
+    val ty = type_of x
+    val conjs = List.concat (map (map SPEC_ALL o CONJUNCTS o SPEC_ALL) (List.filter (null o hyp) base))
+    (* T's case clauses: c applied to a constructor *)
+    val clauses = List.filter (fn th => let val (f, xs) = strip_comb (lhs (concl th)) in
+                                          same_const f c andalso type_of (hd xs) = ty end handle _ => false) conjs
+    (* its constructors' distinctness, both ways round, and injectivity *)
+    fun at_ty t = type_of t = ty
+    val distinct = List.filter (fn th => let val (l, r) = dest_eq (dest_neg (concl th)) in
+                                           at_ty l andalso not (is_var l) andalso not (is_var r) end handle _ => false) conjs
+    val inj = List.filter (fn th => let val (l, _) = dest_eq (concl th) val (a, b) = dest_eq l in
+                                      at_ty a andalso not (is_var a) andalso not (is_var b) end handle _ => false) conjs
+    val ths = clauses @ distinct @ map GSYM distinct @ inj
+    (* its nchotomy: each disjunct, x = C a1 .. an under its existentials (not, say, an enumeration's x = num2T n /\ n < k) *)
+    fun nchotomy th = let val (v, b) = dest_forall (concl th) in
+                        null (hyp th) andalso type_of v = ty andalso
+                        List.all (fn d => let val (l, _) = dest_eq (snd (strip_exists d)) in aconv l v end) (strip_disj b)
+                      end handle _ => false
+    (* or, where base states none, one from the constructors the case clauses name, by the datatype's induction *)
+    fun derived () =
+      let
+        val pats = map (fn th => hd (snd (strip_comb (lhs (concl th))))) clauses
+        val v = variant (free_vars w) (mk_var ("x", ty))
+        val st = mk_forall (v, list_mk_disj (map (fn p => list_mk_exists (free_vars p, mk_eq (v, p))) pats))
+        fun induction th = let val c = snd (dest_imp (snd (strip_forall (concl th)))) in
+                             null (hyp th) andalso type_of (fst (dest_forall c)) = ty end handle _ => false
+        val ind = valOf (List.find induction base)
+      in TAC_PROOF (([], st), ho_match_mp_tac ind \\ rpt strip_tac \\ metis_tac []) end
+    val nch = case List.find nchotomy base of SOME th => th | NONE => derived ()
+  in (gen_tac \\ STRIP_ASSUME_TAC (ISPEC x nch) \\ POP_ASSUM SUBST_ALL_TAC \\ SIMP_TAC bool_ss ths) g end;
+(* A datatype's size equations as HOL4's DataSize states them for the theories that use it: through list_size, option_size and
+   pair_size, where the datatype's own article states them through auxiliaries, such as shape1_size for a list of shapes.
+   DataSize's own proof: by the datatype's induction, each auxiliary is the measure its type has; then base's equations,
+   rewritten with that. *)
+local
+  fun eqn_head c = fst (strip_comb (lhs (snd (strip_forall c))))
+  fun heads th = map eqn_head (strip_conj (concl th))
+  fun arg_ty f = fst (dom_rng (type_of f))
+  fun bridge_const n = prim_mk_const {Thy = "nanofahr_bridge", Name = n}
+  fun same_head a b = same_const (fst (strip_comb a)) (fst (strip_comb b))
+in
+fun size_setup w =
+  let
+    val ghs = map eqn_head (strip_conj w)
+    val S = valOf (List.find (fn th => null (hyp th) andalso
+              (let val hs = heads th in List.exists (same_const (hd ghs)) hs andalso
+                                       List.exists (fn h => not (List.exists (same_const h) ghs)) hs end
+               handle _ => false)) base)
+    val sconjs = strip_conj (concl S)
+    val numty = type_of (lhs (snd (strip_forall (hd sconjs))))
+    val rators = List.foldl (fn (c, acc) => let val r = rator (lhs (snd (strip_forall c))) in
+                                              if List.exists (same_head r) acc then acc else acc @ [r] end) [] sconjs
+    val main = List.filter (fn r => List.exists (same_const (fst (strip_comb r))) ghs) rators
+    fun measure ty =
+      case List.find (fn r => arg_ty r = ty) main of
+          SOME r => r
+        | NONE =>
+          (case (SOME (dest_type ty) handle HOL_ERR _ => NONE) of
+               SOME ("Data_List_list", [t]) => mk_icomb (bridge_const "HOL4_list_list_5fsize", measure t)
+             | SOME ("Data_Option_option", [t]) => mk_icomb (bridge_const "HOL4_basicSize_option_5fsize", measure t)
+             | SOME ("Data_Pair_prod", [a, b]) => list_mk_icomb (bridge_const "HOL4_basicSize_pair_5fsize", [measure a, measure b])
+             | _ => (* what base's equations measure a value of this type by *)
+               rator (hd (find_terms (fn t => is_comb t andalso is_var (rand t) andalso type_of (rand t) = ty andalso
+                                              type_of t = numty andalso
+                                              not (List.exists (same_head t) rators)) (concl S))))
+    fun eq r = let val x = variant (free_vars r) (mk_var ("x", arg_ty r)) in
+                 mk_forall (x, mk_eq (mk_comb (r, x), mk_comb (measure (arg_ty r), x))) end
+    val eqs = list_mk_conj (map eq rators)
+    val tys = map arg_ty rators
+    val ind = valOf (List.find (fn th => null (hyp th) andalso
+                (let val c = snd (dest_imp (snd (strip_forall (concl th)))) in
+                   map (type_of o fst o dest_forall) (strip_conj c) = tys end handle _ => false)) base)
+    val combs = List.mapPartial (fn n => SOME (bridge_const n) handle _ => NONE)
+                  ["HOL4_list_list_5fsize", "HOL4_basicSize_option_5fsize", "HOL4_basicSize_pair_5fsize"]
+    (* the list, option and pair measures' equations, at each constructor: the first base states for each (not their
+       definitions, which would unfold them, nor a second form of an equation) *)
+    val rules0 = List.filter (fn th => null (hyp th) andalso
+                   (let val hs = heads th in not (null hs) andalso List.all (fn h => List.exists (same_const h) combs) hs end
+                    handle _ => false)) base
+    fun key th = let val l = lhs (concl th) in (fst (dest_const (fst (strip_comb l))), fst (dest_const (fst (strip_comb (rand l))))) end
+    val rules = List.foldl (fn (th, acc) => (case (SOME (key th) handle _ => NONE) of
+                                                 SOME k => if List.exists (fn t => key t = k) acc then acc else acc @ [th]
+                                               | NONE => acc))
+                  [] (List.concat (map (map SPEC_ALL o CONJUNCTS o SPEC_ALL) rules0))
+    (* 0 + m = m and m + 0 = m, as DataSize uses them *)
+    val adds = List.filter (fn th =>
+                 let val (l, r) = dest_eq (concl th) val (c, [a, b]) = strip_comb l in
+                   is_var r andalso type_of r = numty andalso is_const c andalso
+                   ((aconv a r andalso is_const b) orelse (aconv b r andalso is_const a)) end handle _ => false)
+                 (List.concat (map (CONJUNCTS o SPEC_ALL) base) |> map SPEC_ALL)
+  in (S, eqs, ind, rules, adds) end
+fun size_tac (g as (_, w)) =
+  let
+    val (S, eqs, ind, rules, adds) = size_setup w
+    val th1 = TAC_PROOF (([], eqs), ho_match_mp_tac ind \\ TRY (PURE_REWRITE_TAC [uid_def]) \\ TRY BETA_TAC \\ REWRITE_TAC (BETA_RULE (PURE_REWRITE_RULE [uid_def] S) :: rules @ adds) \\ rpt (CHANGED_TAC BETA_TAC)
+                                    \\ rpt strip_tac \\ ASSUM_LIST REWRITE_TAC)
+    val useful = List.filter (fn th => let val (l, r) = dest_eq (concl (SPEC_ALL th)) in not (aconv l r) end) (CONJUNCTS th1)
+  in REWRITE_TAC [REWRITE_RULE useful S] g end
+end;
+val special_tactics = special_tactics @ case_tactics @ [gen_case_tac, size_tac, neq_sym_tac, res_select_tac];
 
 (* The reals' proofs, in bridge-reals.sml: only where base has OpenTheory's reals, since they are stated in its names. *)
 val real_tactics = ref ([] : tactic list);

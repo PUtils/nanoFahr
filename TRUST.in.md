@@ -47,7 +47,7 @@ These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-comp
 
 | Component | Why it matters |
 |---|---|
-| HOL4's kernel | It checks every proof here |
+| HOL4's kernel | It checks every proof here. The proofs of `hol/`'s own theories (all but `checks`), and of CakeML's Pancake semantics and parser, are also checked by CakeML's proved article reader, from HOL's three axioms: [certificates.md](docs/design/certificates.md). Those of `hol/vm` and `hol/ref` are not |
 | CakeML's semantics of Pancake and its model of Arm64 | The compiler's theorem, and so the runner's, is relative to them |
 | CakeML's assembly printer and start-up code (`export_arm8`) | They turn the bytes into `nfrun_compiled.S`, as in all of CakeML |
 | The system assembler and linker | They turn the assembly into a binary |
