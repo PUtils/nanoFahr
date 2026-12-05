@@ -337,22 +337,16 @@ Definition n_check_def:
   n_check wd d = [r3 3942645760 (2 + wn wd) 16 31; 1409286146 + 32 * (d MOD 524288)]
 End
 
-Definition n_align_def:
-  n_align wd d =
-    if wn wd = 0 then [] else [r3 (if wn wd = 1 then 4064280576 else if wn wd = 2 then 4064281600 else 4064282624) 0 16 31;
-                               1409286145 + 32 * (d MOD 524288)]
-End
-
 Theorem check_nums[local]:
-  MAP enc (check_code wd (n2w d)) = MAP n2w (n_check wd d) /\ MAP enc (align_code wd (n2w d)) = MAP n2w (n_align wd d)
+  MAP enc (check_code wd (n2w d)) = MAP n2w (n_check wd d)
 Proof
-  Cases_on `wd` >> simp ([check_code_def, align_code_def, n_check_def, n_align_def, wn_def, lim_reg_def, enc_regs, enc_imm, enc_jump,
-    fields] @ shifts) >> simp [f3_def, r3_def] >> simp ([wordsTheory.w2w_def] @ shifts)
+  Cases_on `wd` >> simp ([check_code_def, n_check_def, wn_def, lim_reg_def, enc_regs, enc_jump, fields] @ shifts) >>
+  simp [f3_def, r3_def] >> simp ([wordsTheory.w2w_def] @ shifts)
 QED
 
 Definition n_guard_def:
   n_guard h c wd b imm =
-    let a = n_addr b imm ; l = h + LENGTH a in a ++ n_check wd (c - (l + 1)) ++ n_align wd (c - (l + 3))
+    let a = n_addr b imm ; l = h + LENGTH a in a ++ n_check wd (c - (l + 1))
 End
 
 Theorem guard_nums[local]:

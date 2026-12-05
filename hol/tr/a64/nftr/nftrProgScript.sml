@@ -48,7 +48,6 @@ val res = translate n_rem_def;
 val res = translate n_addr_def;
 val res = translate wn_def;
 val res = translate n_check_def;
-val res = translate n_align_def;
 val res = translate n_guard_def;
 val res = translate n_load_def;
 val res = translate n_store_def;

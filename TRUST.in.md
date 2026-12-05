@@ -49,8 +49,10 @@ These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-comp
 - **`nf_run_native`** runs Arm64 code `nftr` wrote. `nftr_compiled_correct` (`hol/tr/a64/nftr/compiled/nftrCompiledScript.sml`) says
   the `nftr` binary writes the code that `a64_run_correct` (`hol/tr/a64/a64RunScript.sml`) is about, which does what `run` does under
   HOL4's L3 model of ARMv8. `a64_run_correct` assumes what `nf_vm.c` does by construction, where things lie in memory, and that
-  calling `nf_pk_step` does one `step`. **Not proved:** the check in `nf_vm.c` that the instance's code is the code translated, and
-  that the processor is as L3 models it.
+  calling `nf_pk_step` does one `step`. It also assumes the processor's alignment check on loads and stores (`SCTLR_EL1.A`) is off,
+  as macOS and Linux run user programs: with it on, a load or store at an address that is not a multiple of its width would fault
+  where the theorem says it reads or writes memory. **Not proved:** the check in `nf_vm.c` that the instance's code is the code
+  translated, and that the processor is as L3 models it.
 - **Assumed:** that a host function does not call the API (it is refused if it does), keeps no pointer to its buffers, and writes no
   more than its output limit.
 

@@ -19,10 +19,11 @@ Definition word_at_def:
     m a = (7 >< 0) w /\ m (a + 1w) = (15 >< 8) w /\ m (a + 2w) = (23 >< 16) w /\ m (a + 3w) = (31 >< 24) w
 End
 
-(* What every step lemma asks of the state: user mode, little-endian, no exception pending, and the pc on an instruction. *)
+(* What every step lemma asks of the state: user mode, little-endian, no exception pending, the pc on an instruction, and no
+   alignment check on loads and stores (SCTLR_EL1.A), as macOS and Linux run user programs. *)
 Definition a64_ok_def:
   a64_ok (ms : arm8_state) <=>
-    aligned 2 ms.PC /\ ms.exception = NoException /\ ms.PSTATE.EL = 0w /\ ~ms.SCTLR_EL1.E0E
+    aligned 2 ms.PC /\ ms.exception = NoException /\ ms.PSTATE.EL = 0w /\ ~ms.SCTLR_EL1.E0E /\ ~ms.SCTLR_EL1.A
 End
 
 (* A branch's target must be an address that tagging leaves as it is: with tagging on, which is the system's choice (TCR_EL1.TBI0 and
@@ -115,7 +116,28 @@ in
     utilsLib.datatype_rewrites true "arm8" ["arm8_state", "MemOp", "LogicalOp", "MoveWideOp", "RevOp", "ShiftType", "BranchType"]
 end
 val DATA_CONV = REWRITE_CONV (data_thms []);
-val base_thms = [arm8_stepTheory.X_rwt, arm8_stepTheory.write'X_rwt, UNDISCH_ALL branch_low, wordsTheory.word_len_def,
+(* Loads and stores at any address. arm8_stepLib's ask for an aligned one; the model faults on an unaligned one only when SCTLR.A is
+   set, or for an atomic or ordered access, and these are neither. *)
+Theorem check_normal[local]:
+  s.PSTATE.EL = 0w ==> ~s.SCTLR_EL1.A ==> CheckAlignment (address, n, AccType_NORMAL, iswrite) s = s
+Proof
+  rw [arm8Theory.CheckAlignment_def, arm8Theory.SCTLR_def, arm8Theory.TranslationRegime_def]
+QED
+
+fun mem_any thms tm = hd (utilsLib.STEP (data_thms, st) (thms @ [UNDISCH_ALL check_normal, arm8_stepTheory.BigEndian_rwt,
+  state_transformerTheory.FOR_def, state_transformerTheory.BIND_DEF]) [] [] tm);
+val load_thms = [arm8Theory.Mem_def, wordsTheory.WORD_ADD_0, listTheory.APPEND_NIL, bitstringTheory.v2w_w2v,
+                 arm8_stepTheory.concat16, arm8_stepTheory.concat32, arm8_stepTheory.concat64];
+val any_thms =
+  map (fn (tm, def) => REWRITE_RULE [GSYM def] (mem_any load_thms tm))
+    [(``Mem (address, 2, AccType_NORMAL) : arm8_state -> word16 # arm8_state``, arm8_stepTheory.mem_half_def),
+     (``Mem (address, 4, AccType_NORMAL) : arm8_state -> word32 # arm8_state``, arm8_stepTheory.mem_word_def),
+     (``Mem (address, 8, AccType_NORMAL) : arm8_state -> word64 # arm8_state``, arm8_stepTheory.mem_dword_def)] @
+  map (mem_any [arm8Theory.write'Mem_def, arm8_stepTheory.fields])
+      [``write'Mem (d : word16, address, 2, AccType_NORMAL)``, ``write'Mem (d : word32, address, 4, AccType_NORMAL)``,
+       ``write'Mem (d : word64, address, 8, AccType_NORMAL)``];
+
+val base_thms = any_thms @ [arm8_stepTheory.X_rwt, arm8_stepTheory.write'X_rwt, UNDISCH_ALL branch_low, wordsTheory.word_len_def,
                  arm8_stepTheory.mem1, arm8_stepTheory.mem2, arm8_stepTheory.mem4, arm8_stepTheory.mem8,
                  arm8_stepTheory.write'mem1, arm8_stepTheory.write'mem2, arm8_stepTheory.write'mem4,
                  arm8_stepTheory.write'mem8];
@@ -691,13 +713,10 @@ Proof
   step_tac [] ``Data (MoveWide@64 (1w, MoveWideOp_K, hw:word2, i:word16, ra:word5))``
 QED
 
-(* ---- Wider loads, at an aligned address ----
-
-   arm8_stepLib gives these for an aligned address only. The model faults on an unaligned one only when SCTLR.A is set, so the
-   unaligned case is a separate path in the code. *)
+(* ---- Wider loads, at any address ---- *)
 
 Theorem step_ldrh:
-  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 1 (ms.REG rm + ms.REG rn) /\
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\
   word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@16 (1w, F, MemOp_LOAD, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
   NextStateARM8 ms = SOME (set_x ms rt (w2w (mem_half ms.MEM (ms.REG rm + ms.REG rn))))
 Proof
@@ -705,7 +724,7 @@ Proof
 QED
 
 Theorem step_ldrw:
-  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 2 (ms.REG rm + ms.REG rn) /\
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\
   word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
   NextStateARM8 ms = SOME (set_x ms rt (w2w (mem_word ms.MEM (ms.REG rm + ms.REG rn))))
 Proof
@@ -713,7 +732,7 @@ Proof
 QED
 
 Theorem step_ldrx:
-  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 3 (ms.REG rm + ms.REG rn) /\
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\
   word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
   NextStateARM8 ms = SOME (set_x ms rt (mem_dword ms.MEM (ms.REG rm + ms.REG rn)))
 Proof
@@ -757,10 +776,10 @@ Proof
   step_tac [] ``LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, T, rm:word5, ExtendType_UXTX, 2, rn:word5, rt:word5))``
 QED
 
-(* ---- Wider stores, at an aligned address ---- *)
+(* ---- Wider stores, at any address ---- *)
 
 Theorem step_strh:
-  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 1 (ms.REG rm + ms.REG rn) /\
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\
   word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@16 (1w, F, MemOp_STORE, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
   NextStateARM8 ms = SOME (ms with <| MEM := (ms.REG rm + ms.REG rn + 1w =+ (15 >< 8) (w2w (ms.REG rt) : word16)) ((ms.REG rm + ms.REG rn =+ (7 >< 0) (w2w (ms.REG rt) : word16)) (ms.MEM)) ; PC := ms.PC + 4w ; branch_hint := NONE |>)
 Proof
@@ -768,7 +787,7 @@ Proof
 QED
 
 Theorem step_strw:
-  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 2 (ms.REG rm + ms.REG rn) /\
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\
   word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@32 (2w, F, MemOp_STORE, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
   NextStateARM8 ms = SOME (ms with <| MEM := (ms.REG rm + ms.REG rn + 3w =+ (31 >< 24) (w2w (ms.REG rt) : word32)) ((ms.REG rm + ms.REG rn + 2w =+ (23 >< 16) (w2w (ms.REG rt) : word32)) ((ms.REG rm + ms.REG rn + 1w =+ (15 >< 8) (w2w (ms.REG rt) : word32)) ((ms.REG rm + ms.REG rn =+ (7 >< 0) (w2w (ms.REG rt) : word32)) (ms.MEM)))) ; PC := ms.PC + 4w ; branch_hint := NONE |>)
 Proof
@@ -776,7 +795,7 @@ Proof
 QED
 
 Theorem step_strx:
-  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\ aligned 3 (ms.REG rm + ms.REG rn) /\
+  rt <> 31w /\ rn <> 31w /\ rm <> 31w /\ a64_ok ms /\
   word_at ms.MEM ms.PC (enc (LoadStore (LoadStoreRegister@64 (3w, F, MemOp_STORE, F, rm, ExtendType_UXTX, 0, rn, rt)))) ==>
   NextStateARM8 ms = SOME (ms with <| MEM := (ms.REG rm + ms.REG rn + 7w =+ (63 >< 56) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 6w =+ (55 >< 48) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 5w =+ (47 >< 40) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 4w =+ (39 >< 32) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 3w =+ (31 >< 24) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 2w =+ (23 >< 16) (ms.REG rt)) ((ms.REG rm + ms.REG rn + 1w =+ (15 >< 8) (ms.REG rt)) ((ms.REG rm + ms.REG rn =+ (7 >< 0) (ms.REG rt)) (ms.MEM)))))))) ; PC := ms.PC + 4w ; branch_hint := NONE |>)
 Proof

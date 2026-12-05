@@ -84,8 +84,7 @@ Definition ok_ins_def:
 End
 
 Definition guard_at_def:
-  guard_at h c wd b imm =
-    guard_code wd b imm (n2w (c - (h + LENGTH (addr_code b imm) + 1))) (n2w (c - (h + LENGTH (addr_code b imm) + 3)))
+  guard_at h c wd b imm = guard_code wd b imm (n2w (c - (h + LENGTH (addr_code b imm) + 1)))
 End
 
 Definition ins_code_def:
@@ -246,47 +245,34 @@ Proof
 QED
 
 Theorem guard_len:
-  LENGTH (guard_at h c wd b imm) = LENGTH (addr_code b imm) + 2 + LENGTH (align_code wd 0w)
+  LENGTH (guard_at h c wd b imm) = LENGTH (addr_code b imm) + 2
 Proof
-  Cases_on `wd` >> simp [guard_at_def, guard_code_def, check_code_def, align_code_def]
+  simp [guard_at_def, guard_code_def, check_code_def]
 QED
 
-(* The two branches of an access's guard, when both go to c. *)
+(* The branch of an access's guard, to c. *)
 Theorem guard_low[local]:
   low_base base /\ ms.PC = at base h /\ h + LENGTH (guard_at h c wd b imm) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 ==>
-  low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 4w + off19 (n2w (c - (h + LENGTH (addr_code b imm) + 1)))) /\
-  low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 12w + off19 (n2w (c - (h + LENGTH (addr_code b imm) + 3))))
+  low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 4w + off19 (n2w (c - (h + LENGTH (addr_code b imm) + 1))))
 Proof
-  rewrite_tac [guard_len] >> strip_tac >> asm_rewrite_tac [at_add] >> conj_tac >> irule low_off19 >> asm_rewrite_tac [] >>
-  decide_tac
+  rewrite_tac [guard_len] >> strip_tac >> asm_rewrite_tac [at_add] >> irule low_off19 >> asm_rewrite_tac [] >> decide_tac
 QED
 
-Theorem align_len[local]:
-  ~aligned (width_align wd) (x : word64) ==> LENGTH (align_code wd 0w) = 2
-Proof
-  Cases_on `wd` >> simp [align_code_def, width_align_def, alignmentTheory.aligned_0]
-QED
 
-(* The guard of an access that fails goes to the hand-over, whichever of its two tests fails. *)
+(* The guard of an access out of bounds goes to the hand-over. *)
 Theorem guard_hand[local]:
   b < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ code_at ms.MEM ms.PC (guard_at h c wd b imm) /\
   h + LENGTH (guard_at h c wd b imm) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\ low_base base /\
-  ~(in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm)) ==>
+  ~in_bounds p (ea s b imm) (width_bytes wd) ==>
   ins_post fo host cx p s w ops base e c ms
 Proof
   strip_tac >> drule_all guard_low >> strip_tac >> rpt (qpat_x_assum `ms.PC = _` mp_tac) >>
   qpat_x_assum `_ <= c` mp_tac >> qpat_x_assum `code_at _ _ _` mp_tac >> rewrite_tac [guard_len] >> rewrite_tac [guard_at_def] >>
   rpt strip_tac >>
-  inst_mp guard_correct [`h` |-> `ms.PC + n2w (4 * LENGTH (addr_code b imm))`, `d1` |-> `n2w (c - (h + LENGTH (addr_code b imm) + 1))`,
-                         `d2` |-> `n2w (c - (h + LENGTH (addr_code b imm) + 3))`] >>
+  inst_mp guard_correct [`h` |-> `ms.PC + n2w (4 * LENGTH (addr_code b imm))`, `d` |-> `n2w (c - (h + LENGTH (addr_code b imm) + 1))`] >>
   impl_tac >- asm_rewrite_tac [] >> asm_rewrite_tac [at_add] >> qabbrev_tac `g = LENGTH (addr_code b imm)` >> strip_tac >>
   ex_tac post_hand [`ms'`] >> imp_res_tac same_ok >> asm_rewrite_tac [] >>
-  Cases_on `in_bounds p (ea s b imm) (width_bytes wd)`
-  >- (`~aligned (width_align wd) (s.regs b + sw2sw imm)` by metis_tac [] >>
-      `LENGTH (align_code wd 0w) = 2` by metis_tac [align_len] >>
-      `h + g + 3 <= c /\ c < h + g + 3 + 2 ** 18` by decide_tac >>
-      inst_mp at_off19 [`h` |-> `h + g + 3`, `t` |-> `c`] >> asm_rewrite_tac [])
-  >> `h + g + 1 <= c /\ c < h + g + 1 + 2 ** 18` by decide_tac >>
+  `h + g + 1 <= c /\ c < h + g + 1 + 2 ** 18` by decide_tac >>
   inst_mp at_off19 [`h` |-> `h + g + 1`, `t` |-> `c`] >> asm_rewrite_tac []
 QED
 
@@ -298,10 +284,10 @@ Theorem load_post[local]:
     (h + LENGTH (guard_at h c wd b imm ++ [load_ins wd a])) c ms
 Proof
   strip_tac >> drule_all guard_low >> strip_tac >>
-  reverse (Cases_on `in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm)`)
+  reverse (Cases_on `in_bounds p (ea s b imm) (width_bytes wd)`)
   >- (ex_tac guard_hand [`b`, `h`, `imm`, `wd`] >> asm_rewrite_tac [] >>
       qpat_x_assum `code_at _ _ _` mp_tac >> asm_simp_tac std_ss [code_at_append]) >>
-  qpat_x_assum `_ /\ _` strip_assume_tac >> qpat_x_assum `code_at _ _ _` mp_tac >> rewrite_tac [guard_at_def] >> strip_tac >>
+  qpat_x_assum `code_at _ _ _` mp_tac >> rewrite_tac [guard_at_def] >> strip_tac >>
   drule_all checked_load_correct >> strip_tac >> ex_tac post_done [`ms'`, `set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))`] >> asm_rewrite_tac [at_add] >>
   asm_simp_tac (srw_ss()) ops_ss >> fs [ea_def]
 QED
@@ -314,10 +300,10 @@ Theorem store_post[local]:
     (h + LENGTH (guard_at h c wd b imm ++ [store_ins wd a])) c ms
 Proof
   strip_tac >> drule_all guard_low >> strip_tac >>
-  reverse (Cases_on `in_bounds p (ea s b imm) (width_bytes wd) /\ aligned (width_align wd) (s.regs b + sw2sw imm)`)
+  reverse (Cases_on `in_bounds p (ea s b imm) (width_bytes wd)`)
   >- (ex_tac guard_hand [`b`, `h`, `imm`, `wd`] >> asm_rewrite_tac [] >>
       qpat_x_assum `code_at _ _ _` mp_tac >> asm_simp_tac std_ss [code_at_append]) >>
-  qpat_x_assum `_ /\ _` strip_assume_tac >> qpat_x_assum `code_at _ _ _` mp_tac >> rewrite_tac [guard_at_def] >> strip_tac >>
+  qpat_x_assum `code_at _ _ _` mp_tac >> rewrite_tac [guard_at_def] >> strip_tac >>
   drule_all checked_store_correct >> strip_tac >> rewrite_tac [ins_post_def] >> qexists_tac `ms'` >>
   `ms.REG 1w = cx.cx_m` by fs [a64_rel_def, a64_st_def] >>
   asm_rewrite_tac [at_add] >> conj_tac >- (rewrite_tac [out_def, in_im_def] >> fs [in_mem_def]) >> disj1_tac >>
