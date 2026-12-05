@@ -1,10 +1,10 @@
 (* The runner as one Pancake program, nfrun_decls, and what CakeML's pan_to_target_compile_semantics asks of it that does not depend on
    the machine it runs on: the code side conditions, discharged by evaluation; the declarations evaluating to a code table that holds
-   vm.pnk, float.pnk and nfrun.pnk; and semantics_decls of the program from one run of main's body. The first step of carrying
+   vm.pnk, float.pnk, fast.pnk and nfrun.pnk; and semantics_decls of the program from one run of main's body. The first step of carrying
    main_correct to the compiled code; see docs/design/hol4-compiled-code.md. *)
 Theory nfrunCode
 Ancestors
-  panSem panLang panProps pan_globals pan_to_wordProof pan_to_targetProof vmProg vmFloatProg nfrunProg
+  panSem panLang panProps pan_globals pan_to_wordProof pan_to_targetProof vmProg vmFloatProg fastProg nfrunProg
 Libs
   preamble
 
@@ -15,9 +15,9 @@ Definition fdecl_def:
     Function <| name := n; inline := F; export := F; params := ps; body := b; return := r |>
 End
 
-(* The runner's functions, then the VM's and the f64 module's. The order is free, the names being distinct. *)
+(* The runner's functions, then the VM's, the f64 module's and the prepared interpreter's. The order is free, the names being distinct. *)
 Definition nfrun_decls_def:
-  nfrun_decls = MAP fdecl (nfrun_code ++ core_code ++ float_code)
+  nfrun_decls = MAP fdecl (nfrun_code ++ core_code ++ float_code ++ fast_code)
 End
 
 Theorem functions_fdecl[local]:
@@ -27,7 +27,7 @@ Proof
 QED
 
 Theorem nfrun_functions:
-  functions nfrun_decls = nfrun_code ++ core_code ++ float_code
+  functions nfrun_decls = nfrun_code ++ core_code ++ float_code ++ fast_code
 Proof
   rewrite_tac[nfrun_decls_def, functions_fdecl]
 QED
@@ -40,15 +40,15 @@ QED
 
 (* ---- The code side conditions, by evaluation ---- *)
 
-val prog_defs = [nfrun_decls_def, nfrun_code_def, core_code_def, float_code_def];
+val prog_defs = [nfrun_decls_def, nfrun_code_def, core_code_def, float_code_def, fast_code_def];
 val body_defs =
   List.concat (map (fn thy => List.mapPartial (fn (n, th) => if String.isSuffix "_body_def" n then SOME th else NONE)
-                                (DB.definitions thy)) ["vmProg", "vmFloatProg", "nfrunProg"]);
+                                (DB.definitions thy)) ["vmProg", "vmFloatProg", "fastProg", "nfrunProg"]);
 
 Theorem nfrun_names_distinct:
   ALL_DISTINCT (MAP FST (functions nfrun_decls))
 Proof
-  rewrite_tac[nfrun_functions, nfrun_code_def, core_code_def, float_code_def] >> EVAL_TAC
+  rewrite_tac[nfrun_functions, nfrun_code_def, core_code_def, float_code_def, fast_code_def] >> EVAL_TAC
 QED
 
 Theorem nfrun_distinct_params:
@@ -103,9 +103,9 @@ Proof
 QED
 
 Theorem nfrun_wf_shapes[local]:
-  EVERY (\(n, ps, b, r). EVERY (is_wf_shape [] o SND) ps /\ is_wf_shape [] r) (nfrun_code ++ core_code ++ float_code)
+  EVERY (\(n, ps, b, r). EVERY (is_wf_shape [] o SND) ps /\ is_wf_shape [] r) (nfrun_code ++ core_code ++ float_code ++ fast_code)
 Proof
-  rewrite_tac[nfrun_code_def, core_code_def, float_code_def] >> EVAL_TAC
+  rewrite_tac[nfrun_code_def, core_code_def, float_code_def, fast_code_def] >> EVAL_TAC
 QED
 
 Theorem nfrun_evaluate_decls:
@@ -116,9 +116,10 @@ Proof
 QED
 
 (* The table holds each function as its own file gives it. *)
-Theorem alookup_app3[local]:
-  ALL_DISTINCT (MAP FST (a ++ b ++ c)) /\ (ALOOKUP a n = SOME e \/ ALOOKUP b n = SOME e \/ ALOOKUP c n = SOME e) ==>
-  ALOOKUP (a ++ b ++ c) n = SOME e
+Theorem alookup_app4[local]:
+  ALL_DISTINCT (MAP FST (a ++ b ++ c ++ d)) /\
+  (ALOOKUP a n = SOME e \/ ALOOKUP b n = SOME e \/ ALOOKUP c n = SOME e \/ ALOOKUP d n = SOME e) ==>
+  ALOOKUP (a ++ b ++ c ++ d) n = SOME e
 Proof
   rw[] >> irule ALOOKUP_ALL_DISTINCT_MEM >> simp[] >> imp_res_tac ALOOKUP_MEM >> simp[]
 QED
@@ -128,18 +129,18 @@ Definition nfrun_table_def:
 End
 
 Theorem nfrun_table_flookup[local]:
-  FLOOKUP nfrun_table n = ALOOKUP (nfrun_code ++ core_code ++ float_code) n
+  FLOOKUP nfrun_table n = ALOOKUP (nfrun_code ++ core_code ++ float_code ++ fast_code) n
 Proof
-  `ALL_DISTINCT (MAP FST (nfrun_code ++ core_code ++ float_code))` by metis_tac[nfrun_names_distinct, nfrun_functions] >>
+  `ALL_DISTINCT (MAP FST (nfrun_code ++ core_code ++ float_code ++ fast_code))` by metis_tac[nfrun_names_distinct, nfrun_functions] >>
   rewrite_tac[nfrun_table_def, FLOOKUP_FUPDATE_LIST, nfrun_functions] >>
   drule alookup_distinct_reverse >> disch_then (fn th => rewrite_tac[th]) >> CASE_TAC >> simp[FLOOKUP_DEF]
 QED
 
 Theorem nfrun_table_holds:
-  core_in nfrun_table /\ float_in nfrun_table /\ nfrun_in nfrun_table
+  core_in nfrun_table /\ float_in nfrun_table /\ fast_in nfrun_table /\ nfrun_in nfrun_table
 Proof
-  `ALL_DISTINCT (MAP FST (nfrun_code ++ core_code ++ float_code))` by metis_tac[nfrun_names_distinct, nfrun_functions] >>
-  rw[core_in_def, float_in_def, nfrun_in_def, nfrun_table_flookup] >> irule alookup_app3 >> simp[]
+  `ALL_DISTINCT (MAP FST (nfrun_code ++ core_code ++ float_code ++ fast_code))` by metis_tac[nfrun_names_distinct, nfrun_functions] >>
+  rw[core_in_def, float_in_def, fast_in_def, nfrun_in_def, nfrun_table_flookup] >> irule alookup_app4 >> simp[]
 QED
 
 Theorem nfrun_table_main:
@@ -196,7 +197,7 @@ Proof
 QED
 
 (* What pan_to_target_compile_semantics is about, from one run of main's body in the table the declarations build. main_correct gives
-   that run: its t is the state below, and nfrun_table_holds discharges its core_in, float_in and nfrun_in. *)
+   that run: its t is the state below, and nfrun_table_holds discharges its core_in, float_in, fast_in and nfrun_in. *)
 Theorem nfrun_semantics_decls:
   panSem$evaluate (main_body, (s : (64, 'ffi) panSem$state) with <| structs := []; code := nfrun_table; clock := k; locals := FEMPTY |>) =
     (SOME r, t) /\ s.code = FEMPTY /\

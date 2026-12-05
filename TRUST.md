@@ -14,19 +14,20 @@ Every theorem below is checked by HOL4, with no cheat, oracle or axiom: `hol/che
 | A file the loader accepts runs safely: only allowed capabilities, no write outside its block, and it stops within its fuel | [`file_safety`](hol/endToEndScript.sml#L23) |
 | `vm_step` and `vm_run` in `hol/vm/vm.pnk` implement `step` and `run` under Pancake's semantics, floats included, and write only the instance's own words | [`vm_step_correct`](hol/vm/vmStepAllScript.sml#L45), [`vm_run_implements_run`](hol/vm/vmStepAllScript.sml#L63). The floats are integer code in `float.pnk`, proved against `ieee_ops` |
 | `vm_sys_run` implements `sys_run`, and `non_interference` holds of it | [`vm_sys_run_correct`](hol/vm/vmSysScript.sml#L152), [`vm_sys_non_interference`](hol/vm/vmSysScript.sml#L176), for instances laid out as `sys_layout` says |
-| The runner, `hol/vm/nfrun.pnk`, loads a file as `fileScript.sml` says and runs it on the VM | [`main_correct`](hol/vm/nfrunMainScript.sml#L1084) and [`main_safe`](hol/vm/nfrunSafeScript.sml#L37) |
-| The runner's Arm64 machine code behaves as its `main`, or stops early for lack of stack or heap | [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiledScript.sml#L128). The bytes are computed in the logic by CakeML's backend, and CakeML's compiler correctness carries the Pancake semantics to them. The register allocation is found outside the logic and checked inside it, so it is not trusted |
+| The runner, `hol/vm/nfrun.pnk`, loads a file as `fileScript.sml` says and runs it on the VM | [`main_correct`](hol/vm/nfrunMainScript.sml#L1188) and [`main_safe`](hol/vm/nfrunSafeScript.sml#L37) |
+| The runner's Arm64 machine code behaves as its `main`, or stops early for lack of stack or heap | [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiledScript.sml#L155). The bytes are computed in the logic by CakeML's backend, and CakeML's compiler correctness carries the Pancake semantics to them. The register allocation is found outside the logic and checked inside it, so it is not trusted |
 
 ## What the runner's theorem assumes
 
-These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiledScript.sml#L128). [hol4-compiled-code.md](docs/design/hol4-compiled-code.md) gives them in full.
+These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiledScript.sml#L155). [hol4-compiled-code.md](docs/design/hol4-compiled-code.md) gives them in full.
 
 - **The machine layout** that the loader and CakeML's start-up code set up: the registers bounding the heap, the stack limits, and the
   code installed where the theorem says. Every CakeML end-to-end theorem keeps these. That the heap's base is 8-byte aligned, and
   that every heap address holds a word, are proved from them, not assumed.
 - **The C side's contract.** `hol/vm/rt/nfrt.c` must fill the buffers of @args, @allow and @file as their lengths say, and the hosts
   must answer as `host_ok` says. It is about 180 lines that move bytes and decide nothing, and it is not proved.
-- **That the file fits in the heap.** `main` checks this and refuses with status 2 when it does not, but the theorem assumes it.
+- **That the file fits in the heap**, with the table `vm_prep` writes, 16 bytes an instruction. `main` checks this and refuses with
+  status 2 when it does not, but the theorem assumes it.
 
 ## What the C API has, and does not have
 
@@ -34,9 +35,9 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
 `hol/vm/rt/nf_vm.c`. `nf_run` calls `fast.pnk`'s `vm_prep` then `vm_fast`; `nf_run_slow` calls `vm_run`.
 
 - **Proved:** what `vm_step`, `vm_run` and `vm_sys_run` do under Pancake's semantics, as above. For `nf_run`: `vm_prep_correct`
-  (`hol/vm/fastPrepRunScript.sml`), that `vm_prep` writes the table and keeps `rep`, and `vm_fast_correct` (`fastVmScript.sml`), that
-  from that table `vm_fast` ends as `vm_run` does; `call_vm_prep` and `call_vm_fast` (`fastGoScript.sml`) are the two as calls, one
-  after the other. They need the table apart from every word the VM reads (`tbl_ok`).
+  (`hol/vm/fastPrepRunScript.sml`), that `vm_prep` writes the table and keeps `rep`, and `vm_fast_correct` (`fastVmScript.sml`),
+  that from that table `vm_fast` ends as `vm_run` does; `call_vm_prep` and `call_vm_fast` (`fastGoScript.sml`) are the two as
+  calls, one after the other. They need the table apart from every word the VM reads (`tbl_ok`).
 - **Not proved:** that `nf_vm.c` puts the table where `tbl_ok` asks. It does so by construction, after the instance's memory, and the
   tests run every conformance vector through `nf_run`.
 - **Not proved:** that they keep doing it when C calls them. CakeML v3479 proves its compiler correct for a program run from `main`,
@@ -46,7 +47,21 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
 - **Assumed:** that a host function does not call the API (it is refused if it does), keeps no pointer to its buffers, and writes no
   more than its output limit.
 
-## Trusted without evidence
+## What a web page has, and does not have
+
+CakeML has no WebAssembly backend, so a web page cannot run the proved runner. `make web` builds `build/web/nfweb.wasm` from
+`web/`: the C VM of the retired Rocq version, `web/nf_vm.c`, unchanged from the tag `rocq-c-final`, with `web/nfweb.c`, `nfrun.pnk`'s
+`main` written again in C, and the parse in `tools/nf_file.c`. [webassembly.md](docs/design/webassembly.md) gives the routes to a
+proved one and which is recommended.
+
+- **Proved:** nothing about the code that runs. VST once proved `nf_step` against the Rocq model, at `rocq-c-final`, and that model and
+  proof are retired; none of the theorems above is about this C, its compiled WebAssembly, or the page.
+- **Tested:** `web/test/run.sh` runs the 20,571 conformance vectors through `nf_vm.c` natively, and compiled to WebAssembly under node,
+  whose engine is Chrome's, against the HOL4 reference and against the proved Pancake VM; and 12,037 whole files through `nfweb.c`
+  natively, and through `build/web/nfweb.wasm` itself under node, against the HOL4 reference. Every answer agreed.
+- **Trusted:** the C, clang's compile of it to WebAssembly, and the browser's WebAssembly engine. The page's script, the host, is
+  trusted as `nfrt.c` is. The browser's own sandbox is around all of it, so a bug in the VM reaches at most what the page can reach.
+
 
 | Component | Why it matters |
 |---|---|
@@ -55,6 +70,7 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
 | CakeML's assembly printer and start-up code (`export_arm8`) | They turn the bytes into `nfrun_compiled.S`, as in all of CakeML |
 | The system assembler and linker | They turn the assembly into a binary |
 | `hol/vm/rt/nfrt.c`, `nf_vm.c` and your host functions | The C side, as above |
+| `web/`, clang's WebAssembly backend and the browser | Everything a web page runs, as above. Tested, not proved |
 | The CPU and OS | Below the line this project draws |
 
 ## Evidence, not proof
@@ -62,6 +78,7 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
 | Claim | Evidence | Gap |
 |---|---|---|
 | The compiled VM, runner and API agree with the retired Rocq specification and C loader | `hol/vm/test/run.sh`: 20,571 conformance vectors, 12,037 whole files, 400 systems, through the test harnesses and through the C API | Only the inputs tried. The oracle is the HOL4 reference in `hol/ref`, the specification translated to CakeML by a proof-producing translator; the harness around it is not proved. Its answers are checked against the Rocq and C ones, recorded once (`tests/golden.py`) |
+| The WebAssembly VM agrees with the machine | `web/test/run.sh`: the same 20,571 vectors and 12,037 files, natively and under node | Only the inputs tried, and only node's engine and Chrome's; other browsers are not run |
 | The tests notice bugs | Bugs planted in the VM, the loader and the multi-instance layer were caught, as `hol/vm/README.md` lists | Only those bugs |
 | The proofs use the rules they claim | Bugs planted in `machineScript.sml` and `fileScript.sml` each broke a theorem, as `hol/README.md` lists | Only those rules |
 | The assembler encodes what it should | `tests/asm.py`, against an encoder written apart from it, with what it writes run by the compiled runner | It is not proved and does not need to be: a bug makes a wrong program, not an escape |
@@ -83,7 +100,8 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
   [instruction costs](docs/design/instructions.md#fuel-costs) arrive. Running out of CakeML's stack or heap stops the runner early,
   which the theorem allows: it is a stop, not an escape.
 - **Other targets.** The compiled code and its theorem are for Arm64. CakeML has backends for x86-64, RISC-V, MIPS and Silver, but
-  nothing here is compiled or proved for them, and there is none for WebAssembly or 32-bit Arm.
+  nothing here is compiled or proved for them, and there is none for WebAssembly or 32-bit Arm. WebAssembly has the tested C VM
+  above instead.
 - **GPU results.** FahrGPU has no GPU backend yet, but when it does, nothing here will prove that a vendor's driver, shader compiler
   and GPU compute FahrGPU's definition, and testing only samples it. So the design grants FahrGPU at one of three levels
   ([graphics.md](docs/design/graphics.md#how-much-a-program-trusts-the-gpu)). At the proved level nothing runs on a GPU. At the
@@ -244,7 +262,7 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
 ```
 
-Its statement uses [`ieee_ops`](hol/floatSpecScript.sml#L35), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L981), [`main_end`](hol/vm/nfrunMainScript.sml#L587), [`main_body`](hol/vm/nfrunProgScript.sml), [`le64`](hol/fileScript.sml#L47), [`args_lims`](hol/vm/nfrunMainScript.sml#L976), [`parse`](hol/fileScript.sml#L84), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
+Its statement uses [`ieee_ops`](hol/floatSpecScript.sml#L35), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1085), [`main_end`](hol/vm/nfrunMainScript.sml#L663), [`main_body`](hol/vm/nfrunProgScript.sml), [`le64`](hol/fileScript.sml#L47), [`args_lims`](hol/vm/nfrunMainScript.sml#L1080), [`parse`](hol/fileScript.sml#L84), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
 
 </details>
 
@@ -291,7 +309,7 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
             (loaded_state fb i (le64 ab 0)) ffi0 = (s,ffi')))
 ```
 
-Its statement uses [`le64`](hol/fileScript.sml#L47), [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`run_out`](hol/vm/nfrunMainScript.sml#L431), [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`grant_ok`](hol/fileScript.sml#L125), [`args_lims`](hol/vm/nfrunMainScript.sml#L976), [`parse`](hol/fileScript.sml#L84), [`err_num`](hol/vm/nfrunFunsScript.sml#L393), [`main_end`](hol/vm/nfrunMainScript.sml#L587), [`main_body`](hol/vm/nfrunProgScript.sml), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L981), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
+Its statement uses [`le64`](hol/fileScript.sml#L47), [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`run_out`](hol/vm/nfrunMainScript.sml#L431), [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`grant_ok`](hol/fileScript.sml#L125), [`args_lims`](hol/vm/nfrunMainScript.sml#L1080), [`parse`](hol/fileScript.sml#L84), [`err_num`](hol/vm/nfrunFunsScript.sml#L393), [`main_end`](hol/vm/nfrunMainScript.sml#L663), [`main_body`](hol/vm/nfrunProgScript.sml), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1085), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
 
 </details>
 
@@ -347,6 +365,6 @@ is_arm8_machine_config mc ==>
         {nfrun_behaviour ab allow fb ffi0}
 ```
 
-Its statement uses [`nfrun_behaviour`](hol/vm/compiled/nfrunCompiledScript.sml#L19), [`nfrun_config`](hol/vm/compiled/nfrunCompiledScript.sml#L14), [`nfrun_decls`](hol/vm/compiled/nfrunCodeScript.sml#L19), [`args_lims`](hol/vm/nfrunMainScript.sml#L976), [`parse`](hol/fileScript.sml#L84), [`le64`](hol/fileScript.sml#L47), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_bitmaps`](hol/vm/compiled/nfrunCompileScript.sml), [`nfrun_bytes`](hol/vm/compiled/nfrunCompileScript.sml).
+Its statement uses [`nfrun_behaviour`](hol/vm/compiled/nfrunCompiledScript.sml#L19), [`nfrun_config`](hol/vm/compiled/nfrunCompiledScript.sml#L14), [`nfrun_decls`](hol/vm/compiled/nfrunCodeScript.sml#L19), [`args_lims`](hol/vm/nfrunMainScript.sml#L1080), [`parse`](hol/fileScript.sml#L84), [`le64`](hol/fileScript.sml#L47), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_bitmaps`](hol/vm/compiled/nfrunCompileScript.sml), [`nfrun_bytes`](hol/vm/compiled/nfrunCompileScript.sml).
 
 </details>

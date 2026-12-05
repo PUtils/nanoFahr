@@ -379,7 +379,7 @@ End
    from p; 0 otherwise. *)
 Definition dexp_post_def:
   dexp_post n L wa WS cap q p nr M M' (rv : word64) (c0 : num) (ck : num) <=>
-    ck <= c0 /\ lframe L cap p M M' /\
+    ck <= c0 /\ c0 <= ck + 4 * (LENGTH WS - q) /\ lframe L cap p M M' /\
     case dexp n (DROP q WS) of
       NONE => rv = 0w
     | SOME (e, r) =>
@@ -705,7 +705,7 @@ End
    and its nodes fit from p; 0 otherwise. *)
 Definition dstmt_post_def:
   dstmt_post n fw L wa WS cap q p nr M M' (rv : word64) (c0 : num) (ck : num) <=>
-    ck <= c0 /\ lframe L cap p M M' /\
+    ck <= c0 /\ c0 <= ck + 4 * (LENGTH WS - q) /\ lframe L cap p M M' /\
     case dstmt n (fw <> 0w) (DROP q WS) of
       NONE => rv = 0w
     | SOME (s, r) =>
@@ -1098,7 +1098,7 @@ val _ = g `lgeom t.memaddrs L wa WS cap /\ (!i. i < LENGTH WS ==> t.memory (ix w
   t.locals = FEMPTY |+ («L», ValWord L) |+ («kw», ValWord wa) |+ («n», ValWord (n2w (LENGTH WS))) |+ («cap», ValWord (n2w cap)) /\
   4 * LENGTH WS + 2 <= t.clock ==>
   ?ck M' rv. evaluate (load_body, (t : (64, 'ffi) panSem$state)) = (SOME (Return (ValWord rv)), t with <|locals := FEMPTY; memory := M'; clock := ck|>) /\
-    ck <= t.clock /\
+    ck <= t.clock /\ t.clock <= ck + 4 * LENGTH WS + 2 /\
     (!x. (!i. i < cap ==> x <> ix L i) ==> M' x = t.memory x) /\
     case dkernel WS of NONE => rv = 0w | SOME k => if scells k.body + 8 <= cap then rv = 1w /\ load_at M' L k /\ t.clock <= ck + 4 * LENGTH WS + 2 else rv = 0w`;
 val _ = e (strip_tac >> `LENGTH WS < 2 ** 61 /\ cap < 2 ** 61` by fs[lgeom_def] >>

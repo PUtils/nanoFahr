@@ -88,7 +88,7 @@ case, do not need it. Whether large copies are common is what MicroFahr would sh
 ## What this does not show
 
 - **These are counts, not time.** An instruction in a translated program can cost almost nothing.
-- **I chose the programs and compiled them by hand.** A real compiler may do better or worse, and real
+- **The programs were chosen and compiled by hand.** A real compiler may do better or worse, and real
   programs will have a different mix. The percentages are not a forecast.
 - **Not run:** signed multiply overflow, strings, hash tables, `clz` for allocator size classes, and
   anything using `gc`, SIMD or threads.

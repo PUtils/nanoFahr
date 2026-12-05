@@ -7,7 +7,9 @@ The files: tests/file.py's, hostile and valid, whose code is mostly random bytes
 tests/conformance.py, so the loaded program does real work, host calls and floats included, from memory the file's data fills.
 Each line is "fuel max_code max_mem max_io max_caps allow_modules allow_hex file_hex".
 
-usage: files.py --ref hol/ref/file_ref --vm hol/vm/test/nfruntest [--count N]
+usage: files.py --ref hol/ref/file_ref --vm hol/vm/test/nfruntest [--count N] [--batch]
+
+With --batch the runner is given every line at once, and answers one line each, as web/test/files.mjs does.
 """
 import argparse
 import os
@@ -49,6 +51,7 @@ def main():
     ap.add_argument("--count", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=20261117)
     ap.add_argument("--jobs", type=int, default=4)
+    ap.add_argument("--batch", action="store_true")
     args = ap.parse_args()
     rng = random.Random(args.seed)
 
@@ -73,8 +76,13 @@ def main():
         r = subprocess.run([args.vm], input=l + "\n", capture_output=True, text=True, env=env)
         return r.stdout.strip() if r.returncode == 0 else f"exit {r.returncode} {r.stderr[:100]}"
 
-    with ThreadPoolExecutor(args.jobs) as ex:
-        got = list(ex.map(one, lines))
+    if args.batch:
+        r = subprocess.run([args.vm], input="\n".join(lines) + "\n", capture_output=True, text=True, env=env)
+        got = [l.strip() for l in r.stdout.splitlines()] if r.returncode == 0 else []
+        got += [f"exit {r.returncode} {r.stderr[:100]}"] * (len(lines) - len(got))
+    else:
+        with ThreadPoolExecutor(args.jobs) as ex:
+            got = list(ex.map(one, lines))
     bad = [i for i in range(len(lines)) if got[i] != want[i]]
     kinds = {}
     for w in want:

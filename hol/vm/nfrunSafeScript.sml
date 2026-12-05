@@ -38,15 +38,15 @@ Theorem main_safe:
   (t : (64, 'ffi) panSem$state).locals = FEMPTY /\ aligned 3 t.base_addr /\ t.top_addr = t.base_addr + n2w (8 * nw) /\
   w2n t.base_addr + 8 * nw < 18446744073709551616 /\ (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
   (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ t.be = F /\
-  core_in t.code /\ float_in t.code /\ nfrun_in t.code /\ host_ok t.ffi.oracle /\
+  core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\ host_ok t.ffi.oracle /\
   LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\ fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\ 3 * LENGTH fb + 100 <= t.clock /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-         8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
-       (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+         8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
+       (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb + 210 <= t.clock) ==>
   ?ffi0 out ffi' t'. ffi0.oracle = t.ffi.oracle /\ nfrun_out ieee_ops ab allow fb ffi0 = (out, ffi') /\
     evaluate (main_body, t) = (FST (main_end (out, ffi')), t') /\ t'.ffi = SND (main_end (out, ffi')) /\
     ((?e. parse (args_lims ab) fb = Rejected e /\ out = (1w, n2w (err_num e), 0w, 0w) /\ ffi' = ffi0) \/
