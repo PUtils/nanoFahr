@@ -400,8 +400,8 @@ All decided:
 7. **Floats are instructions,** rather than a host capability or software. Recommended: software
    costs at least 58 instructions per operation, and a host call brings back libm's differences.
 8. **One register file,** with floats as raw bits. Recommended above.
-9. **No f32 arithmetic instructions.** Recommended, unless you already know the engine's hot paths
-   are f32. Then they cost 4 instructions rather than 1, and that case would need measuring.
+9. **No f32 arithmetic instructions.** Recommended, unless the engine's hot paths turn out to
+   be f32. Then they cost 4 instructions rather than 1, and that case would need measuring.
 10. **`fsqrt` as an instruction,** with one trusted specification. The alternative is a Fahr library
    routine, which needs no trusted specification but costs far more per call.
 11. **`mulhu` now.** Recommended: about 30 instructions as a sequence, as in `soft_mul.nfahr`, and
