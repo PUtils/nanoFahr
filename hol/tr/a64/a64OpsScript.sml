@@ -215,32 +215,139 @@ Proof
 QED
 
 (* Any constant: one instruction when it fits 16 bits, else four. *)
-Definition liv_code_def:
-  liv_code r (v : word64) =
-    if v <+ 0x10000w then [Data (MoveWide@64 (1w, MoveWideOp_Z, 0w, (15 >< 0) v, r))] else li_code r v
+Theorem hw_all[local]:
+  w2n ((0w:word2 @@ (0w:word4)) : word6) = 0 /\ w2n ((1w:word2 @@ (0w:word4)) : word6) = 16 /\
+  w2n ((2w:word2 @@ (0w:word4)) : word6) = 32 /\ w2n ((3w:word2 @@ (0w:word4)) : word6) = 48
+Proof
+  EVAL_TAC
+QED
+
+(* ---- Constants as the prototype writes them ----
+
+   The halves of v that differ from the background, 0 or all ones whichever more halves are: movz or movn for the first, movk for the
+   rest. *)
+Definition movks_def:
+  movks r [] = [] /\
+  movks r ((hw, i) :: l) = Data (MoveWide@64 (1w, MoveWideOp_K, hw : word2, i : word16, r)) :: movks r l
 End
 
-(* NLi and NSetReg. *)
+Theorem movks_len:
+  !l. LENGTH (movks r l) = LENGTH l
+Proof
+  Induct >> simp [movks_def] >> gen_tac >> PairCases_on `h` >> simp [movks_def]
+QED
+
+Definition ins_val_def:
+  ins_val [] (u : word64) = u /\
+  ins_val ((hw, i) :: l) u =
+    ins_val l (bit_field_insert (w2n ((hw @@ (0w:word4)) : word6) + 15) (w2n ((hw @@ (0w:word4)) : word6)) (i : word16) u)
+End
+
+Theorem movks_correct:
+  !l ms. r <> 31w /\ a64_ok ms /\ code_at ms.MEM ms.PC (movks r l) ==>
+    ?ms'. NRC a64_next (LENGTH l) ms ms' /\ a64_ok ms' /\ ms'.MEM = ms.MEM /\ ms'.SP_EL0 = ms.SP_EL0 /\
+          ms'.REG = (r =+ ins_val l (ms.REG r)) ms.REG /\ ms'.PC = ms.PC + n2w (4 * LENGTH l)
+Proof
+  Induct >- (rw [movks_def, ins_val_def] >> qexists_tac `ms` >> simp [combinTheory.UPDATE_APPLY_ID]) >>
+  rpt gen_tac >> PairCases_on `h` >> rewrite_tac [movks_def, ins_val_def, code_at_def, listTheory.LENGTH] >> strip_tac >>
+  mp_tac (Q.INST [`ra` |-> `r`, `hw` |-> `h0`, `i` |-> `h1`] step_movk) >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
+  qabbrev_tac `ms1 = set_x ms r (bit_field_insert (w2n ((h0 @@ (0w:word4)) : word6) + 15) (w2n ((h0 @@ (0w:word4)) : word6)) h1 (ms.REG r))` >>
+  `a64_ok ms1 /\ ms1.MEM = ms.MEM /\ ms1.PC = ms.PC + 4w /\ ms1.SP_EL0 = ms.SP_EL0`
+    by (qunabbrev_tac `ms1` >> conj_tac >- (irule ok_set_x >> asm_rewrite_tac []) >> simp [set_x_def]) >>
+  first_x_assum (qspec_then `ms1` mp_tac) >> impl_tac >- (asm_rewrite_tac [] >> fs []) >> strip_tac >>
+  qexists_tac `ms'` >> rpt conj_tac
+  >- (rewrite_tac [arithmeticTheory.NRC] >> qexists_tac `ms1` >> asm_rewrite_tac [a64_next_def])
+  >- asm_rewrite_tac []
+  >- fs []
+  >- fs []
+  >- (asm_rewrite_tac [] >> qunabbrev_tac `ms1` >> simp [set_x_def, combinTheory.UPDATE_EQ, combinTheory.APPLY_UPDATE_THM])
+  >> asm_rewrite_tac [arithmeticTheory.MULT_SUC] >> simp [GSYM wordsTheory.word_add_n2w]
+QED
+
+Definition halves_def:
+  halves (v : word64) = [(0w : word2, (15 >< 0) v : word16); (1w, (31 >< 16) v); (2w, (47 >< 32) v); (3w, (63 >< 48) v)]
+End
+
+Definition lis_neg_def:
+  lis_neg v <=> LENGTH (FILTER (\(hw : word2, i : word16). i = 0xFFFFw) (halves v)) > LENGTH (FILTER (\(hw, i). i = 0w) (halves v))
+End
+
+Definition lis_code_def:
+  lis_code r v =
+    let ng = lis_neg v ; l = FILTER (\(hw : word2, i : word16). i <> (if ng then 0xFFFFw else 0w)) (halves v) in
+      case l of
+      | [] => [Data (MoveWide@64 (1w, if ng then MoveWideOp_N else MoveWideOp_Z, 0w, 0w, r))]
+      | (hw, i) :: rest => Data (MoveWide@64 (1w, if ng then MoveWideOp_N else MoveWideOp_Z, hw, if ng then ~i else i, r)) :: movks r rest
+End
+
+(* The value, whichever background: the first instruction's, then the rest's. *)
+Theorem lis_value[local]:
+  !ng v : word64.
+    let l = FILTER (\(hw : word2, i : word16). i <> (if ng then 0xFFFFw else 0w)) (halves v) in
+      case l of
+      | [] => (if ng then ~(0w : word64) else 0w) = v
+      | (hw, i) :: rest =>
+          ins_val rest (if ng then ~bit_field_insert (w2n ((hw @@ (0w:word4)) : word6) + 15) (w2n ((hw @@ (0w:word4)) : word6)) (~i) 0w
+                        else bit_field_insert (w2n ((hw @@ (0w:word4)) : word6) + 15) (w2n ((hw @@ (0w:word4)) : word6)) i 0w) = v
+Proof
+  rpt gen_tac >> Cases_on `ng` >> rw [LET_THM, halves_def, listTheory.FILTER, ins_val_def, hw_all] >> FULL_BBLAST_TAC
+QED
+
+Theorem lis_correct:
+  a < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (lis_code (vreg a) v) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a v) ms' /\ ms'.MEM = ms.MEM /\
+        ms'.PC = ms.PC + n2w (4 * LENGTH (lis_code (vreg a) v))
+Proof
+  strip_tac >> `a64_ok ms /\ a64_regs s ms` by fs [a64_rel_def, a64_st_def] >> `vreg a <> 31w` by metis_tac [vreg_not] >>
+  mp_tac (Q.SPECL [`lis_neg v`, `v`] lis_value) >> qpat_x_assum `code_at _ _ _` mp_tac >>
+  simp_tac std_ss [lis_code_def, LET_THM] >>
+  Cases_on `FILTER (\(hw : word2, i : word16). i <> (if lis_neg v then 0xFFFFw else 0w)) (halves v)` >>
+  simp_tac std_ss [] >> rpt strip_tac
+  >- ((* one instruction *)
+      fs [code_at_def] >>
+      `NextStateARM8 ms = SOME (set_x ms (vreg a) v)`
+        by (Cases_on `lis_neg v` >> fs []
+            >- (mp_tac (Q.INST [`ra` |-> `vreg a`, `hw` |-> `0w`, `i` |-> `0w`] step_movn) >> impl_tac >- asm_rewrite_tac [] >>
+                simp [hw_all] >> rw [] >> qpat_x_assum `_ = v` (SUBST1_TAC o SYM) >> BBLAST_TAC)
+            >> mp_tac (Q.INST [`ra` |-> `vreg a`, `hw` |-> `0w`, `i` |-> `0w`] step_movz) >> impl_tac >- asm_rewrite_tac [] >>
+            simp [hw_all] >> rw [] >> qpat_x_assum `_ = v` (SUBST1_TAC o SYM) >> BBLAST_TAC) >>
+      drule_all reg_step >> simp_tac (srw_ss()) []) >>
+  PairCases_on `h` >> fs [code_at_def] >>
+  qabbrev_tac `base = if lis_neg v then ~bit_field_insert (w2n ((h0 @@ (0w:word4)) : word6) + 15) (w2n ((h0 @@ (0w:word4)) : word6)) (~h1) 0w
+                       else bit_field_insert (w2n ((h0 @@ (0w:word4)) : word6) + 15) (w2n ((h0 @@ (0w:word4)) : word6)) h1 (0w : word64)` >>
+  `NextStateARM8 ms = SOME (set_x ms (vreg a) base)`
+    by (qunabbrev_tac `base` >> Cases_on `lis_neg v` >> fs []
+        >- (irule step_movn >> asm_rewrite_tac [])
+        >> irule step_movz >> asm_rewrite_tac []) >>
+  qabbrev_tac `ms1 = set_x ms (vreg a) base` >>
+  `a64_ok ms1 /\ ms1.MEM = ms.MEM /\ ms1.PC = ms.PC + 4w /\ ms1.SP_EL0 = ms.SP_EL0 /\ ms1.REG = (vreg a =+ base) ms.REG`
+    by (qunabbrev_tac `ms1` >> conj_tac >- (irule ok_set_x >> asm_rewrite_tac []) >> simp [set_x_def]) >>
+  mp_tac (Q.INST [`r` |-> `vreg a`, `l` |-> `t`, `ms` |-> `ms1`] (SPEC_ALL movks_correct)) >>
+  impl_tac >- (asm_rewrite_tac [] >> fs []) >> strip_tac >>
+  qexists_tac `ms'` >> rpt conj_tac
+  >- (irule rtc_trans >> qexists_tac `ms1` >> conj_tac >- (irule relationTheory.RTC_SINGLE >> fs [a64_next_def, Abbr `ms1`]) >>
+      irule arithmeticTheory.NRC_RTC >> goal_assum drule)
+  >- (match_mp_tac (GEN_ALL rel_parts) >> qexists_tac `set_x ms (vreg a) v` >> rpt conj_tac
+      >- (irule rel_set_x >> asm_rewrite_tac [])
+      >- (asm_rewrite_tac [] >> simp [set_x_def, combinTheory.UPDATE_EQ, combinTheory.APPLY_UPDATE_THM])
+      >- (asm_rewrite_tac [] >> simp [set_x_def])
+      >- (asm_rewrite_tac [] >> simp [set_x_def])
+      >> asm_rewrite_tac [])
+  >- fs []
+  >> asm_rewrite_tac [] >> simp [GSYM wordsTheory.word_add_n2w, arithmeticTheory.MULT_SUC, movks_len]
+QED
+
+(* The constants li and jal set. *)
+Definition liv_code_def:
+  liv_code r (v : word64) = lis_code r v
+End
+
 Theorem liv_correct:
   a < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (liv_code (vreg a) v) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a v) ms' /\ ms'.MEM = ms.MEM /\
         ms'.PC = ms.PC + n2w (4 * LENGTH (liv_code (vreg a) v))
 Proof
-  rewrite_tac [liv_code_def] >> Cases_on `v <+ 0x10000w` >> asm_rewrite_tac [] >> strip_tac >>
-  `a64_ok ms /\ a64_regs s ms` by fs [a64_rel_def, a64_st_def] >> `vreg a <> 31w` by metis_tac [vreg_not]
-  >- (fs [code_at_def] >>
-      mp_tac (Q.INST [`ra` |-> `vreg a`, `hw` |-> `0w`, `i` |-> `(15 >< 0) (v:word64)`] step_movz) >>
-      impl_tac >- asm_rewrite_tac [] >> asm_simp_tac std_ss [hw01, li1_value] >> strip_tac >>
-      drule_all reg_step >> simp_tac (srw_ss()) [])
-  >> drule_all li_code_correct >> strip_tac >> drule arithmeticTheory.NRC_RTC >> strip_tac >> goal_assum drule >>
-  simp [li_code_def] >>
-  match_mp_tac (GEN_ALL rel_parts) >> qexists_tac `set_x ms (vreg a) v` >> rpt conj_tac
-  >- (irule rel_set_x >> asm_rewrite_tac [])
-  >- simp [set_x_def]
-  >- simp [set_x_def]
-  >- simp [set_x_def]
-  >> qpat_x_assum `a64_ok ms` mp_tac >> simp_tac (srw_ss()) [a64_ok_def, alignmentTheory.aligned_extract] >> rpt strip_tac >>
-  FULL_BBLAST_TAC
+  rewrite_tac [liv_code_def, lis_correct]
 QED
 
 (* ---- A compare with a constant, and a branch ---- *)

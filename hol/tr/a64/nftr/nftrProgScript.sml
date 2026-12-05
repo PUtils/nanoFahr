@@ -34,6 +34,10 @@ val res = translate vn_def;
 val res = translate r3_def;
 val res = translate n_li2_def;
 val res = translate n_li_def;
+val res = translate n_halves_def;
+val res = translate n_lneg_def;
+val res = translate n_movks_def;
+val res = translate n_lis_def;
 val res = translate n_liv_def;
 val res = translate sx_def;
 

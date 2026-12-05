@@ -428,9 +428,9 @@ had taken a third longer with it), and the direct conditional branches above (fi
 
 An access whose offset is 0 checks and uses its base register itself; any other computes its address in x16 first.
 
-**What the proved code leaves out that the prototype has.** Constants other than a compare's are one instruction below 2^16 and four
-otherwise, where the prototype uses `movn` and skips halves that are zero. Putting that back into the prototype changes none of its
-timings.
+A constant is built as the prototype builds it (`lis_code`): its background is all ones when more of its four 16-bit halves are all
+ones than are zero, and 0 otherwise; `movn` or `movz` sets the first half that differs from the background, and `movk` each other
+one. A constant equal to its background is one `movn` or `movz`.
 
 **What the model and its library ask for that hardware does not.** `arm8_stepLib` gives its load and store theorems for aligned
 addresses only, though the model itself faults on an unaligned access only when `SCTLR.A` is set, or for an atomic or ordered

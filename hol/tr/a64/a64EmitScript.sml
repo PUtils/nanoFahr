@@ -58,7 +58,8 @@ Theorem enc_imm[local]:
   enc (Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 3w, n, d))) = f3 0xF2400400w 0w n d /\
   enc (Data (LogicalImmediate@64 (1w, LogicalOp_AND, T, 7w, n, d))) = f3 0xF2400800w 0w n d /\
   enc (Data (MoveWide@64 (1w, MoveWideOp_Z, hw, v, d))) = 0xD2800000w + w2w (hw : word2) << 21 + w2w (v : word16) << 5 + w2w d /\
-  enc (Data (MoveWide@64 (1w, MoveWideOp_K, hw, v, d))) = 0xF2800000w + w2w hw << 21 + w2w v << 5 + w2w d
+  enc (Data (MoveWide@64 (1w, MoveWideOp_K, hw, v, d))) = 0xF2800000w + w2w hw << 21 + w2w v << 5 + w2w d /\
+  enc (Data (MoveWide@64 (1w, MoveWideOp_N, hw, v, d))) = 0x92800000w + w2w hw << 21 + w2w v << 5 + w2w d
 Proof
   rewrite_tac [f3_def] >> rpt conj_tac >> enc_tac
 QED
@@ -159,9 +160,85 @@ Definition n_li_def:
      4072669184 + 32 * (v DIV 4294967296 MOD 65536) + r; 4074766336 + 32 * (v DIV 281474976710656 MOD 65536) + r : num]
 End
 
-Definition n_liv_def:
-  n_liv r v = if v < 65536 then [3531603968 + 32 * (v MOD 65536) + r] else n_li r v
+(* A constant as lis_code builds it: the halves of v, the background, movz or movn, then movk. *)
+Definition n_halves_def:
+  n_halves v = [(0n, v MOD 65536); (1, v DIV 65536 MOD 65536); (2, v DIV 4294967296 MOD 65536); (3, v DIV 281474976710656 MOD 65536)]
 End
+
+Definition n_lneg_def:
+  n_lneg v <=> LENGTH (FILTER (\(k : num, h : num). h = 65535) (n_halves v)) > LENGTH (FILTER (\(k : num, h : num). h = 0) (n_halves v))
+End
+
+Definition n_movks_def:
+  n_movks r [] = [] /\
+  n_movks r ((k, h) :: l) = (4068474880 + 2097152 * k + 32 * h + r : num) :: n_movks r l
+End
+
+Definition n_lis_def:
+  n_lis r v =
+    let ng = n_lneg v ; l = FILTER (\(k : num, h : num). h <> (if ng then 65535 else 0)) (n_halves v) in
+      case l of
+      | [] => [(if ng then 2457862144 else 3531603968) + r]
+      | (k, h) :: rest => ((if ng then 2457862144 else 3531603968) + 2097152 * k + 32 * (if ng then 65535 - h else h) + r) :: n_movks r rest
+End
+
+Definition n_liv_def:
+  n_liv r v = n_lis r v
+End
+
+Theorem halves_num[local]:
+  v < 18446744073709551616 ==> halves (n2w v) = MAP (\(k, h). (n2w k, n2w h)) (n_halves v)
+Proof
+  strip_tac >> simp [halves_def, n_halves_def, chunks] >> rw [] >> simp [wordsTheory.n2w_11, arithmeticTheory.MOD_MOD]
+QED
+
+Theorem halves_small[local]:
+  EVERY (\(k, h). k < 4 /\ h < 65536) (n_halves v)
+Proof
+  simp [n_halves_def]
+QED
+
+Theorem filter_halves[local]:
+  EVERY (\(k, h). k < 4 /\ h < 65536) l /\ c < 65536 ==>
+  FILTER (\(hw : word2, i : word16). i <> n2w c) (MAP (\(k, h). (n2w k, n2w h)) l) =
+    MAP (\(k, h). (n2w k, n2w h)) (FILTER (\(k : num, h : num). h <> c) l) /\
+  LENGTH (FILTER (\(hw : word2, i : word16). i = n2w c) (MAP (\(k, h). (n2w k, n2w h)) l)) =
+    LENGTH (FILTER (\(k : num, h : num). h = c) l)
+Proof
+  Induct_on `l` >> simp [] >> rpt gen_tac >> PairCases_on `h` >> simp [] >> strip_tac >> rw [] >> fs []
+QED
+
+Theorem movks_nums[local]:
+  !l. r < 32 /\ EVERY (\(k, h). k < 4 /\ h < 65536) l ==>
+      MAP enc (movks (n2w r) (MAP (\(k, h). (n2w k, n2w h)) l)) = MAP n2w (n_movks r l)
+Proof
+  Induct >> simp [movks_def, n_movks_def] >> rpt gen_tac >> PairCases_on `h` >> simp [movks_def, n_movks_def] >> strip_tac >>
+  simp ([enc_imm, wordsTheory.w2w_def] @ shifts) >> sum_tac
+QED
+
+Theorem lis_nums[local]:
+  r < 32 /\ v < 18446744073709551616 ==> MAP enc (lis_code (n2w r) (n2w v)) = MAP n2w (n_lis r v)
+Proof
+  strip_tac >> simp_tac std_ss [lis_code_def, n_lis_def, LET_THM, lis_neg_def, n_lneg_def] >>
+  asm_simp_tac std_ss [halves_num] >>
+  `(0xFFFFw : word16) = n2w 65535 /\ (0w : word16) = n2w 0` by simp [] >>
+  `!c. c < 65536 ==> FILTER (\(hw : word2, i : word16). i <> n2w c) (MAP (\(k, h). (n2w k, n2w h)) (n_halves v)) =
+                    MAP (\(k, h). (n2w k, n2w h)) (FILTER (\(k : num, h : num). h <> c) (n_halves v)) /\
+                    LENGTH (FILTER (\(hw : word2, i : word16). i = n2w c) (MAP (\(k, h). (n2w k, n2w h)) (n_halves v))) =
+                    LENGTH (FILTER (\(k : num, h : num). h = c) (n_halves v))` by (rpt strip_tac >> simp [filter_halves, halves_small]) >>
+  `(if LENGTH (FILTER (\(k : num, h : num). h = 65535) (n_halves v)) > LENGTH (FILTER (\(k : num, h : num). h = 0) (n_halves v))
+    then (0xFFFFw : word16) else 0w) = n2w (if LENGTH (FILTER (\(k : num, h : num). h = 65535) (n_halves v)) >
+                                              LENGTH (FILTER (\(k : num, h : num). h = 0) (n_halves v)) then 65535 else 0)` by rw [] >>
+  asm_simp_tac std_ss [] >>
+  qabbrev_tac `ng = (LENGTH (FILTER (\(k : num, h : num). h = 65535) (n_halves v)) > LENGTH (FILTER (\(k : num, h : num). h = 0) (n_halves v)))` >>
+  `(if ng then 65535 else 0) < 65536` by rw [] >> asm_simp_tac std_ss [] >>
+  `EVERY (\(k, h). k < 4 /\ h < 65536) (FILTER (\(k : num, h : num). h <> (if ng then 65535 else 0)) (n_halves v))`
+    by (irule EVERY_FILTER_IMP >> simp [halves_small]) >>
+  Cases_on `FILTER (\(k : num, h : num). h <> (if ng then 65535 else 0)) (n_halves v)` >> simp_tac std_ss [listTheory.MAP]
+  >- (Cases_on `ng` >> fs [] >> simp ([enc_imm, wordsTheory.w2w_def] @ shifts) >> sum_tac) >>
+  PairCases_on `h` >> fs [] >> simp [movks_nums] >>
+  Cases_on `ng` >> fs [] >> simp ([enc_imm, wordsTheory.w2w_def, wordsTheory.word_1comp_n2w, movks_nums] @ shifts) >> sum_tac
+QED
 
 Theorem li_nums[local]:
   r < 32 /\ v < 18446744073709551616 ==>
@@ -171,8 +248,7 @@ Proof
   strip_tac >>
   `MAP enc (li2_code (n2w r) (n2w v)) = MAP n2w (n_li2 r v) /\ MAP enc (li_code (n2w r) (n2w v)) = MAP n2w (n_li r v)`
     by simp ([li2_code_def, li_code_def, n_li2_def, n_li_def, enc_imm, chunks, fields] @ shifts) >>
-  `(n2w v : word64) <+ 0x10000w <=> v < 65536` by simp [wordsTheory.WORD_LO] >>
-  rw [liv_code_def, n_liv_def] >> simp ([enc_imm, chunks, fields] @ shifts)
+  simp [liv_code_def, n_liv_def, lis_nums]
 QED
 
 (* A 32-bit constant, sign-extended to 64. *)

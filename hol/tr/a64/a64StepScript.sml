@@ -713,6 +713,16 @@ Proof
   step_tac [] ``Data (MoveWide@64 (1w, MoveWideOp_Z, hw:word2, i:word16, ra:word5))``
 QED
 
+(* movn xa, #i, lsl #(16 hw): the complement. *)
+Theorem step_movn:
+  ra <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (MoveWide@64 (1w, MoveWideOp_N, hw, i, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra
+    (~bit_field_insert (w2n ((hw @@ (0w:word4)) : word6) + 15) (w2n ((hw @@ (0w:word4)) : word6)) i 0w))
+Proof
+  step_tac [] ``Data (MoveWide@64 (1w, MoveWideOp_N, hw:word2, i:word16, ra:word5))``
+QED
+
 (* movk xa, #i, lsl #(16 hw): the other bits kept. *)
 Theorem step_movk:
   ra <> 31w /\ a64_ok ms /\
