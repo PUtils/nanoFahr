@@ -10,8 +10,14 @@
                variable, and main's type
      12 .. 21  LocalInvocationId, WorkgroupId, NumWorkgroups, the workgroup size, its vector, the workgroup array's type, pointers to
                the array and to a word of it, the array, main
-     22 ..     the constants, then the buffers with info last, then the Function variables, then two for each id or label i of the
-               model: i's own, and the vector a built-in is loaded through.
+     22 ..     the constants, then the buffers with info last, then the Function variables, then %float, then four for each id or
+               label i of the model: i's own, the vector a built-in is loaded through, and for a float operation the operands and
+               the result as %float.
+
+   A float operation (SFAdd, SFSub, SFMul) is written as OpBitcast of each operand to %float, the instruction, and OpBitcast of its
+   result back to %uint, and read back only in that shape. A module with any declares the capability RoundingModeRTE, the
+   extension SPV_KHR_float_controls and the execution mode RoundingModeRTE for 32 bits, and decorates each instruction's result
+   NoContraction; the decoder checks that the decorated results are exactly the float operations'.
 
    A Workgroup array of length 0 is not valid SPIR-V, so it is written as length 1, and read back as that (same_runs: a module that
    never goes out of the smaller array runs the same with the larger). *)
@@ -63,18 +69,20 @@ QED
 (* ---- Ids ---- *)
 
 (* The constants, how many buffers before info, how many Function variables. *)
-Datatype: layout = <| cs : word32 list ; nb : num ; nv : num |>
+Datatype: layout = <| cs : word32 list ; nb : num ; nv : num ; nc : num list |>
 End
 
 Definition bbase_def: bbase L = 22 + LENGTH L.cs
 End
 Definition vbase_def: vbase L = bbase L + L.nb + 1
 End
-Definition fbase_def: fbase L = vbase L + L.nv
+Definition fty_def: fty L = vbase L + L.nv
 End
-Definition eid_def: eid L i = fbase L + 2 * i
+Definition fbase_def: fbase L = vbase L + L.nv + 1
 End
-Definition tid_def: tid L i = fbase L + 2 * i + 1
+Definition eid_def: eid L i = fbase L + 4 * i
+End
+Definition tid_def: tid L i = fbase L + 4 * i + 1
 End
 Definition ecst_def: ecst L w = 22 + findi w L.cs
 End
@@ -84,10 +92,10 @@ Definition earg_def:
 End
 
 Definition did_def:
-  did L x = if fbase L <= x /\ EVEN (x - fbase L) then SOME ((x - fbase L) DIV 2) else NONE
+  did L x = if fbase L <= x /\ (x - fbase L) MOD 4 = 0 then SOME ((x - fbase L) DIV 4) else NONE
 End
 Definition dvar_def:
-  dvar L x = if vbase L <= x /\ x < fbase L then SOME (x - vbase L) else NONE
+  dvar L x = if vbase L <= x /\ x < vbase L + L.nv then SOME (x - vbase L) else NONE
 End
 Definition dbuf_def:
   dbuf L x = if bbase L <= x /\ x < vbase L then SOME (x - bbase L) else NONE
@@ -104,13 +112,13 @@ End
 Theorem did_eid[simp]:
   did L (eid L i) = SOME i
 Proof
-  rw[did_def, eid_def, EVEN_DOUBLE] >> simp[Once MULT_COMM, MULT_DIV]
+  rw[did_def, eid_def] >> simp[Once MULT_COMM, MULT_DIV, MOD_EQ_0]
 QED
 
 Theorem dvar_eid[simp]:
   dvar L (eid L i) = NONE
 Proof
-  rw[dvar_def, eid_def]
+  rw[dvar_def, eid_def, fbase_def]
 QED
 
 Theorem dvar_var:
@@ -145,7 +153,15 @@ QED
 Definition ebin_def:
   ebin SIAdd = 128 /\ ebin SISub = 130 /\ ebin SIMul = 132 /\ ebin SUDiv = 134 /\ ebin SSDiv = 135 /\ ebin SUMod = 137 /\
   ebin SSRem = 138 /\ ebin SShrL = 194 /\ ebin SShrA = 195 /\ ebin SShl = 196 /\ ebin SOr = 197 /\ ebin SXor = 198 /\
-  ebin SAnd = 199n
+  ebin SAnd = 199 /\ ebin SFAdd = 129 /\ ebin SFSub = 131 /\ ebin SFMul = 133n
+End
+
+Definition isf_def:
+  isf SFAdd = T /\ isf SFSub = T /\ isf SFMul = T /\ isf _ = F
+End
+
+Definition dfop_def:
+  dfop (n : num) = ALOOKUP [(129,SFAdd); (131,SFSub); (133,SFMul)] n
 End
 
 Definition dbin_def:
@@ -181,7 +197,7 @@ Definition dbi_def:
 End
 
 Theorem dbin_ebin:
-  dbin (ebin op) = SOME op /\ ebin op <> 65
+  (~isf op ==> dbin (ebin op) = SOME op) /\ ebin op <> 65 /\ ebin op <> 59 /\ ebin op <> 124 /\ (isf op ==> dfop (ebin op) = SOME op)
 Proof
   Cases_on `op` >> EVAL_TAC
 QED
@@ -210,7 +226,11 @@ QED
    AcquireRelease | WorkgroupMemory (264). *)
 
 Definition einstr_def:
-  einstr L (SBin r op a b) = [(ebin op, [3; eid L r; earg L a; earg L b])] /\
+  einstr L (SBin r op a b) =
+    (if isf op then
+       [(124, [fty L; tid L r; earg L a]); (124, [fty L; eid L r + 2; earg L b]);
+        (ebin op, [fty L; eid L r + 3; tid L r; eid L r + 2]); (124, [3; eid L r; eid L r + 3])]
+     else [(ebin op, [3; eid L r; earg L a; earg L b])]) /\
   einstr L (SCmp r op a b) = [(ecmp op, [2; eid L r; earg L a; earg L b])] /\
   einstr L (SNeg r a) = [(126, [3; eid L r; earg L a])] /\
   einstr L (SNot r a) = [(200, [3; eid L r; earg L a])] /\
@@ -256,6 +276,20 @@ Definition dbuiltin_def:
     | _ => NONE
 End
 
+(* A float operation: the second bitcast, the instruction and the bitcast back, after the first bitcast of a to t. *)
+Definition dfloat_def:
+  dfloat L t a rest =
+    case rest of
+      (o2, [f2t; f2; b]) :: (o3, [f3t; f3; t'; f2']) :: (o4, [u; r; f3']) :: rest' =>
+        if o2 = 124n /\ o4 = 124n /\ f2t = fty L /\ f3t = fty L /\ u = 3n /\ t' = t /\ f2' = f2 /\ f3' = f3 then
+          (case (did L r, dfop o3, darg L a, darg L b) of
+             (SOME i, SOME o', SOME x, SOME y) =>
+               if t = tid L i /\ f2 = eid L i + 2 /\ f3 = eid L i + 3 then SOME (SBin i o' x y, rest') else NONE
+           | _ => NONE)
+        else NONE
+    | _ => NONE
+End
+
 (* An instruction of two, three, ... operands; the first is the result's type, but for a store and a barrier. *)
 Definition dins1_def:
   dins1 L (op : num) xs =
@@ -296,20 +330,21 @@ Definition dinstr_def:
   dinstr L [] = NONE /\
   dinstr L ((op, xs) :: rest) =
     (if op = 61n /\ LENGTH xs = 3 /\ HD xs = 4 then dbuiltin L (EL 1 xs) (EL 2 xs) rest
+     else if op = 124 /\ LENGTH xs = 3 /\ HD xs = fty L then dfloat L (EL 1 xs) (EL 2 xs) rest
      else OPTION_MAP (\i. (i, rest)) (dins1 L op xs))
 End
 
 Theorem dinstr_einstr:
   iok L i ==> dinstr L (einstr L i ++ rest) = SOME (i, rest)
 Proof
-  Cases_on `i` >> rw[iok_def, einstr_def, dinstr_def, dins1_def, dbuiltin_def, dbin_ebin, dcmp_ecmp, daop_eaop, dbi_ebi,
-                     darg_earg, dvar_var, dbuf_buf]
+  Cases_on `i` >> rw[iok_def, einstr_def, dinstr_def, dins1_def, dbuiltin_def, dfloat_def, dbin_ebin, dcmp_ecmp, daop_eaop,
+                     dbi_ebi, darg_earg, dvar_var, dbuf_buf] >> fs[fty_def, fbase_def, tid_def, eid_def]
 QED
 
 Theorem einstr_nonempty:
   einstr L i <> [] /\ 0 < LENGTH (einstr L i) /\ (FST (HD (einstr L i ++ rest)) <> 59)
 Proof
-  Cases_on `i` >> rw[einstr_def] >> rename1 `_ op <> 59` >> Cases_on `op` >> EVAL_TAC
+  Cases_on `i` >> rw[einstr_def, dbin_ebin] >> rename1 `_ op <> 59` >> Cases_on `op` >> EVAL_TAC
 QED
 
 Theorem einstr_cons:
@@ -466,15 +501,23 @@ End
 (* Everything before main: capability Shader, Logical addressing and GLSL450, the entry point and its three inputs, the decorations
    (a storage buffer is a Block of one runtime array with stride 4, at set 0 and its own binding), the types, the constants and the
    module's variables. ws is the workgroup array's length, at least 1. *)
+(* "SPV_KHR_float_controls" as a SPIR-V string. *)
+Definition fext_def:
+  fext = [1599492179n; 1599227979; 1634692198; 1868783476; 1869771886; 29548]
+End
+
 Definition pre_def:
   pre L ws =
-    [(17n, [1n]); (14, [0; 1]); (15, [5; 21; 0x6E69616D; 0; 12; 13; 14]); (16, [21; 17; 1; 1; 1]);
-     (71, [5; 6; 4]); (71, [6; 2]); (72, [6; 0; 35; 0]);
+    [(17n, [1n])] ++ (if L.nc = [] then [] else [(17, [4467]); (10, fext)]) ++
+    [(14, [0; 1]); (15, [5; 21; 0x6E69616D; 0; 12; 13; 14]); (16, [21; 17; 1; 1; 1])] ++
+    (if L.nc = [] then [] else [(16, [21; 4462; 32])]) ++
+    MAP (\i. (71, [eid L i + 3; 42])) L.nc ++
+    [(71, [5; 6; 4]); (71, [6; 2]); (72, [6; 0; 35; 0]);
      (71, [12; 11; 27]); (71, [13; 11; 26]); (71, [14; 11; 24]); (71, [15; 1; 0]); (71, [16; 11; 25])] ++
     GENLIST (\b. (71, [bbase L + b; 34; 0])) (L.nb + 1) ++
     GENLIST (\b. (71, [bbase L + b; 33; b])) (L.nb + 1) ++
     [(19, [1]); (20, [2]); (21, [3; 32; 0]); (23, [4; 3; 3]); (29, [5; 3]); (30, [6; 5]); (32, [7; 12; 6]); (32, [8; 12; 3]);
-     (32, [9; 1; 4]); (32, [10; 7; 3]); (33, [11; 1])] ++
+     (32, [9; 1; 4]); (32, [10; 7; 3]); (33, [11; 1]); (22, [fty L; 32])] ++
     GENLIST (\k. (43, [3; 22 + k; w2n (EL k L.cs)])) (LENGTH L.cs) ++
     [(59, [9; 12; 1]); (59, [9; 13; 1]); (59, [9; 14; 1]); (50, [3; 15; 64]); (51, [4; 16; 15; ecst L 1w; ecst L 1w]);
      (28, [17; 3; ecst L (n2w ws)]); (32, [18; 4; 17]); (32, [19; 4; 3]); (59, [18; 20; 4])] ++
@@ -520,10 +563,15 @@ Definition consts_def:
   consts _ = []
 End
 
+(* The float operations' results, in order. *)
+Definition fids_def:
+  fids bs = FLAT (MAP (\b. FLAT (MAP (\i. case i of SBin r op a b => if isf op then [r] else [] | _ => []) b.sbody)) bs)
+End
+
 Definition spv_layout_def:
   spv_layout sm =
     <| cs := nub ([0w; 1w; 2w; 264w; n2w (MAX 1 sm.ssh)] ++ FLAT (MAP (\b. FLAT (MAP consts b.sbody)) sm.sblocks)) ;
-       nb := sm.sbufs ; nv := LENGTH sm.svars |>
+       nb := sm.sbufs ; nv := LENGTH sm.svars ; nc := fids sm.sblocks |>
 End
 
 (* A module whose ids, constants or instructions do not fit is refused. *)
@@ -545,10 +593,14 @@ Definition dmod_def:
     let cs = MAP (\i. n2w (EL 2 (SND i)) : word32) (FILTER (\i. FST i = 43) p) in
     let nb = LENGTH (FILTER (\i. FST i = 59 /\ HD (SND i) = 7) p) - 1 in
     let nv = LENGTH (FST (SPLITP (\i. FST i <> 59) (DROP 2 f))) in
-    let L = <| cs := cs ; nb := nb ; nv := nv |> in
+    let L0 = <| cs := cs ; nb := nb ; nv := nv ; nc := [] |> in
+    let nc = MAP (\i. THE (did L0 (HD (SND i) - 3))) (FILTER (\i. FST i = 71 /\ LENGTH (SND i) = 2 /\ EL 1 (SND i) = 42) p) in
+    let L = <| cs := cs ; nb := nb ; nv := nv ; nc := nc |> in
     let ws = w2n (EL (EL 2 (SND (HD (FILTER (\i. FST i = 28) p))) - 22) cs) in
       if p = pre L ws /\ bnd = ebound L f /\ EVERY (\w. MEM w cs) [0w; 1w; 2w; 264w; n2w ws] then
-        OPTION_MAP (\bs. <| sbufs := nb ; ssh := ws ; svars := GENLIST I nv ; sblocks := bs |>) (dfun L f)
+        case dfun L f of
+          SOME bs => if fids bs = nc then SOME <| sbufs := nb ; ssh := ws ; svars := GENLIST I nv ; sblocks := bs |> else NONE
+        | NONE => NONE
       else NONE
 End
 
@@ -585,25 +637,43 @@ QED
 Theorem pre_no_fun:
   EVERY (\i. FST i <> 54) (pre L ws)
 Proof
-  simp[pre_def, EVERY_GENLIST]
+  simp[pre_def, EVERY_GENLIST] >> rw[EVERY_MAP]
+QED
+
+Theorem filter_map_nil[local]:
+  (!x. ~P (f x)) ==> FILTER P (MAP f l) = []
+Proof
+  rw[FILTER_EQ_NIL, EVERY_MAP]
+QED
+
+(* The NoContraction decorations, one for each float operation's result. *)
+Theorem pre_decs:
+  FILTER (\i. FST i = 71 /\ LENGTH (SND i) = 2 /\ EL 1 (SND i) = 42) (pre L ws) = MAP (\i. (71, [eid L i + 3; 42])) L.nc
+Proof
+  simp[pre_def, FILTER_APPEND_DISTRIB, filter_genlist, filter_cons, Excl "FILTER"] >> rw[] >>
+  `!l. FILTER (\i. FST i = 71 /\ LENGTH (SND i) = 2 /\ EL 1 (SND i) = 42) (MAP (\i. (71n, [eid L i + 3; 42n])) l) =
+       MAP (\i. (71, [eid L i + 3; 42])) l` by (Induct >> simp[]) >> simp[]
 QED
 
 Theorem pre_consts:
   MAP (\i. n2w (EL 2 (SND i))) (FILTER (\i. FST i = 43) (pre L ws)) = L.cs
 Proof
-  simp[pre_def, FILTER_APPEND_DISTRIB, filter_genlist, filter_cons, Excl "FILTER", MAP_GENLIST, o_DEF, GENLIST_ID]
+  simp[pre_def, FILTER_APPEND_DISTRIB, filter_genlist, filter_cons, Excl "FILTER", MAP_GENLIST, o_DEF, GENLIST_ID] >>
+  rw[] >> simp[filter_map_nil]
 QED
 
 Theorem pre_bufs:
   LENGTH (FILTER (\i. FST i = 59 /\ HD (SND i) = 7) (pre L ws)) = L.nb + 1
 Proof
-  simp[pre_def, FILTER_APPEND_DISTRIB, filter_genlist, filter_cons, Excl "FILTER"]
+  simp[pre_def, FILTER_APPEND_DISTRIB, filter_genlist, filter_cons, Excl "FILTER", MAP_GENLIST, o_DEF, GENLIST_ID] >>
+  rw[] >> simp[filter_map_nil]
 QED
 
 Theorem pre_shared:
   FILTER (\i. FST i = 28) (pre L ws) = [(28, [17; 3; ecst L (n2w ws)])]
 Proof
-  simp[pre_def, FILTER_APPEND_DISTRIB, filter_genlist, filter_cons, Excl "FILTER"]
+  simp[pre_def, FILTER_APPEND_DISTRIB, filter_genlist, filter_cons, Excl "FILTER", MAP_GENLIST, o_DEF, GENLIST_ID] >>
+  rw[] >> simp[filter_map_nil]
 QED
 
 (* What follows main's variables is not one. *)
@@ -635,20 +705,22 @@ Proof
 QED
 
 Theorem layout_eta:
-  !l. <| cs := l.cs ; nb := l.nb ; nv := l.nv |> = l
+  !l. <| cs := l.cs ; nb := l.nb ; nv := l.nv ; nc := l.nc |> = l
 Proof
   rw[fetch "-" "layout_component_equality"]
 QED
 
 Theorem layout_mem:
-  EVERY (\w. MEM w (spv_layout sm).cs) [0w; 1w; 2w; 264w; n2w (MAX 1 sm.ssh)] /\ (spv_layout sm).nb = sm.sbufs
+  EVERY (\w. MEM w (spv_layout sm).cs) [0w; 1w; 2w; 264w; n2w (MAX 1 sm.ssh)] /\ (spv_layout sm).nb = sm.sbufs /\
+  (spv_layout sm).nc = fids sm.sblocks
 Proof
   qabbrev_tac `s = MAX 1 sm.ssh` >> simp_tac (srw_ss()) [spv_layout_def, MEM_nub, Excl "nub_def"] >>
   asm_simp_tac bool_ss [markerTheory.Abbrev_def]
 QED
 
 Theorem dmod_pre:
-  EVERY (\w. MEM w L.cs) [0w; 1w; 2w; 264w; n2w s] /\ s < 4294967296 /\ bs <> [] /\ EVERY (\b. EVERY (iok L) b.sbody) bs ==>
+  EVERY (\w. MEM w L.cs) [0w; 1w; 2w; 264w; n2w s] /\ s < 4294967296 /\ bs <> [] /\ EVERY (\b. EVERY (iok L) b.sbody) bs /\
+  fids bs = L.nc ==>
   dmod (ebound L (efun L bs)) (pre L s ++ efun L bs) =
   SOME <| sbufs := L.nb ; ssh := s ; svars := GENLIST I L.nv ; sblocks := bs |>
 Proof
@@ -657,14 +729,20 @@ Proof
     by (rewrite_tac[efun_def, APPEND] >> irule splitp_app >> simp_tac bool_ss [pre_no_fun, pairTheory.FST]) >>
   `LENGTH (FST (SPLITP (\i. FST i <> 59) (DROP 2 (efun L bs)))) = L.nv` by (irule efun_vars >> first_assum ACCEPT_TAC) >>
   `dfun L (efun L bs) = SOME bs` by (irule dfun_efun >> asm_rewrite_tac[]) >>
-  `<| cs := L.cs ; nb := L.nb ; nv := L.nv |> = L` by rewrite_tac[layout_eta] >>
+  `<| cs := L.cs ; nb := L.nb ; nv := L.nv ; nc := L.nc |> = L` by rewrite_tac[layout_eta] >>
+  `MAP (\i. THE (did <| cs := L.cs ; nb := L.nb ; nv := L.nv ; nc := [] |> (HD (SND i) - 3)))
+       (FILTER (\i. FST i = 71 /\ LENGTH (SND i) = 2 /\ EL 1 (SND i) = 42) (pre L s)) = L.nc`
+    by (rewrite_tac[pre_decs, MAP_MAP_o, o_DEF] >> simp[] >>
+        `!i. did <| cs := L.cs ; nb := L.nb ; nv := L.nv ; nc := [] |> (eid L i) = SOME i`
+          by (rw[did_def, eid_def, fbase_def, vbase_def, bbase_def] >> simp[Once MULT_COMM, MULT_DIV, MOD_EQ_0]) >>
+        simp[] >> `!l : num list. MAP (\i. i) l = l` by (Induct >> simp[]) >> simp[]) >>
   `w2n (EL (ecst L (n2w s : word32) - 22) L.cs) = s`
     by (`MEM (n2w s) L.cs` by (qpat_x_assum `EVERY _ [_; _; _; _; _]` mp_tac >> simp_tac bool_ss [EVERY_DEF]) >>
         simp[ecst_def] >> drule findi_el >> simp[]) >>
   qabbrev_tac `f = efun L bs` >>
   rewrite_tac[dmod_def] >> asm_rewrite_tac[] >> CONV_TAC (DEPTH_CONV pairLib.let_CONV) >>
   rewrite_tac[pre_consts, pre_bufs, pre_shared, HD, pairTheory.SND, EVAL ``EL 2 [a; b; c : 'a]``, ADD_SUB] >>
-  asm_rewrite_tac[optionTheory.OPTION_MAP_DEF] >> BETA_TAC >> rewrite_tac[]
+  asm_rewrite_tac[optionTheory.option_case_def] >> BETA_TAC >> asm_rewrite_tac[]
 QED
 
 Theorem spv_enc_dec:
@@ -676,6 +754,7 @@ Proof
   `s < 4294967296` by rw[Abbr `s`, MAX_DEF] >>
   `EVERY (\w. MEM w L.cs) [0w; 1w; 2w; 264w; n2w s] /\ L.nb = sm.sbufs`
     by (qunabbrev_tac `L` >> qunabbrev_tac `s` >> rewrite_tac[layout_mem]) >>
+  `fids sm.sblocks = L.nc` by (qunabbrev_tac `L` >> rewrite_tac[layout_mem]) >>
   `dmod (ebound L f) (p ++ f) = SOME <| sbufs := L.nb ; ssh := s ; svars := GENLIST I L.nv ; sblocks := sm.sblocks |>`
     by (qunabbrev_tac `f` >> qunabbrev_tac `p` >> irule dmod_pre >> asm_rewrite_tac[]) >>
   `dwords (ewords (p ++ f)) = SOME (p ++ f)` by (irule ewords_dwords >> first_assum ACCEPT_TAC) >>
@@ -738,7 +817,7 @@ QED
 (* spirv_correct, of the words: what spv_enc writes means a module no thread of which reaches an undefined step, and whose finished
    dispatch writes back what FahrGPU's dispatch does. *)
 Theorem spirv_bin_correct:
-  lower_k k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
+  lower_kh T k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
   dispatch_ok k bufs handles bounds ngroups gs /\ n = ngroups * gs /\ k.shared + gs <= 4294967296 /\
   spv_k lk (LENGTH handles) = SOME sm0 /\ spv_enc sm0 = SOME ws /\ se = senv_of (lenv_of env) (LENGTH handles) /\
   (!h i. md (G h i) = buf_mem bufs (G h i)) /\ (!g i. k.shared <= i ==> md (S g i) = 0w) ==>

@@ -10,11 +10,14 @@
    dispatch binds. The threads run in FahrGPU's execution model, with the same memory words, so the IR is a target like any other. *)
 Theory gpuLir
 Ancestors
-  gpuMachine words
+  gpuMachine gpuHw machine_ieee words
 Libs
   wordsLib
 
-(* Integer operations only: a float operation is integer code by the time it is here (gpuSoft). *)
+(* A float operation is integer code by the time it is here (gpuSoft), but for the three a target may run as its own instruction
+   where its specification promises the result: LFAdd, LFSub and LFMul are binary32's, rounded to nearest even, on normal operands
+   with a normal result, and undefined otherwise (gpuHw's rte). The lowering uses them only behind a test that keeps them defined, and
+   only for a target that asks for them. *)
 Datatype: lun = LNeg | LNot
 End
 
@@ -24,6 +27,7 @@ Datatype:
        | LShl | LShrU | LShrS                  (* undefined for an amount of 32 or more *)
        | LDivU | LDivS | LRemU | LRemS         (* undefined by 0, and signed int_min by -1 *)
        | LEq | LNe | LLtU | LLtS | LLeU | LLeS
+       | LFAdd | LFSub | LFMul                 (* undefined unless the operands and the result are normal *)
 End
 
 Datatype:
@@ -90,7 +94,10 @@ Definition lbin_def:
   lbin LLtU x y = SOME (b2w (x <+ y)) /\
   lbin LLtS x y = SOME (b2w (x < y)) /\
   lbin LLeU x y = SOME (b2w (x <=+ y)) /\
-  lbin LLeS x y = SOME (b2w (x <= y))
+  lbin LLeS x y = SOME (b2w (x <= y)) /\
+  lbin LFAdd x y = rte fp32_add x y /\
+  lbin LFSub x y = rte fp32_sub x y /\
+  lbin LFMul x y = rte fp32_mul x y
 End
 
 Definition leval_def:

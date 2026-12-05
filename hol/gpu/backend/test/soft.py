@@ -200,3 +200,17 @@ def fsub(t): return seq(('LSet', t + 2, B('LXor', ('LVar', t + 2), C(SGN))), fad
 
 UN = {2: fsgn('LXor', SGN), 3: fsgn('LAnd', MAG), 4: fsqrt, 5: ftoi(False), 6: ftoi(True), 7: itof(False), 8: itof(True)}
 BIN = {19: fadd, 20: fsub, 21: fmul, 22: fdiv, 23: fcmp('LEq'), 24: fcmp('LLtS'), 25: fcmp('LLeS')}
+
+
+# The target's own instructions where the operands' exponents keep the result normal (gpuSoft's hadd_b, hsub_b, hmul_b).
+def erng(a, lo, n): return B('LLtU', B('LSub', B('LAnd', B('LShrU', ('LVar', a), C(23)), C(255)), C(lo)), C(n))
+def V(a): return ('LVar', a)
+def hadd(t):
+    return iff(B('LAnd', B('LAnd', erng(t + 1, 25, 228), erng(t + 2, 25, 228)), B('LNe', B('LXor', V(t + 1), V(t + 2)), C(SGN))),
+               ('LSet', t, B('LFAdd', V(t + 1), V(t + 2))), fadd(t))
+def hsub(t):
+    return iff(B('LAnd', B('LAnd', erng(t + 1, 25, 228), erng(t + 2, 25, 228)), B('LNe', V(t + 1), V(t + 2))),
+               ('LSet', t, B('LFSub', V(t + 1), V(t + 2))), fsub(t))
+def hmul(t):
+    return iff(B('LAnd', erng(t + 1, 64, 126), erng(t + 2, 64, 126)), ('LSet', t, B('LFMul', V(t + 1), V(t + 2))), fmul(t))
+HWBIN = {19: hadd, 20: hsub, 21: hmul}

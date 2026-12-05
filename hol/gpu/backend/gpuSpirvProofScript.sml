@@ -1531,7 +1531,7 @@ QED
 (* Whatever the workgroup memory holds at the start, no SPIR-V thread reaches an undefined step, and a finished dispatch writes back
    what FahrGPU's dispatch does. The dispatch's shape must keep the prologue's counter in 32 bits: k.shared + gs <= 2^32. *)
 Theorem spirv_correct:
-  lower_k k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
+  lower_kh T k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
   dispatch_ok k bufs handles bounds ngroups gs /\ n = ngroups * gs /\ k.shared + gs <= 4294967296 /\
   spv_k lk (LENGTH handles) = SOME sm /\ se = senv_of (lenv_of env) (LENGTH handles) /\
   (!h i. md (G h i) = buf_mem bufs (G h i)) /\ (!g i. k.shared <= i ==> md (S g i) = 0w) /\
@@ -1548,7 +1548,7 @@ Proof
   `env.handles = handles /\ env.wsize = k.shared /\ env.gs = gs` by simp[denv_def] >>
   `0 < gs` by (qpat_x_assum `fits_ir _` mp_tac >> simp[fits_ir_def]) >>
   `ienv.lwsize = k.shared /\ ienv.lgs = gs` by simp[Abbr `ienv`, lenv_of_def] >>
-  `lk.lshared = k.shared` by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, LET_THM] >> strip_tac >> gvs[]) >>
+  `lk.lshared = k.shared` by (qpat_x_assum `lower_kh _ _ _ = _` mp_tac >> simp[lower_kh_def, LET_THM] >> strip_tac >> gvs[]) >>
   sg `siso pn ss Q`
   >- (mp_tac spirv_siso >> simp[Abbr `pn`, Abbr `ss`, Abbr `Q`]) >>
   qabbrev_tac `sa0 = <| ls := (\t. PZero t (t MOD gs) (linit lk t)) ; nb := K 0 ; m := md |>` >>
@@ -1582,8 +1582,8 @@ Proof
   sg `!t. ?b. norm (kstep env) (init_thread k t) b /\ R t (linit lk t) b`
   >- (gen_tac >> qpat_assum `!x. ?y. _` (qspec_then `init_thread k t` strip_assume_tac) >>
       qexists_tac `y` >> simp[Abbr `R`] >> qexists_tac `init_thread k t` >> simp[] >>
-      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> irule lower_init >>
-      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> fs[markerTheory.Abbrev_def])
+      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> irule lower_init_h >>
+      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> fs[markerTheory.Abbrev_def] >> metis_tac[])
   >>
   conj_tac
   >- ((* no thread reaches an undefined step *)

@@ -129,7 +129,7 @@ Proof
   >- rw[tree_e_def, teval_def, leval_def, tenv_of_def, lenok_def]
   >- (rw[lenok_def] >> fs[] >> rename1 `LUn op e` >> Cases_on `op` >> simp[tree_e_def, teval_def, leval_def] >>
       Cases_on `leval ienv l e` >> simp[topv_def, lun_def])
-  >- (rw[lenok_def] >> fs[] >> rename1 `LBin op e e'` >> Cases_on `op` >> simp[tree_e_def, tree_bin_def, teval_def, leval_def] >>
+  >- (rw[lenok_def] >> fs[] >> rename1 `LBin op e e'` >> Cases_on `op` >> fs[] >> simp[tree_e_def, tree_bin_def, teval_def, leval_def] >>
       Cases_on `leval ienv l e` >> simp[] >> Cases_on `leval ienv l e'` >> simp[] >>
       simp[lbin_def, topv_def, tsopv_def, tcmpv_def, tscmpv_def, b2w_def])
   >> rw[lenok_def] >> fs[] >>
@@ -226,7 +226,7 @@ Proof
     by (rpt strip_tac >> first_x_assum drule >> simp[lenv_of_def] >> strip_tac >> irule LESS_EQ_TRANS >>
         qexists_tac `env.sizes (EL b handles)` >> simp[] >> irule MOD_LESS_EQ >> simp[]) >>
   `slenok (LENGTH handles) lk.lbody`
-    by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, LET_THM] >> strip_tac >> gvs[] >> metis_tac[lower_s_lenok]) >>
+    by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, lower_kh_def, LET_THM] >> strip_tac >> gvs[] >> metis_tac[lower_s_lenok]) >>
   `iso (pnext (lstep (lenv_of env)) k.shared gs) (treestep te k.shared) (trel (LENGTH handles))` by metis_tac[tree_iso] >>
   qspecl_then [`tinit tk te`, `treestep te k.shared`, `\a. a.tub`, `trel (LENGTH handles)`] mp_tac
     (Q.GENL [`tl0`, `tn`, `bad`, `Q`] (INST_TYPE [alpha |-> ``:tthread``] (SPEC_ALL iso_correct))) >>

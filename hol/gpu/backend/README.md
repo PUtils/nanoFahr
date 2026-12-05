@@ -9,7 +9,7 @@ what has run on which driver.
 | [`gpuBackendScript.sml`](gpuBackendScript.sml) | **The standard**, for any target: `sim`, one thread simulating another, and `sim_dispatch`, which gives a target's finished runs `dispatch`'s buffers |
 | [`gpuIsoScript.sml`](gpuIsoScript.sml), [`gpuSisoScript.sml`](gpuSisoScript.sml) | Two threads in step, without and with local steps between |
 | [`gpuLirScript.sml`](gpuLirScript.sml), [`gpuLowerScript.sml`](gpuLowerScript.sml) | **The IR,** where what shader languages leave undefined is undefined, and the lowering to it, which writes out the guards and the float operations: `lower_correct`. It refuses no kernel: `lower_total` |
-| [`gpuSoftScript.sml`](gpuSoftScript.sml) | **The float operations** as IR code on 32-bit integers, each proved to give `machine_ieee`'s bits: `soft_un_correct`, `soft_bin_correct` |
+| [`gpuSoftScript.sml`](gpuSoftScript.sml) | **The float operations** as IR code on 32-bit integers, each proved to give `machine_ieee`'s bits: `soft_un_correct`, `soft_bin_correct`. For a target that may use its own float instructions, addition, subtraction and multiplication test the operands first: `hadd_run`, `hsub_run`, `hmul_run` |
 | [`gpuPrologueScript.sml`](gpuPrologueScript.sml) | Zeroing workgroup memory behind a barrier makes undefined memory as good as zeroed: `prologue_runs` |
 | [`gpuMslScript.sml`](gpuMslScript.sml), [`gpuMslProofScript.sml`](gpuMslProofScript.sml) | **MSL:** model, printer, `msl_correct` |
 | [`gpuSpirvScript.sml`](gpuSpirvScript.sml), [`gpuSpirvProofScript.sml`](gpuSpirvProofScript.sml) | **SPIR-V:** model, module builder, `spirv_correct` |
@@ -25,8 +25,12 @@ and the workgroup size to add up to at most 2^32.
 **Not proved:** that each model reads its language's specification rightly, that a language's memory model gives the results of
 interleavings for dispatches that keep the rules, and the three text printers.
 
-**Floats use no float instruction.** The code written for them is integers only, so a GPU that flushes subnormals, fuses `a * b + c`,
-divides inexactly or makes its own NaNs computes the same bits, and no target's model says anything about floats. Its cost is in
+**Floats are integer code, but for SPIR-V's addition, subtraction and multiplication.** The integer code means a GPU that flushes
+subnormals, fuses `a * b + c`, divides inexactly or makes its own NaNs computes the same bits. The SPIR-V backend (`lower_kh T`) uses
+OpFAdd, OpFSub and OpFMul where both operands' exponents keep the result normal; its model reads them as rounded to nearest even
+there and undefined elsewhere ([`../float/gpuHwScript.sml`](../float/gpuHwScript.sml): `rte_add`, `rte_sub`, `rte_mul`), and the
+module declares `RoundingModeRTE` and decorates them `NoContraction`, so it needs a device with `shaderRoundingModeRTEFloat32`. MSL,
+WGSL and HLSL (`lower_k`) stay integer code. The cost of each is in
 [graphics.md](../../../docs/design/graphics.md#what-exactness-costs-on-a-gpu).
 
 [`test`](test) runs code written by these definitions on real drivers: `check_gpu.py` on random kernels (`--floats` for float

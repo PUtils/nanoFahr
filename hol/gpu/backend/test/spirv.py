@@ -17,6 +17,7 @@ SELECT, CBARRIER = 169, 224
 LOOPMERGE, SELMERGE, LABEL, BRANCH, BRCOND, RETURN = 246, 247, 248, 249, 250, 253
 BIN = {'LAdd': 128, 'LSub': 130, 'LMul': 132, 'LDivU': 134, 'LDivS': 135, 'LRemU': 137, 'LRemS': 138,
        'LShl': 196, 'LShrU': 194, 'LShrS': 195, 'LOr': 197, 'LXor': 198, 'LAnd': 199}
+FOP = {'LFAdd': 129, 'LFSub': 131, 'LFMul': 133}
 CMP = {'LEq': 170, 'LNe': 171, 'LLtU': 176, 'LLtS': 177, 'LLeU': 178, 'LLeS': 179}
 UN = {'LNeg': 126, 'LNot': 200}
 AOP = [234, 237, 239, 236, 238, 240, 241, 242]          # gpuMachine's aop order: add umin umax smin smax and or xor
@@ -113,6 +114,7 @@ def module(lk, nh):
     p_shu = m.ty('p_shu', TPTR, SC_WORKGROUP, u)
     sh = m.val('sh', VAR, p_sh, SC_WORKGROUP)
 
+    floats = []
     main = m.id()
     m.ins(m.code, FUNC, void, main, 0, fty)
     m.ins(m.code, LABEL, m.id())
@@ -144,6 +146,12 @@ def module(lk, nh):
             cc, x, y = exp(e[1]), exp(e[2]), exp(e[3])
             return m.op(SELECT, u, test(cc), x, y)
         x, y = exp(e[2]), exp(e[3])
+        if e[1] in FOP:
+            fl = m.ty('float', 22, 32)
+            r = m.op(FOP[e[1]], fl, m.op(124, fl, x), m.op(124, fl, y))
+            m.ins(m.dec, DECORATE, r, 42)              # NoContraction
+            floats.append(r)
+            return m.op(124, u, r)
         if e[1] in BIN: return m.op(BIN[e[1]], u, x, y)
         return word(m.op(CMP[e[1]], b, x, y))
 
@@ -194,9 +202,13 @@ def module(lk, nh):
     m.ins(m.code, FUNCEND)
 
     m.ins(m.head, CAP, 1)                              # Shader
+    if floats:
+        m.ins(m.head, CAP, 4467)                       # RoundingModeRTE
+        m.ins(m.head, 10, string('SPV_KHR_float_controls'))
     m.ins(m.head, MEMMODEL, 0, 1)                      # Logical GLSL450
     m.ins(m.head, ENTRY, 5, main, string('main'), *builtins.values())
     m.ins(m.head, EXECMODE, main, 17, 1, 1, 1)         # LocalSize, overridden by WorkgroupSize
+    if floats: m.ins(m.head, EXECMODE, main, 4462, 32)  # RoundingModeRTE for 32 bits
     return struct.pack('<%dI' % (m.bound and len(m.words())), *m.words())
 
 

@@ -15,11 +15,15 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
   random kernels with float operations among the integer ones (`--floats --count 60 --seed 7`). The expected values are numpy's.
 - **fahrdraw's** two rendering kernels, on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`).
 
+The SPIR-V modules use the GPU's own float addition, subtraction and multiplication where their result is exact
+([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. The other backends use the
+integer code throughout.
+
 | Backend | Through | Integer kernels | Float operations | fahrdraw's kernels |
 |---|---|---|---|---|
 | SPIR-V | KosmicKrisp, Vulkan on Metal | Equal | Equal | Equal |
-| SPIR-V | lavapipe, Vulkan on the CPU | Equal | Equal | Not run |
-| SPIR-V | MoltenVK, Vulkan on Metal | Equal | Equal | Not run |
+| SPIR-V | lavapipe, Vulkan on the CPU | Equal | Equal | Equal |
+| SPIR-V | MoltenVK, Vulkan on Metal | Equal | Equal | Equal |
 | MSL | Metal | Equal | Equal | Equal |
 | WGSL | wgpu on Metal | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal | Equal |

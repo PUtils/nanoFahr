@@ -81,7 +81,8 @@ which kernels do, since all threads start at the body.
 - **The dispatch frame theorem**, that a dispatch changes only the buffers it names, which the two-machine proof needs.
 - **Testing.** The arithmetic has been evaluated on a few values, not run against a conformance suite.
 - **The GPU backends** (step 5) are in [`backend`](backend/README.md), proved against `dispatch`, floats included.
-- **Binary32 on integers** (`gpuRound`, `gpuFloat`, `gpuFix`), which the interpreter and the GPU backends share, is in [`float`](float).
+- **Binary32 on integers** (`gpuRound`, `gpuFloat`, `gpuFix`), which the interpreter and the GPU backends share, and when a GPU's own
+  float instruction gives the same bits (`gpuHw`), are in [`float`](float).
 - **The interpreter** (step 2) is in [`interp`](interp/README.md), proved against `dispatch`, floats and the loader included; what
   writes the buffer table, the bounds and the buffers is the channel's, step 3.
 

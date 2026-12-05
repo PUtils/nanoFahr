@@ -6,7 +6,7 @@
    leaves its result in variable t, and changes only variables t to t + 10. *)
 Theory gpuSoft
 Ancestors
-  gpuMachine gpuLir machine_ieee gpuRound gpuFloat gpuFix words arithmetic bit logroot combin
+  gpuMachine gpuLir machine_ieee gpuRound gpuFloat gpuFix gpuHw words arithmetic bit logroot combin
 Libs
   wordsLib blastLib
 
@@ -293,6 +293,34 @@ Definition fsgn_b_def:
          (LSet t (LSel (LBin LLtU (C 0x7F800000w) (LBin LAnd (V (t + 2)) (C 0x7FFFFFFFw))) (C 0x7FC00000w) (V (t + 2))))
 End
 
+(* ---- The target's own instructions, where the operands keep them exact ----
+
+   For a target whose float instructions are read as gpuHw's rte (gpuLir's LFAdd, LFSub, LFMul), the block tests what gpuHw's hadd_ok,
+   hsub_ok and hmul_ok ask of the operands and uses the instruction when they hold, the integer code otherwise. *)
+
+(* The exponent field of variable a is in [lo, lo + n). *)
+Definition erng_def:
+  erng a lo n = LBin LLtU (LBin LSub (LBin LAnd (LBin LShrU (V a) (C 23w)) (C 255w)) (C lo)) (C n)
+End
+
+Definition hadd_b_def:
+  hadd_b t =
+    LIf (LBin LAnd (LBin LAnd (erng (t + 1) 25w 228w) (erng (t + 2) 25w 228w))
+                   (LBin LNe (LBin LXor (V (t + 1)) (V (t + 2))) (C 0x80000000w)))
+        (LSet t (LBin LFAdd (V (t + 1)) (V (t + 2)))) (fadd_b t)
+End
+
+Definition hsub_b_def:
+  hsub_b t =
+    LIf (LBin LAnd (LBin LAnd (erng (t + 1) 25w 228w) (erng (t + 2) 25w 228w)) (LBin LNe (V (t + 1)) (V (t + 2))))
+        (LSet t (LBin LFSub (V (t + 1)) (V (t + 2)))) (fsub_b t)
+End
+
+Definition hmul_b_def:
+  hmul_b t =
+    LIf (LBin LAnd (erng (t + 1) 64w 126w) (erng (t + 2) 64w 126w)) (LSet t (LBin LFMul (V (t + 1)) (V (t + 2)))) (fmul_b t)
+End
+
 Definition soft_un_def:
   soft_un FNeg = SOME (fsgn_b LXor 0x80000000w) /\
   soft_un FAbs = SOME (fsgn_b LAnd 0x7FFFFFFFw) /\
@@ -304,15 +332,16 @@ Definition soft_un_def:
   soft_un _ = NONE
 End
 
+(* hw: whether the target's own addition, subtraction and multiplication may be used. *)
 Definition soft_bin_def:
-  soft_bin FAdd = SOME fadd_b /\
-  soft_bin FSub = SOME fsub_b /\
-  soft_bin FMul = SOME fmul_b /\
-  soft_bin FDiv = SOME fdiv_b /\
-  soft_bin FEq = SOME (fcmp_b LEq) /\
-  soft_bin FLt = SOME (fcmp_b LLtS) /\
-  soft_bin FLe = SOME (fcmp_b LLeS) /\
-  soft_bin _ = NONE
+  soft_bin hw FAdd = SOME (if hw then hadd_b else fadd_b) /\
+  soft_bin hw FSub = SOME (if hw then hsub_b else fsub_b) /\
+  soft_bin hw FMul = SOME (if hw then hmul_b else fmul_b) /\
+  soft_bin hw FDiv = SOME fdiv_b /\
+  soft_bin hw FEq = SOME (fcmp_b LEq) /\
+  soft_bin hw FLt = SOME (fcmp_b LLtS) /\
+  soft_bin hw FLe = SOME (fcmp_b LLeS) /\
+  soft_bin hw _ = NONE
 End
 
 (* ---- Words as numbers below 2^32 ---- *)
@@ -1769,18 +1798,87 @@ Proof
   >> rewrite_tac[GSYM (cj 2 itof_correct)] >> irule itof_run >> REFL_TAC
 QED
 
+(* ---- The guarded instructions ---- *)
+
+Theorem fexp_w[local]:
+  fexp x = w2n ((x >>> 23) && 255w : word32)
+Proof
+  rewrite_tac[fexp_def, w2n_lsr] >> `255w : word32 = n2w (2 ** 8 - 1)` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  `x >>> 23 = n2w (w2n x DIV 2 ** 23) : word32` by rewrite_tac[GSYM w2n_lsr, n2w_w2n] >> pop_assum SUBST1_TAC >>
+  rewrite_tac[WORD_AND_EXP_SUB1] >> simp[] >> `w2n x DIV 8388608 MOD 256 < 256` by simp[] >> decide_tac
+QED
+
+Theorem erng_bits[local]:
+  (((x >>> 23) && 255w) - 25w <+ 228w : word32 <=> 25 <= fexp x /\ fexp x < 253) /\
+  (((x >>> 23) && 255w) - 64w <+ 126w : word32 <=> 64 <= fexp x /\ fexp x < 190)
+Proof
+  rewrite_tac[fexp_w] >>
+  `!f : word32. (f - 25w <+ 228w <=> 25w <=+ f /\ f <+ 253w) /\ (f - 64w <+ 126w <=> 64w <=+ f /\ f <+ 190w)` by BBLAST_TAC >>
+  asm_rewrite_tac[WORD_LS, WORD_LO] >> simp[]
+QED
+
+Theorem b2w_and[local]:
+  (b2w p && b2w q : word32) = b2w (p /\ q)
+Proof
+  Cases_on `p` >> Cases_on `q` >> EVAL_TAC
+QED
+
+Theorem erng_eval[local]:
+  leval env th (erng a 25w 228w) = SOME (b2w (25 <= fexp (th.vars a) /\ fexp (th.vars a) < 253)) /\
+  leval env th (erng a 64w 126w) = SOME (b2w (64 <= fexp (th.vars a) /\ fexp (th.vars a) < 190))
+Proof
+  rewrite_tac[erng_def, leval_def] >>
+  simp_tac (std_ss ++ numSimps.REDUCE_ss) [lbin_def, EVAL ``w2n (23w : word32)``, pairTheory.pair_case_thm, optionTheory.option_case_def] >>
+  rewrite_tac[erng_bits]
+QED
+
+Theorem hadd_run:
+  th.vars (t + 1) = x /\ th.vars (t + 2) = y ==> ?th1. lblk env (hadd_b t) th = SOME th1 /\ th1.vars t = fadd_w x y
+Proof
+  strip_tac >> Cases_on `hadd_ok x y`
+  >- (`rte fp32_add x y = SOME (fadd_w x y)` by (drule rte_add >> rewrite_tac[fadd_w_correct]) >>
+      fs[hadd_ok_def] >> simp[hadd_b_def, lblk_def, leval_def, lbin_def, erng_eval, b2w_and, b2w_ne0, setvar_def]) >>
+  `lblk env (hadd_b t) th = lblk env (fadd_b t) th` suffices_by (disch_then SUBST1_TAC >> irule fadd_run >> asm_rewrite_tac[]) >>
+  fs[hadd_ok_def] >> simp[hadd_b_def, lblk_def, leval_def, lbin_def, erng_eval, b2w_and, b2w_ne0]
+QED
+
+Theorem hsub_run:
+  th.vars (t + 1) = x /\ th.vars (t + 2) = y ==>
+  ?th1. lblk env (hsub_b t) th = SOME th1 /\ th1.vars t = fadd_w x (y ?? 0x80000000w)
+Proof
+  strip_tac >> Cases_on `hsub_ok x y`
+  >- (`rte fp32_sub x y = SOME (fadd_w x (y ?? 0x80000000w))` by (drule rte_sub >> rewrite_tac[fsub_add, fadd_w_correct]) >>
+      fs[hsub_ok_def] >> simp[hsub_b_def, lblk_def, leval_def, lbin_def, erng_eval, b2w_and, b2w_ne0, setvar_def]) >>
+  `lblk env (hsub_b t) th = lblk env (fsub_b t) th` suffices_by (disch_then SUBST1_TAC >> irule fsub_run >> asm_rewrite_tac[]) >>
+  fs[hsub_ok_def] >> simp[hsub_b_def, lblk_def, leval_def, lbin_def, erng_eval, b2w_and, b2w_ne0]
+QED
+
+Theorem hmul_run:
+  th.vars (t + 1) = x /\ th.vars (t + 2) = y ==> ?th1. lblk env (hmul_b t) th = SOME th1 /\ th1.vars t = fmul_w x y
+Proof
+  strip_tac >> Cases_on `hmul_ok x y`
+  >- (`rte fp32_mul x y = SOME (fmul_w x y)` by (drule rte_mul >> rewrite_tac[fmul_w_correct]) >>
+      fs[hmul_ok_def] >> simp[hmul_b_def, lblk_def, leval_def, lbin_def, erng_eval, b2w_and, b2w_ne0, setvar_def]) >>
+  `lblk env (hmul_b t) th = lblk env (fmul_b t) th` suffices_by (disch_then SUBST1_TAC >> irule fmul_run >> asm_rewrite_tac[]) >>
+  fs[hmul_ok_def] >> simp[hmul_b_def, lblk_def, leval_def, lbin_def, erng_eval, b2w_and, b2w_ne0]
+QED
+
 Theorem soft_bin_correct:
-  soft_bin op = SOME blk /\ th.vars (t + 1) = x /\ th.vars (t + 2) = y ==>
+  soft_bin hw op = SOME blk /\ th.vars (t + 1) = x /\ th.vars (t + 2) = y ==>
   ?th1. lblk env (blk t) th = SOME th1 /\ th1.vars t = binop op x y
 Proof
-  Cases_on `op` >> rw[soft_bin_def] >> rewrite_tac[binop_def]
-  >- (rewrite_tac[GSYM fadd_w_correct] >> irule fadd_run >> rewrite_tac[])
-  >- (rewrite_tac[fsub_add, GSYM fadd_w_correct] >> irule fsub_run >> rewrite_tac[])
-  >- (rewrite_tac[GSYM fmul_w_correct] >> irule fmul_run >> rewrite_tac[])
-  >- (rewrite_tac[GSYM fdiv_w_correct] >> irule fdiv_run >> rewrite_tac[])
-  >- (inst_tac [`op` |-> `LEq`, `x` |-> `th.vars (t + 1)`, `y` |-> `th.vars (t + 2)`] fcmp_run >> simp[])
-  >- (inst_tac [`op` |-> `LLtS`, `x` |-> `th.vars (t + 1)`, `y` |-> `th.vars (t + 2)`] fcmp_run >> simp[])
-  >> inst_tac [`op` |-> `LLeS`, `x` |-> `th.vars (t + 1)`, `y` |-> `th.vars (t + 2)`] fcmp_run >> simp[]
+  Cases_on `op` >> rw[soft_bin_def] >> rewrite_tac[binop_def] >>
+  FIRST (map (fn tac => tac >> NO_TAC)
+    [rewrite_tac[GSYM fadd_w_correct] >> irule hadd_run >> rewrite_tac[],
+     rewrite_tac[GSYM fadd_w_correct] >> irule fadd_run >> rewrite_tac[],
+     rewrite_tac[fsub_add, GSYM fadd_w_correct] >> irule hsub_run >> rewrite_tac[],
+     rewrite_tac[fsub_add, GSYM fadd_w_correct] >> irule fsub_run >> rewrite_tac[],
+     rewrite_tac[GSYM fmul_w_correct] >> irule hmul_run >> rewrite_tac[],
+     rewrite_tac[GSYM fmul_w_correct] >> irule fmul_run >> rewrite_tac[],
+     rewrite_tac[GSYM fdiv_w_correct] >> irule fdiv_run >> rewrite_tac[],
+     inst_tac [`op` |-> `LEq`, `x` |-> `th.vars (t + 1)`, `y` |-> `th.vars (t + 2)`] fcmp_run >> simp[],
+     inst_tac [`op` |-> `LLtS`, `x` |-> `th.vars (t + 1)`, `y` |-> `th.vars (t + 2)`] fcmp_run >> simp[],
+     inst_tac [`op` |-> `LLeS`, `x` |-> `th.vars (t + 1)`, `y` |-> `th.vars (t + 2)`] fcmp_run >> simp[]])
 QED
 
 (* ---- What the blocks set ---- *)
@@ -1797,12 +1895,12 @@ Proof
   Induct >> rw[within_def] >> res_tac >> fs[]
 QED
 
-val within_thms = [within_def, within_roots, fsgn_b_def, fsqrt_b_def, ftoi_b_def, itof_b_def, fadd_b_def, fsub_b_def, fmul_b_def, fdiv_b_def,
+val within_thms = [within_def, within_roots, hadd_b_def, hsub_b_def, hmul_b_def, fsgn_b_def, fsqrt_b_def, ftoi_b_def, itof_b_def, fadd_b_def, fsub_b_def, fmul_b_def, fdiv_b_def,
                    fcmp_b_def, rnd_b_def, mags_def, mulm_def, divm_def, digit_def, sqrtm_def, root_def, addm_def, unpack_def, unfin_def,
                    norm_def, nst_def];
 
 Theorem soft_within:
-  (soft_un op = SOME blk ==> within t (t + 11) (blk t)) /\ (soft_bin bop = SOME blk ==> within t (t + 11) (blk t))
+  (soft_un op = SOME blk ==> within t (t + 11) (blk t)) /\ (soft_bin hw bop = SOME blk ==> within t (t + 11) (blk t))
 Proof
   conj_tac >- (Cases_on `op` >> rw[soft_un_def] >> simp within_thms) >>
   Cases_on `bop` >> rw[soft_bin_def] >> simp within_thms

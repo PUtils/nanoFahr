@@ -355,10 +355,11 @@ leaves undefined, and a finished dispatch leaves the buffers `dispatch` gives. W
 ways, since the structured code emitted means the same in both. SPIR-V is proved down to the words of the binary: what the encoder
 writes decodes to the module the proof is about. MSL, WGSL and HLSL are printed as text, and the printers are read, not proved.
 
-**Floats are integer code.** The lowering writes each float operation out on 32-bit integers (`gpuSoft`), proved to give binary32's
-bits, and no shader it produces holds a float instruction. So a target's model has no floats in it, what a GPU does to them cannot
-reach a result, and no kernel is refused for its floats. It is slower than the hardware's floats; the
-[next section](#what-exactness-costs-on-a-gpu) has how much, and the way to the hardware's.
+**Floats are integer code, except where SPIR-V promises the result.** The lowering writes each float operation out on 32-bit integers
+(`gpuSoft`), proved to give binary32's bits, so what a GPU does to floats cannot reach a result and no kernel is refused for its
+floats. For SPIR-V alone, addition, subtraction and multiplication use the GPU's own instruction when the operands' exponents keep
+the result normal, and the integer code otherwise; the [next section](#what-exactness-costs-on-a-gpu) has why only there, and what
+each costs.
 
 **Drawing** is kernels writing a buffer that `present` shows: rasterization by tiles, sampling and blending, in a rendering library over
 FahrGPU, with every rule exact. The library's command format is language-neutral, so that ENOUGH!'s mix of languages in one game, through
@@ -369,8 +370,8 @@ the web runtime, all speak it. Frames are presented from GPU buffers and never c
 FahrGPU gives the same bits everywhere, and GPU APIs do not promise that. The SPIR-V and WGSL specifications allow division to be
 2.5 ULP off and square root to be approximate, let subnormals be flushed to zero, let `a * b + c` be fused into one rounding, and leave
 some integer cases undefined. So the translator writes out what the hardware does not guarantee. Each row is a cost a kernel pays on
-a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; today all of them
-are integer code instead:
+a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; outside SPIR-V's
+addition, subtraction and multiplication they are integer code instead:
 
 | What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
 |---|---|---|---|
@@ -399,20 +400,33 @@ That is 10 to 24 billion operations a second on that GPU: enough for a kernel wi
 floats. The hardware's loops, with Metal's default fast math, gave other bits
 than binary32's in every case but the first.
 
-**The faster way, not built,** is the hardware's operation when the operands' exponents rule out a subnormal or overflowing result, and
-the integer code otherwise. A prototype of it on Metal, with fused and fast math off and `precise::sqrt`, matched binary32 on the edge
-pairs and 90,000 random pairs for each operation. It took 5 to 11 times less time than the integer code in the loops above, and 2 to 3
-times as long as the hardware's loops with fast math. Operands outside the range still cost what the integer code does. It would rest
-on what each specification promises for normal operands and results:
+**The hardware's floats where they are exact.** The SPIR-V backend uses OpFAdd, OpFSub and OpFMul when both operands' exponent fields
+are in a range that keeps every result normal (25 to 252 for addition and subtraction, with a nonzero result, and 64 to 189 for
+multiplication), and the integer code otherwise. Its model reads the Vulkan specification as promising, with the `RoundingModeRTE`
+execution mode and `NoContraction`, the result rounded to nearest even when the operands and the result are normal, and leaves every
+other case undefined (`gpuHw`'s `rte`); `gpuHw` proves the ranges keep the instruction inside that promise and equal to the integer
+code's result, so `spirv_correct` holds as before. It needs the device's `shaderRoundingModeRTEFloat32`, which every Vulkan driver
+tested here has; the host is to use the integer-only module on a device without it. Against the integer code, on this Mac's GPU:
+
+| Loop | KosmicKrisp | MoltenVK |
+|---|---|---|
+| `a = a + y` | 4 to 5 times faster | 2 times faster |
+| `a = a * x` | 5 times faster | 2 times faster |
+| `a = a * x + y` | 7 times faster | 2 times faster |
+| `a = y / (a + y)`, `a = sqrt(a + y)` | 1.2 to 1.3 times faster | 1.2 times faster |
+
+Division and square root stay integer code, so only their addition gains. Operands outside the ranges cost what the integer code
+does. A prototype on Metal (fast and fused math off, `precise::sqrt`) gave the same bits for all five operations. The other targets
+stay integer code, because their specifications promise less, or have not been read for this:
 
 | Target | Add, subtract, multiply | Divide, square root |
 |---|---|---|
-| SPIR-V for Vulkan | Nearest even only with the `RoundingModeRTE` execution mode, which a device may lack, and `NoContraction` against fusing | Not exact: 2.5 ULP for division |
+| SPIR-V for Vulkan | **Used:** nearest even with `RoundingModeRTE`, which a device may lack, and `NoContraction` against fusing | Not exact: 2.5 ULP for division |
 | HLSL on D3D | Nearest even, in the D3D11.3 functional specification; what `precise` promises against fusing is still to be read | Not exact |
-| WGSL | No rounding direction is promised, so they stay integer code | Not exact |
+| WGSL | No rounding direction is promised | Not exact |
 | MSL | Still to be read | Still to be read |
 
-So each target's model would have to say what its float instructions promise, which today none has to. The exactness is not optional: a backend that skipped any row
+The exactness is not optional: a backend that skipped any row
 would give a different frame on a different card, which is what the design exists to rule out.
 
 ## How much a program trusts the GPU
@@ -529,8 +543,9 @@ We still test the vendors' side, because a bug is ours to notice even when it is
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
 5. **The GPU backends.** The translations to SPIR-V, MSL, WGSL and HLSL are **done and proved**, floats included
-   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). Left: the hardware's
-   floats where they are exact, each API's host code, and the chooser.
+   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). SPIR-V uses the
+   hardware's addition, subtraction and multiplication where they are exact. Left: the same for the other targets where their
+   specifications allow it, each API's host code, and the chooser.
 6. Compilers to FahrGPU from Fahr and the other languages ENOUGH! will mix.
 
 ## Problems still open

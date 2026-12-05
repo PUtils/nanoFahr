@@ -218,6 +218,7 @@ Definition tree_bin_def:
     | LDivU => TBin TDiv x y | LRemU => TBin TMod x y | LDivS => TSBin TSDiv x y | LRemS => TSBin TSMod x y
     | LEq => TCmp TEq x y | LNe => TCmp TNe x y | LLtU => TCmp TLt x y | LLeU => TCmp TLe x y
     | LLtS => TSCmp TLt x y | LLeS => TSCmp TLe x y
+    | LFAdd => TBin TPlus x y | LFSub => TBin TPlus x y | LFMul => TBin TPlus x y   (* never: lenok, tree_correct *)
 End
 
 Definition tree_e_def:

@@ -55,7 +55,8 @@ def lower_e(rb, t, e):
     p1, x1, t1 = lower_e(rb, t, e[2])
     p2, x2, t2 = lower_e(rb, t1, e[3])
     if e[1] < len(BIN): return nseq(p1, p2), lower_bin(e[1], x1, x2), t2
-    return (nseq(nseq(p1, p2), ('LSeq', ('LSet', t2 + 1, x1), ('LSeq', ('LSet', t2 + 2, x2), soft.BIN[e[1]](t2)))),
+    blk = (soft.HWBIN if HW and e[1] in soft.HWBIN else soft.BIN)[e[1]]
+    return (nseq(nseq(p1, p2), ('LSeq', ('LSet', t2 + 1, x1), ('LSeq', ('LSet', t2 + 2, x2), blk(t2)))),
             ('LVar', t2), t2 + 1)
 
 
@@ -139,7 +140,13 @@ def sregs(s):
     return 0
 
 
-def lower_k(body, shared, nh):
-    """The IR kernel (body, shared) for a dispatch that binds nh buffers."""
+HW = False
+
+
+def lower_k(body, shared, nh, hw=False):
+    """The IR kernel (body, shared) for a dispatch that binds nh buffers; hw: the target's own float add, sub and mul where exact
+    (gpuLower's lower_kh), as for SPIR-V."""
+    global HW
+    HW = hw
     rb = sregs(body) + 1
     return lower_s(rb, rb + stemps(body), nh, shared, 0, body), shared

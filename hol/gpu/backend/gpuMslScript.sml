@@ -233,7 +233,8 @@ Definition msl_e_def:
      | LShl => MBin MShl x y | LShrU => MBin MShr x y | LShrS => MSBin MSShr x y
      | LDivU => MBin MDiv x y | LRemU => MBin MMod x y | LDivS => MSBin MSDiv x y | LRemS => MSBin MSMod x y
      | LEq => MCmp MEq x y | LNe => MCmp MNe x y | LLtU => MCmp MLt x y | LLeU => MCmp MLe x y
-     | LLtS => MSCmp MLt x y | LLeS => MSCmp MLe x y) /\
+     | LLtS => MSCmp MLt x y | LLeS => MSCmp MLe x y
+     | LFAdd => MBin MPlus x y | LFSub => MBin MPlus x y | LFMul => MBin MPlus x y) /\  (* never: lenok, msl_correct *)
   msl_e nh (LSel c a b) = MSelect (msl_e nh b) (msl_e nh a) (msl_e nh c)
 End
 

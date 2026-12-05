@@ -20,11 +20,11 @@ Definition menv_of_def:
        mgs := ienv.lgs ; mngroups := ienv.lngroups |>
 End
 
-(* An IR expression reads only the lengths of bound buffers. *)
+(* An IR expression reads only the lengths of bound buffers, and uses none of the float instructions MSL is not trusted with. *)
 Definition lenok_def:
   (lenok nh (LLen b) <=> b < nh) /\
   (lenok nh (LUn op e) <=> lenok nh e) /\
-  (lenok nh (LBin op a b) <=> lenok nh a /\ lenok nh b) /\
+  (lenok nh (LBin op a b) <=> op <> LFAdd /\ op <> LFSub /\ op <> LFMul /\ lenok nh a /\ lenok nh b) /\
   (lenok nh (LSel c a b) <=> lenok nh c /\ lenok nh a /\ lenok nh b) /\
   (lenok nh _ <=> T)
 End
@@ -150,14 +150,14 @@ val block_defs = [slenok_def, lenok_def, slenok_roots, infq_def, eqc_def, lo16_d
                   digit_def, sqrtm_def, root_def, addm_def, unpack_def, unfin_def, norm_def, nst_def];
 
 Theorem soft_slenok:
-  (soft_un op = SOME blk ==> slenok nh (blk t)) /\ (soft_bin bop = SOME blk ==> slenok nh (blk t))
+  (soft_un op = SOME blk ==> slenok nh (blk t)) /\ (soft_bin F bop = SOME blk ==> slenok nh (blk t))
 Proof
   conj_tac >- (Cases_on `op` >> rw[soft_un_def] >> simp block_defs) >>
   Cases_on `bop` >> rw[soft_bin_def] >> simp block_defs
 QED
 
 Theorem lower_e_lenok:
-  !e t p x t1. lower_e rb cb t e = SOME (p, x, t1) ==> slenok nh p /\ lenok nh x
+  !e t p x t1. lower_e F rb cb t e = SOME (p, x, t1) ==> slenok nh p /\ lenok nh x
 Proof
   Induct >> simp[lower_e_def, AllCaseEqs()] >> rpt gen_tac >> strip_tac >> gvs[slenok_def, lenok_def] >> res_tac >> simp[] >>
   TRY (metis_tac[soft_slenok]) >>
@@ -165,13 +165,13 @@ Proof
 QED
 
 Theorem lower_e2_lenok:
-  lower_e2 rb cb e1 e2 = SOME (p, x, v) ==> slenok nh p /\ lenok nh x /\ lenok nh v
+  lower_e2 F rb cb e1 e2 = SOME (p, x, v) ==> slenok nh p /\ lenok nh x /\ lenok nh v
 Proof
   rw[lower_e2_def, AllCaseEqs()] >> imp_res_tac lower_e_lenok >> simp[]
 QED
 
 Theorem lower_s_lenok:
-  !s d ls. lower_s rb cb nh ws d s = SOME ls ==> slenok nh ls
+  !s d ls. lower_s F rb cb nh ws d s = SOME ls ==> slenok nh ls
 Proof
   `!sp lsp x. lspace_of nh sp = SOME lsp /\ lenok nh x ==> lenok nh (inside ws lsp x)`
     by (Cases >> rw[lspace_of_def, inside_def, len_of_def, lenok_def] >> simp[lenok_def, len_of_def]) >>
@@ -237,8 +237,8 @@ Proof
   `env.handles = handles /\ env.wsize = ws /\ env.gs = gs` by simp[denv_def, Abbr `ws`] >>
   `0 < gs` by (qpat_x_assum `fits_ir _` mp_tac >> simp[fits_ir_def]) >>
   `me.mgs = gs /\ (lenv_of env).lwsize = ws` by simp[menv_of_def, lenv_of_def] >>
-  `lk.lshared = ws /\ ?rb cb. lower_s rb cb nh ws 0 k.body = SOME lk.lbody`
-    by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, LET_THM, Abbr `ws`, Abbr `nh`] >> strip_tac >> gvs[] >>
+  `lk.lshared = ws /\ ?rb cb. lower_s F rb cb nh ws 0 k.body = SOME lk.lbody`
+    by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, lower_kh_def, LET_THM, Abbr `ws`, Abbr `nh`] >> strip_tac >> gvs[] >>
         metis_tac[]) >>
   (* the full threads, and the prologue around the threads past it *)
   qabbrev_tac `sw0 = <| ls := (\t. PZero t (t MOD gs) (mbody mk t)) ; nb := K 0 ; m := md |>` >>
@@ -278,7 +278,7 @@ Proof
     by (gen_tac >> qpat_assum `!x. ?y. _` (qspec_then `init_thread k t` strip_assume_tac) >>
         qexists_tac `y` >> asm_rewrite_tac[] >> simp[Abbr `R'`, Abbr `R`] >> qexists_tac `linit lk t` >>
         rw[mrel_def, mbody_def, msl_k_def, linit_def, mfr_def, frok_def]
-        >- (qpat_assum `lower_s _ _ _ _ _ _ = _` assume_tac >> drule lower_s_lenok >> simp[]) >>
+        >- (qpat_assum `lower_s _ _ _ _ _ _ _ = _` assume_tac >> drule lower_s_lenok >> simp[]) >>
         qexists_tac `init_thread k t` >> qpat_x_assum `env = _` (assume_tac o SYM) >> asm_rewrite_tac[] >>
         `lrel (sregs k.body + 1) env t (linit lk t) (init_thread k t)` by (irule lower_init >> simp[Abbr `nh`]) >>
         fs[linit_def]) >>

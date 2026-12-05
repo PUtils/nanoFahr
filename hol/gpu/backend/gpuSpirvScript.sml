@@ -18,6 +18,11 @@
      already computed;
    - OpShiftLeftLogical, OpShiftRightLogical, OpShiftRightArithmetic: undefined for a shift of 32 or more;
    - OpUDiv, OpUMod by 0, OpSDiv, OpSRem by 0 or of INT_MIN by -1: undefined; OpSDiv truncates, OpSRem has the dividend's sign;
+   - OpFAdd, OpFSub, OpFMul on %float, in a module with the RoundingModeRTE execution mode for 32 bits (which needs the device's
+     shaderRoundingModeRTEFloat32) and decorated NoContraction: correctly rounded, to nearest even. Where an operand or the result
+     is not normal the device may flush it to zero, drop a zero's sign or assume no infinity or NaN, so the model leaves the step
+     undefined there (gpuHw's rte). The model's SFAdd, SFSub and SFMul are such an instruction between two OpBitcasts of the
+     operands to %float and one of the result back to %uint, which keep the bits;
    - OpAccessChain into a runtime array or the Workgroup array: undefined outside it (robustBufferAccess not relied on);
    - Workgroup memory without an initializer is undefined at entry;
    - OpControlBarrier with Workgroup execution and memory scope, AcquireRelease | WorkgroupMemory, must be reached in dynamically
@@ -29,7 +34,7 @@
    The self-tests check those against the interpreter on three drivers. *)
 Theory gpuSpirv
 Ancestors
-  gpuMachine gpuLir words
+  gpuMachine gpuLir gpuHw machine_ieee words
 Libs
   wordsLib
 
@@ -40,6 +45,7 @@ End
 
 Datatype:
   sbin = SIAdd | SISub | SIMul | SUDiv | SSDiv | SUMod | SSRem | SShl | SShrL | SShrA | SAnd | SOr | SXor
+       | SFAdd | SFSub | SFMul                (* OpBitcast both, OpFAdd ..., OpBitcast back *)
 End
 
 Datatype: scmp = SIEq | SINe | SULt | SSLt | SULe | SSLe
@@ -108,7 +114,10 @@ Definition sbinv_def:
   sbinv SUDiv x y = (if y = 0w then NONE else SOME (word_div x y)) /\
   sbinv SUMod x y = (if y = 0w then NONE else SOME (word_mod x y)) /\
   sbinv SSDiv x y = (if y = 0w \/ (x = int_min /\ y = -1w) then NONE else SOME (word_quot x y)) /\
-  sbinv SSRem x y = (if y = 0w \/ (x = int_min /\ y = -1w) then NONE else SOME (word_rem x y))
+  sbinv SSRem x y = (if y = 0w \/ (x = int_min /\ y = -1w) then NONE else SOME (word_rem x y)) /\
+  sbinv SFAdd x y = rte fp32_add x y /\
+  sbinv SFSub x y = rte fp32_sub x y /\
+  sbinv SFMul x y = rte fp32_mul x y
 End
 
 Definition scmpv_def:
@@ -253,7 +262,8 @@ End
 Definition spv_bin_def:
   spv_bin LAdd = SIAdd /\ spv_bin LSub = SISub /\ spv_bin LMul = SIMul /\ spv_bin LAnd = SAnd /\ spv_bin LOr = SOr /\
   spv_bin LXor = SXor /\ spv_bin LShl = SShl /\ spv_bin LShrU = SShrL /\ spv_bin LShrS = SShrA /\ spv_bin LDivU = SUDiv /\
-  spv_bin LDivS = SSDiv /\ spv_bin LRemU = SUMod /\ spv_bin LRemS = SSRem /\ spv_bin _ = SIAdd
+  spv_bin LDivS = SSDiv /\ spv_bin LRemU = SUMod /\ spv_bin LRemS = SSRem /\ spv_bin LFAdd = SFAdd /\ spv_bin LFSub = SFSub /\
+  spv_bin LFMul = SFMul /\ spv_bin _ = SIAdd
 End
 
 Definition spv_e_def:
