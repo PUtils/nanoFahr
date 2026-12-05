@@ -543,6 +543,16 @@ Proof
   step_tac [wordsTheory.ADD_WITH_CARRY_SUB, sub_zero] ``Data (AddSubImmediate@64 (1w, T, T, w2w (i:word12), rb:word5, ra:word5))``
 QED
 
+(* cmp xb, #i: subs into the zero register, the flags only. *)
+Theorem step_cmpi:
+  rb <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, T, T, w2w (i:word12), rb, 31w)))) ==>
+  NextStateARM8 ms =
+    SOME (ms with <| PC := ms.PC + 4w ; PSTATE := sub_flags ms.PSTATE (ms.REG rb) (w2w i) ; branch_hint := NONE |>)
+Proof
+  step_tac [wordsTheory.ADD_WITH_CARRY_SUB, sub_zero] ``Data (AddSubImmediate@64 (1w, T, T, w2w (i:word12), rb:word5, 31w))``
+QED
+
 Theorem step_subi:
   ra <> 31w /\ rb <> 31w /\ a64_ok ms /\
   word_at ms.MEM ms.PC (enc (Data (AddSubImmediate@64 (1w, T, F, w2w (i:word12), rb, ra)))) ==>

@@ -89,7 +89,7 @@ This builds `build/libnfvm.a`, with [nf_vm.h](hol/vm/rt/nf_vm.h). The VM can onl
 never gives the VM a pointer, so the overlap rules the C VM needed are gone. `nf_step` and `nf_sys_run` call `vm_step` and
 `vm_sys_run`; `nf_run` calls `fast.pnk`'s `vm_prep` then `vm_fast`, the prepared interpreter, about 20 times faster than `vm_run`, which
 `nf_run_slow` still calls. On Arm64, `nf_run_native` runs a function that [`nftr`](docs/design/translator.md) wrote from the program's
-`.nfb`, 11 to 27 times faster again, and falls back to `nf_run` when the instance's code is not the code it was made from. TRUST.md
+`.nfb`, 12 to 27 times faster again, and falls back to `nf_run` when the instance's code is not the code it was made from. TRUST.md
 says what is proved about calling them from C, which is less than for the runner.
 
 ## Building

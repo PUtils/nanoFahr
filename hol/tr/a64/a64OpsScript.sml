@@ -320,6 +320,104 @@ Proof
   asm_rewrite_tac [] >> Cases_on `w2n (ms.REG r) = n` >> asm_rewrite_tac []
 QED
 
+(* ---- A compare with a constant, then a branch on the flags ---- *)
+
+(* cmp xr, #n when n fits 12 bits; else n into x16 and cmp xr, x16. *)
+Definition cmpv_code_def:
+  cmpv_code (r : word5) (n : num) =
+    if n < 4096 then [Data (AddSubImmediate@64 (1w, T, T, w2w (n2w n : word12), r, 31w))]
+    else li2_code 16w (n2w n) ++ [Data (AddSubShiftedRegister@64 (1w, T, T, ShiftType_LSL, 16w, 0w, r, 31w))]
+End
+
+Theorem cmpv_len:
+  LENGTH (cmpv_code r n) = if n < 4096 then 1 else 3
+Proof
+  rw [cmpv_code_def, li2_len]
+QED
+
+Theorem cmpv_correct:
+  r <> 31w /\ r <> 16w /\ n < 2 ** 32 /\ a64_ok ms /\ code_at ms.MEM ms.PC (cmpv_code r n) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 17w = ms.REG 17w /\
+        (?f. ms'.PSTATE = sub_flags f (ms.REG r) (n2w n)) /\ ms'.PC = ms.PC + n2w (4 * LENGTH (cmpv_code r n))
+Proof
+  strip_tac >> Cases_on `n < 4096`
+  >- (qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [cmpv_code_def, code_at_def] >> strip_tac >>
+      mp_tac (Q.INST [`rb` |-> `r`, `i` |-> `n2w n`] step_cmpi) >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
+      `(w2w (n2w n : word12) : word64) = n2w n` by simp [wordsTheory.w2w_def] >>
+      qexists_tac `THE (NextStateARM8 ms)` >> asm_rewrite_tac [optionTheory.THE_DEF] >> rpt conj_tac
+      >- (irule relationTheory.RTC_SINGLE >> asm_rewrite_tac [a64_next_def])
+      >- (fs [a64_same_def, a64_ok_def, sub_flags_def] >> metis_tac [aligned_off])
+      >- simp []
+      >- (qexists_tac `ms.PSTATE` >> simp [])
+      >> simp [cmpv_len])
+  >> qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [cmpv_code_def] >>
+  simp_tac std_ss [code_at_append, li2_len, code_at_def] >> strip_tac >>
+  `(n2w n : word64) <+ 0x100000000w` by fs [wordsTheory.WORD_LO] >>
+  mp_tac (Q.INST [`r` |-> `16w`, `v` |-> `n2w n`] li2_correct) >> impl_tac >- (asm_rewrite_tac [] >> simp_tac (srw_ss()) []) >>
+  disch_then (qx_choose_then `ms1` strip_assume_tac) >>
+  `ms1.REG r = ms.REG r /\ ms1.REG 16w = n2w n /\ ms1.REG 17w = ms.REG 17w`
+    by (asm_simp_tac std_ss [combinTheory.APPLY_UPDATE_THM] >> simp_tac (srw_ss()) []) >>
+  mp_tac (Q.INST [`rb` |-> `r`, `rc` |-> `16w`, `ms` |-> `ms1`] step_cmp) >>
+  impl_tac >- (asm_rewrite_tac [] >> fs [] >> simp_tac (srw_ss()) []) >> asm_rewrite_tac [] >> strip_tac >>
+  qexists_tac `THE (NextStateARM8 ms1)` >> asm_rewrite_tac [optionTheory.THE_DEF] >> rpt conj_tac
+  >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [] >> irule relationTheory.RTC_SINGLE >> asm_rewrite_tac [a64_next_def])
+  >- (`aligned 2 (ms.PC + 8w)` by (qpat_x_assum `a64_ok ms1` mp_tac >> asm_rewrite_tac [a64_ok_def] >> simp []) >>
+      `aligned 2 (ms.PC + 12w)` by (`ms.PC + 12w = ms.PC + 8w + 4w` by simp [] >> metis_tac [aligned_off]) >>
+      fs [a64_same_def, a64_ok_def, sub_flags_def, combinTheory.APPLY_UPDATE_THM] >> rpt strip_tac >> simp [])
+  >- simp [combinTheory.APPLY_UPDATE_THM]
+  >- (qexists_tac `ms1.PSTATE` >> simp [])
+  >> simp [li2_len]
+QED
+
+(* A conditional branch, on the flags as they are. *)
+Theorem bcond_correct:
+  a64_ok ms /\ low (ms.PC + off19 d) /\ word_at ms.MEM ms.PC (enc (Branch (BranchConditional (off19 d, cnd)))) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\
+        ms'.PC = if ConditionTest (cnd, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) then ms.PC + off19 d else ms.PC + 4w
+Proof
+  strip_tac >> drule_all step_bcond >> strip_tac >> `aligned 2 ms.PC` by fs [a64_ok_def] >>
+  qexists_tac `THE (NextStateARM8 ms)` >> asm_rewrite_tac [optionTheory.THE_DEF] >> rpt conj_tac
+  >- (irule relationTheory.RTC_SINGLE >> asm_rewrite_tac [a64_next_def])
+  >- (COND_CASES_TAC >- (irule same_goto >> metis_tac [aligned_off]) >> irule same_next >> asm_rewrite_tac [])
+  >- (COND_CASES_TAC >> simp [goto_pc_def, next_pc_def])
+  >> COND_CASES_TAC >> simp [goto_pc_def, next_pc_def]
+QED
+
+(* What b.hs, b.eq and b.ne test after a compare with n. *)
+Theorem cmp_tests:
+  n < 2 ** 64 ==>
+  (ConditionTest (2w, (sub_flags f x (n2w n)).N, (sub_flags f x (n2w n)).Z, (sub_flags f x (n2w n)).C, (sub_flags f x (n2w n)).V)
+     <=> ~(w2n (x : word64) < n)) /\
+  (ConditionTest (0w, (sub_flags f x (n2w n)).N, (sub_flags f x (n2w n)).Z, (sub_flags f x (n2w n)).C, (sub_flags f x (n2w n)).V)
+     <=> w2n x = n) /\
+  (ConditionTest (1w, (sub_flags f x (n2w n)).N, (sub_flags f x (n2w n)).Z, (sub_flags f x (n2w n)).C, (sub_flags f x (n2w n)).V)
+     <=> w2n x <> n)
+Proof
+  strip_tac >> simp [sub_flags_def, arm8_stepTheory.ConditionTest] >> Cases_on `x` >> fs [wordsTheory.WORD_LS] >> decide_tac
+QED
+
+(* The compare, then a conditional branch. *)
+Theorem cmpvb_correct:
+  r <> 31w /\ r <> 16w /\ n < 2 ** 32 /\ a64_ok ms /\ k = LENGTH (cmpv_code r n) /\
+  low (ms.PC + n2w (4 * k) + off19 d) /\ code_at ms.MEM ms.PC (cmpv_code r n) /\
+  code_at ms.MEM (ms.PC + n2w (4 * k)) [Branch (BranchConditional (off19 d, cnd))] ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 17w = ms.REG 17w /\
+        ms'.PC = if ConditionTest (cnd, (sub_flags ms.PSTATE (ms.REG r) (n2w n)).N, (sub_flags ms.PSTATE (ms.REG r) (n2w n)).Z,
+                                   (sub_flags ms.PSTATE (ms.REG r) (n2w n)).C, (sub_flags ms.PSTATE (ms.REG r) (n2w n)).V)
+                 then ms.PC + n2w (4 * k) + off19 d else ms.PC + n2w (4 * k) + 4w
+Proof
+  strip_tac >> qpat_x_assum `code_at _ (_ + _) _` (strip_assume_tac o REWRITE_RULE [code_at_def]) >>
+  drule_all cmpv_correct >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
+  `a64_ok ms1 /\ ms1.MEM = ms.MEM` by fs [a64_same_def] >>
+  mp_tac (Q.INST [`ms` |-> `ms1`] bcond_correct) >> impl_tac >- (asm_rewrite_tac [] >> rfs []) >>
+  disch_then (qx_choose_then `ms2` strip_assume_tac) >>
+  qexists_tac `ms2` >> rpt conj_tac
+  >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+  >- (irule same_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+  >- asm_rewrite_tac []
+  >> asm_rewrite_tac [] >> fs [sub_flags_def]
+QED
+
 (* ---- The table of the code ---- *)
 
 (* Entry i is the distance from the table to the code for pc i. *)

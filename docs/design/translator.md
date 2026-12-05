@@ -3,7 +3,7 @@
 **Status: in progress. NTL and the per-instruction translation are proved (`translate_run` in
 [`hol/tr/ntlScript.sml`](../../hol/tr/ntlScript.sml)) and so is block merging. Backend B has its run theorem against the ARMv8 model
 (`a64_run_correct` in [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), and a proved program, `nftr`, writes its
-code out for a file (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 11 to 27 times faster than `vm_fast`, through
+code out for a file (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 12 to 27 times faster than `vm_fast`, through
 `nf_run_native` in the C API. Backend A is measured by a prototype, not yet proved. The decisions at the end are open.**
 
 The prepared interpreter, `vm_prep` and `vm_fast`, runs at 2.2 to 3.2 ns a step: 11 to 75 times native C on the four workloads in
@@ -385,9 +385,12 @@ What it assumes:
 
 It says nothing of the vector registers, which the model does not have and the code does not use.
 
-A direct branch reaches 128 MB, and a conditional one 1 MB. A program whose code would be 128 MB or more, or with a block of 1 MB or
-more, gets the shared code alone, which hands over every instruction. It is then slower than the interpreter, but the theorem holds
-for it as well.
+A direct branch reaches 128 MB, and a conditional one 1 MB. When the whole function is under 1 MB (`near`), a conditional branch
+goes straight to a block: a `jnz` is `cbnz` to its target, a `jr` tries each return address with `cmp` and `b.eq` to its block, and
+a `jnz` right after a compare of the register it tests (`ltu`, `eq`, `slt`) branches on the compare's flags. Otherwise a conditional
+branch jumps over a `b`, which reaches 128 MB. A compare with a constant below 4096 is one `cmp`; a larger one goes through x16. A
+program whose code would be 128 MB or more, or with a block of 1 MB or more, gets the shared code alone, which hands over every
+instruction. It is then slower than the interpreter, but the theorem holds for it as well.
 
 **The program that writes the code.** `nftr NAME < program.nfb > name.S` writes one function,
 `void NAME(nf_state *k, void (*step)(nf_state *))`, as `.long` words, for `nf_run_native`, which passes `nf_pk_step` as `step`. It is
@@ -410,25 +413,22 @@ written as HOL functions and turned into a CakeML program:
 `NFTR=hol/tr/a64/nftr/compiled/nftr bench/run_a64.sh` checks and times its code. On an M1 Pro the six programs in `bench/a64/` leave
 the VM's state at every fuel from 0 to 59, and the four workloads leave it at the end and at ten points out of fuel.
 `bench/a64/run_native.c` does the same for a program that calls the host, with the host's calls compared, and for instances whose code
-is not the code translated, with each of its bytes changed in turn. Seconds, best of 5, load 25 to 32, 2026-12-05:
+is not the code translated, with each of its bytes changed in turn. Seconds, best of 5, load 9, 2026-12-05, with the prototype run
+just before for comparison:
 
-| Workload | `vm_fast` | Arm64 (`nftr`) | Native C | Times `vm_fast` | Times C |
-|---|---|---|---|---|---|
-| sieve | 0.595 | 0.046 | 0.027 | 12.8 | 1.7 |
-| matmul | 0.675 | 0.025 | 0.009 | 26.7 | 2.8 |
-| fib | 0.948 | 0.072 | 0.029 | 13.1 | 2.5 |
-| hash | 0.588 | 0.051 | 0.051 | 11.5 | 1.0 |
+| Workload | `vm_fast` | Arm64 (`nftr`) | Arm64 (prototype) | Native C | Times `vm_fast` | Times C |
+|---|---|---|---|---|---|---|
+| sieve | 0.592 | 0.044 | 0.045 | 0.026 | 13.5 | 1.7 |
+| matmul | 0.673 | 0.025 | 0.025 | 0.009 | 27.1 | 2.8 |
+| fib | 0.949 | 0.047 | 0.054 | 0.029 | 20.4 | 1.6 |
+| hash | 0.587 | 0.051 | 0.051 | 0.051 | 11.5 | 1.0 |
 
-**What the proved code leaves out that the prototype has.** The proved code takes as long as the prototype's on sieve, matmul and
-hash, and 1.4 times as long on fib. Taking the prototype's code and putting back one of these at a time, only the third costs time,
-and it costs fib all of it:
+The proved code is as fast as the prototype on sieve, matmul and hash, and faster on fib. Two measures brought it there: loads and stores proved at any address, so no alignment test (matmul and fib
+had taken a third longer with it), and the direct conditional branches above (fib had taken 1.4 times as long without them).
 
-- the fused compare and branch: here a compare sets its register, and the branch tests that register;
-- shorter constants, which are one instruction below 2^16 here and four otherwise, and no address instruction for an access whose
-  offset is 0;
-- direct conditional branches to a block. A conditional branch reaches 1 MB, so here one jumps over a `b`, which reaches 128 MB.
-  A `jr` tries each return address with a constant in x16, `cmp`, `b.ne` and `b`, five instructions, where the prototype has
-  `cmp` with an immediate and `b.eq`, two.
+**What the proved code leaves out that the prototype has.** Constants other than a compare's are one instruction below 2^16 and four
+otherwise, where the prototype uses `movn` and skips halves that are zero; and an access whose offset is 0 still computes its address
+with an `add`. Putting either back into the prototype changes none of its timings.
 
 **What the model and its library ask for that hardware does not.** `arm8_stepLib` gives its load and store theorems for aligned
 addresses only, though the model itself faults on an unaligned access only when `SCTLR.A` is set, or for an atomic or ordered

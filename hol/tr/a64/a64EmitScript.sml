@@ -220,6 +220,59 @@ Proof
   simp [wordsTheory.w2w_def] >> sum_tac
 QED
 
+(* A branch within 1 MB either way. *)
+Definition n_rel19_def:
+  n_rel19 h t = (t + (524288 - h MOD 524288)) MOD 524288
+End
+
+Theorem rel19_num[local]:
+  rel19 h t = n2w (t + (524288 - h MOD 524288))
+Proof
+  `h MOD 524288 < 524288` by simp [] >>
+  rewrite_tac [rel19_def] >>
+  `(n2w h : 19 word) = n2w (h MOD 524288)` by simp [] >> pop_assum SUBST1_TAC >>
+  qabbrev_tac `k = h MOD 524288` >>
+  `(n2w (524288 - k) : 19 word) = -(n2w k)` by (simp [wordsTheory.word_2comp_n2w] >> Cases_on `k = 0` >> simp []) >>
+  rewrite_tac [GSYM wordsTheory.word_add_n2w] >> asm_rewrite_tac [wordsTheory.word_sub_def]
+QED
+
+Definition n_bcond_def:
+  n_bcond h t cnd = 1409286144 + 32 * n_rel19 h t + cnd : num
+End
+
+Theorem bcond_nums[local]:
+  cnd < 16 ==> enc (bcond_at h t (n2w cnd)) = n2w (n_bcond h t cnd)
+Proof
+  strip_tac >> simp ([bcond_at_def, n_bcond_def, n_rel19_def, enc_jump, rel19_num, fields] @ shifts) >>
+  simp [wordsTheory.w2w_def] >> sum_tac
+QED
+
+Definition n_cbnz_def:
+  n_cbnz r h t = 3036676096 + 32 * n_rel19 h t + r : num
+End
+
+Theorem cbnz_nums[local]:
+  a < 16 ==> enc (cbnz_at a h t) = n2w (n_cbnz (vn a) h t)
+Proof
+  strip_tac >> `vn a < 32` by simp [vn_lt] >>
+  simp ([cbnz_at_def, n_cbnz_def, n_rel19_def, enc_jump, rel19_num, vreg_vn, fields] @ shifts) >> sum_tac
+QED
+
+(* cmp xr, #v, or v in x16 and cmp xr, x16. *)
+Definition n_cmpv_def:
+  n_cmpv r v = if v < 4096 then [4043309087 + 32 * r + 1024 * v] else n_li2 16 v ++ [r3 3942645760 16 r 31 : num]
+End
+
+Theorem cmpv_nums[local]:
+  r < 32 /\ v < 18446744073709551616 ==>
+  MAP enc (cmpv_code (n2w r) v) = MAP n2w (n_cmpv r v) /\ LENGTH (cmpv_code (n2w r) v) = LENGTH (n_cmpv r v)
+Proof
+  strip_tac >> reverse conj_tac >- rw [cmpv_len, n_cmpv_def, n_li2_def] >>
+  rw [cmpv_code_def, n_cmpv_def]
+  >- (simp ([enc_imm, fields] @ shifts) >> simp ([f3_def, fields] @ shifts) >> sum_tac)
+  >> simp ([li_nums, enc_regs, f3_r3] @ shifts) >> sum_tac
+QED
+
 (* ---- One instruction's operations ---- *)
 
 Definition n_alu_def:
@@ -426,37 +479,83 @@ QED
 (* ---- Exits ---- *)
 
 Definition n_jr_def:
-  n_jr lc n h c a [] = n_cmpi (vn a) n 2 (c - (h + 3)) ++ [r3 2852126720 (vn a) 31 17] ++ n_goto (h + 5) 88 /\
-  n_jr lc n h c a (r :: rs) = n_cmpi (vn a) r 1 2 ++ n_goto (h + 4) (lc r) ++ n_jr lc n (h + 5) c a rs
+  n_jr nr lc n h c a [] =
+    n_cmpv (vn a) n ++ [1409286146 + 32 * ((c - (h + LENGTH (n_cmpv (vn a) n))) MOD 524288)] ++
+    [r3 2852126720 (vn a) 31 17] ++ n_goto (h + LENGTH (n_cmpv (vn a) n) + 2) 88 /\
+  n_jr nr lc n h c a (r :: rs) =
+    if nr then n_cmpv (vn a) r ++ [n_bcond (h + LENGTH (n_cmpv (vn a) r)) (lc r) 0] ++
+               n_jr nr lc n (h + LENGTH (n_cmpv (vn a) r) + 1) c a rs
+    else n_cmpv (vn a) r ++ [1409286209] ++ n_goto (h + LENGTH (n_cmpv (vn a) r) + 1) (lc r) ++
+         n_jr nr lc n (h + LENGTH (n_cmpv (vn a) r) + 2) c a rs
 End
+
+Theorem mov17_nums[local]:
+  a < 16 ==> enc (Data (LogicalShiftedRegister@64 (1w, LogicalOp_ORR, F, F, ShiftType_LSL, 0, n2w (vn a), 31w, 17w))) =
+             n2w (r3 2852126720 (vn a) 31 17)
+Proof
+  strip_tac >> `vn a < 32` by simp [vn_lt] >> simp [enc_regs] >>
+  simp [SIMP_RULE (srw_ss()) [] (Q.INST [`n` |-> `31`, `d` |-> `17`] f3_r3)]
+QED
 
 Theorem jr_nums[local]:
   !rs h. a < 16 /\ n < 18446744073709551616 /\ EVERY (\r. r < n) rs ==>
-         MAP enc (jr_code lc n h c a rs) = MAP n2w (n_jr lc n h c a rs)
+         MAP enc (jr_code nr lc n h c a rs) = MAP n2w (n_jr nr lc n h c a rs)
 Proof
-  Induct >> rw [jr_code_def, n_jr_def, vreg_vn, goto_nums, p_jump_def] >>
-  `vn a < 32` by simp [vn_lt] >>
-  simp [SIMP_RULE (srw_ss()) [] (Q.INST [`cnd` |-> `2`] cmpi_nums), SIMP_RULE (srw_ss()) [] (Q.INST [`cnd` |-> `1`, `d` |-> `2`] cmpi_nums),
-        enc_regs, SIMP_RULE (srw_ss()) [] (Q.INST [`n` |-> `31`, `d` |-> `17`] f3_r3)]
+  Induct >> rpt strip_tac >> `vn a < 32` by simp [vn_lt] >>
+  `!v. v < 18446744073709551616 ==>
+       MAP enc (cmpv_code (n2w (vn a)) v) = MAP n2w (n_cmpv (vn a) v) /\ LENGTH (cmpv_code (n2w (vn a)) v) = LENGTH (n_cmpv (vn a) v)`
+    by (rpt gen_tac >> strip_tac >> irule cmpv_nums >> simp []) >>
+  fs [] >> rw [jr_code_def, n_jr_def, vreg_vn, goto_nums, p_jump_def] >>
+  simp ([enc_jump, fields, mov17_nums, SIMP_RULE (srw_ss()) [] (Q.INST [`cnd` |-> `0`] bcond_nums)] @ shifts) >>
+  TRY sum_tac
 QED
 
 Definition n_exit_def:
-  n_exit lc rs n h c i ins =
+  n_exit nr lc rs n h c i ins =
     case ins of
     | Jmp t => n_goto h (lc t)
     | Jal a t => n_goto h (lc t)
-    | Bnz a t => n_zero a 2 ++ n_goto (h + 1) (lc t) ++ n_goto (h + 2) (lc (i + 1))
-    | Jr a => n_jr lc n h c a (FILTER (\r. r < n) rs)
+    | Bnz a t => if nr then n_cbnz (vn a) h (lc t) :: n_goto (h + 1) (lc (i + 1))
+                 else n_zero a 2 ++ n_goto (h + 1) (lc t) ++ n_goto (h + 2) (lc (i + 1))
+    | Jr a => n_jr nr lc n h c a (FILTER (\r. r < n) rs)
     | _ => n_goto h (lc (i + 1))
 End
 
 Theorem exit_nums[local]:
   n_ok n i ins /\ n < 18446744073709551616 ==>
-  MAP enc (exit_code lc rs n h c (SND (tr_instr i ins))) = MAP n2w (n_exit lc rs n h c i ins)
+  MAP enc (exit_code nr lc rs n h c (SND (tr_instr i ins))) = MAP n2w (n_exit nr lc rs n h c i ins)
 Proof
   Cases_on `ins` >> simp [n_ok_def, tr_instr_def, exit_code_def, n_exit_def, goto_nums] >> strip_tac
-  >- simp [SIMP_RULE (srw_ss()) [] (Q.INST [`d` |-> `2`, `a` |-> `0`, `b` |-> `0`] div_nums), goto_nums]
+  >- (rw [cbnz_nums, goto_nums] >>
+      simp [SIMP_RULE (srw_ss()) [] (Q.INST [`d` |-> `2`, `a` |-> `0`, `b` |-> `0`] div_nums), goto_nums])
   >> irule jr_nums >> simp [EVERY_FILTER]
+QED
+
+(* The bnz after a compare, on the compare's flags: the condition is cmp_cnd's, the other way round. *)
+Definition n_fcnd_def:
+  n_fcnd f = case f of Ltu => SOME 3n | Eq => SOME 0 | Slt => SOME 11 | _ => NONE
+End
+
+Definition n_fuse_def:
+  n_fuse ins ins' =
+    case ins of
+    | Alu f a b c => (case ins' of Bnz a' t => if a' = a then n_fcnd f else NONE | _ => NONE)
+    | _ => NONE
+End
+
+Definition n_fused_def:
+  n_fused k ins' lc h (j : num) = case ins' of Bnz a t => n_bcond h (lc t) k :: n_goto (h + 1) (lc (j + 1)) | _ => []
+End
+
+Theorem fused_nums[local]:
+  IS_SOME (fuse ins ins') = IS_SOME (n_fuse ins ins') /\
+  (IS_SOME (fuse ins ins') ==>
+   MAP enc (fused_code (THE (fuse ins ins')) ins' lc h j) = MAP n2w (n_fused (THE (n_fuse ins ins')) ins' lc h j))
+Proof
+  Cases_on `ins` >> simp [fuse_def, n_fuse_def] >> Cases_on `ins'` >> simp [] >> rw [] >>
+  Cases_on `a` >> fs [cmp_cnd_def, n_fcnd_def, fused_code_def, n_fused_def, goto_nums] >>
+  simp [SIMP_RULE (srw_ss()) [] (Q.INST [`cnd` |-> `3`] bcond_nums), SIMP_RULE (srw_ss()) [] (Q.INST [`cnd` |-> `0`] bcond_nums),
+        SIMP_RULE (srw_ss()) [] (Q.INST [`cnd` |-> `11`] bcond_nums)]
 QED
 
 (* ---- A block ---- *)
@@ -488,23 +587,35 @@ Definition n_get_def:
 End
 
 Definition n_body_def:
-  n_body ft lc lk n h c [] = [] /\
-  n_body ft lc lk n h c (i :: ps) =
+  n_body nr ft lc lk n h c [] = [] /\
+  n_body nr ft lc lk n h c (i :: ps) =
     let ins = n_get ft i ; ic = n_ins h c i ins ; hh = h + LENGTH ic in
-      ic ++ (case ps of [] => n_exit lc (lk i) n hh c i ins | _ => n_body ft lc lk n hh (c + 4) ps)
+      ic ++ (case ps of
+             | [] => n_exit nr lc (lk i) n hh c i ins
+             | j :: rest =>
+                 if nr /\ rest = [] /\ IS_SOME (n_fuse ins (n_get ft j)) then
+                   n_fused (THE (n_fuse ins (n_get ft j))) (n_get ft j) lc hh j
+                 else n_body nr ft lc lk n hh (c + 4) ps)
 End
 
 Theorem body_nums[local]:
   !ps h c. (!i. i < p.code_len ==> ft i = fetch p i) /\ p.code_len < 18446744073709551616 /\ chain p ps ==>
-           MAP enc (body lc lk p h c ps) = MAP n2w (n_body ft lc lk p.code_len h c ps)
+           MAP enc (body nr lc lk p h c ps) = MAP n2w (n_body nr ft lc lk p.code_len h c ps)
 Proof
-  Induct >> rw [body_def, n_body_def] >> fs [chain_def, n_ok_thm] >> rename1 `fetch p i = SOME ins` >>
+  Induct >- simp [body_def, n_body_def] >> rpt strip_tac >> fs [chain_def, n_ok_thm] >> rename1 `fetch p i = SOME ins` >>
   `n_get ft i = ins` by simp [n_get_def] >>
   `!h c. MAP enc (ins_code h c i ins) = MAP n2w (n_ins h c i ins)` by (rpt gen_tac >> irule ins_nums >> fs [] >> metis_tac []) >>
   `!h c. LENGTH (ins_code h c i ins) = LENGTH (n_ins h c i ins)` by metis_tac [LENGTH_MAP] >>
-  fs []
+  simp_tac std_ss [body_def, n_body_def, LET_THM] >> asm_simp_tac std_ss [optionTheory.THE_DEF, MAP_APPEND] >>
+  Cases_on `ps` >> fs []
   >- (irule exit_nums >> fs [])
-  >> Cases_on `ps` >> fs []
+  >> rename1 `chain p (j :: rest)` >> qpat_x_assum `chain p (j :: rest)` (strip_assume_tac o REWRITE_RULE [chain_def]) >>
+  rename1 `fetch p j = SOME ins2` >> `n_get ft j = ins2` by simp [n_get_def] >>
+  asm_simp_tac std_ss [fuses_def, HD, TL, optionTheory.THE_DEF, NOT_CONS_NIL] >>
+  `IS_SOME (fuse ins ins2) = IS_SOME (n_fuse ins ins2)` by simp [fused_nums] >>
+  Cases_on `nr /\ rest = [] /\ IS_SOME (n_fuse ins ins2)`
+  >- (asm_rewrite_tac [] >> fs [] >> simp [fused_nums])
+  >> asm_rewrite_tac [] >> fs []
 QED
 
 Definition n_stub_def:
@@ -531,13 +642,13 @@ Proof
 QED
 
 Definition n_block_def:
-  n_block ft lc lk cov n h i =
+  n_block nr ft lc lk cov n h i =
     let ps = n_path ft n (MIN (cov i) 4095) i in
       case ps of
       | [] => n_li2 17 i ++ n_goto (h + 2) 45
-      | _ => let c = h + 2 + LENGTH (n_body ft (\t. 0) lk n 0 0 ps) ; l = LENGTH ps in
+      | _ => let c = h + 2 + LENGTH (n_body nr ft (\t. 0) lk n 0 0 ps) ; l = LENGTH ps in
                [r3 (4043309056 + 1024 * (l MOD 4096)) 0 15 15; 1409286147 + 32 * ((c - (h + 1)) MOD 524288)] ++
-               n_body ft lc lk n (h + 2) c ps ++ n_stubs c ps
+               n_body nr ft lc lk n (h + 2) c ps ++ n_stubs c ps
 End
 
 Theorem chain_pcs[local]:
@@ -548,7 +659,7 @@ QED
 
 Theorem block_nums:
   (!i. i < p.code_len ==> ft i = fetch p i) /\ p.code_len < 18446744073709551616 /\ i < p.code_len ==>
-  MAP enc (block lc lk cov p h i) = MAP n2w (n_block ft lc lk cov p.code_len h i)
+  MAP enc (block nr lc lk cov p h i) = MAP n2w (n_block nr ft lc lk cov p.code_len h i)
 Proof
   strip_tac >> `!k i. path p k i = n_path ft p.code_len k i` by metis_tac [path_nums] >>
   qabbrev_tac `ps = n_path ft p.code_len (MIN (cov i) 4095) i` >>
@@ -556,8 +667,8 @@ Proof
   simp [block_def, n_block_def] >> Cases_on `ps` >> simp []
   >- simp [goto_nums, p_step_def, SIMP_RULE (srw_ss()) [] (Q.INST [`r` |-> `17`] li_nums)] >>
   qabbrev_tac `ps = h'::t` >>
-  `LENGTH (body lc lk p 0 0 ps) = LENGTH (n_body ft (\t. 0) lk p.code_len 0 0 ps)`
-    by (`MAP enc (body (\t. 0) lk p 0 0 ps) = MAP n2w (n_body ft (\t. 0) lk p.code_len 0 0 ps)` by (irule body_nums >> simp []) >>
+  `LENGTH (body nr lc lk p 0 0 ps) = LENGTH (n_body nr ft (\t. 0) lk p.code_len 0 0 ps)`
+    by (`MAP enc (body nr (\t. 0) lk p 0 0 ps) = MAP n2w (n_body nr ft (\t. 0) lk p.code_len 0 0 ps)` by (irule body_nums >> simp []) >>
         metis_tac [LENGTH_MAP, body_len]) >>
   `EVERY (\i. i < 18446744073709551616) ps` by (drule chain_pcs >> rw [EVERY_MEM] >> res_tac >> fs []) >>
   simp [body_nums, stubs_nums, charge_code_def, enc_imm, enc_jump] >>
