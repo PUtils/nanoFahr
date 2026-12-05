@@ -176,6 +176,10 @@ gpu.download(b, offset, data);                            // words from b into t
 gpu.present(i, width, height);                            // shows a display buffer, one word per pixel
 ```
 
+**A pixel is one word:** 8-bit sRGB red in the low byte, then green, blue and alpha, the byte order of a web canvas. `present` shows a
+frame as opaque: red, green and blue as they are, alpha ignored. A platform whose screen wants another order swaps the bytes in its
+pixel copy, so a kernel writes the same words everywhere.
+
 Each call answers with a handle, `ok`, or why it was refused: no such buffer or kernel, no room in the grant, a range outside the
 buffer or the program's memory, a kernel the loader rejects, too much work for the grant, or a shape that does not fit. A refused
 call changes nothing. In Fahr that is a `match`:
@@ -269,7 +273,7 @@ The kernel fills an image, one thread per pixel. The CPU presents it. The frame 
 
 ```
 lang fahrgpu {
-    // One word per pixel: 8 bits each of red, green, blue and alpha. The pixel format is not fixed yet.
+    // One word per pixel: 8 bits each of red, green, blue and alpha, red in the low byte.
     kernel gradient(edit buf u32 image, bound width, bound height) {
         u32 x = global_id % width;
         u32 y = global_id / width;
