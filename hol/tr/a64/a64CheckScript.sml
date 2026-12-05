@@ -246,10 +246,10 @@ QED
 
 (* ---- The bounds check ---- *)
 
-(* The address is in x16 already. cmp x16, the width's limit; b.hs to the hand-over. *)
+(* The address is in register r already. cmp r, the width's limit; b.hs to the hand-over. *)
 Definition check_code_def:
-  check_code wd d =
-    [Data (AddSubShiftedRegister@64 (1w, T, T, ShiftType_LSL, lim_reg wd, 0w, 16w, 31w)); Branch (BranchConditional (off19 d, 2w))]
+  check_code r wd d =
+    [Data (AddSubShiftedRegister@64 (1w, T, T, ShiftType_LSL, lim_reg wd, 0w, r, 31w)); Branch (BranchConditional (off19 d, 2w))]
 End
 
 Theorem lim_test[local]:
@@ -263,36 +263,36 @@ Proof
 QED
 
 Theorem check_correct:
-  a64_st cx p s ms /\ low (ms.PC + 4w + off19 d) /\ code_at ms.MEM ms.PC (check_code wd d) ==>
+  r <> 31w /\ a64_st cx p s ms /\ low (ms.PC + 4w + off19 d) /\ code_at ms.MEM ms.PC (check_code r wd d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG = ms.REG /\
-        ms'.PC = if w2n (ms.REG 16w) + width_bytes wd <= p.mem_size then ms.PC + 8w else ms.PC + 4w + off19 d
+        ms'.PC = if w2n (ms.REG r) + width_bytes wd <= p.mem_size then ms.PC + 8w else ms.PC + 4w + off19 d
 Proof
   rewrite_tac [check_code_def, code_at_def] >> strip_tac >> `a64_ok ms` by fs [a64_st_def] >>
-  mp_tac (Q.INST [`rb` |-> `16w`, `rc` |-> `lim_reg wd`] step_cmp) >>
+  mp_tac (Q.INST [`rb` |-> `r`, `rc` |-> `lim_reg wd`] step_cmp) >>
   impl_tac >- asm_simp_tac (srw_ss()) [lim_reg_not] >> strip_tac >>
-  mp_tac (Q.INST [`f` |-> `sub_flags ms.PSTATE (ms.REG 16w) (ms.REG (lim_reg wd))`, `cnd` |-> `2w`] flags_bcond) >>
+  mp_tac (Q.INST [`f` |-> `sub_flags ms.PSTATE (ms.REG r) (ms.REG (lim_reg wd))`, `cnd` |-> `2w`] flags_bcond) >>
   impl_tac >- (asm_rewrite_tac [] >> simp [sub_flags_def]) >> strip_tac >>
   qexists_tac `ms'` >> asm_rewrite_tac [] >>
   `ms.REG (lim_reg wd) = n2w (lim p wd) /\ p.mem_size + 1 < dimword (:64)` by fs [a64_st_def] >>
   asm_simp_tac (srw_ss()) [arm8_stepTheory.ConditionTest, sub_flags_def] >>
-  mp_tac (Q.INST [`x` |-> `ms.REG 16w`] lim_test) >> impl_tac >- asm_rewrite_tac [] >> disch_then SUBST1_TAC >>
-  Cases_on `w2n (ms.REG 16w) + width_bytes wd <= p.mem_size` >> asm_rewrite_tac []
+  mp_tac (Q.INST [`x` |-> `ms.REG r`] lim_test) >> impl_tac >- asm_rewrite_tac [] >> disch_then SUBST1_TAC >>
+  Cases_on `w2n (ms.REG r) + width_bytes wd <= p.mem_size` >> asm_rewrite_tac []
 QED
 
 (* ---- The access itself, from the address in x16 ---- *)
 
 Definition load_ins_def:
-  load_ins W8 a = LoadStore (LoadStoreRegister@8 (0w, F, MemOp_LOAD, F, 16w, ExtendType_UXTX, 0, 1w, vreg a)) /\
-  load_ins W16 a = LoadStore (LoadStoreRegister@16 (1w, F, MemOp_LOAD, F, 16w, ExtendType_UXTX, 0, 1w, vreg a)) /\
-  load_ins W32 a = LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, F, 16w, ExtendType_UXTX, 0, 1w, vreg a)) /\
-  load_ins W64 a = LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, 16w, ExtendType_UXTX, 0, 1w, vreg a))
+  load_ins W8 a r = LoadStore (LoadStoreRegister@8 (0w, F, MemOp_LOAD, F, r, ExtendType_UXTX, 0, 1w, vreg a)) /\
+  load_ins W16 a r = LoadStore (LoadStoreRegister@16 (1w, F, MemOp_LOAD, F, r, ExtendType_UXTX, 0, 1w, vreg a)) /\
+  load_ins W32 a r = LoadStore (LoadStoreRegister@32 (2w, F, MemOp_LOAD, F, r, ExtendType_UXTX, 0, 1w, vreg a)) /\
+  load_ins W64 a r = LoadStore (LoadStoreRegister@64 (3w, F, MemOp_LOAD, F, r, ExtendType_UXTX, 0, 1w, vreg a))
 End
 
 Definition store_ins_def:
-  store_ins W8 a = LoadStore (LoadStoreRegister@8 (0w, F, MemOp_STORE, F, 16w, ExtendType_UXTX, 0, 1w, vreg a)) /\
-  store_ins W16 a = LoadStore (LoadStoreRegister@16 (1w, F, MemOp_STORE, F, 16w, ExtendType_UXTX, 0, 1w, vreg a)) /\
-  store_ins W32 a = LoadStore (LoadStoreRegister@32 (2w, F, MemOp_STORE, F, 16w, ExtendType_UXTX, 0, 1w, vreg a)) /\
-  store_ins W64 a = LoadStore (LoadStoreRegister@64 (3w, F, MemOp_STORE, F, 16w, ExtendType_UXTX, 0, 1w, vreg a))
+  store_ins W8 a r = LoadStore (LoadStoreRegister@8 (0w, F, MemOp_STORE, F, r, ExtendType_UXTX, 0, 1w, vreg a)) /\
+  store_ins W16 a r = LoadStore (LoadStoreRegister@16 (1w, F, MemOp_STORE, F, r, ExtendType_UXTX, 0, 1w, vreg a)) /\
+  store_ins W32 a r = LoadStore (LoadStoreRegister@32 (2w, F, MemOp_STORE, F, r, ExtendType_UXTX, 0, 1w, vreg a)) /\
+  store_ins W64 a r = LoadStore (LoadStoreRegister@64 (3w, F, MemOp_STORE, F, r, ExtendType_UXTX, 0, 1w, vreg a))
 End
 
 Theorem host_aligned[local]:
@@ -314,18 +314,18 @@ Proof
 QED
 
 fun load_tac step at_thm =
-  mp_tac (Q.INST [`rt` |-> `vreg a`, `rn` |-> `1w`, `rm` |-> `16w`] step) >>
+  mp_tac (Q.INST [`rt` |-> `vreg a`, `rn` |-> `1w`, `rm` |-> `r`] step) >>
   impl_tac >- asm_simp_tac (srw_ss()) [host_aligned] >> strip_tac >>
-  mp_tac (Q.INST [`x` |-> `ms.REG 16w`] at_thm) >> impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+  mp_tac (Q.INST [`x` |-> `ms.REG r`] at_thm) >> impl_tac >- (asm_rewrite_tac [] >> fs []) >>
   disch_then (fn th => fs [th, load_le1]);
 
 Theorem load_at_correct:
-  a < 16 /\ a64_rel cx p s ms /\ w2n (ms.REG 16w) + width_bytes wd <= p.mem_size /\
-  word_at ms.MEM ms.PC (enc (load_ins wd a)) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a (load_le s.mem (w2n (ms.REG 16w)) (width_bytes wd))) ms' /\
+  a < 16 /\ r <> 31w /\ a64_rel cx p s ms /\ w2n (ms.REG r) + width_bytes wd <= p.mem_size /\
+  word_at ms.MEM ms.PC (enc (load_ins wd a r)) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a (load_le s.mem (w2n (ms.REG r)) (width_bytes wd))) ms' /\
         ms'.MEM = ms.MEM /\ ms'.PC = ms.PC + 4w
 Proof
-  strip_tac >> qexists_tac `set_x ms (vreg a) (load_le s.mem (w2n (ms.REG 16w)) (width_bytes wd))` >>
+  strip_tac >> qexists_tac `set_x ms (vreg a) (load_le s.mem (w2n (ms.REG r)) (width_bytes wd))` >>
   asm_simp_tac std_ss [rel_set_x] >> reverse conj_tac >- simp [set_x_def] >>
   irule relationTheory.RTC_SINGLE >> rewrite_tac [a64_next_def] >>
   `a64_ok ms /\ a64_mem p s ms /\ aligned 3 (ms.REG 1w)` by fs [a64_rel_def, a64_st_def] >>
@@ -361,7 +361,7 @@ Proof
 QED
 
 fun store_tac step write n =
-  mp_tac (Q.INST [`rt` |-> `vreg a`, `rn` |-> `1w`, `rm` |-> `16w`] step) >>
+  mp_tac (Q.INST [`rt` |-> `vreg a`, `rn` |-> `1w`, `rm` |-> `r`] step) >>
   impl_tac >- asm_simp_tac (srw_ss()) [host_aligned] >> strip_tac >>
   qexists_tac `THE (NextStateARM8 ms)` >> asm_rewrite_tac [optionTheory.THE_DEF] >>
   rpt conj_tac
@@ -373,16 +373,16 @@ fun store_tac step write n =
       >- (fs [a64_ok_def] >> metis_tac [aligned_off])
       >> match_mp_tac (GEN_ALL write) >> qexists_tac `ms` >> asm_rewrite_tac [] >> simp_tac (srw_ss()) [] >>
       decide_tac)
-  >- (rpt strip_tac >> mp_tac (Q.INST [`x` |-> `ms.REG 16w`, `n` |-> `^(numSyntax.term_of_int n)`] not_in_mem) >>
+  >- (rpt strip_tac >> mp_tac (Q.INST [`x` |-> `ms.REG r`, `n` |-> `^(numSyntax.term_of_int n)`] not_in_mem) >>
       impl_tac >- (asm_rewrite_tac [] >> fs []) >> strip_tac >>
       MAP_EVERY (fn j => first_assum (mp_tac o Q.SPEC `^(numSyntax.term_of_int j)`)) (List.tabulate (n, I)) >>
       qpat_x_assum `_ ==> _ <> _` mp_tac >> simp_tac (srw_ss()) [combinTheory.APPLY_UPDATE_THM])
   >> simp_tac (srw_ss()) [];
 
 Theorem store_at_correct:
-  a < 16 /\ a64_rel cx p s ms /\ w2n (ms.REG 16w) + width_bytes wd <= p.mem_size /\
-  word_at ms.MEM ms.PC (enc (store_ins wd a)) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (s with mem := mem_write s.mem (w2n (ms.REG 16w)) (width_bytes wd) (s.regs a)) ms' /\
+  a < 16 /\ r <> 31w /\ a64_rel cx p s ms /\ w2n (ms.REG r) + width_bytes wd <= p.mem_size /\
+  word_at ms.MEM ms.PC (enc (store_ins wd a r)) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (s with mem := mem_write s.mem (w2n (ms.REG r)) (width_bytes wd) (s.regs a)) ms' /\
         (!z. ~in_mem p ms z ==> ms'.MEM z = ms.MEM z) /\ ms'.PC = ms.PC + 4w
 Proof
   strip_tac >>
@@ -399,7 +399,7 @@ QED
 (* ---- A checked access: the address, its check, the access ---- *)
 
 Theorem check_len[local]:
-  LENGTH (check_code wd d) = 2
+  LENGTH (check_code r wd d) = 2
 Proof
   simp [check_code_def]
 QED
@@ -411,16 +411,28 @@ Proof
   asm_rewrite_tac [GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]
 QED
 
-(* The address into x16: one instruction when the offset fits its 12 bits, either way. *)
+(* The register that holds the address: the base itself when the offset is 0, else x16. *)
+Definition ea_reg_def:
+  ea_reg b (imm : word32) = if imm = 0w then vreg b else 16w
+End
+
+Theorem ea_reg_not:
+  b < 16 ==> ea_reg b imm <> 31w /\ ea_reg b imm <> 17w
+Proof
+  rw [ea_reg_def] >> metis_tac [vreg_not]
+QED
+
+(* The address into x16: none when the offset is 0, else one instruction when it fits its 12 bits, either way. *)
 Definition addr_code_def:
   addr_code b (imm : word32) =
-    if imm <+ 4096w then [Data (AddSubImmediate@64 (1w, F, F, w2w (w2w imm : word12), vreg b, 16w))]
+    if imm = 0w then []
+    else if imm <+ 4096w then [Data (AddSubImmediate@64 (1w, F, F, w2w (w2w imm : word12), vreg b, 16w))]
     else if -imm <+ 4096w then [Data (AddSubImmediate@64 (1w, T, F, w2w (w2w (-imm) : word12), vreg b, 16w))]
     else ea_code b imm
 End
 
 Definition guard_code_def:
-  guard_code wd b imm d = addr_code b imm ++ check_code wd d
+  guard_code wd b imm d = addr_code b imm ++ check_code (ea_reg b imm) wd d
 End
 
 Theorem small_imm[local]:
@@ -455,11 +467,14 @@ QED
 
 Theorem addr_correct:
   b < 16 /\ a64_regs s ms /\ a64_ok ms /\ code_at ms.MEM ms.PC (addr_code b imm) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 16w = s.regs b + sw2sw imm /\
+  ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG (ea_reg b imm) = s.regs b + sw2sw imm /\
         ms'.PC = ms.PC + n2w (4 * LENGTH (addr_code b imm))
 Proof
   strip_tac >> `vreg b <> 31w /\ ms.REG (vreg b) = s.regs b` by (fs [a64_regs_def] >> metis_tac [vreg_not]) >>
-  qpat_x_assum `code_at _ _ _` mp_tac >> rewrite_tac [addr_code_def] >>
+  Cases_on `imm = 0w`
+  >- (qexists_tac `ms` >> asm_rewrite_tac [addr_code_def, ea_reg_def, relationTheory.RTC_REFL] >> simp [a64_same_def]) >>
+  `ea_reg b imm = 16w` by asm_rewrite_tac [ea_reg_def] >> asm_rewrite_tac [] >>
+  qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [addr_code_def] >>
   Cases_on `imm <+ 4096w` >> asm_rewrite_tac []
   >- (rewrite_tac [code_at_def] >> strip_tac >>
       mp_tac (Q.INST [`ra` |-> `16w`, `rb` |-> `vreg b`, `i` |-> `w2w (imm : word32)`] step_addi) >>
@@ -477,7 +492,7 @@ QED
 Theorem guard_correct:
   b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d) /\
   h = ms.PC + n2w (4 * LENGTH (addr_code b imm)) /\ low (h + 4w + off19 d) ==>
-  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ a64_same ms ms' /\ ms'.REG 16w = s.regs b + sw2sw imm /\
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ a64_same ms ms' /\ ms'.REG (ea_reg b imm) = s.regs b + sw2sw imm /\
         ms'.PC = if ~in_bounds p (ea s b imm) (width_bytes wd) then h + 4w + off19 d
                  else ms.PC + n2w (4 * LENGTH (guard_code wd b imm d))
 Proof
@@ -488,8 +503,8 @@ Proof
   qabbrev_tac `h = ms.PC + n2w (4 * LENGTH (addr_code b imm))` >>
   `a64_st cx p s ms1` by metis_tac [st_same] >>
   `ms1.MEM = ms.MEM` by fs [a64_same_def] >>
-  mp_tac (Q.INST [`ms` |-> `ms1`] check_correct) >>
-  impl_tac >- asm_rewrite_tac [] >>
+  mp_tac (Q.INST [`ms` |-> `ms1`, `r` |-> `ea_reg b imm`] check_correct) >>
+  impl_tac >- (asm_rewrite_tac [] >> metis_tac [ea_reg_not]) >>
   disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   qexists_tac `ms2` >>
   `a64_same ms ms2` by (irule same_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
@@ -505,37 +520,37 @@ Proof
 QED
 
 Theorem checked_load_correct:
-  a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d ++ [load_ins wd a]) /\
+  a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d ++ [load_ins wd a (ea_reg b imm)]) /\
   in_bounds p (ea s b imm) (width_bytes wd) /\
   low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 4w + off19 d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))) ms' /\ ms'.MEM = ms.MEM /\
-        ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d ++ [load_ins wd a]))
+        ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d ++ [load_ins wd a (ea_reg b imm)]))
 Proof
   simp_tac std_ss [code_at_append, code_at_def] >> strip_tac >>
   mp_tac (Q.INST [`h` |-> `ms.PC + n2w (4 * LENGTH (addr_code b imm))`] guard_correct) >>
   asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `ms1.MEM = ms.MEM` by fs [a64_same_def] >>
-  mp_tac (Q.INST [`ms` |-> `ms1`] load_at_correct) >>
-  impl_tac >- (fs [in_bounds_def, ea_def]) >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
+  mp_tac (Q.INST [`ms` |-> `ms1`, `r` |-> `ea_reg b imm`] load_at_correct) >>
+  impl_tac >- (fs [in_bounds_def, ea_def, ea_reg_not]) >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   qexists_tac `ms2` >> conj_tac >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
   qpat_x_assum `a64_rel _ _ _ ms2` mp_tac >> asm_rewrite_tac [ea_def, pc_add, listTheory.LENGTH_APPEND, listTheory.LENGTH] >>
   simp_tac std_ss [pc_add]
 QED
 
 Theorem checked_store_correct:
-  a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d ++ [store_ins wd a]) /\
+  a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ code_at ms.MEM ms.PC (guard_code wd b imm d ++ [store_ins wd a (ea_reg b imm)]) /\
   in_bounds p (ea s b imm) (width_bytes wd) /\
   low (ms.PC + n2w (4 * LENGTH (addr_code b imm)) + 4w + off19 d) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p (s with mem := mem_write s.mem (ea s b imm) (width_bytes wd) (s.regs a)) ms' /\
         (!z. ~in_mem p ms z ==> ms'.MEM z = ms.MEM z) /\
-        ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d ++ [store_ins wd a]))
+        ms'.PC = ms.PC + n2w (4 * LENGTH (guard_code wd b imm d ++ [store_ins wd a (ea_reg b imm)]))
 Proof
   simp_tac std_ss [code_at_append, code_at_def] >> strip_tac >>
   mp_tac (Q.INST [`h` |-> `ms.PC + n2w (4 * LENGTH (addr_code b imm))`] guard_correct) >>
   asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `ms1.MEM = ms.MEM /\ ms1.REG 1w = ms.REG 1w` by fs [a64_same_def] >>
-  mp_tac (Q.INST [`ms` |-> `ms1`] store_at_correct) >>
-  impl_tac >- (fs [in_bounds_def, ea_def]) >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
+  mp_tac (Q.INST [`ms` |-> `ms1`, `r` |-> `ea_reg b imm`] store_at_correct) >>
+  impl_tac >- (fs [in_bounds_def, ea_def, ea_reg_not]) >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   qexists_tac `ms2` >> conj_tac >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
   qpat_x_assum `a64_rel _ _ _ ms2` mp_tac >> qpat_x_assum `!z. _` mp_tac >>
   asm_rewrite_tac [ea_def, in_mem_def, pc_add, listTheory.LENGTH_APPEND, listTheory.LENGTH] >> simp_tac std_ss [pc_add]

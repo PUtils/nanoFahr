@@ -350,10 +350,22 @@ Proof
     shifts) >> simp [r3_def]
 QED
 
+(* The register that holds an access's address. *)
+Definition n_ea_def:
+  n_ea b (imm : word32) = if w2n imm = 0 then vn b else 16
+End
+
+Theorem ea_nums[local]:
+  b < 16 ==> ea_reg b imm = n2w (n_ea b imm) /\ n_ea b imm < 32
+Proof
+  strip_tac >> `vn b < 32` by simp [vn_lt] >> Cases_on `imm` >> rw [ea_reg_def, n_ea_def, vreg_vn] >> fs []
+QED
+
 Definition n_addr_def:
   n_addr b (imm : word32) =
     let v = w2n imm in
-      if v < 4096 then [r3 (2432696320 + 1024 * v) 0 (vn b) 16]
+      if v = 0 then []
+      else if v < 4096 then [r3 (2432696320 + 1024 * v) 0 (vn b) 16]
       else if 4294963200 < v then [r3 (3506438144 + 1024 * (4294967296 - v)) 0 (vn b) 16]
       else n_li 17 (sx imm) ++ [r3 2332033024 17 (vn b) 16]
 End
@@ -364,7 +376,10 @@ Proof
   strip_tac >> `vn b < 32` by simp [vn_lt] >> Cases_on `imm` >> rename1 `v < dimword (:32)` >>
   `v < 4294967296` by fs [] >> `w2n (n2w v : word32) = v` by simp [] >>
   `(n2w v : word32) <+ 4096w <=> v < 4096` by simp [wordsTheory.WORD_LO] >>
-  rewrite_tac [addr_code_def, n_addr_def, LET_THM] >> BETA_TAC >> asm_rewrite_tac [] >> Cases_on `v < 4096` >> asm_rewrite_tac []
+  `(n2w v : word32) = 0w <=> v = 0` by simp [] >>
+  rewrite_tac [addr_code_def, n_addr_def, LET_THM] >> BETA_TAC >> asm_rewrite_tac [] >>
+  Cases_on `v = 0` >> asm_rewrite_tac [MAP] >>
+  Cases_on `v < 4096` >> asm_rewrite_tac []
   >- (`(w2w (n2w v : word32) : word12) = n2w v` by simp [wordsTheory.w2w_def] >>
       asm_rewrite_tac [MAP, enc_imm, vreg_vn, fields] >>
       simp ([SIMP_RULE (srw_ss()) [] (Q.INST [`m` |-> `0`, `d` |-> `16`] f3_r3)] @ shifts) >> simp [r3_def]) >>
@@ -387,38 +402,39 @@ Definition wn_def:
 End
 
 Definition n_check_def:
-  n_check wd d = [r3 3942645760 (2 + wn wd) 16 31; 1409286146 + 32 * (d MOD 524288)]
+  n_check r wd d = [r3 3942645760 (2 + wn wd) r 31; 1409286146 + 32 * (d MOD 524288)]
 End
 
 Theorem check_nums[local]:
-  MAP enc (check_code wd (n2w d)) = MAP n2w (n_check wd d)
+  r < 32 ==> MAP enc (check_code (n2w r) wd (n2w d)) = MAP n2w (n_check r wd d)
 Proof
+  strip_tac >>
   Cases_on `wd` >> simp ([check_code_def, n_check_def, wn_def, lim_reg_def, enc_regs, enc_jump, fields] @ shifts) >>
   simp [f3_def, r3_def] >> simp ([wordsTheory.w2w_def] @ shifts)
 QED
 
 Definition n_guard_def:
   n_guard h c wd b imm =
-    let a = n_addr b imm ; l = h + LENGTH a in a ++ n_check wd (c - (l + 1))
+    let a = n_addr b imm ; l = h + LENGTH a in a ++ n_check (n_ea b imm) wd (c - (l + 1))
 End
 
 Theorem guard_nums[local]:
   b < 16 ==> MAP enc (guard_at h c wd b imm) = MAP n2w (n_guard h c wd b imm)
 Proof
   strip_tac >> `LENGTH (addr_code b imm) = LENGTH (n_addr b imm)` by metis_tac [addr_nums, LENGTH_MAP] >>
-  simp [guard_at_def, guard_code_def, n_guard_def, addr_nums, check_nums]
+  simp [guard_at_def, guard_code_def, n_guard_def, addr_nums, ea_nums, check_nums]
 QED
 
 Definition n_load_def:
-  n_load wd a = 946890784 + 1073741824 * wn wd + vn a
+  n_load wd a r = 945842208 + 65536 * r + 1073741824 * wn wd + vn a
 End
 
 Definition n_store_def:
-  n_store wd a = 942696480 + 1073741824 * wn wd + vn a
+  n_store wd a r = 941647904 + 65536 * r + 1073741824 * wn wd + vn a
 End
 
 Theorem mem_nums[local]:
-  a < 16 ==> enc (load_ins wd a) = n2w (n_load wd a) /\ enc (store_ins wd a) = n2w (n_store wd a)
+  a < 16 /\ r < 32 ==> enc (load_ins wd a (n2w r)) = n2w (n_load wd a r) /\ enc (store_ins wd a (n2w r)) = n2w (n_store wd a r)
 Proof
   strip_tac >> `vn a < 32` by simp [vn_lt] >>
   Cases_on `wd` >> simp [load_ins_def, store_ins_def, n_load_def, n_store_def, wn_def, enc_mem, vreg_vn, f3_def] >>
@@ -436,8 +452,8 @@ Definition n_ins_def:
     | Divs a b d => n_zero d (c - h) ++ n_div F a b d
     | Remu a b d => n_zero d (c - h) ++ n_rem T a b d
     | Rems a b d => n_zero d (c - h) ++ n_rem F a b d
-    | Load wd a b imm => n_guard h c wd b imm ++ [n_load wd a]
-    | Store wd a b imm => n_guard h c wd b imm ++ [n_store wd a]
+    | Load wd a b imm => n_guard h c wd b imm ++ [n_load wd a (n_ea b imm)]
+    | Store wd a b imm => n_guard h c wd b imm ++ [n_store wd a (n_ea b imm)]
     | Jal a t => n_liv (vn a) (i + 1)
     | _ => []
 End
@@ -472,7 +488,7 @@ Theorem ins_nums[local]:
   n_ok n i ins /\ i < 18446744073709551615 ==> MAP enc (ins_code h c i ins) = MAP n2w (n_ins h c i ins)
 Proof
   Cases_on `ins` >> simp [n_ok_def, ins_code_def, n_ins_def] >> strip_tac >>
-  simp [vreg_vn, sx_word, li_nums, vn_lt, ext_nums, alu_nums, div_nums, guard_nums, mem_nums, mov_code_def, enc_regs,
+  simp [vreg_vn, sx_word, li_nums, vn_lt, ext_nums, alu_nums, div_nums, guard_nums, ea_nums, mem_nums, mov_code_def, enc_regs,
         SIMP_RULE (srw_ss()) [] (Q.INST [`n` |-> `31`] f3_r3)]
 QED
 

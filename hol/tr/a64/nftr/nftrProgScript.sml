@@ -45,6 +45,7 @@ val res = translate n_ext_def;
 val res = translate n_zero_def;
 val res = translate n_div_def;
 val res = translate n_rem_def;
+val res = translate n_ea_def;
 val res = translate n_addr_def;
 val res = translate wn_def;
 val res = translate n_check_def;

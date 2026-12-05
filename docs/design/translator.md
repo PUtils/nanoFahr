@@ -426,9 +426,11 @@ just before for comparison:
 The proved code is as fast as the prototype on sieve, matmul and hash, and faster on fib. Two measures brought it there: loads and stores proved at any address, so no alignment test (matmul and fib
 had taken a third longer with it), and the direct conditional branches above (fib had taken 1.4 times as long without them).
 
+An access whose offset is 0 checks and uses its base register itself; any other computes its address in x16 first.
+
 **What the proved code leaves out that the prototype has.** Constants other than a compare's are one instruction below 2^16 and four
-otherwise, where the prototype uses `movn` and skips halves that are zero; and an access whose offset is 0 still computes its address
-with an `add`. Putting either back into the prototype changes none of its timings.
+otherwise, where the prototype uses `movn` and skips halves that are zero. Putting that back into the prototype changes none of its
+timings.
 
 **What the model and its library ask for that hardware does not.** `arm8_stepLib` gives its load and store theorems for aligned
 addresses only, though the model itself faults on an unaligned access only when `SCTLR.A` is set, or for an atomic or ordered

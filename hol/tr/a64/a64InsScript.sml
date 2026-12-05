@@ -98,8 +98,8 @@ Definition ins_code_def:
     | Divs a b d => zero_code d (n2w (c - h)) ++ div_code F a b d
     | Remu a b d => zero_code d (n2w (c - h)) ++ rem_code T a b d
     | Rems a b d => zero_code d (n2w (c - h)) ++ rem_code F a b d
-    | Load wd a b imm => guard_at h c wd b imm ++ [load_ins wd a]
-    | Store wd a b imm => guard_at h c wd b imm ++ [store_ins wd a]
+    | Load wd a b imm => guard_at h c wd b imm ++ [load_ins wd a (ea_reg b imm)]
+    | Store wd a b imm => guard_at h c wd b imm ++ [store_ins wd a (ea_reg b imm)]
     | Jal a t => liv_code (vreg a) (n2w (i + 1))
     | _ => []
 End
@@ -278,10 +278,10 @@ QED
 
 Theorem load_post[local]:
   a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\
-  code_at ms.MEM ms.PC (guard_at h c wd b imm ++ [load_ins wd a]) /\
+  code_at ms.MEM ms.PC (guard_at h c wd b imm ++ [load_ins wd a (ea_reg b imm)]) /\
   h + LENGTH (guard_at h c wd b imm) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\ low_base base ==>
   ins_post fo host cx p s w [NCheck b imm (width_bytes wd) i; NLoad wd a b imm] base
-    (h + LENGTH (guard_at h c wd b imm ++ [load_ins wd a])) c ms
+    (h + LENGTH (guard_at h c wd b imm ++ [load_ins wd a (ea_reg b imm)])) c ms
 Proof
   strip_tac >> drule_all guard_low >> strip_tac >>
   reverse (Cases_on `in_bounds p (ea s b imm) (width_bytes wd)`)
@@ -294,10 +294,10 @@ QED
 
 Theorem store_post[local]:
   a < 16 /\ b < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\
-  code_at ms.MEM ms.PC (guard_at h c wd b imm ++ [store_ins wd a]) /\
+  code_at ms.MEM ms.PC (guard_at h c wd b imm ++ [store_ins wd a (ea_reg b imm)]) /\
   h + LENGTH (guard_at h c wd b imm) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\ low_base base ==>
   ins_post fo host cx p s w [NCheck b imm (width_bytes wd) i; NStore wd a b imm] base
-    (h + LENGTH (guard_at h c wd b imm ++ [store_ins wd a])) c ms
+    (h + LENGTH (guard_at h c wd b imm ++ [store_ins wd a (ea_reg b imm)])) c ms
 Proof
   strip_tac >> drule_all guard_low >> strip_tac >>
   reverse (Cases_on `in_bounds p (ea s b imm) (width_bytes wd)`)
@@ -326,8 +326,8 @@ Theorem ins_code_thm[local]:
   ins_code h c i (Divs a b d) = zero_code d (n2w (c - h)) ++ div_code F a b d /\
   ins_code h c i (Remu a b d) = zero_code d (n2w (c - h)) ++ rem_code T a b d /\
   ins_code h c i (Rems a b d) = zero_code d (n2w (c - h)) ++ rem_code F a b d /\
-  ins_code h c i (Load wd a b imm) = guard_at h c wd b imm ++ [load_ins wd a] /\
-  ins_code h c i (Store wd a b imm) = guard_at h c wd b imm ++ [store_ins wd a] /\
+  ins_code h c i (Load wd a b imm) = guard_at h c wd b imm ++ [load_ins wd a (ea_reg b imm)] /\
+  ins_code h c i (Store wd a b imm) = guard_at h c wd b imm ++ [store_ins wd a (ea_reg b imm)] /\
   ins_code h c i (Jal a t) = liv_code (vreg a) (n2w (i + 1)) /\
   ins_code h c i (Jmp t) = [] /\ ins_code h c i (Bnz a t) = [] /\ ins_code h c i (Jr a) = []
 Proof
