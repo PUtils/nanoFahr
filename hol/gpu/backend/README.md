@@ -25,12 +25,14 @@ and the workgroup size to add up to at most 2^32.
 **Not proved:** that each model reads its language's specification rightly, that a language's memory model gives the results of
 interleavings for dispatches that keep the rules, and the three text printers.
 
-**Floats are integer code, but for SPIR-V's addition, subtraction and multiplication.** The integer code means a GPU that flushes
+**Floats are integer code, but for SPIR-V's and HLSL's addition, subtraction and multiplication.** The integer code means a GPU that flushes
 subnormals, fuses `a * b + c`, divides inexactly or makes its own NaNs computes the same bits. The SPIR-V backend (`lower_kh T`) uses
 OpFAdd, OpFSub and OpFMul where both operands' exponents keep the result normal; its model reads them as rounded to nearest even
 there and undefined elsewhere ([`../float/gpuHwScript.sml`](../float/gpuHwScript.sml): `rte_add`, `rte_sub`, `rte_mul`), and the
-module declares `RoundingModeRTE` and decorates them `NoContraction`, so it needs a device with `shaderRoundingModeRTEFloat32`. MSL,
-WGSL and HLSL (`lower_k`) stay integer code. The cost of each is in
+module declares `RoundingModeRTE` and decorates them `NoContraction`, so it needs a device with `shaderRoundingModeRTEFloat32`. HLSL
+(`lower_kh T` too) writes each into a `precise` float, which Direct3D rounds to nearest even; gpuTree's model reads it so, and
+`tree_correct` holds for both lowerings. MSL and WGSL (`lower_k`) stay integer code: neither specification promises the rounding,
+and the WGSL printer refuses a kernel with a hardware float operation. The cost of each is in
 [graphics.md](../../../docs/design/graphics.md#what-exactness-costs-on-a-gpu).
 
 [`test`](test) runs code written by these definitions on real drivers: `check_gpu.py` on random kernels (`--floats` for float

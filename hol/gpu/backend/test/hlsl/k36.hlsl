@@ -2,6 +2,9 @@ RWStructuredBuffer<uint> b0 : register(u0);
 StructuredBuffer<uint> info : register(t0);
 int si(uint x) { return asint(x); }
 uint srem(uint a, uint b) { return a - asuint(si(a) / si(b)) * b; }
+uint fadd(uint a, uint b) { precise float r = asfloat(a) + asfloat(b); return asuint(r); }
+uint fsub(uint a, uint b) { precise float r = asfloat(a) - asfloat(b); return asuint(r); }
+uint fmul(uint a, uint b) { precise float r = asfloat(a) * asfloat(b); return asuint(r); }
 groupshared uint sh[1];
 
 [numthreads(2, 1, 1)]
@@ -82,6 +85,9 @@ v10 = (((0u - v8) & (0u - uint((v6 & 2147483648u) != 0u))) | (v8 & (~(0u - uint(
 v4 = ((0u & (0u - uint((uint(2139095040u < v7) | uint(2139095040u < v8)) != 0u))) | (uint(si(v9) <= si(v10)) & (~(0u - uint((uint(2139095040u < v7) | uint(2139095040u < v8)) != 0u)))));
 v6 = v4;
 v7 = 2124665947u;
+if (((uint((((v6 >> 23u) & 255u) - 25u) < 228u) & uint((((v7 >> 23u) & 255u) - 25u) < 228u)) & uint(v6 != v7)) != 0u) {
+v5 = fsub(v6, v7);
+} else {
 v7 = (v7 ^ 2147483648u);
 v10 = (v6 & 2147483647u);
 v11 = (v7 & 2147483647u);
@@ -162,6 +168,7 @@ v5 = ((v9 & (0u - uint(uint(v13 == 0u) != 0u))) | ((v8 | ((2139095040u & (0u - u
 }
 }
 }
+}
 v3 = v5;
 if (uint((gid.x + 2u) < 0u) != 0u) {
 v1 = sh[(gid.x + 2u)];
@@ -170,6 +177,9 @@ v1 = 0u;
 }
 v5 = uint(gid.x < 3472883712u);
 v6 = uint(((gid.x * info[0]) + lid.x) <= info[0]);
+if (((uint((((v5 >> 23u) & 255u) - 25u) < 228u) & uint((((v6 >> 23u) & 255u) - 25u) < 228u)) & uint(v5 != v6)) != 0u) {
+v4 = fsub(v5, v6);
+} else {
 v6 = (v6 ^ 2147483648u);
 v9 = (v5 & 2147483647u);
 v10 = (v6 & 2147483647u);
@@ -250,9 +260,13 @@ v4 = ((v8 & (0u - uint(uint(v12 == 0u) != 0u))) | ((v7 | ((2139095040u & (0u - u
 }
 }
 }
+}
 if (v4 != 0u) {
 v5 = ((gid.x * info[0]) + lid.x);
 v6 = 31u;
+if ((uint((((v5 >> 23u) & 255u) - 64u) < 126u) & uint((((v6 >> 23u) & 255u) - 64u) < 126u)) != 0u) {
+v4 = fmul(v5, v6);
+} else {
 v7 = ((v5 ^ v6) & 2147483648u);
 v8 = v7;
 v5 = (v5 & 2147483647u);
@@ -371,6 +385,7 @@ v4 = ((v8 & (0u - uint(uint(v12 == 0u) != 0u))) | ((v7 | ((2139095040u & (0u - u
 }
 }
 }
+}
 if (uint((lid.x + 2u) < info[2]) != 0u) {
 InterlockedOr(b0[(lid.x + 2u)], (~v4));
 } else {
@@ -402,6 +417,9 @@ v4 = ((4294967295u & (0u - uint(v8 != 0u))) | (v9 & (~(0u - uint(v8 != 0u)))));
 }
 v6 = 2016228204u;
 v7 = 4294967295u;
+if (((uint((((v6 >> 23u) & 255u) - 25u) < 228u) & uint((((v7 >> 23u) & 255u) - 25u) < 228u)) & uint((v6 ^ v7) != 2147483648u)) != 0u) {
+v5 = fadd(v6, v7);
+} else {
 v10 = (v6 & 2147483647u);
 v11 = (v7 & 2147483647u);
 if ((uint(2139095040u < v10) | uint(2139095040u < v11)) != 0u) {
@@ -476,6 +494,7 @@ v15 = (v13 >> 1u);
 v13 = (v15 + (v13 & (v14 | (v15 & 1u))));
 v13 = ((((v11 + v12) - 362u) << 23u) + v13);
 v5 = ((v9 & (0u - uint(uint(v13 == 0u) != 0u))) | ((v8 | ((2139095040u & (0u - uint(uint(2139095040u < v13) != 0u))) | (v13 & (~(0u - uint(uint(2139095040u < v13) != 0u)))))) & (~(0u - uint(uint(v13 == 0u) != 0u)))));
+}
 }
 }
 }

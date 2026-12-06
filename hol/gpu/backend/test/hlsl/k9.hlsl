@@ -3,6 +3,9 @@ RWStructuredBuffer<uint> b1 : register(u1);
 StructuredBuffer<uint> info : register(t0);
 int si(uint x) { return asint(x); }
 uint srem(uint a, uint b) { return a - asuint(si(a) / si(b)) * b; }
+uint fadd(uint a, uint b) { precise float r = asfloat(a) + asfloat(b); return asuint(r); }
+uint fsub(uint a, uint b) { precise float r = asfloat(a) - asfloat(b); return asuint(r); }
+uint fmul(uint a, uint b) { precise float r = asfloat(a) * asfloat(b); return asuint(r); }
 groupshared uint sh[4];
 
 [numthreads(2, 1, 1)]
@@ -35,6 +38,9 @@ v7 = (v6 & 2147483647u);
 v5 = ((2143289344u & (0u - uint(uint(2139095040u < (v7 & 2147483647u)) != 0u))) | (v7 & (~(0u - uint(uint(2139095040u < (v7 & 2147483647u)) != 0u)))));
 v7 = v4;
 v8 = v5;
+if (((uint((((v7 >> 23u) & 255u) - 25u) < 228u) & uint((((v8 >> 23u) & 255u) - 25u) < 228u)) & uint(v7 != v8)) != 0u) {
+v6 = fsub(v7, v8);
+} else {
 v8 = (v8 ^ 2147483648u);
 v11 = (v7 & 2147483647u);
 v12 = (v8 & 2147483647u);
@@ -110,6 +116,7 @@ v16 = (v14 >> 1u);
 v14 = (v16 + (v14 & (v15 | (v16 & 1u))));
 v14 = ((((v12 + v13) - 362u) << 23u) + v14);
 v6 = ((v10 & (0u - uint(uint(v14 == 0u) != 0u))) | ((v9 | ((2139095040u & (0u - uint(uint(2139095040u < v14) != 0u))) | (v14 & (~(0u - uint(uint(2139095040u < v14) != 0u)))))) & (~(0u - uint(uint(v14 == 0u) != 0u)))));
+}
 }
 }
 }

@@ -212,7 +212,7 @@ Definition lower_kh_def:
       OPTION_MAP (\b. <| lbody := b ; lshared := k.shared |>) (lower_s hw rb (rb + stemps k.body) nh k.shared 0 k.body)
 End
 
-(* The integer code for every float operation: what MSL, WGSL and HLSL get. SPIR-V gets lower_kh T. *)
+(* The integer code for every float operation: what MSL and WGSL get. SPIR-V and HLSL get lower_kh T. *)
 Definition lower_k_def:
   lower_k k nh = lower_kh F k nh
 End

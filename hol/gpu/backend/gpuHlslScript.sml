@@ -9,7 +9,8 @@
    Read from the HLSL and Direct3D 12 documentation: uint arithmetic wraps modulo 2^32; `>>` on int is arithmetic; `/` on int
    truncates toward 0; uint(bool) is 1 or 0; GroupMemoryBarrierWithGroupSync orders groupshared memory among the group's threads and must
    be reached uniformly. InterlockedMin and InterlockedMax are signed or unsigned by the type of the word, so a buffer a signed one
-   applies to is of int. Interlocked operations and plain accesses may be on the same buffer; FahrGPU's rules keep them apart in time. *)
+   applies to is of int. A float operation is fadd, fsub or fmul, each of which computes into a `precise` float, which the compiler may
+   not fuse with another operation, from the operands' bits by asfloat, and gives the result's bits by asuint. Interlocked operations and plain accesses may be on the same buffer; FahrGPU's rules keep them apart in time. *)
 Theory gpuHlsl
 Ancestors
   gpuMachine gpuMsl gpuTree gpuWgsl words string
@@ -29,7 +30,8 @@ Definition hexp_def:
               | TSDiv => "asuint(si(" ++ hexp a ++ ") / si(" ++ hexp b ++ "))"
               | TSMod => "srem(" ++ hexp a ++ ", " ++ hexp b ++ ")") /\
   hexp (TCmp op a b) = "uint(" ++ hexp a ++ wtcmp op ++ hexp b ++ ")" /\
-  hexp (TSCmp op a b) = "uint(si(" ++ hexp a ++ ")" ++ wtcmp op ++ "si(" ++ hexp b ++ "))"
+  hexp (TSCmp op a b) = "uint(si(" ++ hexp a ++ ")" ++ wtcmp op ++ "si(" ++ hexp b ++ "))" /\
+  hexp (TFBin op a b) = (case op of TFAdd => "fadd(" | TFSub => "fsub(" | TFMul => "fmul(") ++ hexp a ++ ", " ++ hexp b ++ ")"
 End
 
 Definition href_def:
@@ -74,6 +76,9 @@ Definition hkernel_def:
       "StructuredBuffer<uint> info : register(t0);\n" ++
       "int si(uint x) { return asint(x); }\n" ++
       "uint srem(uint a, uint b) { return a - asuint(si(a) / si(b)) * b; }\n" ++
+      "uint fadd(uint a, uint b) { precise float r = asfloat(a) + asfloat(b); return asuint(r); }\n" ++
+      "uint fsub(uint a, uint b) { precise float r = asfloat(a) - asfloat(b); return asuint(r); }\n" ++
+      "uint fmul(uint a, uint b) { precise float r = asfloat(a) * asfloat(b); return asuint(r); }\n" ++
       "groupshared " ++ hty tk.tbody TSh ++ " sh[" ++ num_str (MAX tk.tsh 1) ++ "];\n\n" ++
       "[numthreads(" ++ num_str gs ++ ", 1, 1)]\n" ++
       "void main(uint3 lid : SV_GroupThreadID, uint3 gid : SV_GroupID)\n{\n" ++

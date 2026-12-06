@@ -15,9 +15,9 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
   random kernels with float operations among the integer ones (`--floats --count 60 --seed 7`). The expected values are numpy's.
 - **fahrdraw's** two rendering kernels, on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`).
 
-The SPIR-V modules use the GPU's own float addition, subtraction and multiplication where their result is exact
-([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. The other backends use the
-integer code throughout.
+The SPIR-V modules and the HLSL kernels use the GPU's own float addition, subtraction and multiplication where their result is
+exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. MSL and WGSL use the integer
+code throughout.
 
 | Backend | Through | Integer kernels | Float operations | fahrdraw's kernels |
 |---|---|---|---|---|
@@ -27,11 +27,12 @@ integer code throughout.
 | MSL | Metal | Equal | Equal | Equal |
 | WGSL | wgpu on Metal | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal | Equal |
-| HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Not run |
-| HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Not run |
+| HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Equal |
+| HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Equal, with debug names stripped |
 | HLSL | D3D12 on WARP, on a Windows runner | **Not run yet** | **Not run yet** | Not run |
 
-Every SPIR-V module also passes `spirv-val`. What testing found that the proofs do not cover:
+Every SPIR-V module also passes `spirv-val`. glslang keeps HLSL's `precise` as `NoContraction`, but declares no rounding mode, so
+the HLSL rows above rest on the drivers rounding to nearest even by default, which all three do; Direct3D itself promises it. What testing found that the proofs do not cover:
 
 - **The MSL printer declared no locals,** so no kernel with a local compiled. The theorem is about the program, not its text.
 - **HLSL defines `%` only for operands of the same sign.** The printer now writes a remainder as `a - (a / b) * b`.
@@ -56,7 +57,8 @@ every conformant Vulkan driver that accepts the module:
   device that promises `shaderRoundingModeRTEFloat32`. `test/vk_run.c` enables `VK_KHR_shader_float_controls`, prints the promise,
   and refuses such a module on a device without it rather than running it. lavapipe, KosmicKrisp and MoltenVK all promise it.
 
-MSL, WGSL and HLSL use the integer code for every float operation, so none of the three applies to them.
+MSL and WGSL use the integer code for every float operation. HLSL relies on Direct3D's rules instead: the three operations rounded to
+nearest even, subnormals flushed (kept out by the same ranges), and `precise` against fusing.
 
 **NVIDIA on Kaggle: not possible.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04)
 and CUDA, but not its user-space graphics driver: no `nvidia_icd.json`, `libnvidia-glcore` or `libnvidia-glvkspirv`. The only

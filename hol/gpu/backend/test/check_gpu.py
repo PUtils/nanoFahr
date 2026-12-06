@@ -169,14 +169,14 @@ def main():
     tests = []
     for t, want in ops_tests(r, a.count) if a.ops else ():
         path = os.path.join(a.code or tmp, 'k%d.%s' % (len(tests), a.target))
-        if not a.code: write_kernel(a.target, path, lower.lower_k(t['body'], t['wsize'], len(t['handles']), a.target == 'spirv'), len(t['handles']))
+        if not a.code: write_kernel(a.target, path, lower.lower_k(t['body'], t['wsize'], len(t['handles']), a.target in ('spirv', 'hlsl')), len(t['handles']))
         tests.append((t, want, path))
     while not a.ops and len(tests) < a.count:
         t = check.gen_test(r)
         if not fits(t) or not kok(t['body']): continue
         want, ok = traced(t['body'], t['wsize'], t['bufs'], t['handles'], t['bounds'], t['ngroups'], t['gs'])
         if not ok: continue
-        lk = lower.lower_k(t['body'], t['wsize'], len(t['handles']), a.target == 'spirv')
+        lk = lower.lower_k(t['body'], t['wsize'], len(t['handles']), a.target in ('spirv', 'hlsl'))
         if a.target in ('wgsl', 'hlsl') and mixed(lk[0]): continue
         path = os.path.join(a.code or tmp, 'k%d.%s' % (len(tests), a.target))
         if not a.code: write_kernel(a.target, path, lk, len(t['handles']))

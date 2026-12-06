@@ -1,7 +1,8 @@
 (* The structured shader against the IR (docs/design/graphics.md, "Backends").
 
    iso_correct: a target whose threads take the steps of the IR's, with gpuPrologue's zeroing and barrier in front, is correct. The
-   structured shader is one (tree_iso), which gives tree_correct: whatever the workgroup memory holds at the start, no thread reaches
+   structured shader is one (tree_iso), which gives tree_correct, for the integer code (lower_kh F, WGSL's and
+   HLSL's) and the hardware's float operations (lower_kh T, HLSL's): whatever the workgroup memory holds at the start, no thread reaches
    an undefined step, and a finished dispatch writes back what FahrGPU's dispatch does. *)
 Theory gpuTreeProof
 Ancestors
@@ -12,7 +13,7 @@ Libs
 (* ---- Any target in step with the IR behind its prologue ---- *)
 
 Theorem iso_correct:
-  lower_k k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
+  lower_kh hw k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
   dispatch_ok k bufs handles bounds ngroups gs /\ n = ngroups * gs /\
   iso (pnext (lstep (lenv_of env)) k.shared gs) tn Q /\
   (!t. t < n ==> Q t (tl0 t) (PZero t (t MOD gs) (linit lk t))) /\
@@ -52,8 +53,8 @@ Proof
   sg `!t. ?b. norm (kstep env) (init_thread k t) b /\ R t (linit lk t) b`
   >- (gen_tac >> qpat_assum `!x. ?y. _` (qspec_then `init_thread k t` strip_assume_tac) >>
       qexists_tac `y` >> simp[Abbr `R`] >> qexists_tac `init_thread k t` >> simp[] >>
-      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> irule lower_init >>
-      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> fs[markerTheory.Abbrev_def]) >>
+      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> irule lower_init_h >>
+      qpat_assum `env = _` (fn th => rewrite_tac[GSYM th]) >> asm_rewrite_tac[] >> fs[markerTheory.Abbrev_def] >> metis_tac[]) >>
   conj_tac
   >- ((* no thread reaches an undefined step *)
       gen_tac >> strip_tac >> strip_tac >>
@@ -98,7 +99,7 @@ Proof
 QED
 
 Theorem fold_lenok:
-  !e. lenok nh e ==> lenok nh (fold e)
+  !e. lenok hw nh e ==> lenok hw nh (fold e)
 Proof
   Induct >> rw[fold_def, lenok_def] >> fs[] >> rpt CASE_TAC >> gvs[lenok_def]
 QED
@@ -116,7 +117,7 @@ Definition tenv_of_def:
 End
 
 Theorem tree_e_correct:
-  !e. lenok nh e /\ a.tv = l.vars /\ a.ttid = l.ltid ==> teval (tenv_of ienv nh) a (tree_e nh e) = leval ienv l e
+  !e. lenok hw nh e /\ a.tv = l.vars /\ a.ttid = l.ltid ==> teval (tenv_of ienv nh) a (tree_e nh e) = leval ienv l e
 Proof
   Induct
   >- rw[tree_e_def, teval_def, leval_def]
@@ -131,7 +132,7 @@ Proof
       Cases_on `leval ienv l e` >> simp[topv_def, lun_def])
   >- (rw[lenok_def] >> fs[] >> rename1 `LBin op e e'` >> Cases_on `op` >> fs[] >> simp[tree_e_def, tree_bin_def, teval_def, leval_def] >>
       Cases_on `leval ienv l e` >> simp[] >> Cases_on `leval ienv l e'` >> simp[] >>
-      simp[lbin_def, topv_def, tsopv_def, tcmpv_def, tscmpv_def, b2w_def])
+      simp[lbin_def, topv_def, tsopv_def, tcmpv_def, tscmpv_def, tfopv_def, b2w_def])
   >> rw[lenok_def] >> fs[] >>
   qabbrev_tac `m = case e of LConst w => TLit (if w <> 0w then -1w else 0w)
                            | _ => TBin TMinus (TLit 0w) (TCmp TNe (tree_e nh e) (TLit 0w))` >>
@@ -154,11 +155,11 @@ Definition tfr_def:
 End
 
 Definition trel_def:
-  (trel nh t (a : tthread) (PZero u z (c : lthread)) <=>
+  (trel hw nh t (a : tthread) (PZero u z (c : lthread)) <=>
      u = t /\ c.ltid = t /\ ~c.ub /\ a.tcont = TZero z :: MAP (tfr nh) c.lcont /\ a.tv = c.vars /\ a.ttid = c.ltid /\ ~a.tub /\
-     EVERY (frok nh) c.lcont) /\
-  (trel nh t a (PBody c) <=>
-     a.tcont = MAP (tfr nh) c.lcont /\ a.tv = c.vars /\ a.ttid = c.ltid /\ a.tub = c.ub /\ EVERY (frok nh) c.lcont)
+     EVERY (frok hw nh) c.lcont) /\
+  (trel hw nh t a (PBody c) <=>
+     a.tcont = MAP (tfr nh) c.lcont /\ a.tv = c.vars /\ a.ttid = c.ltid /\ a.tub = c.ub /\ EVERY (frok hw nh) c.lcont)
 End
 
 Theorem tres_lres:
@@ -168,7 +169,7 @@ Proof
 QED
 
 Theorem known_leval:
-  known e = SOME b /\ lenok nh e /\ (!b. b < nh ==> w2n (ienv.llens b) <= 1073741824) ==>
+  known e = SOME b /\ lenok hw nh e /\ (!b. b < nh ==> w2n (ienv.llens b) <= 1073741824) ==>
   ?v. leval ienv l e = SOME v /\ ((v <> 0w) = b)
 Proof
   Cases_on `e` >> simp[known_def, leval_def] >> rename1 `LBin op e1 e2` >>
@@ -178,12 +179,12 @@ QED
 
 Theorem tree_body_iso:
   (!b. b < nh ==> w2n (ienv.llens b) <= 1073741824) ==>
-  iso (lstep ienv) (treestep (tenv_of ienv nh) ienv.lwsize) (\t a c. trel nh t a (PBody c))
+  iso (lstep ienv) (treestep (tenv_of ienv nh) ienv.lwsize) (\t a c. trel hw nh t a (PBody c))
 Proof
   strip_tac >> rw[iso_def, trel_def] >>
-  `!e. lenok nh e ==> teval (tenv_of ienv nh) a (tree_e nh (fold e)) = leval ienv c e`
-     by (rpt strip_tac >> simp[Once (GSYM fold_leval)] >> irule tree_e_correct >> simp[fold_lenok]) >>
-  `!e b. lenok nh e /\ known (fold e) = SOME b ==> ?v. leval ienv c e = SOME v /\ ((v <> 0w) = b)`
+  `!e. lenok hw nh e ==> teval (tenv_of ienv nh) a (tree_e nh (fold e)) = leval ienv c e`
+     by (rpt strip_tac >> simp[Once (GSYM fold_leval)] >> irule tree_e_correct >> simp[] >> qexists_tac `hw` >> simp[fold_lenok]) >>
+  `!e b. lenok hw nh e /\ known (fold e) = SOME b ==> ?v. leval ienv c e = SOME v /\ ((v <> 0w) = b)`
      by (rpt strip_tac >> once_rewrite_tac[GSYM fold_leval] >> irule known_leval >> metis_tac[fold_lenok]) >>
   `!sp i. tres (tenv_of ienv nh) ienv.lwsize a (tree_p sp) i = lres ienv c sp i`
      by (rpt strip_tac >> irule tres_lres >> asm_rewrite_tac[]) >>
@@ -198,9 +199,9 @@ QED
 
 Theorem tree_iso:
   (!b. b < nh ==> w2n (ienv.llens b) <= 1073741824) ==>
-  iso (pnext (lstep ienv) ienv.lwsize ienv.lgs) (treestep (tenv_of ienv nh) ienv.lwsize) (trel nh)
+  iso (pnext (lstep ienv) ienv.lwsize ienv.lgs) (treestep (tenv_of ienv nh) ienv.lwsize) (trel hw nh)
 Proof
-  strip_tac >> drule tree_body_iso >> strip_tac >> simp[iso_def] >> rpt gen_tac >> Cases_on `c`
+  strip_tac >> drule tree_body_iso >> disch_then (qspec_then `hw` strip_assume_tac) >> simp[iso_def] >> rpt gen_tac >> Cases_on `c`
   >- (simp[trel_def] >> strip_tac >> rename1 `TZero z :: _` >>
       `(tenv_of ienv nh).tgs = ienv.lgs` by simp[tenv_of_def] >>
       Cases_on `z < ienv.lwsize` >> simp[treestep_def, pnext_def, trel_def]) >>
@@ -209,7 +210,7 @@ Proof
 QED
 
 Theorem tree_correct:
-  lower_k k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
+  lower_kh hw k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
   dispatch_ok k bufs handles bounds ngroups gs /\ n = ngroups * gs /\
   (!b. b < LENGTH handles ==> env.sizes (EL b handles) <= 1073741824) /\
   te = tenv_of (lenv_of env) (LENGTH handles) /\ tk = tree_k lk (LENGTH handles) /\
@@ -225,10 +226,10 @@ Proof
   `!b. b < LENGTH handles ==> w2n ((lenv_of env).llens b) <= 1073741824`
     by (rpt strip_tac >> first_x_assum drule >> simp[lenv_of_def] >> strip_tac >> irule LESS_EQ_TRANS >>
         qexists_tac `env.sizes (EL b handles)` >> simp[] >> irule MOD_LESS_EQ >> simp[]) >>
-  `slenok (LENGTH handles) lk.lbody`
-    by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, lower_kh_def, LET_THM] >> strip_tac >> gvs[] >> metis_tac[lower_s_lenok]) >>
-  `iso (pnext (lstep (lenv_of env)) k.shared gs) (treestep te k.shared) (trel (LENGTH handles))` by metis_tac[tree_iso] >>
-  qspecl_then [`tinit tk te`, `treestep te k.shared`, `\a. a.tub`, `trel (LENGTH handles)`] mp_tac
+  `slenok hw (LENGTH handles) lk.lbody`
+    by (qpat_x_assum `lower_kh _ _ _ = _` mp_tac >> simp[lower_kh_def, LET_THM] >> strip_tac >> gvs[] >> metis_tac[lower_s_lenok]) >>
+  `iso (pnext (lstep (lenv_of env)) k.shared gs) (treestep te k.shared) (trel hw (LENGTH handles))` by metis_tac[tree_iso] >>
+  qspecl_then [`tinit tk te`, `treestep te k.shared`, `\a. a.tub`, `trel hw (LENGTH handles)`] mp_tac
     (Q.GENL [`tl0`, `tn`, `bad`, `Q`] (INST_TYPE [alpha |-> ``:tthread``] (SPEC_ALL iso_correct))) >>
   BETA_TAC >> impl_tac
   >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC)

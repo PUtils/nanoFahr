@@ -15,10 +15,17 @@
    What the proofs assume below this: that the compiler, driver and GPU do what this reading says, and that for dispatches that keep
    FahrGPU's rules, the language's memory model gives the results of interleaving these steps. The self-tests check those.
 
+   The float operations TFAdd, TFSub and TFMul are HLSL's alone: Direct3D requires addition, subtraction and multiplication of
+   32-bit floats to be within 0.5 ULP of the exact result, that is rounded to nearest even (the D3D11.3 functional specification,
+   3.1, which shader model 6 keeps), and the printer writes each into a `precise` variable, which the compiler may not fuse with
+   another operation. Denormals are flushed on input and output, so the model leaves the step undefined unless the operands and the
+   result are normal (gpuHw's rte), and the lowering reaches one only behind a test that keeps it defined. WGSL rounds either way and
+   may fuse, so the WGSL printer refuses a kernel that has one.
+
    The info buffer holds the workgroup size, the number of workgroups, the buffers' lengths, then the bounds. *)
 Theory gpuTree
 Ancestors
-  gpuMachine gpuLir words
+  gpuMachine gpuLir gpuHw machine_ieee words
 Libs
   wordsLib
 
@@ -35,6 +42,10 @@ End
 Datatype: tcmp = TEq | TNe | TLt | TLe
 End
 
+(* On the operands' bits read as f32, the result's bits read back as u32: HLSL's alone. *)
+Datatype: tfop = TFAdd | TFSub | TFMul
+End
+
 Datatype:
   texp = TLit word32
        | TVar num
@@ -45,6 +56,7 @@ Datatype:
        | TSBin tsop texp texp
        | TCmp tcmp texp texp                  (* u32 of the comparison: 1 or 0 *)
        | TSCmp tcmp texp texp                 (* the same on the operands read as i32 *)
+       | TFBin tfop texp texp
 End
 
 Datatype: tplace = TBuf num | TSh
@@ -112,6 +124,12 @@ Definition tscmpv_def:
   tscmpv TLe x y = ((x : word32) <= y)
 End
 
+Definition tfopv_def:
+  tfopv TFAdd x y = rte fp32_add x y /\
+  tfopv TFSub x y = rte fp32_sub x y /\
+  tfopv TFMul x y = rte fp32_mul x y
+End
+
 Definition teval_def:
   teval env th (TLit w) = SOME w /\
   teval env th (TVar v) = SOME (th.tv v) /\
@@ -126,7 +144,9 @@ Definition teval_def:
   teval env th (TCmp op a b) =
     (case (teval env th a, teval env th b) of (SOME x, SOME y) => SOME (if tcmpv op x y then 1w else 0w) | _ => NONE) /\
   teval env th (TSCmp op a b) =
-    (case (teval env th a, teval env th b) of (SOME x, SOME y) => SOME (if tscmpv op x y then 1w else 0w) | _ => NONE)
+    (case (teval env th a, teval env th b) of (SOME x, SOME y) => SOME (if tscmpv op x y then 1w else 0w) | _ => NONE) /\
+  teval env th (TFBin op a b) =
+    (case (teval env th a, teval env th b) of (SOME x, SOME y) => tfopv op x y | _ => NONE)
 End
 
 Definition tres_def:
@@ -218,7 +238,7 @@ Definition tree_bin_def:
     | LDivU => TBin TDiv x y | LRemU => TBin TMod x y | LDivS => TSBin TSDiv x y | LRemS => TSBin TSMod x y
     | LEq => TCmp TEq x y | LNe => TCmp TNe x y | LLtU => TCmp TLt x y | LLeU => TCmp TLe x y
     | LLtS => TSCmp TLt x y | LLeS => TSCmp TLe x y
-    | LFAdd => TBin TPlus x y | LFSub => TBin TPlus x y | LFMul => TBin TPlus x y   (* never: lenok, tree_correct *)
+    | LFAdd => TFBin TFAdd x y | LFSub => TFBin TFSub x y | LFMul => TFBin TFMul x y
 End
 
 Definition tree_e_def:
@@ -303,6 +323,7 @@ Definition tevars_def:
   tevars (TSBin op a b) = tevars a ++ tevars b /\
   tevars (TCmp op a b) = tevars a ++ tevars b /\
   tevars (TSCmp op a b) = tevars a ++ tevars b /\
+  tevars (TFBin op a b) = tevars a ++ tevars b /\
   tevars _ = []
 End
 
@@ -316,4 +337,27 @@ Definition tsvars_def:
   tsvars (TIf e s1 s2) = tevars e ++ tsvars s1 ++ tsvars s2 /\
   tsvars (TFor v e s) = v :: tevars e ++ tsvars s /\
   tsvars _ = []
+End
+
+(* Whether the body has a float operation: the WGSL printer refuses one. *)
+Definition tefl_def:
+  tefl (TFBin op a b) = T /\
+  tefl (TNot e) = tefl e /\
+  tefl (TBin op a b) = (tefl a \/ tefl b) /\
+  tefl (TSBin op a b) = (tefl a \/ tefl b) /\
+  tefl (TCmp op a b) = (tefl a \/ tefl b) /\
+  tefl (TSCmp op a b) = (tefl a \/ tefl b) /\
+  tefl _ = F
+End
+
+Definition tsfl_def:
+  tsfl (TSet v e) = tefl e /\
+  tsfl (TRead v p e) = tefl e /\
+  tsfl (TWrite p e1 e2) = (tefl e1 \/ tefl e2) /\
+  tsfl (TAtomic op p e1 e2) = (tefl e1 \/ tefl e2) /\
+  tsfl (TSeq s1 s2) = (tsfl s1 \/ tsfl s2) /\
+  tsfl (TJust s) = tsfl s /\
+  tsfl (TIf e s1 s2) = (tefl e \/ tsfl s1 \/ tsfl s2) /\
+  tsfl (TFor v e s) = (tefl e \/ tsfl s) /\
+  tsfl _ = F
 End

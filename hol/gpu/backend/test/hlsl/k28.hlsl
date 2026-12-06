@@ -3,6 +3,9 @@ RWStructuredBuffer<uint> b1 : register(u1);
 StructuredBuffer<uint> info : register(t0);
 int si(uint x) { return asint(x); }
 uint srem(uint a, uint b) { return a - asuint(si(a) / si(b)) * b; }
+uint fadd(uint a, uint b) { precise float r = asfloat(a) + asfloat(b); return asuint(r); }
+uint fsub(uint a, uint b) { precise float r = asfloat(a) - asfloat(b); return asuint(r); }
+uint fmul(uint a, uint b) { precise float r = asfloat(a) * asfloat(b); return asuint(r); }
 groupshared int sh[2];
 
 [numthreads(2, 1, 1)]
@@ -26,6 +29,9 @@ GroupMemoryBarrierWithGroupSync();
 {
 v2 = v0;
 v3 = info[1];
+if (((uint((((v2 >> 23u) & 255u) - 25u) < 228u) & uint((((v3 >> 23u) & 255u) - 25u) < 228u)) & uint(v2 != v3)) != 0u) {
+v1 = fsub(v2, v3);
+} else {
 v3 = (v3 ^ 2147483648u);
 v6 = (v2 & 2147483647u);
 v7 = (v3 & 2147483647u);
@@ -106,6 +112,7 @@ v1 = ((v5 & (0u - uint(uint(v9 == 0u) != 0u))) | ((v4 | ((2139095040u & (0u - ui
 }
 }
 }
+}
 v3 = (info[1] & 3313696768u);
 v4 = v1;
 v5 = (v3 & 2147483647u);
@@ -141,6 +148,9 @@ v7 = (((0u - v5) & (0u - uint((v3 & 2147483648u) != 0u))) | (v5 & (~(0u - uint((
 v1 = ((0u & (0u - uint((uint(2139095040u < v4) | uint(2139095040u < v5)) != 0u))) | (uint(v6 == v7) & (~(0u - uint((uint(2139095040u < v4) | uint(2139095040u < v5)) != 0u)))));
 v3 = ((4156077139u & (0u - uint((uint(lid.x == 0u) | (0u & uint(lid.x == 4294967295u))) != 0u))) | (asuint(si(4156077139u) / si(((1u & (0u - uint((uint(lid.x == 0u) | (0u & uint(lid.x == 4294967295u))) != 0u))) | (lid.x & (~(0u - uint((uint(lid.x == 0u) | (0u & uint(lid.x == 4294967295u))) != 0u))))))) & (~(0u - uint((uint(lid.x == 0u) | (0u & uint(lid.x == 4294967295u))) != 0u)))));
 v4 = v1;
+if ((uint((((v3 >> 23u) & 255u) - 64u) < 126u) & uint((((v4 >> 23u) & 255u) - 64u) < 126u)) != 0u) {
+v2 = fmul(v3, v4);
+} else {
 v5 = ((v3 ^ v4) & 2147483648u);
 v6 = v5;
 v3 = (v3 & 2147483647u);
@@ -255,6 +265,7 @@ v12 = (v10 >> 1u);
 v10 = (v12 + (v10 & (v11 | (v12 & 1u))));
 v10 = ((((v8 + v9) - 362u) << 23u) + v10);
 v2 = ((v6 & (0u - uint(uint(v10 == 0u) != 0u))) | ((v5 | ((2139095040u & (0u - uint(uint(2139095040u < v10) != 0u))) | (v10 & (~(0u - uint(uint(2139095040u < v10) != 0u)))))) & (~(0u - uint(uint(v10 == 0u) != 0u)))));
+}
 }
 }
 }

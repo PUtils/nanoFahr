@@ -60,6 +60,6 @@ def script(target, tests):
     for path, t in tests:
         nh = len(t['handles'])
         out.append('val _ = go %s %s `case lower_kh %s <| body := %s ; shared := %d |> %d of NONE => NONE | SOME lk => %s`;\n' % (
-            'words' if target == 'spirv' else 'text', json.dumps(path), 'T' if target == 'spirv' else 'F', stmt(t['body']), t['wsize'], nh,
+            'words' if target == 'spirv' else 'text', json.dumps(path), 'T' if target in ('spirv', 'hlsl') else 'F', stmt(t['body']), t['wsize'], nh,
             CODE[target](nh, t['gs'])))
     return ''.join(out)

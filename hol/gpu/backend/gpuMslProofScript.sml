@@ -20,30 +20,31 @@ Definition menv_of_def:
        mgs := ienv.lgs ; mngroups := ienv.lngroups |>
 End
 
-(* An IR expression reads only the lengths of bound buffers, and uses none of the float instructions MSL is not trusted with. *)
+(* An IR expression reads only the lengths of bound buffers, and uses the float instructions only for a target trusted with them (hw):
+   MSL is not. *)
 Definition lenok_def:
-  (lenok nh (LLen b) <=> b < nh) /\
-  (lenok nh (LUn op e) <=> lenok nh e) /\
-  (lenok nh (LBin op a b) <=> op <> LFAdd /\ op <> LFSub /\ op <> LFMul /\ lenok nh a /\ lenok nh b) /\
-  (lenok nh (LSel c a b) <=> lenok nh c /\ lenok nh a /\ lenok nh b) /\
-  (lenok nh _ <=> T)
+  (lenok hw nh (LLen b) <=> b < nh) /\
+  (lenok hw nh (LUn op e) <=> lenok hw nh e) /\
+  (lenok hw nh (LBin op a b) <=> (hw \/ op <> LFAdd /\ op <> LFSub /\ op <> LFMul) /\ lenok hw nh a /\ lenok hw nh b) /\
+  (lenok hw nh (LSel c a b) <=> lenok hw nh c /\ lenok hw nh a /\ lenok hw nh b) /\
+  (lenok hw nh _ <=> T)
 End
 
 Definition slenok_def:
-  (slenok nh (LSet v e) <=> lenok nh e) /\
-  (slenok nh (LLoad v p e) <=> lenok nh e) /\
-  (slenok nh (LStore p e1 e2) <=> lenok nh e1 /\ lenok nh e2) /\
-  (slenok nh (LAtomic op p e1 e2) <=> lenok nh e1 /\ lenok nh e2) /\
-  (slenok nh (LSeq s1 s2) <=> slenok nh s1 /\ slenok nh s2) /\
-  (slenok nh (LIf e s1 s2) <=> lenok nh e /\ slenok nh s1 /\ slenok nh s2) /\
-  (slenok nh (LFor v e s) <=> lenok nh e /\ slenok nh s) /\
-  (slenok nh _ <=> T)
+  (slenok hw nh (LSet v e) <=> lenok hw nh e) /\
+  (slenok hw nh (LLoad v p e) <=> lenok hw nh e) /\
+  (slenok hw nh (LStore p e1 e2) <=> lenok hw nh e1 /\ lenok hw nh e2) /\
+  (slenok hw nh (LAtomic op p e1 e2) <=> lenok hw nh e1 /\ lenok hw nh e2) /\
+  (slenok hw nh (LSeq s1 s2) <=> slenok hw nh s1 /\ slenok hw nh s2) /\
+  (slenok hw nh (LIf e s1 s2) <=> lenok hw nh e /\ slenok hw nh s1 /\ slenok hw nh s2) /\
+  (slenok hw nh (LFor v e s) <=> lenok hw nh e /\ slenok hw nh s) /\
+  (slenok hw nh _ <=> T)
 End
 
 Definition frok_def:
-  (frok nh (LRun s) <=> slenok nh s) /\
-  (frok nh (LIter v n s) <=> slenok nh s) /\
-  (frok nh (LNext v n s) <=> slenok nh s)
+  (frok hw nh (LRun s) <=> slenok hw nh s) /\
+  (frok hw nh (LIter v n s) <=> slenok hw nh s) /\
+  (frok hw nh (LNext v n s) <=> slenok hw nh s)
 End
 
 Definition mfr_def:
@@ -55,11 +56,11 @@ End
 (* An MSL thread past its prologue and an IR thread, in step. *)
 Definition mrel_def:
   mrel nh (m : mthread) (l : lthread) <=>
-    m.mcont = MAP (mfr nh) l.lcont /\ m.mv = l.vars /\ m.mtid = l.ltid /\ m.mub = l.ub /\ EVERY (frok nh) l.lcont
+    m.mcont = MAP (mfr nh) l.lcont /\ m.mv = l.vars /\ m.mtid = l.ltid /\ m.mub = l.ub /\ EVERY (frok F nh) l.lcont
 End
 
 Theorem msl_e_correct:
-  !e. lenok nh e /\ m.mv = l.vars /\ m.mtid = l.ltid ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e
+  !e. lenok F nh e /\ m.mv = l.vars /\ m.mtid = l.ltid ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e
 Proof
   Induct >> rw[lenok_def] >> TRY (Cases_on `l0`) >> TRY (Cases_on `l1`) >>
   rw[msl_e_def, meval_def, leval_def] >> rfs[] >>
@@ -81,7 +82,7 @@ Theorem msl_iso:
   iso (lstep ienv) (mstep (menv_of ienv nh) ienv.lwsize) (\t m l. mrel nh m l)
 Proof
   rw[iso_def, mrel_def] >>
-  `!e. lenok nh e ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e`
+  `!e. lenok F nh e ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e`
      by (rpt strip_tac >> irule msl_e_correct >> asm_rewrite_tac[]) >>
   `!sp i. mres (menv_of ienv nh) ienv.lwsize m (msl_p sp) i = lres ienv l sp i`
      by (rpt strip_tac >> irule mres_lres >> asm_rewrite_tac[]) >>
@@ -134,30 +135,30 @@ Proof
 QED
 
 Theorem nseq_slenok[simp]:
-  slenok nh (nseq a b) <=> slenok nh a /\ slenok nh b
+  slenok hw nh (nseq a b) <=> slenok hw nh a /\ slenok hw nh b
 Proof
   Cases_on `a` >> Cases_on `b` >> rw[nseq_def, slenok_def]
 QED
 
 Theorem slenok_roots[local]:
-  !n. slenok nh (roots n t s) <=> (n = 0 \/ slenok nh (root t)) /\ slenok nh s
+  !n. slenok hw nh (roots n t s) <=> (n = 0 \/ slenok hw nh (root t)) /\ slenok hw nh s
 Proof
   Induct >> rw[roots_def, slenok_def] >> metis_tac[]
 QED
 
-val block_defs = [slenok_def, lenok_def, slenok_roots, infq_def, eqc_def, lo16_def, hi16_def, key_def, fsgn_b_def, fsqrt_b_def, ftoi_b_def,
+val block_defs = [slenok_def, lenok_def, slenok_roots, hadd_b_def, hsub_b_def, hmul_b_def, erng_def, infq_def, eqc_def, lo16_def, hi16_def, key_def, fsgn_b_def, fsqrt_b_def, ftoi_b_def,
                   itof_b_def, fadd_b_def, fsub_b_def, fmul_b_def, fdiv_b_def, fcmp_b_def, rnd_b_def, mags_def, mulm_def, divm_def,
                   digit_def, sqrtm_def, root_def, addm_def, unpack_def, unfin_def, norm_def, nst_def];
 
 Theorem soft_slenok:
-  (soft_un op = SOME blk ==> slenok nh (blk t)) /\ (soft_bin F bop = SOME blk ==> slenok nh (blk t))
+  (soft_un op = SOME blk ==> slenok hw nh (blk t)) /\ (soft_bin hw bop = SOME blk ==> slenok hw nh (blk t))
 Proof
   conj_tac >- (Cases_on `op` >> rw[soft_un_def] >> simp block_defs) >>
-  Cases_on `bop` >> rw[soft_bin_def] >> simp block_defs
+  Cases_on `bop` >> Cases_on `hw` >> rw[soft_bin_def] >> simp block_defs
 QED
 
 Theorem lower_e_lenok:
-  !e t p x t1. lower_e F rb cb t e = SOME (p, x, t1) ==> slenok nh p /\ lenok nh x
+  !e t p x t1. lower_e hw rb cb t e = SOME (p, x, t1) ==> slenok hw nh p /\ lenok hw nh x
 Proof
   Induct >> simp[lower_e_def, AllCaseEqs()] >> rpt gen_tac >> strip_tac >> gvs[slenok_def, lenok_def] >> res_tac >> simp[] >>
   TRY (metis_tac[soft_slenok]) >>
@@ -165,15 +166,15 @@ Proof
 QED
 
 Theorem lower_e2_lenok:
-  lower_e2 F rb cb e1 e2 = SOME (p, x, v) ==> slenok nh p /\ lenok nh x /\ lenok nh v
+  lower_e2 hw rb cb e1 e2 = SOME (p, x, v) ==> slenok hw nh p /\ lenok hw nh x /\ lenok hw nh v
 Proof
   rw[lower_e2_def, AllCaseEqs()] >> imp_res_tac lower_e_lenok >> simp[]
 QED
 
 Theorem lower_s_lenok:
-  !s d ls. lower_s F rb cb nh ws d s = SOME ls ==> slenok nh ls
+  !s d ls. lower_s hw rb cb nh ws d s = SOME ls ==> slenok hw nh ls
 Proof
-  `!sp lsp x. lspace_of nh sp = SOME lsp /\ lenok nh x ==> lenok nh (inside ws lsp x)`
+  `!sp lsp x. lspace_of nh sp = SOME lsp /\ lenok hw nh x ==> lenok hw nh (inside ws lsp x)`
     by (Cases >> rw[lspace_of_def, inside_def, len_of_def, lenok_def] >> simp[lenok_def, len_of_def]) >>
   Induct >> simp[lower_s_def, AllCaseEqs()] >> rpt strip_tac >> gvs[slenok_def, lenok_def] >>
   metis_tac[lower_e_lenok, lower_e2_lenok]

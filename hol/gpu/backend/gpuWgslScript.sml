@@ -7,7 +7,8 @@
    Read from the WGSL specification: u32 arithmetic wraps modulo 2^32; `>>` on i32 is arithmetic; `/` and `%` on i32 truncate toward 0;
    u32(bool) is 1 or 0; workgroupBarrier orders the workgroup's memory among its invocations and must be reached uniformly. An atomic
    needs an atomic type, so a buffer any atomic touches is array<atomic<...>>, and every access to it is an atomic one, which reads and
-   writes the same word. *)
+   writes the same word. WGSL rounds a float operation up or down and may fuse it with another, so a kernel with one of gpuTree's float
+   operations is refused. *)
 Theory gpuWgsl
 Ancestors
   gpuMachine gpuMsl gpuTree words string
@@ -39,7 +40,8 @@ Definition wexp_def:
     "bitcast<u32>(" ++ wbits (wexp a) ++
     (case op of TSShr => " >> " ++ wexp b | TSDiv => " / " ++ wbits (wexp b) | TSMod => " % " ++ wbits (wexp b)) ++ ")" /\
   wexp (TCmp op a b) = "u32(" ++ wexp a ++ wtcmp op ++ wexp b ++ ")" /\
-  wexp (TSCmp op a b) = "u32(" ++ wbits (wexp a) ++ wtcmp op ++ wbits (wexp b) ++ ")"
+  wexp (TSCmp op a b) = "u32(" ++ wbits (wexp a) ++ wtcmp op ++ wbits (wexp b) ++ ")" /\
+  wexp (TFBin op a b) = "0u"                     (* never: wkernel refuses it *)
 End
 
 Definition wref_def:
@@ -80,7 +82,7 @@ End
 
 Definition wkernel_def:
   wkernel tk =
-    if ~ttyped tk then NONE else SOME
+    if ~ttyped tk \/ tsfl tk.tbody then NONE else SOME
      (CONCAT (GENLIST (\i. "@group(0) @binding(" ++ num_str i ++ ") var<storage, read_write> b" ++ num_str i ++ ": array<" ++
                            wty tk.tbody (TBuf i) ++ ">;\n") tk.tbufs) ++
       "@group(0) @binding(" ++ num_str tk.tbufs ++ ") var<storage, read> info: array<u32>;\n" ++

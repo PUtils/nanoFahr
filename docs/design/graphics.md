@@ -359,9 +359,9 @@ leaves undefined, and a finished dispatch leaves the buffers `dispatch` gives. W
 ways, since the structured code emitted means the same in both. SPIR-V is proved down to the words of the binary: what the encoder
 writes decodes to the module the proof is about. MSL, WGSL and HLSL are printed as text, and the printers are read, not proved.
 
-**Floats are integer code, except where SPIR-V promises the result.** The lowering writes each float operation out on 32-bit integers
+**Floats are integer code, except where SPIR-V and HLSL promise the result.** The lowering writes each float operation out on 32-bit integers
 (`gpuSoft`), proved to give binary32's bits, so what a GPU does to floats cannot reach a result and no kernel is refused for its
-floats. For SPIR-V alone, addition, subtraction and multiplication use the GPU's own instruction when the operands' exponents keep
+floats. For SPIR-V and HLSL, addition, subtraction and multiplication use the GPU's own instruction when the operands' exponents keep
 the result normal, and the integer code otherwise; the [next section](#what-exactness-costs-on-a-gpu) has why only there, and what
 each costs.
 
@@ -374,8 +374,8 @@ the web runtime, all speak it. Frames are presented from GPU buffers and never c
 FahrGPU gives the same bits everywhere, and GPU APIs do not promise that. The SPIR-V and WGSL specifications allow division to be
 2.5 ULP off and square root to be approximate, let subnormals be flushed to zero, let `a * b + c` be fused into one rounding, and leave
 some integer cases undefined. So the translator writes out what the hardware does not guarantee. Each row is a cost a kernel pays on
-a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; outside SPIR-V's
-addition, subtraction and multiplication they are integer code instead:
+a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; outside SPIR-V's and
+HLSL's addition, subtraction and multiplication they are integer code instead:
 
 | What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
 |---|---|---|---|
@@ -410,7 +410,9 @@ multiplication), and the integer code otherwise. Its model reads the Vulkan spec
 execution mode and `NoContraction`, the result rounded to nearest even when the operands and the result are normal, and leaves every
 other case undefined (`gpuHw`'s `rte`); `gpuHw` proves the ranges keep the instruction inside that promise and equal to the integer
 code's result, so `spirv_correct` holds as before. It needs the device's `shaderRoundingModeRTEFloat32`, which every Vulkan driver
-tested here has; the host is to use the integer-only module on a device without it. Against the integer code, on this Mac's GPU:
+tested here has; the host is to use the integer-only module on a device without it. The HLSL backend does the same, each operation
+a `precise` float between `asfloat` and `asuint`: Direct3D requires the three within 0.5 ULP, that is rounded to nearest even, and
+flushes subnormals, which the ranges keep out, and `precise` forbids fusing. Against the integer code, on this Mac's GPU, for SPIR-V:
 
 | Loop | KosmicKrisp | MoltenVK |
 |---|---|---|
@@ -420,15 +422,15 @@ tested here has; the host is to use the integer-only module on a device without 
 | `a = y / (a + y)`, `a = sqrt(a + y)` | 1.2 to 1.3 times faster | 1.2 times faster |
 
 Division and square root stay integer code, so only their addition gains. Operands outside the ranges cost what the integer code
-does. A prototype on Metal (fast and fused math off, `precise::sqrt`) gave the same bits for all five operations. The other targets
-stay integer code, because their specifications promise less, or have not been read for this:
+does. A prototype on Metal (fast and fused math off, `precise::sqrt`) gave the same bits for all five operations. MSL and WGSL
+stay integer code, because their specifications promise less:
 
 | Target | Add, subtract, multiply | Divide, square root |
 |---|---|---|
 | SPIR-V for Vulkan | **Used:** nearest even with `RoundingModeRTE`, which a device may lack, and `NoContraction` against fusing | Not exact: 2.5 ULP for division |
-| HLSL on D3D | Nearest even, in the D3D11.3 functional specification; what `precise` promises against fusing is still to be read | Not exact |
-| WGSL | No rounding direction is promised | Not exact |
-| MSL | Still to be read | Still to be read |
+| HLSL on D3D | **Used:** nearest even, in the D3D11.3 functional specification (3.1), with subnormals flushed, and `precise` against fusing | Not exact |
+| WGSL | Rounded up or down, and an implementation may fuse, with no way to forbid it (WGSL 15.7) | Not exact |
+| MSL | Correctly rounded, but to nearest even or toward zero, at the implementation's choice (MSL 4.1, 8.2); fusing can be turned off | Correctly rounded with fast math off, in the same rounding mode |
 
 The exactness is not optional: a backend that skipped any row
 would give a different frame on a different card, which is what the design exists to rule out.
