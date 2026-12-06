@@ -1,6 +1,7 @@
 INCLUDES = .. ../.. ../../.. ../../../vm ../../../vm/compiled ../../../gpu $(CAKEMLDIR)/pancake/semantics $(CAKEMLDIR)/pancake/parser \
            $(CAKEMLDIR)/pancake/proofs $(CAKEMLDIR)/misc $(CAKEMLDIR)/compiler/backend/arm8/proofs \
            $(CAKEMLDIR)/compiler/backend/x64 $(CAKEMLDIR)/compiler/backend/x64/proofs $(CAKEMLDIR)/compiler/encoders/x64 \
+           $(CAKEMLDIR)/compiler/backend/riscv $(CAKEMLDIR)/compiler/backend/riscv/proofs $(CAKEMLDIR)/compiler/encoders/riscv \
            $(CAKEMLDIR)/compiler/backend/cv_compute $(CAKEMLDIR)/cv_translator $(CAKEMLDIR)/compiler/backend/reg_alloc \
            $(CAKEMLDIR)/unverified/reg_alloc $(CAKEMLDIR)/basis/pure
 HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap

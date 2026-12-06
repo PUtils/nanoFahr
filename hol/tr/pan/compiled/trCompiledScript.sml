@@ -203,9 +203,9 @@ Theorem tr_compiled_correct:
              (SOME (FST (read_limits mc.target.config (tr_config orc) mc ms))))
           {nfrun_behaviour ab allow fb ffi0}
 Proof
-  strip_tac >> mp_tac (Q.INST [`c` |-> `tr_config orc`] tr_compiled_correct_gen) >>
-  impl_tac >- (conj_tac >- (irule tr_target_ok_arm8 >> first_assum ACCEPT_TAC) >> first_assum ACCEPT_TAC) >>
-  rewrite_tac[]
+  strip_tac >> drule tr_target_ok_arm8 >> disch_then (qspec_then `orc` assume_tac) >>
+  qpat_x_assum `tr_target_ok _ _` (fn ok => qpat_x_assum `FST _ = _` (fn th =>
+    ACCEPT_TAC (MATCH_MP tr_compiled_correct_gen (CONJ ok th))))
 QED
 
 (* ---- For one file ---- *)
@@ -290,7 +290,10 @@ Proof
   `mc.target.config = arm8_config` by fs[is_arm8_machine_config_def, arm8_targetTheory.arm8_target_def] >>
   `~(tr_config orc).stack_conf.perf_calls` by (simp[tr_config_def] >> EVAL_TAC) >>
   drule_all compile_prog_max_arm8 >> strip_tac >>
-  rewrite_tac[tr_correct_def] >> irule tr_file_correct_gen >> qexists_tac `c1` >> fs[tr_target_ok_arm8]
+  drule tr_target_ok_arm8 >> disch_then (qspec_then `orc` assume_tac) >>
+  rewrite_tac[tr_correct_def] >>
+  qpat_x_assum `tr_target_ok _ _` (fn ok => qpat_x_assum `file_ok _` (fn fo => qpat_x_assum `FST _ = _` (fn th =>
+    MATCH_ACCEPT_TAC (MATCH_MP tr_file_correct_gen (LIST_CONJ [th, fo, ok])))))
 QED
 
 (* No cheat and no oracle. DISK_THM only marks a theorem read back from a stored theory. *)

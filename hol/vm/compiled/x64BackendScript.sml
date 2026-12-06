@@ -9,6 +9,8 @@ Libs
 
 val _ = targetBackendLib.prove_eqs {target = "x64", conf = ``x64_config``, conf_def = x64_targetTheory.x64_config_def};
 
+val from_word_0_x64_eq = theorem "from_word_0_x64_eq";
+
 Theorem x64_config_ISA[local]:
   x64_config.ISA = x86_64
 Proof
