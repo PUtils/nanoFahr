@@ -496,9 +496,9 @@ hot registers are r10 to r15, sieve's and matmul's are low ones.
 **Code.** Each NTL operation reads its operands through rax, rcx or rdx and writes its result from there: `mov rax, b; op rax, c;
 mov a, rax`, where b, c and a are each a register or a slot. Shifts take their count in `cl`, which x86-64 takes modulo 64 as
 `alu_eval` does. `mulhu` is `mul`, which leaves the high half in rdx. `ltu`, `eq` and `slt` are `cmp`, then `setb`, `sete` or
-`setl` and a zero extension. A constant is one `mov` of a sign-extended 32-bit immediate, to a register or a slot. Shorter forms
-come later, each with its own lemma: the operation in place when a is b and a register, and an operand straight from memory. Two
-things differ from Arm64:
+`setl` and a zero extension. A constant is one `mov` of a sign-extended 32-bit immediate: to a register in the 10-byte `movabs`
+form, the one the model's `encode` picks, and to a slot in the 7-byte form. Shorter forms come later, each with its own lemma: the
+operation in place when a is b and a register, and an operand straight from memory. Two things differ from Arm64:
 
 - `idiv` faults on −2^63 / −1, where `exec` gives −2^63 and a remainder of 0, so the code tests the divisor for −1 first. A
   divisor of 0 is `NZero`'s, before.
@@ -527,8 +527,7 @@ as they are, with x86-64's state relation for Arm64's. Each layer below them is 
 and the operation lemmas), Data and Check (loads, stores, the charge and the bounds check), Ins, Block, Mem and Run. Block and Run
 count positions in bytes, since an instruction is 1 to 15 of them, and Emit writes bytes.
 
-**The proof, first two layers.** In `hol/tr/x64/`, in progress: the moves, `imul` and `mul` are proved; the rest below is written and
-not yet checked.
+**The proof, first two layers.** In `hol/tr/x64/`, proved, with no oracles:
 
 1. `x64StepScript.sml`: what each instruction the integer operations use does, as the model has it, for every place `vloc` may
    choose: placed at rip by the model's `encode`, `NextStateX64` takes it to a named state. `mov` between rax, rcx or rdx and a
@@ -537,7 +536,8 @@ not yet checked.
 2. `x64OpsScript.sml`: the places (`vloc`, `vloc_ok`), the state relation (`x64_regs`), what the code keeps (`x64_keeps`: the
    stack pointer, every register outside the map but the scratch, and memory outside the slots), and for each straight-line
    operation, `NAlu` but the checked `cadd`, `csub` and `cmul`, `NMov`, `NLi` and `NExt`, its code and the lemma that the code, run
-   from a state holding the VM state, ends holding the state `nop_eval` gives.
+   from a state holding the VM state, ends holding the state `nop_eval` gives: `alu_code_correct`, `mov_code_correct`,
+   `li_code_correct` and `ext_code_correct`.
 
 ## Where it runs
 

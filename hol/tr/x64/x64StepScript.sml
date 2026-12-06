@@ -119,18 +119,27 @@ val step_tac : tactic = fn (asl, w) =>
 (* Proves a step lemma for every place: one case for each, the instruction's bytes from its encoding, the step from the model. *)
 val loc_cases = SIMP_RULE (srw_ss()) [pool_def] (EVAL_RULE (SPEC_ALL loc_ok_cases));
 
-val finish_tac =
-  disch_then SUBST1_TAC >>
-  simp [x64Theory.x64_state_component_equality, loc_val_def, loc_set_def, slot_def] >>
-  TRY (rw [FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw [] >> BBLAST_TAC);
+(* The flags a lemma leaves open, ?fl, are the step's own. *)
+val fl_tac : tactic = fn (asl, w) =>
+  if is_exists w then
+    let val x = w |> dest_exists |> snd |> lhs |> rand
+    in exists_tac (mk_comb (rator ``(s : x64_state).EFLAGS``, x)) (asl, w) end
+  else ALL_TAC (asl, w);
 
-val one_tac =
+fun finish_tac ths =
+  disch_then SUBST1_TAC >> fl_tac >>
+  simp ([x64Theory.x64_state_component_equality, loc_val_def, loc_set_def, slot_def] @ ths) >>
+  TRY (rw [FUN_EQ_THM] >> TRY (Cases_on `x`) >> rw [combinTheory.APPLY_UPDATE_THM] >> simp ths >> TRY BBLAST_TAC >> NO_TAC);
+
+fun one_tac_with ths =
   RULE_ASSUM_TAC (CONV_RULE ENC_CONV) >> CONV_TAC ENC_CONV >> step_tac >>
   impl_tac >- (fs [bytes_at_def, x64_ok_def, GSYM wordsTheory.WORD_ADD_ASSOC]) >>
-  finish_tac;
+  finish_tac ths;
+val one_tac = one_tac_with [];
 
-val step_tac_all =
-  rpt strip_tac >> fs [loc_cases] >> rw [] >> fs [loc_rm_def] >> one_tac;
+fun step_all ths =
+  rpt strip_tac >> fs [loc_cases] >> rw [] >> fs [loc_rm_def] >> one_tac_with ths;
+val step_tac_all = step_all [];
 
 (* ---- Moves ---- *)
 
@@ -154,6 +163,16 @@ Proof
   step_tac_all
 QED
 
+(* A register takes the 10-byte form, whose eight immediate bytes are read as one 64-bit word. *)
+Theorem imm64_bytes[local]:
+  !w : word32. (7 >< 0) w = (7 >< 0) (sw2sw w : word64) : word8 /\
+               (15 >< 8) w = (15 >< 8) (sw2sw w : word64) : word8 /\
+               (23 >< 16) w = (23 >< 16) (sw2sw w : word64) : word8 /\
+               (31 >< 24) w = (31 >< 24) (sw2sw w : word64) : word8
+Proof
+  BBLAST_TAC
+QED
+
 (* mov l, imm: a sign-extended 32-bit immediate, to a register or a slot. *)
 Theorem step_li:
   loc_ok l /\ x64_ok ms /\
@@ -161,7 +180,14 @@ Theorem step_li:
   NextStateX64 ms = SOME (loc_set ms l (sw2sw imm) with
                             RIP := ms.RIP + n2w (LENGTH (encode (Zmov (Z_ALWAYS, Z64, Zrm_i (loc_rm l, sw2sw imm))))))
 Proof
-  step_tac_all
+  rpt strip_tac >> fs [loc_cases] >> rw [] >> fs [loc_rm_def] >>
+  (RULE_ASSUM_TAC (CONV_RULE ENC_CONV) >> CONV_TAC ENC_CONV >>
+  (fn (asl, w) => if can (find_term (same_const ``LReg``)) w
+                  then (RULE_ASSUM_TAC (PURE_REWRITE_RULE [imm64_bytes]) >> PURE_REWRITE_TAC [imm64_bytes]) (asl, w)
+                  else ALL_TAC (asl, w)) >>
+  step_tac >>
+  impl_tac >- (fs [bytes_at_def, x64_ok_def, GSYM wordsTheory.WORD_ADD_ASSOC]) >>
+  finish_tac [])
 QED
 
 (* ---- Arithmetic with a register or a slot ---- *)
@@ -183,7 +209,7 @@ Theorem step_binop:
        SOME (ms with <| EFLAGS := fl ; REG := (RAX =+ binop_val op (ms.REG RAX) (loc_val ms l)) ms.REG ;
                         RIP := ms.RIP + n2w (LENGTH (encode (Zbinop (op, Z64, Zr_rm (RAX, loc_rm l))))) |>)
 Proof
-  step_tac_all >> simp [binop_val_def]
+  step_all [binop_val_def]
 QED
 
 (* imul rax, l. *)
@@ -223,7 +249,7 @@ Theorem step_cmp:
     SOME (ms with <| EFLAGS := cmp_flags ms.EFLAGS (ms.REG RAX) (loc_val ms l) ;
                      RIP := ms.RIP + n2w (LENGTH (encode (Zbinop (Zcmp, Z64, Zr_rm (RAX, loc_rm l))))) |>)
 Proof
-  step_tac_all >> simp [cmp_flags_def]
+  step_all [cmp_flags_def]
 QED
 
 (* ---- On rax alone ---- *)
@@ -234,6 +260,14 @@ Theorem count_mod:
 Proof
   Cases >> simp [wordsTheory.word_extract_n2w, wordsTheory.w2w_n2w, bitTheory.BITS_ZERO3, wordsTheory.w2n_n2w,
                  wordsTheory.word_bits_n2w]
+QED
+
+Theorem count_mod64:
+  !x : word64. w2n ((5 >< 0) x : word64) = w2n x MOD 64
+Proof
+  Cases >> simp [wordsTheory.word_extract_n2w, wordsTheory.w2w_n2w, bitTheory.BITS_ZERO3, wordsTheory.w2n_n2w,
+                 wordsTheory.word_bits_n2w] >>
+  irule arithmeticTheory.LESS_TRANS >> qexists_tac `64` >> simp []
 QED
 
 Definition shift_val_def:
@@ -250,7 +284,7 @@ Theorem step_shift:
        SOME (ms with <| EFLAGS := fl ; REG := (RAX =+ shift_val op (ms.REG RAX) (w2n (ms.REG RCX) MOD 64)) ms.REG ;
                         RIP := ms.RIP + 3w |>)
 Proof
-  rpt strip_tac >> fs [] >> rw [] >> one_tac >> simp [shift_val_def, count_mod]
+  rpt strip_tac >> fs [] >> rw [] >> one_tac_with [shift_val_def, count_mod, count_mod64]
 QED
 
 (* setb, sete and setl al: the condition, from the flags, into rax's low byte. *)
