@@ -411,6 +411,52 @@ Proof
   simp[zr_step]
 QED
 
+(* ---- What runs the program ---- *)
+
+(* main leaves the run to two functions, vm_prep(k, pt) and vm_fast(k, pt). All it needs of them, for the program p from the state s:
+   vm_prep returns 0, keeping the state, and may leave at pt something for vm_fast, which prepd describes; vm_fast then returns the
+   status the machine's run ends with, its memory and its FFI state those of that run. rc is what vm_fast spends for each unit of fuel
+   beyond vm_step's own ticks. fast.pnk's pair is one such (fast_runner), translated code another (hol/tr/pan). *)
+Definition runner_ok_def:
+  runner_ok (:'ffi) prepd rc code p s <=>
+    (!k r m c h pt (t : (64, 'ffi) panSem$state) x e1 e2 rt p1.
+       t.code = code /\ rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\
+       tbl_ok k r m c h pt t.memaddrs p /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord pt) /\ t.clock <> 0 /\
+       3 * p.code_len + x <= t.clock - 1 ==>
+       ?ck M'. x <= ck /\ prepd pt p M' /\ rep k r m c h M' t.memaddrs t.be p s /\
+         evaluate (DecCall rt One «vm_prep» [e1; e2] p1, t) =
+         (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+           (evaluate (p1, set_var rt (ValWord 0w) (t with <| clock := ck; memory := M' |>)))) /\
+    (!k r m c h pt (t : (64, 'ffi) panSem$state) x e1 e2 rt p1.
+       t.code = code /\ rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ prepd pt p t.memory /\
+       tbl_ok k r m c h pt t.memaddrs p /\ s.stat = Running /\ eval t e1 = SOME (ValWord k) /\ eval t e2 = SOME (ValWord pt) /\
+       t.clock <> 0 /\ host_ok t.ffi.oracle /\ (step_clock h p + rc) * (s.fuel + 1) + x <= t.clock - 1 ==>
+       ?ck M'. x <= ck /\ rep k r m c h M' t.memaddrs t.be p (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)) /\
+         (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running /\
+         evaluate (DecCall rt One «vm_fast» [e1; e2] p1, t) =
+         (λ(res', st'). (res', st' with locals := res_var st'.locals (rt, FLOOKUP t.locals rt)))
+           (evaluate (p1, set_var rt (ValWord (stat_code (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat))
+                            (t with <| clock := ck; memory := M'; ffi := SND (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi) |>))))
+End
+
+Theorem fast_runner:
+  core_in code /\ float_in code /\ fast_in code ==> runner_ok (:'ffi) tbl 12 code p s
+Proof
+  strip_tac >> simp_tac std_ss [runner_ok_def] >> conj_tac >> rpt strip_tac
+  >- (qspecl_then [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] mp_tac
+        (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] call_vm_prep) >>
+      impl_tac >- (asm_rewrite_tac[] >> gvs[]) >> strip_tac >> qexistsl_tac [`ck`, `M'`] >> asm_rewrite_tac[]) >>
+  qspecl_then [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] mp_tac
+    (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] call_vm_fast) >>
+  impl_tac >- (asm_rewrite_tac[] >> gvs[]) >> strip_tac >> qexistsl_tac [`ck`, `M'`] >> asm_rewrite_tac[]
+QED
+
+(* The two calls, in the form the proofs below use. *)
+val call_prep = runner_ok_def |> SPEC_ALL |> EQ_IMP_RULE |> fst |> UNDISCH |> CONJUNCT1 |> SPEC_ALL |> DISCH_ALL;
+val call_fast = runner_ok_def |> SPEC_ALL |> EQ_IMP_RULE |> fst |> UNDISCH |> CONJUNCT2 |> SPEC_ALL |> DISCH_ALL;
+Theorem call_prep[local] = REWRITE_RULE [AND_IMP_INTRO] call_prep;
+Theorem call_fast[local] = REWRITE_RULE [AND_IMP_INTRO] call_fast;
+
 (* ---- From the register loop to @done ---- *)
 
 (* What @done is given, and what main ends with: 0 when the host returns, else the host's final outcome. *)
@@ -463,8 +509,8 @@ Theorem go_correct:
   aligned 3 s.base_addr /\
   rep s.base_addr (s.base_addr + 128w) m c h (zr (s.base_addr + 128w) 0 s.memory) s.memaddrs s.be p st /\
   layout s.base_addr (s.base_addr + 128w) m c h s.memaddrs p /\ tbl_ok s.base_addr (s.base_addr + 128w) m c h pt s.memaddrs p /\
-  st.stat = Running /\ core_in s.code /\ float_in s.code /\ fast_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
-  (step_clock h p + 12) * (st.fuel + 1) + 3 * p.code_len + 40 <= s.clock ==>
+  st.stat = Running /\ core_in s.code /\ runner_ok (:'ffi) prepd rc s.code p st /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
+  (step_clock h p + rc) * (st.fuel + 1) + 3 * p.code_len + 40 <= s.clock ==>
   ?s'. evaluate (main_go, s) =
          (FST (outcome (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi))
                 (done_call (SND (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi)) (run_out (FST (run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi))))),
@@ -482,8 +528,9 @@ Proof
   (* vm_prep *)
   qmatch_goalsub_abbrev_tac `evaluate (DecCall «z» One «vm_prep» [Var Local «k»; Var Local «pt»] rest0, s2)` >>
   qspecl_then [`s.base_addr`, `s.base_addr + 128w`, `m`, `c`, `h`, `pt`, `s2`, `p`, `st`,
-               `(step_clock h p + 12) * (st.fuel + 1) + 11`, `Var Local «k»`, `Var Local «pt»`, `«z»`, `rest0`]
-    mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] call_vm_prep) >>
+               `(step_clock h p + rc) * (st.fuel + 1) + 11`, `Var Local «k»`, `Var Local «pt»`, `«z»`, `rest0`,
+               `s.code`]
+    mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`, `code`] call_prep) >>
   impl_tac >- (simp[Abbr`s2`, FLOOKUP_UPDATE, eval_def] >> fs[]) >>
   disch_then (qx_choosel_then [`ck1`, `M1`] strip_assume_tac) >>
   qpat_x_assum `evaluate (DecCall _ _ «vm_prep» _ _, _) = _` (fn th => rewrite_tac[th]) >>
@@ -491,8 +538,8 @@ Proof
   (* vm_fast *)
   qmatch_goalsub_abbrev_tac `evaluate (DecCall «s» One «vm_fast» [Var Local «k»; Var Local «pt»] rest, s3)` >>
   qspecl_then [`s.base_addr`, `s.base_addr + 128w`, `m`, `c`, `h`, `pt`, `s3`, `p`, `st`, `10`, `Var Local «k»`, `Var Local «pt»`,
-               `«s»`, `rest`]
-    mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`] call_vm_fast) >>
+               `«s»`, `rest`, `s.code`]
+    mp_tac (Q.GENL [`k`, `r`, `m`, `c`, `h`, `pt`, `t`, `p`, `s`, `x`, `e1`, `e2`, `rt`, `p1`, `code`] call_fast) >>
   impl_tac >- (simp[Abbr`s3`, FLOOKUP_UPDATE, eval_def] >> fs[]) >>
   simp[Abbr`s3`] >> strip_tac >> simp[] >>
   Cases_on `run ieee_ops ffi_hosts (SUC st.fuel) p st s.ffi` >> fs[] >>
@@ -932,7 +979,7 @@ val ok_tac0 =
 val copy_side = FIRST [
   simp run_ss >> NO_TAC,
   red_tac >> NO_TAC,
-  qabbrev_tac `P = (312 + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
+  qabbrev_tac `P = (300 + rc + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
   gen_tac >> strip_tac >> simp_tac (srw_ss()) [] >> be_tac >> qunabbrev_tac `fa` >> rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >>
     qpat_x_assum `!y. y < 8 * nw ==> mem_load_byte M4 _ _ _ <> NONE` irule >> adiv >> NO_TAC,
   gen_tac >> strip_tac >> simp_tac (srw_ss()) [] >> be_tac >> rewrite_tac[shl3, GSYM WORD_ADD_ASSOC, word_add_n2w] >>
@@ -951,7 +998,7 @@ val zero_side = FIRST [
   simp run_ss >> NO_TAC,
   simp run_ss >> irule (CONJUNCT1 (UNDISCH sub_n2w) |> DISCH_ALL) >> adiv >> NO_TAC,
   red_tac >> NO_TAC,
-  qabbrev_tac `P = (312 + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
+  qabbrev_tac `P = (300 + rc + c + 3 * io) * (fuel + 1)` >> simp[] >> adiv >> NO_TAC,
   gen_tac >> strip_tac >> simp_tac (srw_ss()) [] >> be_tac >> rewrite_tac[bytes_st_readable] >> qunabbrev_tac `fa` >>
     rewrite_tac[GSYM WORD_ADD_ASSOC, word_add_n2w] >>
     qpat_x_assum `!y. y < 8 * nw ==> mem_load_byte M4 _ _ _ <> NONE` irule >> adiv >> NO_TAC];
@@ -1063,9 +1110,9 @@ Theorem load_correct:
   320 + 8 * ra + 8 * rl + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) + 8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
   file_at s.memory s.memaddrs F (s.base_addr + n2w (320 + 8 * ra)) fb /\
   (!j. j < LENGTH allow ==> mem_load_byte s.memory s.memaddrs F (s.base_addr + 320w + n2w j) = SOME (EL j allow)) /\
-  core_in s.code /\ float_in s.code /\ fast_in s.code /\ nfrun_in s.code /\ host_ok s.ffi.oracle /\
-  fuel < 2 ** 64 /\
-  (312 + i.i_cap_count + 3 * i.i_io_cap) * (fuel + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 110 <= s.clock ==>
+  core_in s.code /\ runner_ok (:'ffi) prepd rc s.code (loaded_prog fb i) (loaded_state fb i fuel) /\ nfrun_in s.code /\
+  host_ok s.ffi.oracle /\ fuel < 2 ** 64 /\
+  (300 + rc + i.i_cap_count + 3 * i.i_io_cap) * (fuel + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 110 <= s.clock ==>
   ?s'. evaluate (main_load, s) = (FST (main_end (load_out ieee_ops fuel allow fb i s.ffi)), s') /\
        s'.ffi = SND (main_end (load_out ieee_ops fuel allow fb i s.ffi))
 Proof
@@ -1184,21 +1231,23 @@ val lc_sides = FIRST [
 (* main, from the state the program starts in: it reads @args, @allow and @file, and hands @done what nfrun_out says, in the FFI
    state the three fills leave. It assumes the host fills each buffer with the bytes it names, whatever the buffer held; that the
    lengths in @args are those of the allow table and the file; that memory runs from @base to TOPADDR without wrapping, every word
-   in it holding a word; that it fits what main lays out; and that the clock covers the run. The machine's float functions are IEEE's. *)
-Theorem main_correct:
+   in it holding a word; that it fits what main lays out; and that the clock covers the run. The machine's float functions are IEEE's.
+   vm_prep and vm_fast are any pair that runs the program the file holds, as runner_ok says. *)
+Theorem main_runs:
 
   (t : (64, 'ffi) panSem$state).locals = FEMPTY /\ aligned 3 t.base_addr /\ t.top_addr = t.base_addr + n2w (8 * nw) /\
   w2n t.base_addr + 8 * nw < 18446744073709551616 /\ (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
   (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ t.be = F /\
-  core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\ host_ok t.ffi.oracle /\
+  core_in t.code /\ nfrun_in t.code /\ host_ok t.ffi.oracle /\
   LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\ fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\ 3 * LENGTH fb + 100 <= t.clock /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
+       runner_ok (:'ffi) prepd rc t.code (loaded_prog fb i) (loaded_state fb i (le64 ab 0)) /\
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
-       (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb + 210 <= t.clock) ==>
+       (300 + rc + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb + 210 <= t.clock) ==>
   ?ffi0 t'. ffi0.oracle = t.ffi.oracle /\
     evaluate (main_body, t) = (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)), t') /\
     t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
@@ -1294,4 +1343,33 @@ Proof
   impl_tac >- (rpt conj_tac >> lc_sides) >>
   disch_then (qx_choose_then `s9` strip_assume_tac) >> qpat_x_assum `evaluate (main_load, _) = _` (fn th => rewrite_tac[th]) >>
   `sl.ffi = st3` by simp[Abbr`sl`] >> qexists_tac `st3` >> fs[]
+QED
+
+(* main with fast.pnk, as nfrun runs it. *)
+Theorem main_correct:
+
+  (t : (64, 'ffi) panSem$state).locals = FEMPTY /\ aligned 3 t.base_addr /\ t.top_addr = t.base_addr + n2w (8 * nw) /\
+  w2n t.base_addr + 8 * nw < 18446744073709551616 /\ (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
+  (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ t.be = F /\
+  core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\ host_ok t.ffi.oracle /\
+  LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\ fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
+  le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
+  320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\ 3 * LENGTH fb + 100 <= t.clock /\
+  (!i. parse (args_lims ab) fb = Accepted i ==>
+       i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+       320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
+         8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
+       (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb + 210 <= t.clock) ==>
+  ?ffi0 t'. ffi0.oracle = t.ffi.oracle /\
+    evaluate (main_body, t) = (FST (main_end (nfrun_out ieee_ops ab allow fb ffi0)), t') /\
+    t'.ffi = SND (main_end (nfrun_out ieee_ops ab allow fb ffi0))
+Proof
+  strip_tac >>
+  qspecl_then [`t`, `nw`, `ab`, `allow`, `fb`, `tbl`, `12`] mp_tac
+    (Q.GENL [`t`, `nw`, `ab`, `allow`, `fb`, `prepd`, `rc`] main_runs) >>
+  impl_tac
+  >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> gen_tac >> strip_tac >> first_x_assum drule >> strip_tac >> rpt conj_tac >>
+      TRY (first_assum ACCEPT_TAC)
+      >- (irule fast_runner >> rpt conj_tac >> first_assum ACCEPT_TAC) >> fs[]) >>
+  rewrite_tac[]
 QED

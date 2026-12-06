@@ -20,7 +20,7 @@ Definition nfrun_decls_def:
   nfrun_decls = MAP fdecl (nfrun_code ++ core_code ++ float_code ++ fast_code)
 End
 
-Theorem functions_fdecl[local]:
+Theorem functions_fdecl:
   !l. functions (MAP fdecl l) = l
 Proof
   Induct >> TRY PairCases >> simp[functions_def, fdecl_def]
@@ -32,7 +32,7 @@ Proof
   rewrite_tac[nfrun_decls_def, functions_fdecl]
 QED
 
-Theorem every_is_function[local]:
+Theorem every_is_function:
   !l. EVERY is_function (MAP fdecl l)
 Proof
   Induct >> TRY PairCases >> simp[fdecl_def, is_function_def]
@@ -94,7 +94,7 @@ QED
 
 (* ---- The code table the declarations build ---- *)
 
-Theorem evaluate_decls_fdecl[local]:
+Theorem evaluate_decls_fdecl:
   !l s. EVERY (\(n, ps, b, r). EVERY (is_wf_shape s.structs o SND) ps /\ is_wf_shape s.structs r) l ==>
         evaluate_decls s (MAP fdecl l) = SOME (s with code := s.code |++ l)
 Proof
@@ -116,7 +116,7 @@ Proof
 QED
 
 (* The table holds each function as its own file gives it. *)
-Theorem alookup_app4[local]:
+Theorem alookup_app4:
   ALL_DISTINCT (MAP FST (a ++ b ++ c ++ d)) /\
   (ALOOKUP a n = SOME e \/ ALOOKUP b n = SOME e \/ ALOOKUP c n = SOME e \/ ALOOKUP d n = SOME e) ==>
   ALOOKUP (a ++ b ++ c ++ d) n = SOME e

@@ -106,7 +106,7 @@ that host to be safe under threads, or calls need to be serialised, which costs 
 **Read-only data** suits a game: freeze the world each frame, and let workers read it. The instance gets a second region
 it can only read.
 
-**Handing a block over is the chosen way to make messages cheap.** It is your node idea between instances. A block has one owner at a time, sending it transfers
+**Handing a block over is the chosen way to make messages cheap.** It is the hand-over between nodes in [Fahr's memory design](fahr-memory.md#crossing-between-gc-and-ngc), between instances. A block has one owner at a time, sending it transfers
 authority without copying, and the sender's later use gives `Undefined` or traps. There is no race, because there is
 no sharing. It is also how a parallel loop over an array can work:
 split it, hand each worker a part, and take the parts back.
