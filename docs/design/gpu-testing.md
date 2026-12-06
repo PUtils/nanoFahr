@@ -44,6 +44,38 @@ Every SPIR-V module also passes `spirv-val`. What testing found that the proofs 
 **D3D12.** `test/d3d12_run.cpp` runs the kernels through D3D12, and `.github/workflows/gpu-d3d12.yml`, started by hand, builds it on a
 Windows runner, compiles the 40 random kernels in `test/hlsl` and the 14 float operations' in `test/hlsl/ops` with dxc, and runs them on WARP.
 
+### Other vendors
+
+**What the SPIR-V modules ask of a driver.** A module with the GPU's own float operations relies on three things, and each holds on
+every conformant Vulkan driver that accepts the module:
+
+- **Subnormals do not matter.** The test before each operation keeps both operands and the exact result normal (`gpuHw`), so a
+  driver that flushes subnormals computes the same bits.
+- **No fusing.** Each operation's result is decorated NoContraction, so `a * b + c` is never made one fused multiply-add.
+- **Rounding to nearest even.** The module declares the RoundingModeRTE execution mode for 32 bits, which Vulkan honours only on a
+  device that promises `shaderRoundingModeRTEFloat32`. `test/vk_run.c` enables `VK_KHR_shader_float_controls`, prints the promise,
+  and refuses such a module on a device without it rather than running it. lavapipe, KosmicKrisp and MoltenVK all promise it.
+
+MSL, WGSL and HLSL use the integer code for every float operation, so none of the three applies to them.
+
+**NVIDIA on Kaggle: not possible.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04)
+and CUDA, but not its user-space graphics driver: no `nvidia_icd.json`, `libnvidia-glcore` or `libnvidia-glvkspirv`. The only
+Vulkan device there is llvmpipe, on the CPU.
+
+**What each vendor needs.** `test/vendor_bundle.sh` packs the SPIR-V that HOL printed and the tests on this Mac, and
+`test/vendor_linux.sh` runs all of it on an x86-64 Linux machine with the vendor's Vulkan driver: `spirv-val`, the Python port's
+kernels, the HOL-printed kernels and fahrdraw's two, each compared with the definition, with the device's float promises first. The
+bundle carries FahrGPU's interpreter as x64 assembly from CakeML, for fahrdraw's check. On Kaggle's llvmpipe the whole run is equal,
+with `spirv-val` refusing nothing. None of the rows below has run; the prices are not read here and change.
+
+| Vendor | Machine | Driver | Run |
+|---|---|---|---|
+| NVIDIA | AWS EC2 `g4dn.xlarge` (Tesla T4), Ubuntu 24.04 | `nvidia-driver-580` (Vulkan included), not the CUDA-only packages | `vendor_linux.sh bundle.tar.gz` |
+| AMD | AWS EC2 `g4ad.xlarge` (Radeon Pro V520), Ubuntu 24.04 | Mesa's radv, in `mesa-vulkan-drivers` | `vendor_linux.sh bundle.tar.gz` |
+| Intel | Any machine with an Intel Xe or Arc GPU (a 12th-generation Core or later, or an Arc card), Ubuntu 24.04. No major cloud rents one | Mesa's anv, in `mesa-vulkan-drivers` | `vendor_linux.sh bundle.tar.gz` |
+| D3D12, software | GitHub's `windows-latest` runner | WARP, in Windows | `.github/workflows/gpu-d3d12.yml`, started by hand |
+| D3D12, hardware | AWS EC2 `g4dn.xlarge` or `g4ad.xlarge` with Windows Server 2022 | NVIDIA's or AMD's Windows driver | `test/d3d12_run.cpp` with the kernels in `test/hlsl`, as the workflow does |
+
 ## What is tested, and what is not
 
 **Our side is proved, not tested per platform.** FahrGPU's interpreter is proved against the definition, and so are the translations
@@ -171,8 +203,8 @@ and why, is published with the reports, so anyone can see what a device will use
 ## Not used
 
 - **Cloud GPU hosts** (AWS, Google Cloud, Azure): they need a remote machine to set up and pay for, which is not available here.
-- **Free notebook GPUs** (Colab, Kaggle): they are meant for Python and CUDA, and whether a Vulkan driver is usable there is not
-  known. Worth a try once there is a Vulkan backend, not worth planning on.
+- **Free notebook GPUs** (Colab, Kaggle): they are meant for Python and CUDA. Kaggle's have no Vulkan driver for their GPU
+  ([above](#other-vendors)).
 - **Emulating vendors:** there is no faithful emulator of any vendor's GPU. Mesa can run its real compilers for AMD, Intel, Qualcomm
   and Arm without the hardware (`drm-shim`), on Linux. That catches a kernel a vendor's compiler crashes on or refuses, but not a
   wrong result, so it is a possible addition to CI, not a replacement for real devices.
