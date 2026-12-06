@@ -13,18 +13,18 @@ mkdir -p $B
 # for x86-64, which runs under Rosetta on Apple Silicon.
 [ -f hol/ref/nfhol_ref.sexp ] || { echo "build hol/ref first: (cd hol/ref && Holmake -j2)"; exit 1; }
 "$CAKE/cake" --sexp=true --target=x64 < hol/ref/nfhol_ref.sexp > $B/nfhol_ref_x64.S
-cc -arch x86_64 -O2 -o $B/nfhol_ref_x64 $B/nfhol_ref_x64.S "$CAKE/basis_ffi.c"
+cc -arch x86_64 -O2 -o $B/nfhol_ref_x64 $B/nfhol_ref_x64.S "$CAKE/basis_ffi.c" -lm
 export NFHOL_REF=$PWD/$B/nfhol_ref_x64
 R=hol/ref
 cat $T/harness.pnk hol/vm/vm.pnk hol/vm/float.pnk > $T/all.pnk
 "$CAKE/cake" --pancake --target=arm8 < $T/all.pnk > $T/vm.S
-cc -O2 -o $T/vmtest $T/vm.S $T/harness_ffi.c "$CAKE/basis_ffi.c"
+cc -O2 -o $T/vmtest $T/vm.S $T/harness_ffi.c "$CAKE/basis_ffi.c" -lm
 cat $T/sysharness.pnk hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk > $T/sys_all.pnk
 "$CAKE/cake" --pancake --target=arm8 < $T/sys_all.pnk > $T/sys.S
-cc -O2 -o $T/systest $T/sys.S $T/sys_ffi.c "$CAKE/basis_ffi.c"
+cc -O2 -o $T/systest $T/sys.S $T/sys_ffi.c "$CAKE/basis_ffi.c" -lm
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/fast.pnk hol/vm/nfrun.pnk | sed 's/TOPADDR/(@base + 536870912)/' > $T/nfrun_all.pnk
 "$CAKE/cake" --pancake --target=arm8 < $T/nfrun_all.pnk > $T/nfrun.S
-cc -O2 -o $T/nfruntest $T/nfrun.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c"
+cc -O2 -o $T/nfruntest $T/nfrun.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c" -lm
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api_all.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api_all.pnk > $B/nf_vm_pk.S
 cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -o $B/api_test $B/nf_vm_pk.S hol/vm/rt/nf_vm.c $T/api_test.c
@@ -40,7 +40,7 @@ $B/api_test
 python3 $T/compare.py --ref $R/nf_ref --vm $B/api_vectors
 python3 tests/system.py --ref $R/nf_ref --vm $B/api_sys_vectors
 if [ -f hol/vm/compiled/nfrun_compiled.S ]; then
-  cc -O2 -o $T/nfrunlogic hol/vm/compiled/nfrun_compiled.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c"
+  cc -O2 -o $T/nfrunlogic hol/vm/compiled/nfrun_compiled.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c" -lm
   python3 $T/files.py --ref $R/file_ref --vm $T/nfrunlogic --count 6000
   cc -O2 -std=c11 -o $B/nfrun hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
   python3 tests/asm.py --nfas $B/nfas --nfrun $B/nfrun
