@@ -50,6 +50,9 @@ void cml_exit(int arg) {
 
 void cml_err(int arg) { cml_exit(arg); }
 
+/* cake's x86-64 code calls this to make code it wrote at run time visible; the VM writes none, and x86-64 needs no flush. */
+void cml_clear(void) {}
+
 static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 static uint64_t get64(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = (v << 8) | p[i]; return v; }
 static uint64_t words(uint64_t n) { return (n + 7) & ~7ULL; }

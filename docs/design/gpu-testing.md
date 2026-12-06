@@ -1,20 +1,95 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Testing FahrGPU on GPUs</h1>
 
-**Status: design, 2026-11-19. Postponed until the first public version.** Nothing here is built. It belongs to step 5 of
-[graphics.md](graphics.md), the GPU backends, and starts once the repository is public, which also makes CI free. Steps 2 to 4 run
+**Status: kernels run on this Mac's drivers, floats included, [below](#what-has-run).** The rest is design: the probes, CI, phones,
+the WebGPU page, and the self-test in the host. It belongs to step 5 of [graphics.md](graphics.md), the GPU backends. Steps 2 to 4 run
 on the CPU and are covered by `hol/gpu/interp/test/run.sh` on any machine. Prices and quotas below were read from each provider's own
 page on 2026-11-19, and change.
 
+## What has run
+
+Code written by the HOL definitions themselves, the proved lowering and each backend's printer or encoder, evaluated in HOL
+(`hol/gpu/backend/test/holgen.py`). Each dispatch is compared word for word with FahrGPU's definition:
+
+- **Integer kernels:** 300 random ones (`check_gpu.py --seed 7`).
+- **Float operations:** a kernel for each of the 14, on every pair of edge values and 3,000 random pairs (`--ops --count 3000`), and 60
+  random kernels with float operations among the integer ones (`--floats --count 60 --seed 7`). The expected values are numpy's.
+- **fahrdraw's** two rendering kernels, on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`).
+
+The SPIR-V modules and the HLSL kernels use the GPU's own float addition, subtraction and multiplication where their result is
+exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. MSL and WGSL use the integer
+code throughout.
+
+| Backend | Through | Integer kernels | Float operations | fahrdraw's kernels |
+|---|---|---|---|---|
+| SPIR-V | KosmicKrisp, Vulkan on Metal | Equal | Equal | Equal |
+| SPIR-V | lavapipe, Vulkan on the CPU | Equal | Equal | Equal |
+| SPIR-V | MoltenVK, Vulkan on Metal | Equal | Equal | Equal |
+| MSL | Metal | Equal | Equal | Equal |
+| WGSL | wgpu on Metal | Equal | Equal | Equal |
+| HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal | Equal |
+| HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Equal |
+| HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Equal, with debug names stripped |
+| HLSL | D3D12 on WARP, on a Windows runner | Equal (the 40 random kernels with floats) | Equal | Not run |
+
+Every SPIR-V module also passes `spirv-val`. glslang keeps HLSL's `precise` as `NoContraction`, but declares no rounding mode, so
+the HLSL rows above rest on the drivers rounding to nearest even by default, which all three do; Direct3D itself promises it. What testing found that the proofs do not cover:
+
+- **The MSL printer declared no locals,** so no kernel with a local compiled. The theorem is about the program, not its text.
+- **HLSL defines `%` only for operands of the same sign.** The printer now writes a remainder as `a - (a / b) * b`.
+- **glslang 16 folds `asint` of a literal to a wrong constant.** The HLSL printer keeps `asint` in a function, away from literals.
+- **MoltenVK computed one kernel wrong** in an earlier set of 300 (seed 1), and KosmicKrisp and lavapipe, given the same module, did not.
+- **MoltenVK refused every float operation's kernel compiled from HLSL.** glslang names a buffer's type and the buffer alike, and the
+  Metal code MoltenVK makes from that does not compile when two buffers share the type. Without the debug names
+  (`spirv-opt --strip-debug`) the same modules run.
+
+**D3D12.** `test/d3d12_run.cpp` runs the kernels through D3D12, and `.github/workflows/gpu-d3d12.yml`, started by hand, builds it on a
+Windows runner, compiles the 40 random kernels in `test/hlsl` and the 14 float operations' in `test/hlsl/ops` with dxc, and runs them on WARP. All
+are equal, the hardware float operations included.
+
+### Other vendors
+
+**What the SPIR-V modules ask of a driver.** A module with the GPU's own float operations relies on three things, and each holds on
+every conformant Vulkan driver that accepts the module:
+
+- **Subnormals do not matter.** The test before each operation keeps both operands and the exact result normal (`gpuHw`), so a
+  driver that flushes subnormals computes the same bits.
+- **No fusing.** Each operation's result is decorated NoContraction, so `a * b + c` is never made one fused multiply-add.
+- **Rounding to nearest even.** The module declares the RoundingModeRTE execution mode for 32 bits, which Vulkan honours only on a
+  device that promises `shaderRoundingModeRTEFloat32`. `test/vk_run.c` enables `VK_KHR_shader_float_controls`, prints the promise,
+  and refuses such a module on a device without it rather than running it. lavapipe, KosmicKrisp and MoltenVK all promise it.
+
+MSL and WGSL use the integer code for every float operation. HLSL relies on Direct3D's rules instead: the three operations rounded to
+nearest even, subnormals flushed (kept out by the same ranges), and `precise` against fusing.
+
+**NVIDIA on Kaggle: not possible.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04)
+and CUDA, but not its user-space graphics driver: no `nvidia_icd.json`, `libnvidia-glcore` or `libnvidia-glvkspirv`. The only
+Vulkan device there is llvmpipe, on the CPU.
+
+**What each vendor needs.** `test/vendor_bundle.sh` packs the SPIR-V that HOL printed and the tests on this Mac, and
+`test/vendor_linux.sh` runs all of it on an x86-64 Linux machine with the vendor's Vulkan driver: `spirv-val`, the Python port's
+kernels, the HOL-printed kernels and fahrdraw's two, each compared with the definition, with the device's float promises first. The
+bundle carries FahrGPU's interpreter as x64 assembly from CakeML, for fahrdraw's check. On Kaggle's llvmpipe the whole run is equal,
+with `spirv-val` refusing nothing. None of the rows below has run; the prices are not read here and change.
+
+| Vendor | Machine | Driver | Run |
+|---|---|---|---|
+| NVIDIA | AWS EC2 `g4dn.xlarge` (Tesla T4), Ubuntu 24.04 | `nvidia-driver-580` (Vulkan included), not the CUDA-only packages | `vendor_linux.sh bundle.tar.gz` |
+| AMD | AWS EC2 `g4ad.xlarge` (Radeon Pro V520), Ubuntu 24.04 | Mesa's radv, in `mesa-vulkan-drivers` | `vendor_linux.sh bundle.tar.gz` |
+| Intel | Any machine with an Intel Xe or Arc GPU (a 12th-generation Core or later, or an Arc card), Ubuntu 24.04. No major cloud rents one | Mesa's anv, in `mesa-vulkan-drivers` | `vendor_linux.sh bundle.tar.gz` |
+| D3D12, software | GitHub's `windows-latest` runner | WARP, in Windows | `.github/workflows/gpu-d3d12.yml`, started by hand |
+| D3D12, hardware | AWS EC2 `g4dn.xlarge` or `g4ad.xlarge` with Windows Server 2022 | NVIDIA's or AMD's Windows driver | `test/d3d12_run.cpp` with the kernels in `test/hlsl`, as the workflow does |
+
 ## What is tested, and what is not
 
-**Our side is proved, not tested per platform.** FahrGPU's interpreter is proved against the definition, and the SPIR-V translator
-will be, given SPIR-V's specification. Testing adds nothing to those claims.
+**Our side is proved, not tested per platform.** FahrGPU's interpreter is proved against the definition, and so are the translations
+to SPIR-V, MSL, WGSL and HLSL, floats included, given each language's specification as its model reads it. Testing adds nothing to
+those claims.
 
-**Everything below that line is tested, and can only be sampled.** That is each backend's host code, the cross-compilers, each
-vendor's driver and shader compiler, and the GPU. No one can emulate a vendor's card, since the bugs are in its closed driver and
-hardware. So testing lowers the chance of a wrong result and never removes it, which is why
-[the trust levels](graphics.md#how-much-a-program-trusts-the-gpu) keep a program's state off the GPU unless it asks for the compute
-level.
+**Everything below that line is tested, and can only be sampled.** That is each backend's host code, the MSL, WGSL and HLSL printers,
+whether each model reads its language's specification rightly, each vendor's driver and shader compiler, and the GPU. No one can
+emulate a vendor's card, since the bugs are in its closed driver and hardware. So testing lowers the chance of a wrong result and never
+removes it, which is why [the trust levels](graphics.md#how-much-a-program-trusts-the-gpu) keep a program's state off the GPU unless it
+asks for the compute level.
 
 **The oracle is the interpreter.** Every test runs a kernel on a backend and compares every word of every buffer it wrote, bit for
 bit, with FahrGPU's interpreter running the same dispatch on the CPU. There is no tolerance: a difference of one bit fails.
@@ -23,10 +98,10 @@ bit, with FahrGPU's interpreter running the same dispatch on the CPU. There is n
 
 | Part | What it holds | What it catches |
 |---|---|---|
-| **Random kernels** | The generator behind `hol/gpu/interp/test/check.py`: structured kernels with loops, barriers, atomics and shared memory, on random buffers | A backend, cross-compiler or driver that computes something else |
+| **Random kernels** | The generator behind `hol/gpu/interp/test/check.py`: structured kernels with loops, barriers, atomics and shared memory, on random buffers | A printer, shader compiler or driver that computes something else |
 | **Fixed kernels** | `graphics.md`'s examples, a reduction, a prefix sum, a histogram, the rendering library's kernels once they exist | Real workloads, and the patterns games use |
 | **Edge values** | Each operation on its corner cases: division by zero, `int_min / -1`, shifts of 32 or more, NaN, infinities, subnormals, float to integer out of range, loads and stores out of range | The rows of [the exactness table](graphics.md#what-exactness-costs-on-a-gpu) |
-| **Probes** | One small kernel per exactness row, run first: does the device fuse `a * b + c`, flush subnormals, give approximate division or square root | Which emulation the translator must emit on this device, before anything else runs |
+| **Probes** | One small kernel per exactness row, run first: does the device fuse `a * b + c`, flush subnormals, give approximate division or square root | Which emulation the translator must emit on this device, before anything else runs. Not needed while floats are integer code |
 | **Frames** | Whole frames, compared by hash with the interpreter's | `present` and the pixel copy |
 
 The probes are what the backend chooser runs at start. The rest is what a device's self-test, CI and the field run.
@@ -131,8 +206,8 @@ and why, is published with the reports, so anyone can see what a device will use
 ## Not used
 
 - **Cloud GPU hosts** (AWS, Google Cloud, Azure): they need a remote machine to set up and pay for, which is not available here.
-- **Free notebook GPUs** (Colab, Kaggle): they are meant for Python and CUDA, and whether a Vulkan driver is usable there is not
-  known. Worth a try once there is a Vulkan backend, not worth planning on.
+- **Free notebook GPUs** (Colab, Kaggle): they are meant for Python and CUDA. Kaggle's have no Vulkan driver for their GPU
+  ([above](#other-vendors)).
 - **Emulating vendors:** there is no faithful emulator of any vendor's GPU. Mesa can run its real compilers for AMD, Intel, Qualcomm
   and Arm without the hardware (`drm-shim`), on Linux. That catches a kernel a vendor's compiler crashes on or refuses, but not a
   wrong result, so it is a possible addition to CI, not a replacement for real devices.

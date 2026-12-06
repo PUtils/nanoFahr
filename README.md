@@ -115,6 +115,9 @@ retired C VM, compiled to WebAssembly. It is tested against the machine, not pro
 and [TRUST.md](TRUST.md#what-a-web-page-has-and-does-not-have) says what that leaves. [webassembly.md](docs/design/webassembly.md)
 gives the routes to a proved one.
 
+**On Plan 9.** [plan9/](docs/plan9.md) builds the same C VM into `nfrun` with 9front's own compilers, for amd64 and arm64. It is tested,
+not proved: on 9front, it gives the native build's end state on the benchmarks and the conformance vectors.
+
 ## Layout
 
 | Path | Contents |
@@ -124,6 +127,7 @@ gives the routes to a proved one.
 | `hol/vm/rt/` | The C each program needs: `nfrt.c` for the runner, `nf_vm.c` and `nf_vm.h` for embedding |
 | `hol/gpu/` | FahrGPU, the second machine |
 | `web/` | The VM for a web page, in C, tested and not proved |
+| `plan9/` | That VM as a native Plan 9 program, `nfrun`, built by `mk` |
 | `tools/` | The assembler |
 | `examples/` | Example programs |
 | `tests/` | Vector generators, the assembler's tests, and the recorded answers |
