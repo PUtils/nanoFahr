@@ -1,0 +1,187 @@
+# Backend T: NTL to Thumb, for microcontrollers
+
+**Status: proposed. Nothing is proved or built yet; the integer operations, against HOL4's L3 model of ARMv6-M, are the first
+step (`hol/tr/thumb/`).** The decisions at the end are open.
+
+Backend B ([translator.md](translator.md)) takes NTL straight to Arm64 and is proved against the L3 ARMv8 model. Backend T does
+the same for the Cortex-M processors that small spacecraft fly. CakeML has no backend for them: its 32-bit Arm backend writes
+ARM-mode (A32) code, and a Cortex-M runs only Thumb. So nothing CakeML compiles runs there, and a proved translator for these chips
+has to be a direct one.
+
+The model is `examples/l3-machine-code/m0` in HOL4: ARMv6-M, the Thumb subset of the Cortex-M0 and M0+. A Cortex-M3 or M4 runs
+every ARMv6-M instruction with the same result, so code proved against this model runs on:
+
+| Board (OpenDoctrines' FreeRTOS build) | Core | Flash | RAM |
+|---|---|---|---|
+| `stm32f405` | Cortex-M4F (ARMv7E-M) | 1 MB | 128 KB SRAM (+64 KB CCM, unused) |
+| `mps2-an385` | Cortex-M3 (ARMv7-M) | 4 MB | 4 MB |
+| any Cortex-M0/M0+ part | ARMv6-M | 16 KB to 256 KB typically | 4 KB to 32 KB typically |
+
+OpenDoctrines builds no Cortex-M0 board today. The third row is what the same code would run on, not a board in the build.
+
+Nothing a program can observe changes: NTL, `.nfb`, fuel, traps and host calls are those of
+[`machineScript.sml`](../../hol/machineScript.sml).
+
+## Whether the VM runs there at all
+
+**It does not, and this is a blocker for backend B's design of the hand-over.** Backend B hands what it does not do natively to
+`nf_pk_step`, one step of `vm.pnk`, which CakeML compiles. On a Cortex-M:
+
+1. **CakeML cannot compile `vm.pnk` for the chip.** Its Arm targets are `arm7` (A32 code, ARMv7-A) and `arm8`. A Cortex-M faults on
+   the first A32 instruction.
+2. **The runtime would not fit if it could.** `nf_init` reserves at least 1 MiB of CakeML heap and a 64 MiB stack. The STM32F405
+   has 128 KB of RAM.
+3. **`vm.pnk` assumes 64-bit words.** Pancake's word is the target's, so on a 32-bit target its register and memory layout would
+   all change.
+
+So there is no `nf_pk_step` on a microcontroller, and backend T cannot hand over to the VM. The proposal is that it hands over to
+nothing: **backend T translates every instruction itself**, except the ones below, and its run theorem covers the whole run.
+
+| What | Backend B | Backend T, proposed |
+|---|---|---|
+| integer, memory, control flow | native | native, proved |
+| fuel out, traps, `halt` | hand-over to `nf_pk_step` | native: the code writes the stop into the control block and returns, proved |
+| checked `cadd`, `csub`, `cmul` | hand-over | native, proved (later than the rest) |
+| `host`, `hostio` | hand-over | an exit to a host step in C, the one trusted piece (below) |
+| floats (the `f64` module) | hand-over | **not offered:** an instance on the chip is created without `NF_MODULE_F64`, so a float opcode traps `Illegal`, as the machine already defines |
+
+Leaving `f64` off is a choice the machine already allows (`module_on` in `machineScript.sml`), so it changes no semantics. It does
+mean a program that needs floats cannot run on the chip. A proved Thumb soft-float is the way to offer them later; it is large
+(the float functions of `floatSpecScript.sml` as Thumb code, with their proofs), and the FPU of the Cortex-M4F does not help, being
+single precision only.
+
+**The host step.** A host call is outside any machine model: it is the C function the embedder registered. Backend T's code, at a
+`host` or `hostio`, writes the pc and the fuel back and returns `NF_EXIT_HOST`. A short C function does what `nop_eval` does for
+`NHost` and `NHostIo` (the capability test, the bounds and size tests for `hostio`, the call, the result registers) and re-enters the
+code at the next pc. That function is trusted, as `ffihost` and `ffihostio` in `nf_vm.c` are today, and is checked against
+`nf_run` on the desktop by the differential tests. The capability and bounds tests could later move into Thumb, proved, leaving only
+the call itself trusted.
+
+## Register assignment
+
+ARMv6-M has eight low registers (r0 to r7), which every data instruction can use, and five high ones (r8 to r12), which only `mov`,
+`add` and `cmp` can reach. NTL's sixteen 64-bit registers are 32 words, so they cannot live in machine registers as they do in
+backend B. They live in memory, in the instance's register file, and each operation loads its operands and stores its result.
+
+| What | Thumb | Why there |
+|---|---|---|
+| operand x, low and high word | r0, r1 | AAPCS passes a 64-bit argument in r0:r1, so a helper takes them where they are |
+| operand y, low and high word | r2, r3 | the second 64-bit argument, r2:r3 |
+| scratch | r4, r5, r12 | never live across an operation |
+| fuel, low word | r6 | `subs r6, #c` charges a block in one instruction |
+| VM register file | r7 | 16 registers × 8 bytes = 128 bytes: every word is `ldr rt, [r7, #imm5×4]`, offsets 0 to 124, exactly |
+| instance memory base | r8 | |
+| fuel, high word | r9 | read only when the low word borrows |
+| instance memory size | r10 | the bounds check |
+| control block | r11 | written at a stop |
+| stack | sp | AAPCS; the code pushes r4 to r11 and lr on entry: 36 bytes |
+
+**A 64-bit NTL value is two words, low word first:** VM register j's low word is at `r7 + 8j`, its high word at `r7 + 8j + 4`. That
+is the byte layout of a little-endian `uint64_t`, so the C API's `nf_regs` pointer reads the same registers without conversion.
+
+Fuel is the 64-bit value r9:r6. A block charges with `subs r6, r6, #c`; only when it borrows does the code look at r9, decrement it,
+or stop out of fuel when it is 0. Fuel stays exact, as in backend B.
+
+## The calling convention
+
+The translated code is one function per program, called by AAPCS:
+
+```c
+uint32_t nf_thumb_run(nf_thumb_block *k);   /* returns NF_EXIT_STOP or NF_EXIT_HOST */
+```
+
+`k` holds the `nf_state` (pc, fuel, status, halt code: four `uint64_t`), the register file, and the instance's memory base and
+size. On entry the code saves r4 to r11 and lr, loads r6 to r11 from `k`, and goes to the block for `k->pc` through the jump table.
+On exit it stores the fuel and pc back, sets the status for a stop, restores the saved registers and returns.
+
+The helpers that are too long to inline at each use (64×64 multiplication, `mulhu`, the divisions) are proved Thumb functions
+shared by the whole program. They take x in r0:r1 and y in r2:r3 and return in r0:r1, AAPCS's convention for 64-bit values, and
+use only r0 to r5 and r12. They are never C functions: the run theorem is about Thumb code alone.
+
+## The operations
+
+Each NTL operation has a fixed lowering, as in backend B. Every one starts with loads from r7 and ends with stores to it:
+
+| NTL | Thumb, between the loads and the stores |
+|---|---|
+| `NMov a b` | (two loads, two stores) |
+| `NLi a imm` | the low word by `movs`, `lsls`, `adds` (up to 7 instructions, or one `ldr` from a literal), the high word `asrs r1, r0, #31` |
+| `add`, `sub` | `adds`/`adcs`, `subs`/`sbcs` |
+| `and`, `or`, `xor` | `ands`, `orrs`, `eors`, each twice |
+| `ltu` | `subs`, `sbcs`, then the carry into a 0 or 1: `movs r0, #0; adcs r0, r0; movs r1, #1; eors r0, r1` |
+| `slt` | `ltu` after flipping both sign bits |
+| `eq` | `eors`, `eors`, `orrs`, then `rsbs r1, r0, #0` sets the carry exactly when the result is 0 |
+| `shl`, `shr` | four register shifts and two `orrs`, with no branch: a Thumb shift by 32 to 255 gives 0, so the shift by n − 32 or 32 − n that does not apply comes out 0 by itself |
+| `sra` | one compare with 32 and a branch, as an arithmetic shift by 32 or more gives the sign, not 0 |
+| `mul` | three `muls` and a 32×32→64 product by 16-bit halves (ARMv6-M has no `umull`); a helper |
+| `mulhu` | a helper |
+| `NExt` | `sxtb`, `sxth`, then `asrs r1, r0, #31`; `movs r1, #0` for `zext32` |
+| `NCheck`, `NLoad`, `NStore` | bounds check against r10, then byte by byte (`ldrb`/`strb`): ARMv6-M faults on an unaligned `ldr` or `ldrh`, and a VM address can be any address |
+| `NZero`, divisions | the zero test inline, the division a helper (shift and subtract, 64 rounds) |
+| `XGoto`, `XBranch` | `b`, `bne`/`beq` within ±256 bytes, `b` within ±2 KB, else `bl` used as a long jump |
+| `XJump` (`jr`) | bounds test, then a table of 16-bit offsets, one per pc |
+
+## Memory budget
+
+**Code goes in flash, data in RAM.** `nftr` translates ahead of time on the host, so the Thumb code and its jump table are `const`
+and run from flash; the chip never sees the `.nfb` file.
+
+Code size, in bytes, against the 8 bytes an instruction takes in `.nfb`:
+
+| | Thumb bytes |
+|---|---|
+| `mov`, an extension | 8 to 10 |
+| `add`, `sub`, `and`, `or`, `xor` | 16 |
+| `ltu`, `slt`, `eq` | 22 to 28 |
+| `shl`, `shr`, `sra` | 30 to 40 |
+| `mul`, `mulhu`, divisions | 10 at each use, and the helper once (about 60 to 150 each) |
+| load, store | 14 to 20 at each use, through a helper per width |
+| a block's fuel charge | 4, or 12 when the low word borrows |
+| `jr` table | 2 per pc |
+
+So a program takes about 2 to 3 times its `.nfb` size in flash, plus under 1 KB of helpers. On the STM32F405, the game leaves about
+900 KB of flash: room for programs of a few tens of thousands of instructions.
+
+RAM, per instance:
+
+| | Bytes |
+|---|---|
+| control block (`nf_state`, memory base and size) | 40 |
+| register file | 128 |
+| the instance's memory | `mem_size` |
+| `hostio` buffers | `2 × io_cap`, only if the instance has `hostio` |
+| stack, while running | 36 saved, plus at most 16 in a helper |
+
+On the STM32F405 the game takes about 68 KB of the 128 KB, which leaves about 60 KB for every instance's memory together. A
+Cortex-M0 part with 8 KB of RAM can still run an instance with a few KB of memory. Nothing is allocated at run time; the
+embedder places the control block and the memory, as FreeRTOS applications place everything statically.
+
+## Proof structure
+
+The theories follow backend B's in `hol/tr/a64/`, with nothing imported from them, since every one of B's layers names the ARMv8
+state:
+
+| Backend B | Backend T | Contents |
+|---|---|---|
+| `a64Step` | `thumbStep` | one lemma per Thumb instruction the backend uses, from `m0_stepLib` |
+| `a64Lower` | `thumbLower` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
+| `a64Data`, `a64Check`, `a64Ops` | `thumbData`, `thumbCheck`, `thumbOps` | constants, memory, checks, divisions, `jr` |
+| `a64Ins`, `a64Block` | `thumbIns`, `thumbBlock` | one lemma for every operation; blocks |
+| `a64Emit`, `a64Run` | `thumbEmit`, `thumbRun` | the bytes, and the run theorem |
+| `nftr/` | `nftr/` | the program that writes the code out, proved |
+
+The first step is **`thumbLower`**, for `mov`, the extensions and the integer `NAlu` operations other than the multiplications and
+the checked ones. Each lemma will say the code, from a state where the register file holds the VM's registers, ends with the register file holding
+`set_r s a (alu_eval f (s.regs b) (s.regs c))`, the pc after the code, and every other byte of memory and every register outside r0
+to r5 as they were. The step theorems come from `m0_stepLib`, with no oracle and no cheat.
+
+The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
+
+## Open decisions
+
+1. **Floats on the chip:** off, as proposed, or a proved soft-float later.
+2. **The host step:** trusted C, as proposed, or the tests in Thumb first.
+3. **Where translation happens:** only ahead of time on the host, as proposed, or also on the chip (the translator would then have
+   to run there, which needs a proved Thumb translator, or a CakeML one, which cannot be had).
+4. **Fast aligned accesses:** byte by byte always, as proposed, or a test for an aligned address and `ldr`/`str` when it is, which
+   is faster on the M3 and M4 but adds code.
