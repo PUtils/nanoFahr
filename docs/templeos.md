@@ -1,8 +1,8 @@
 <h1><img src="logo/nanofahr-mark.svg" alt="" height="32"> TempleOS</h1>
 
 **Status: 2026-12-06. The VM runs in TempleOS V5.03 under QEMU. The four benchmarks end there exactly as on macOS: the same halt
-value, so the same exit status as `nfrun`, and the same pc, registers and memory as the C VM. The 20,571 conformance vectors, which
-`templeos/test.sh vectors` runs, have not yet been run to the end in TempleOS. Tested, not proved.**
+value, so the same exit status as `nfrun`, and the same pc, registers and memory as the C VM. All 20,571 conformance vectors end in the
+same state as the C VM's. Tested, not proved.**
 
 TempleOS has no C compiler, only HolyC, and CakeML has no backend that emits HolyC, so neither the proved runner nor the C VM can be
 built for it. What runs is the C VM of [web/](../web/README.md), translated into HolyC by a script.
@@ -84,10 +84,10 @@ HolyC files and runs everything, writing each result to the serial port.
 | hash | 236,333,030 | 5007957860701976973 | 141 | 141 | 209 s |
 
 For each, the line TempleOS prints, the status, halt value, pc, the sixteen registers and an FNV-1a hash of memory, is the line
-`web/test/files.c` prints running the C VM on macOS, byte for byte. `templeos/test.sh vectors` checks the 20,571 conformance vectors of `tests/conformance.py`, as
-`hol/vm/test/compare.py` chooses them, against the same state as on macOS: status, halt value, pc, fuel, host calls,
+`web/test/files.c` prints running the C VM on macOS, byte for byte. Then all 20,571 conformance vectors of `tests/conformance.py`, as
+`hol/vm/test/compare.py` chooses them, end in TempleOS in the same state as on macOS: status, halt value, pc, fuel, host calls,
 registers and memory. They include every opcode, every way a program ends, and the float edge cases: zeros, subnormals, infinities,
-NaNs and values that round. `web/test/run.sh` checks the C VM against the HOL4 reference on the same vectors.
+NaNs and values that round, so they exercise `NfFloat.HC`; they take 60 s in TempleOS. `web/test/run.sh` checks the C VM against the HOL4 reference on the same vectors.
 
 About 0.9 to 1.7 µs a step, on an emulated x86-64; the same C VM natively on the host takes about 7 ns. Nothing of that is TempleOS's:
 TCG translates each x86-64 instruction, and HolyC's compiler does little optimising. On a real x86-64 machine, or under KVM, it
