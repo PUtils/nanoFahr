@@ -69,10 +69,11 @@ Proof
   rpt gen_tac >> strip_tac >>
   qpat_x_assum `arun _ _ _ _ = _` mp_tac >> rewrite_tac [arun_def] >>
   `(abs ebp s).E = XREAD_EIP s` by simp [abs_def] >> pop_assum SUBST1_TAC >>
-  Cases_on `fetch is (w2n (XREAD_EIP s - base))` >> asm_rewrite_tac [optionTheory.option_case_def] >>
-  rename1 `fetch _ _ = SOME i` >>
+  Cases_on `fetch is (w2n (XREAD_EIP s - base))` >>
+  asm_rewrite_tac [optionTheory.option_case_def, optionTheory.NOT_NONE_SOME] >>
+  BETA_TAC >> rename1 `fetch _ _ = SOME i` >>
   Cases_on `aexec i (abs ebp s)` >> asm_rewrite_tac [optionTheory.option_case_def, optionTheory.NOT_NONE_SOME] >>
-  rename1 `aexec i _ = SOME A1` >> strip_tac >>
+  BETA_TAC >> rename1 `aexec i _ = SOME A1` >> strip_tac >>
   drule_all code_fetch >> strip_tac >>
   `?t. X86_NEXT s = SOME t /\ abs ebp t = A1 /\ blk_ok ebp t /\ frame ebp s t` by metis_tac [ins_step] >>
   `XREAD_REG EBP t = ebp` by

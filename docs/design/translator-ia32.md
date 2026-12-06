@@ -134,7 +134,9 @@ Entry: `push ebp; push ebx; push esi; push edi`, load k into EDI, `[edi + 32]` i
 then go to the block for the pc. Exit: `pop` the four, `ret`.
 
 **The control block on a 32-bit host.** `nf_vm.c` writes every field with `put64`, pointers included, so the layout is the same as on
-a 64-bit host: the pointer in the low half, 0 in the high half. The code reads the low halves of k + 32 and k + 40.
+a 64-bit host: the pointer in the low half, 0 in the high half. The fields are pc at k, fuel at k + 8, status at k + 16 (0 while
+running), the halt value at k + 24, and the register block, memory and memory size at k + 32, k + 40 and k + 48. The code reads the
+low halves of the three pointer and size words, and both halves of fuel.
 
 ## 64-bit values
 

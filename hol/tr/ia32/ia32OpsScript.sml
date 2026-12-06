@@ -7,7 +7,7 @@
    gives, with EBP, ESI, EDI and ESP as they were. ia32StepScript.sml says the model does the same to its state. *)
 Theory ia32Ops
 Ancestors
-  machine ntl ia32Ins
+  machine ntl ia32Ins x86_opsem
 Libs
   wordsLib blastLib
 
@@ -153,6 +153,116 @@ Definition op_code_def:
     | NAlu f a b c => alu_code f a b c
     | _ => NONE
 End
+
+Definition is_je_def:
+  is_je (Je k) = T /\ is_je (Ld r j) = F /\ is_je (St j r) = F /\ is_je (Op b r j) = F /\ is_je (OpR b r1 r2) = F /\
+  is_je (OpI b r w) = F /\ is_je (MovR r1 r2) = F /\ is_je (MovI r w) = F /\ is_je (MulM j) = F /\ is_je (Sh s r k) = F /\
+  is_je (TestI r w) = F
+End
+
+Definition aseq_def:
+  aseq [] A = SOME A /\
+  aseq (i :: is) A = case aexec i A of NONE => NONE | SOME A' => aseq is A'
+End
+
+Theorem bytes_append:
+  !a b. bytes (a ++ b) = bytes a ++ bytes b
+Proof
+  rw [bytes_def, listTheory.FLAT_APPEND]
+QED
+
+Theorem enc_pos:
+  !i. 0 < LENGTH (enc i)
+Proof
+  Cases >> simp [enc_length]
+QED
+
+Theorem fetch_append:
+  !pre is k. fetch (pre ++ is) (LENGTH (bytes pre) + k) = fetch is k
+Proof
+  Induct >> rpt gen_tac >> simp_tac std_ss [bytes_def, listTheory.MAP, listTheory.FLAT, listTheory.LENGTH, listTheory.APPEND] >>
+  simp_tac std_ss [Once ia32InsTheory.fetch_def] >>
+  `0 < LENGTH (enc h)` by simp [enc_pos] >> fs [bytes_def] >>
+  `LENGTH (enc h) + LENGTH (FLAT (MAP enc pre)) + k - LENGTH (enc h) = LENGTH (FLAT (MAP enc pre)) + k` by decide_tac >>
+  `enc h <> []` by (strip_tac >> fs []) >> simp []
+QED
+
+Theorem aexec_next:
+  !i A A'. aexec i A = SOME A' /\ ~is_je i ==> A'.E = A.E + n2w (LENGTH (enc i))
+Proof
+  Cases >> rw [aexec_def, is_je_def, bop_do_def, put_def, next_def, AllCaseEqs ()] >> rw []
+QED
+
+Theorem straight:
+  !is pre post A A'. EVERY (\i. ~is_je i) is /\ A.E = base + n2w (LENGTH (bytes pre)) /\
+    LENGTH (bytes (pre ++ is ++ post)) < 4294967296 /\ aseq is A = SOME A' ==>
+    arun (LENGTH is) base (pre ++ is ++ post) A = SOME A' /\ A'.E = base + n2w (LENGTH (bytes (pre ++ is)))
+Proof
+  Induct >> simp [aseq_def, ia32InsTheory.arun_def] >> rpt gen_tac >> strip_tac >>
+  `LENGTH (bytes pre) < 4294967296` by fs [bytes_append] >>
+  `fetch (pre ++ h::is ++ post) (LENGTH (bytes pre)) = SOME h` by
+    (`pre ++ h::is ++ post = pre ++ (h::(is ++ post))` by simp [] >> pop_assum SUBST1_TAC >>
+     qspecl_then [`pre`, `h::(is ++ post)`, `0`] mp_tac fetch_append >> simp [ia32InsTheory.fetch_def]) >>
+  simp [] >> Cases_on `aexec h A` >> fs [] >>
+  drule_all aexec_next >> strip_tac >>
+  first_x_assum (qspecl_then [`pre ++ [h]`, `post`, `x`, `A'`] mp_tac) >>
+  `pre ++ [h] ++ is ++ post = pre ++ h::is ++ post /\ pre ++ [h] ++ is = pre ++ h::is` by simp [] >> asm_rewrite_tac [] >>
+  `x.E = base + n2w (LENGTH (bytes (pre ++ [h])))` by
+    (asm_rewrite_tac [bytes_append, listTheory.LENGTH_APPEND] >>
+     rewrite_tac [bytes_def, listTheory.MAP, listTheory.FLAT, listTheory.APPEND_NIL, GSYM word_add_n2w, WORD_ADD_ASSOC]) >>
+  asm_rewrite_tac [] >> disch_then irule >>
+  rewrite_tac [bytes_append, listTheory.LENGTH_APPEND, bytes_def, listTheory.MAP, listTheory.FLAT, listTheory.APPEND_NIL,
+               GSYM word_add_n2w, WORD_ADD_ASSOC]
+QED
+
+(* Straight code, run from its start. *)
+Theorem straight_run:
+  EVERY (\i. ~is_je i) is /\ LENGTH (bytes is) < 4294967296 /\ aseq is A = SOME A' ==>
+  arun (LENGTH is) A.E is A = SOME A' /\ A'.E = A.E + n2w (LENGTH (bytes is))
+Proof
+  strip_tac >> mp_tac (Q.INST [`base` |-> `A.E`, `pre` |-> `[]`, `post` |-> `[]`] (SPEC_ALL straight)) >>
+  fs [bytes_def]
+QED
+
+Theorem carry32:
+  !a b : word32. 4294967296 <= w2n a + w2n b <=> a + b <+ a
+Proof
+  Cases >> Cases >> simp [word_add_n2w, WORD_LO] >> fs [dimword_def] >>
+  Cases_on `4294967296 <= n + n'` >> simp [arithmeticTheory.LESS_MOD] >>
+  `n + n' = 1 * 4294967296 + (n + n' - 4294967296)` by decide_tac >> pop_assum SUBST1_TAC >>
+  `n + n' - 4294967296 < 4294967296` by decide_tac >> simp [arithmeticTheory.MOD_MULT]
+QED
+
+Theorem borrow32:
+  !a b : word32 c. w2n a < w2n b + bool2num c <=> if c then a <=+ b else a <+ b
+Proof
+  rw [x86_opsemTheory.bool2num_def, WORD_LO, WORD_LS]
+QED
+
+Theorem bool_word:
+  n2w (bool2num c) : word32 = if c then 1w else 0w
+Proof
+  rw [x86_opsemTheory.bool2num_def]
+QED
+
+val run_rw = [aseq_def, aexec_def, scratch_def, bop_do_def, bop_ok_def, bop_res_def, bop_flags_def, cf_def, sop_eval_def,
+  next_def, put_def, arith_flags_def, logic_flags_def, carry_flags_def, pzs_def, erased_def, add_with_carry_out_def,
+  sub_with_borrow_out_def, combinTheory.APPLY_UPDATE_THM, lo_def, hi_def, carry32, borrow32, bool_word];
+
+(* The block's VM registers, slot by slot. *)
+Theorem vm_blk_slots:
+  vm_blk r A ==> !x. x < 16 ==> A.B (2 * x) = w2w (r x) /\ A.B (2 * x + 1) = w2w (r x >>> 32)
+Proof
+  rw [vm_blk_def, lo_def, hi_def]
+QED
+
+(* An operation's result in VM register a, stored as its two halves. *)
+Theorem vm_blk_store:
+  vm_blk r A /\ a < 16 /\ lw = w2w v /\ hw = w2w (v >>> 32) ==>
+  vm_blk (set_reg r a v) (A with B := (2 * a + 1 =+ hw) ((2 * a =+ lw) A.B))
+Proof
+  rw [vm_blk_def, lo_def, hi_def, set_reg_def, combinTheory.APPLY_UPDATE_THM] >> rw [] >> fs []
+QED
 
 (* What an operation's code is proved to do: run to its end, keep EBP, ESI, EDI and ESP, and leave the block holding r'. *)
 Definition runs_to_def:
