@@ -16,6 +16,7 @@ static VkPhysicalDevice pd;
 static VkQueue queue;
 static uint32_t qf;
 static VkCommandPool pool;
+static int rte32;   // the device rounds binary32 to nearest even where a module asks (shaderRoundingModeRTEFloat32)
 
 static uint32_t memtype(uint32_t bits) {
     VkPhysicalDeviceMemoryProperties mp;
@@ -37,8 +38,13 @@ static void init(void) {
     VkPhysicalDevice pds[8];
     CK(vkEnumeratePhysicalDevices(inst, &n, pds));
     if (!n) { fprintf(stderr, "no device\n"); exit(1); }
-    pd = pds[0];
+    // A real GPU before one on the CPU, so that lavapipe, installed beside a vendor's driver, never stands in for it.
     VkPhysicalDeviceProperties pp;
+    pd = pds[0];
+    for (uint32_t i = 0; i < n; i++) {
+        vkGetPhysicalDeviceProperties(pds[i], &pp);
+        if (pp.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) { pd = pds[i]; break; }
+    }
     vkGetPhysicalDeviceProperties(pd, &pp);
     fprintf(stderr, "device: %s\n", pp.deviceName);
     uint32_t nq = 16;
@@ -49,10 +55,21 @@ static void init(void) {
     vkEnumerateDeviceExtensionProperties(pd, 0, &ne, 0);
     VkExtensionProperties *ep = malloc(ne * sizeof *ep);
     vkEnumerateDeviceExtensionProperties(pd, 0, &ne, ep);
-    const char *dext[1];
-    uint32_t nd = 0;
-    for (uint32_t i = 0; i < ne; i++)
+    const char *dext[2];
+    uint32_t nd = 0, fc = 0;
+    for (uint32_t i = 0; i < ne; i++) {
         if (!strcmp(ep[i].extensionName, "VK_KHR_portability_subset")) dext[nd++] = "VK_KHR_portability_subset";
+        if (!strcmp(ep[i].extensionName, VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME)) { dext[nd++] = VK_KHR_SHADER_FLOAT_CONTROLS_EXTENSION_NAME; fc = 1; }
+    }
+    // A module with the GPU's own float operations declares RoundingModeRTE for 32 bits, which needs the extension (core from
+    // Vulkan 1.2) and the device's promise; without them such a module is refused below rather than run.
+    if (fc) {
+        VkPhysicalDeviceFloatControlsPropertiesKHR fcp = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FLOAT_CONTROLS_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 pp2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &fcp};
+        vkGetPhysicalDeviceProperties2(pd, &pp2);
+        rte32 = fcp.shaderRoundingModeRTEFloat32 == VK_TRUE;
+    }
+    fprintf(stderr, "float controls: %s, shaderRoundingModeRTEFloat32: %s\n", fc ? "yes" : "no", rte32 ? "yes" : "no");
     float pri = 1;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, 0, 0, qf, 1, &pri};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, 0, 0, 1, &qci, 0, 0, nd, dext, 0};
@@ -99,6 +116,11 @@ int main(void) {
         }
         size_t clen;
         uint32_t *code = readfile(path, &clen);
+        // OpCapability RoundingModeRTE: words 0x00020011 4467, after the 5-word header.
+        for (size_t i = 5; i + 1 < clen / 4; i++)
+            if (code[i] == 0x00020011u && code[i + 1] == 4467u && !rte32) {
+                fprintf(stderr, "%s: needs shaderRoundingModeRTEFloat32, which this device does not promise\n", path); exit(1);
+            }
         VkShaderModuleCreateInfo smi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, 0, 0, clen, code};
         VkShaderModule sm;
         CK(vkCreateShaderModule(dev, &smi, 0, &sm));
