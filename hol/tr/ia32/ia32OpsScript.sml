@@ -323,6 +323,276 @@ Proof
   Cases_on `f` >> seq_tac [ext_code_def, ext_eval_def]
 QED
 
+(* ---- Multiplies ---- *)
+
+(* mul's two results as 64-bit products of the zero-extended operands. *)
+Theorem mul_lo32:
+  !a b : word32. a * b = w2w ((w2w a : word64) * w2w b)
+Proof
+  Cases >> Cases >> fs [dimword_def] >> simp [w2w_def, w2n_n2w, word_mul_n2w] >>
+  mp_tac (arithmeticTheory.MOD_MULT_MOD |> Q.SPECL [`4294967296`, `4294967296`]) >> simp []
+QED
+
+Theorem mul_hi32:
+  !(a : word32) (b : word32). n2w ((w2n a * w2n b) DIV 4294967296) : word32 = w2w (((w2w a : word64) * w2w b) >>> 32)
+Proof
+  Cases >> Cases >> fs [dimword_def] >> simp [w2w_def, w2n_n2w, word_mul_n2w, w2n_lsr] >>
+  `n * n' <= 4294967295 * 4294967295` by (irule arithmeticTheory.LESS_MONO_MULT2 >> simp []) >>
+  `n * n' < 18446744073709551616` by (pop_assum mp_tac >> simp []) >> simp [arithmeticTheory.LESS_MOD]
+QED
+
+(* A 64-bit product of two 64-bit words, by their halves. *)
+Theorem mul_d64:
+  !(x : word64) (y : word64). x * y =
+    (w2w (w2w x : word32) * w2w (w2w y : word32)) +
+    ((w2w (w2w x : word32) * w2w (w2w (y >>> 32) : word32) + w2w (w2w (x >>> 32) : word32) * w2w (w2w y : word32)) << 32)
+Proof
+  rpt gen_tac >>
+  CONV_TAC (LAND_CONV (BINOP_CONV (REWR_CONV
+    (BBLAST_PROVE ``!x : word64. x = (w2w (w2w (x >>> 32) : word32) << 32) + w2w (w2w x : word32)``)))) >>
+  rewrite_tac [WORD_MUL_LSL] >> simp [WORD_LEFT_ADD_DISTRIB, WORD_RIGHT_ADD_DISTRIB]
+QED
+
+(* mulhu's result, the high 64 bits of the 128-bit product, by columns of 32 bits: the high halves' product, the high halves of the
+   two cross products, and the carry out of the middle column. Proved on numbers, so that no 128-bit word appears. *)
+Theorem div_div_k[local]:
+  !x. x DIV 4294967296 DIV 4294967296 = x DIV 18446744073709551616
+Proof
+  simp [arithmeticTheory.DIV_DIV_DIV_MULT]
+QED
+
+Theorem div_mod_k[local]:
+  !k. k DIV 4294967296 * 4294967296 + k MOD 4294967296 = k
+Proof
+  gen_tac >> qspec_then `4294967296` mp_tac arithmeticTheory.DIVISION >> simp [] >> metis_tac []
+QED
+
+Theorem nat_cols0[local]:
+  !P3 a b c d e f. f < 4294967296 ==>
+    (P3 * 18446744073709551616 + ((a * 4294967296 + b) + (c * 4294967296 + d)) * 4294967296 + (e * 4294967296 + f)) DIV
+      18446744073709551616 = P3 + a + c + (b + d + e) DIV 4294967296
+Proof
+  rpt strip_tac >> rewrite_tac [GSYM div_div_k] >>
+  `P3 * 18446744073709551616 + ((a * 4294967296 + b) + (c * 4294967296 + d)) * 4294967296 + (e * 4294967296 + f) =
+   ((P3 + a + c) * 4294967296 + (b + d + e)) * 4294967296 + f` by decide_tac >>
+  pop_assum SUBST1_TAC >>
+  asm_simp_tac bool_ss [Q.SPEC `4294967296` arithmeticTheory.DIV_MULT,
+                        SIMP_RULE std_ss [] (Q.SPEC `4294967296` arithmeticTheory.ADD_DIV_ADD_DIV)]
+QED
+
+Theorem nat_cols[local]:
+  !P0 P1 P2 P3. (P3 * 18446744073709551616 + (P1 + P2) * 4294967296 + P0) DIV 18446744073709551616 =
+    P3 + P1 DIV 4294967296 + P2 DIV 4294967296 + (P1 MOD 4294967296 + P2 MOD 4294967296 + P0 DIV 4294967296) DIV 4294967296
+Proof
+  rpt gen_tac >>
+  mp_tac (Q.SPECL [`P3`, `P1 DIV 4294967296`, `P1 MOD 4294967296`, `P2 DIV 4294967296`, `P2 MOD 4294967296`,
+                   `P0 DIV 4294967296`, `P0 MOD 4294967296`] nat_cols0) >> rewrite_tac [div_mod_k] >> simp []
+QED
+
+Theorem prod_lt[local]:
+  !(a : word32) (b : word32). w2n a * w2n b < 18446744073709551616
+Proof
+  rpt gen_tac >>
+  `w2n a < 4294967296 /\ w2n b < 4294967296` by (mp_tac (INST_TYPE [alpha |-> ``:32``] w2n_lt) >> simp [dimword_def]) >>
+  `w2n a * w2n b <= 4294967295 * 4294967295` by (irule arithmeticTheory.LESS_MONO_MULT2 >> simp []) >> simp []
+QED
+
+Theorem prod_n2w[local]:
+  !(a : word32) (b : word32). (w2w a : word64) * w2w b = n2w (w2n a * w2n b)
+Proof
+  simp [w2w_def, word_mul_n2w]
+QED
+
+Theorem lsr32_n2w[local]:
+  !n. n < 18446744073709551616 ==> (n2w n : word64) >>> 32 = n2w (n DIV 4294967296)
+Proof
+  rpt strip_tac >> `w2n ((n2w n : word64) >>> 32) = n DIV 4294967296` by simp [w2n_lsr, w2n_n2w, dimword_def] >>
+  metis_tac [n2w_w2n]
+QED
+
+Theorem low32_n2w[local]:
+  !n. (w2w (w2w (n2w n : word64) : word32) : word64) = n2w (n MOD 4294967296)
+Proof
+  simp [w2w_def, w2n_n2w, dimword_def] >>
+  mp_tac (arithmeticTheory.MOD_MULT_MOD |> Q.SPECL [`4294967296`, `4294967296`]) >> simp []
+QED
+
+Theorem ring_halves[local]:
+  !(xh : num) xl yh yl. (xh * 4294967296 + xl) * (yh * 4294967296 + yl) =
+    (xh * yh) * 18446744073709551616 + (xl * yh + xh * yl) * 4294967296 + xl * yl
+Proof
+  simp [arithmeticTheory.LEFT_ADD_DISTRIB, arithmeticTheory.RIGHT_ADD_DISTRIB]
+QED
+
+Theorem hi_cols[local]:
+  !(xh : word32) (xl : word32) (yh : word32) (yl : word32).
+    n2w (((w2n xh * 4294967296 + w2n xl) * (w2n yh * 4294967296 + w2n yl)) DIV 18446744073709551616) : word64 =
+    (w2w xh * w2w yh) + ((w2w xl * w2w yh) >>> 32) + ((w2w xh * w2w yl) >>> 32) +
+    ((w2w (w2w ((w2w xl : word64) * w2w yh) : word32) + w2w (w2w ((w2w xh : word64) * w2w yl) : word32) +
+      ((w2w xl * w2w yl) >>> 32)) >>> 32)
+Proof
+  rpt gen_tac >> rewrite_tac [ring_halves, nat_cols, prod_n2w, low32_n2w] >> simp [lsr32_n2w, prod_lt] >>
+  rewrite_tac [word_add_n2w] >> qmatch_goalsub_abbrev_tac `n2w s >>> 32` >>
+  `s < 18446744073709551616` by (
+     unabbrev_all_tac >>
+     `w2n xl * w2n yl DIV 4294967296 < 4294967296` by simp [arithmeticTheory.DIV_LT_X, prod_lt] >>
+     `w2n xh * w2n yl MOD 4294967296 < 4294967296 /\ w2n xl * w2n yh MOD 4294967296 < 4294967296` by simp [] >>
+     decide_tac) >>
+  drule lsr32_n2w >> disch_then SUBST1_TAC >> unabbrev_all_tac >> rewrite_tac [word_add_n2w] >> AP_TERM_TAC >> simp []
+QED
+
+Theorem halves_n[local]:
+  !x : word64. w2n x = w2n (w2w (x >>> 32) : word32) * 4294967296 + w2n (w2w x : word32)
+Proof
+  Cases >> fs [dimword_def] >> simp [w2w_def, w2n_lsr, w2n_n2w] >>
+  `n DIV 4294967296 < 4294967296` by simp [arithmeticTheory.DIV_LT_X] >> simp [arithmeticTheory.LESS_MOD] >>
+  metis_tac [div_mod_k, arithmeticTheory.ADD_COMM, arithmeticTheory.MULT_COMM]
+QED
+
+Theorem hi64_cols:
+  !(x : word64) (y : word64). n2w ((w2n x * w2n y) DIV 18446744073709551616) : word64 =
+    (w2w (w2w (x >>> 32) : word32) * w2w (w2w (y >>> 32) : word32)) +
+    ((w2w (w2w x : word32) * w2w (w2w (y >>> 32) : word32)) >>> 32) +
+    ((w2w (w2w (x >>> 32) : word32) * w2w (w2w y : word32)) >>> 32) +
+    ((w2w (w2w ((w2w (w2w x : word32) : word64) * w2w (w2w (y >>> 32) : word32)) : word32) +
+      w2w (w2w ((w2w (w2w (x >>> 32) : word32) : word64) * w2w (w2w y : word32)) : word32) +
+      ((w2w (w2w x : word32) * w2w (w2w y : word32)) >>> 32)) >>> 32)
+Proof
+  rpt gen_tac >> CONV_TAC (LAND_CONV (ONCE_REWRITE_CONV [halves_n])) >> MATCH_ACCEPT_TAC hi_cols
+QED
+
+(* A product of two 32-bit words has a high half below 0xFFFFFFFF: adding a carry to it does not wrap. *)
+Theorem prod_bound:
+  !(a : word32) (b : word32). (w2w a : word64) * w2w b <+ 0xFFFFFFFF00000000w
+Proof
+  Cases >> Cases >> fs [dimword_def] >> simp [w2w_def, w2n_n2w, word_mul_n2w, WORD_LO] >>
+  `n * n' <= 4294967295 * 4294967295` by (irule arithmeticTheory.LESS_MONO_MULT2 >> simp []) >>
+  `n * n' < 18446744073709551616` by (pop_assum mp_tac >> simp []) >> simp [arithmeticTheory.LESS_MOD]
+QED
+
+(* adc's carry out, as a 64-bit sum. *)
+Theorem carry3:
+  !(a : word32) (b : word32) c.
+    4294967296 <= bool2num c + (w2n a + w2n b) <=> 4294967296w <=+ (w2w a + w2w b + (if c then 1w else 0w) : word64)
+Proof
+  Cases >> Cases >> Cases >> fs [dimword_def, x86_opsemTheory.bool2num_def, w2w_def, w2n_n2w, word_add_n2w, WORD_LS]
+QED
+
+Theorem carry2:
+  !(a : word32) c. 4294967296 <= bool2num c + w2n a <=> 4294967296w <=+ (w2w a + (if c then 1w else 0w) : word64)
+Proof
+  Cases >> Cases >> fs [dimword_def, x86_opsemTheory.bool2num_def, w2w_def, w2n_n2w, word_add_n2w, WORD_LS]
+QED
+
+(* Each 64-bit product in the goal becomes a variable, so that the bit-blaster sees only additions and shifts. *)
+fun gen_prods (asl, g) =
+  let val ps = op_mk_set aconv (find_terms (fn t => wordsSyntax.is_word_mul t andalso type_of t = ``:word64``) g)
+      val vs = map (fn (i, p) => (p, mk_var ("p" ^ Int.toString i, type_of p))) (Lib.enumerate 0 ps)
+  in MAP_EVERY (fn (p, v) => SPEC_TAC (p, v)) vs (asl, g) end;
+
+(* prod_bound for each 64-bit product in the goal, as a hypothesis. *)
+fun bound_prods (asl, g) =
+  let val ps = op_mk_set aconv (find_terms (fn t => wordsSyntax.is_word_mul t andalso type_of t = ``:word64``) g)
+      fun bnd p = let val (x, y) = wordsSyntax.dest_word_mul p
+                  in SPECL [fst (wordsSyntax.dest_w2w x), fst (wordsSyntax.dest_w2w y)] prod_bound end
+  in MAP_EVERY (mp_tac o bnd) ps (asl, g) end;
+
+Theorem mul_seq:
+  a < 16 /\ b < 16 /\ c < 16 /\ vm_blk r A ==>
+  ?A'. aseq (mul_code a b c) A = SOME A' /\ keeps A A' /\ vm_blk (set_reg r a (alu_eval Mul (r b) (r c))) A'
+Proof
+  rpt strip_tac >> imp_res_tac vm_blk_slots >> fs ([mul_code_def, alu_eval_def] @ run_rw) >>
+  conj_tac >- simp [keeps_def, combinTheory.APPLY_UPDATE_THM] >>
+  irule vm_blk_put >> simp [] >> qexists_tac `A` >> simp [] >> irule upd2 >>
+  ONCE_REWRITE_TAC [mul_d64] >> rewrite_tac [mul_lo32, mul_hi32] >> simp_tac bool_ss [WORD_MULT_COMM] >> gen_prods >>
+  BBLAST_TAC
+QED
+
+(* mulhu, after hi64_cols: each product is split into its 32-bit halves, the low half of the result is a sum of the same terms
+   in another order, and the high half is the carry chain below. *)
+Theorem split_ex[local]:
+  !p : word64. ?(h : word32) (l : word32). p = (w2w h << 32) || w2w l
+Proof
+  gen_tac >> qexists_tac `(w2w (p >>> 32)) : word32` >> qexists_tac `(w2w p) : word32` >> BBLAST_TAC
+QED
+
+Theorem halves_rw[local]:
+  (!(h : word32) (l : word32). (w2w ((w2w h : word64) << 32 || w2w l) : word32) = l) /\
+  (!(h : word32) (l : word32). (w2w (((w2w h : word64) << 32 || w2w l) >>> 32) : word32) = h) /\
+  (!(h : word32) (l : word32). ((w2w h : word64) << 32 || w2w l) >>> 32 = w2w h) /\
+  (!(h : word32) (l : word32). ((w2w h : word64) << 32 || w2w l) <+ 0xFFFFFFFF00000000w <=> h <> 0xFFFFFFFFw) /\
+  (!x : word32. (w2w (w2w x : word64) : word32) = x) /\
+  (!(a : word64) (b : word64). (w2w (a + b) : word32) = w2w a + w2w b)
+Proof
+  rpt conj_tac >> BBLAST_TAC
+QED
+
+(* The carries out of a + b and then + c, as the top of the 64-bit sum. *)
+Theorem carry_lo[local]:
+  !(a : word32) (b : word32) (c : word32). (w2w ((w2w b + w2w c + w2w a : word64) >>> 32) : word32) =
+    (if a + b <+ b then 1w else 0w) + (if a + b + c <+ c then 1w else 0w)
+Proof
+  rpt gen_tac >> if_blast
+QED
+
+Theorem carry_64[local]:
+  !(a : word32) (b : word32) (c : word32). (w2w b + w2w c + w2w a : word64) >>> 32 =
+    w2w ((if a + b <+ b then 1w else 0w) + (if a + b + c <+ c then 1w else 0w) : word32)
+Proof
+  rpt gen_tac >> if_blast
+QED
+
+Theorem hi_add[local]:
+  !(h3 : word32) (l3 : word32) (t : word64).
+    (w2w ((((w2w h3 : word64) << 32 || w2w l3) + t) >>> 32) : word32) = h3 + w2w (t >>> 32) + (if l3 + w2w t <+ l3 then 1w else 0w)
+Proof
+  rpt gen_tac >> if_blast
+QED
+
+Theorem hi_add3[local]:
+  !(h3 : word32) (l3 : word32) (a : word64) b c.
+    (w2w ((((w2w h3 : word64) << 32 || w2w l3) + a + b + c) >>> 32) : word32) =
+    h3 + w2w ((a + b + c) >>> 32) + (if l3 + w2w (a + b + c) <+ l3 then 1w else 0w)
+Proof
+  rpt gen_tac >> qspecl_then [`h3`, `l3`, `a + b + c`] mp_tac hi_add >> rewrite_tac [WORD_ADD_ASSOC]
+QED
+
+(* adc of the second carry into h2 + the first carry cannot wrap, since h2 is below 0xFFFFFFFF. *)
+Theorem hi_carry[local]:
+  !(h2 : word32) (h1 : word32) x1 x2. h2 <> 0xFFFFFFFFw ==>
+    (w2w ((w2w h2 + w2w h1 + w2w ((if x1 then 1w else 0w) + (if x2 then 1w else 0w) : word32) : word64) >>> 32) : word32) =
+    if 0x100000000w <=+ (w2w h1 + w2w (h2 + if x1 then 1w else 0w) + (if x2 then 1w else 0w) : word64) then 1w else 0w
+Proof
+  rpt gen_tac >> Cases_on `x1` >> Cases_on `x2` >> simp [] >> if_blast
+QED
+
+Theorem hi_half[local]:
+  !(h3 : word32) (l3 : word32) (h2 : word32) (h1 : word32) x1 x2. h2 <> 0xFFFFFFFFw ==>
+    h3 + (if h2 + h1 + l3 + (if x1 then 1w else 0w) + (if x2 then 1w else 0w) <+ l3 then 1w else 0w) +
+    (if 0x100000000w <=+ (w2w h1 + w2w (h2 + if x1 then 1w else 0w) + (if x2 then 1w else 0w) : word64) then 1w else 0w) =
+    w2w ((((w2w h3 : word64) << 32 || w2w l3) + w2w h2 + w2w h1 +
+          w2w ((if x1 then 1w else 0w) + (if x2 then 1w else 0w) : word32)) >>> 32)
+Proof
+  rpt strip_tac >> rewrite_tac [hi_add3] >> drule hi_carry >> disch_then (fn th => rewrite_tac [th]) >>
+  rewrite_tac [halves_rw] >> simp_tac bool_ss [AC WORD_ADD_ASSOC WORD_ADD_COMM]
+QED
+
+Theorem mulhu_seq:
+  a < 16 /\ b < 16 /\ c < 16 /\ vm_blk r A ==>
+  ?A'. aseq (mulhu_code a b c) A = SOME A' /\ keeps A A' /\ vm_blk (set_reg r a (alu_eval Mulhu (r b) (r c))) A'
+Proof
+  rpt strip_tac >> imp_res_tac vm_blk_slots >> fs ([mul_hi32, carry3, carry2, mulhu_code_def, alu_eval_def] @ run_rw) >>
+  conj_tac >- simp [keeps_def, combinTheory.APPLY_UPDATE_THM] >>
+  irule vm_blk_put >> simp [] >> qexists_tac `A` >> simp [] >> irule upd2 >>
+  rewrite_tac [hi64_cols, mul_lo32, mul_hi32] >> simp_tac bool_ss [WORD_MULT_COMM] >> bound_prods >> gen_prods >>
+  rpt gen_tac >>
+  MAP_EVERY (fn v => strip_assume_tac (SPEC v split_ex) >> pop_assum SUBST_ALL_TAC)
+    [``p0 : word64``, ``p1 : word64``, ``p2 : word64``, ``p3 : word64``] >>
+  rewrite_tac [halves_rw, carry_lo, carry_64] >> rpt strip_tac
+  >- (irule hi_half >> first_assum ACCEPT_TAC)
+  >> simp_tac bool_ss [AC WORD_ADD_ASSOC WORD_ADD_COMM]
+QED
+
 (* ---- Operations ---- *)
 
 (* The registers an operation leaves, as nop_eval gives them (op_regs_nop). *)
@@ -357,7 +627,7 @@ QED
 Definition straight_op_def:
   straight_op op <=>
     case op of
-    | NAlu f a b c => f = Add \/ f = Sub \/ f = And \/ f = Or \/ f = Xor \/ f = Ltu \/ f = Slt \/ f = Eq
+    | NAlu f a b c => f <> Shl /\ f <> Shr /\ f <> Sra
     | _ => T
 End
 
@@ -369,7 +639,8 @@ Proof
   >- (irule li_seq >> simp [])
   >- (irule mov_seq >> simp [])
   >- (irule ext_seq >> simp [])
-  >> irule alu_seq >> simp [] >> metis_tac []
+  >> qmatch_asmsub_rename_tac `alu_code f _ _ _` >> Cases_on `f` >> gvs [alu_code_def] >>
+  FIRST [irule mul_seq >> simp [], irule mulhu_seq >> simp [], irule alu_seq >> simp [alu_code_def]]
 QED
 
 Theorem straight_op_code:
@@ -378,7 +649,7 @@ Proof
   Cases_on `op` >> simp [op_code_def, straight_op_def] >> rpt strip_tac >> gvs [alu_code_def, AllCaseEqs ()] >>
   TRY (Cases_on `e`) >>
   simp [li_code_def, mov_code_def, ext_code_def, two_code_def, ltu_code_def, slt_code_def, eq_code_def, bit_out_def,
-        is_je_def, bytes_def, enc_length]
+        mul_code_def, mulhu_code_def, is_je_def, bytes_def, enc_length]
 QED
 
 (* op_correct, for the operations whose code has no branch: from an abstract state at the code's start whose block holds the VM's
@@ -669,4 +940,16 @@ Theorem sra_correct:
   runs_to A.E (shift_code sra_step a b c) A (set_reg r a (alu_eval Sra (r b) (r c)))
 Proof
   shift_tac ``sra_step`` ``word_asr : word64 -> num -> word64`` sra_step_ok ladder_sra
+QED
+
+(* ---- op_correct ---- *)
+
+(* From an abstract state at the code's start whose block holds the VM's registers r, an operation's code runs to its end, keeps
+   EBP, ESI, EDI and ESP, and leaves the block holding the registers the operation leaves. *)
+Theorem op_correct:
+  op_code op = SOME is /\ op_ok op /\ vm_blk r A ==> runs_to A.E is A (op_regs op r)
+Proof
+  strip_tac >> Cases_on `straight_op op` >- metis_tac [straight_op_correct] >>
+  Cases_on `op` >> fs [straight_op_def, op_code_def, op_ok_def, op_regs_def] >> gvs [alu_code_def] >>
+  metis_tac [shl_correct, shr_correct, sra_correct]
 QED

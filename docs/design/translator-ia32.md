@@ -76,7 +76,7 @@ two halves; each NTL integer operation is a short sequence of 32-bit instruction
 | `shl`, `shr`, `sra` by a register | the count's six low bits, tested one by one with `test` and `je`: a step of 32 moves one half into the other, a step of 16, 8, 4, 2 or 1 is a double shift by an immediate, `shl`, `shr` and `or` (`sar` for the high half of `sra`) |
 | `sext8`, `sext16` | `shl` by 24 or 16, `sar` back, and the high half `sar` by 31 |
 | `sext32`, `zext32` | the high half is the low half `sar` 31, or 0 |
-| `li` | two `mov` of an immediate to memory: the immediate and its sign |
+| `li` | `mov` of the immediate to EAX and a store, then the same for its sign extension's high half |
 | `mov` | two loads, two stores |
 | `divu`, `remu` | when the divisor's high half is 0: two `div`, the high half then the low half with the first remainder in EDX, which cannot overflow; otherwise handed over |
 | `divs`, `rems`, `cadd`, `csub`, `cmul` | handed over, as backend B hands over the checked operations |
@@ -172,17 +172,28 @@ Proposed: (a) to start, so that the four workloads run, then (b), so that only f
 
 ## The proof
 
-In `hol/tr/ia32/`, in backend B's layers:
+In `hol/tr/ia32/`, in backend B's layers, after `ia32ModelScript.sml`, which loads the model:
 
-1. `ia32ModelScript.sml`: the model's theories, and `ia32_next`, one step by `X86_NEXT`.
-2. `ia32StepScript.sml`: what each instruction the code uses does, from its bytes at eip, as `x86_Lib.x86_step` evaluates it: the
-   result as a function of the state, with the operands' registers fixed by the table above and the displacements and immediates
-   left as variables.
-3. `ia32OpsScript.sml`: the register block (`regs_at`), and for every NTL integer operation of the table its code and its lemma: run
-   from a state whose register block holds the VM's registers, the code ends after its last byte with the register block holding
-   `nop_eval`'s registers, the rest of memory, EBP, ESI, EDI and ESP as they were. This is the first milestone.
-4. `ia32Check`, `ia32Ins`, `ia32Block`, `ia32Emit`, `ia32Run` and `nftr/`, as backend B's, next: bounds checks, fuel, the `jr`
-   table, the block lemma, the function's bytes, and the program that writes them.
+1. `ia32InsScript.sml`: the instructions the code uses, their bytes, and an abstract state of what the code works on: the eight
+   registers, eip, the flags and the 32 words of the register block at EBP. `aexec` is one instruction on it, `arun` a run of code,
+   fetched by eip's offset from the code's start.
+2. `ia32StepScript.sml`: `ins_step`, for every instruction of the table, with every operand the code can give it: from a model state
+   whose bytes at eip are the instruction's and whose block at EBP is readable and writable, `X86_NEXT` gives the state `aexec` gives,
+   and leaves the rest of memory as it was.
+3. `ia32RunScript.sml`: `run_correct`: when the code's bytes are in memory and `arun` runs n instructions of it, n steps of
+   `X86_NEXT` from the matching model state end in the matching state.
+4. `ia32OpsScript.sml`: for every NTL integer operation of the table, its code and `op_correct`: run from an abstract state whose
+   register block holds the VM's registers, the code ends after its last byte with the block holding `nop_eval`'s registers, and
+   EBP, ESI, EDI and ESP as they were. The straight-line operations are run instruction by instruction and closed by the
+   bit-blaster. `mul` and `mulhu` first turn each 32-bit `mul` into a 64-bit product of zero-extended halves, which is then left as a
+   variable. For `mul` the 64-bit product is split into its partial products. For `mulhu` the high 64 bits of the 128-bit product
+   are proved, on numbers, to be the high halves' product plus the high halves of the two cross products plus the carry out of the
+   middle column, so that no 128-bit word appears. Each partial product carries the bound that its high half is below 0xFFFFFFFF,
+   which is why the `adc` of a carry into it cannot wrap. A shift by a register is the ladder
+   of six stages, each a `test` and a `je` over a step: each step is proved once, and the ladder is the composition of the steps
+   taken, which is the shift by the count's six low bits. This is the first milestone.
+5. `ia32Check`, `ia32Block`, `ia32Emit` and `nftr/`, as backend B's, next: bounds checks, fuel, the `jr` table, the block lemma, the
+   function's bytes, and the program that writes them.
 
 What the run theorem will ask of the processor, beyond what the model states: the code's bytes are in memory readable and executable
 and are never written, and the instruction cache agrees with memory on them when the function is called. Then `X86_NEXT_REL` from any
