@@ -16,8 +16,8 @@ export NFHOL_REF
 [ -x "$NFHOL_REF" ] || { echo "no HOL4 reference at $NFHOL_REF: run hol/vm/test/run.sh, or set NFHOL_REF"; exit 1; }
 make -s web
 CFLAGS="-std=c11 -O2 -ffp-contract=off -Wall -Wextra -Werror"
-cc $CFLAGS -Iweb -o $B/vectors $T/vectors.c web/nf_vm.c web/nf_sqrt.c
-cc $CFLAGS -Iweb -Itools -o $B/files $T/files.c web/nfweb.c web/nf_vm.c web/nf_sqrt.c tools/nf_file.c
+cc $CFLAGS -Iweb -o $B/vectors $T/vectors.c web/nf_vm.c web/nf_sqrt.c -lm
+cc $CFLAGS -Iweb -Itools -o $B/files $T/files.c web/nfweb.c web/nf_vm.c web/nf_sqrt.c tools/nf_file.c -lm
 emcc $CFLAGS -sNODERAWFS -sINITIAL_MEMORY=128MB -sSTACK_SIZE=1MB -Iweb -o $B/vectors_node.js $T/vectors.c web/nf_vm.c web/nf_sqrt.c
 printf '#!/bin/sh\nexec node "%s/%s/vectors_node.js"\n' "$PWD" $B > $B/vectors_node
 printf '#!/bin/sh\nexec node "%s/%s/files.mjs" "%s/%s/nfweb.wasm"\n' "$PWD" $T "$PWD" $B > $B/files_node

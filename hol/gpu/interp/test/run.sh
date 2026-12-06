@@ -6,5 +6,5 @@ set -e
 T=hol/gpu/interp/test
 cat $T/harness.pnk hol/gpu/interp/gpu.pnk hol/gpu/interp/gpuops.pnk > $T/all.pnk
 "$CAKE/cake" --pancake --target=arm8 < $T/all.pnk > $T/gpu.S
-cc -O2 -o $T/gputest $T/gpu.S $T/harness_ffi.c "$CAKE/basis_ffi.c"
+cc -O2 -o $T/gputest $T/gpu.S $T/harness_ffi.c "$CAKE/basis_ffi.c" -lm
 for s in 1 2 3; do python3 -I $T/check.py --vm $T/gputest --count 5000 --seed $s; done
