@@ -11,7 +11,7 @@
    divisions once the divisor is not 0, which the NZero before them has tested. *)
 Theory wasmLower
 Ancestors
-  machine ntl wasmCore wasmStep integer_word
+  machine ntl wasmCore wasmStep integer_word list words
 Libs
   wordsLib blastLib intLib
 
@@ -78,7 +78,7 @@ Theorem regs_rel_set:
   regs_rel s ls /\ a < 16 ==> regs_rel (set_r s a v) (LUPDATE (I64 v) (lreg a) ls)
 Proof
   rw [regs_rel_def, set_r_def, set_reg_def, EL_LUPDATE, combinTheory.APPLY_UPDATE_THM, lreg_lt] >>
-  gvs [lreg_def]
+  gvs [lreg_def] >> rw [] >> gvs []
 QED
 
 Theorem regs_rel_scratch:
@@ -229,7 +229,14 @@ Proof
   >- (mp_tac (INST_TYPE [beta |-> ``:8``] sext_eq) >> simp [iextend_def])
   >- (mp_tac (INST_TYPE [beta |-> ``:16``] sext_eq) >> simp [iextend_def])
   >- (mp_tac (INST_TYPE [beta |-> ``:32``] sext_eq) >> simp [iextend_def])
-  >> simp [wordsTheory.w2w_def, wordsTheory.w2n_w2w]
+  >> rewrite_tac [wordsTheory.w2w_def] >> AP_TERM_TAC >> AP_TERM_TAC >>
+     ONCE_REWRITE_TAC [GSYM wordsTheory.n2w_mod] >> simp [wordsTheory.dimword_def]
+QED
+
+Theorem zext_bits[local]:
+  n2w (w2n (x : word64) MOD 4294967296) = (31 -- 0) x
+Proof
+  Cases_on `x` >> simp [wordsTheory.word_bits_n2w, bitTheory.BITS_ZERO3]
 QED
 
 Theorem mod_word[local]:
@@ -261,7 +268,7 @@ Theorem divs_minus1[local]:
 Proof
   `i2w (w2i x quot -1) = (-x : word64)` suffices_by simp [w2i_minus_1] >>
   simp [integerTheory.INT_QUOT_NEG, integerTheory.INT_QUOT_1] >>
-  Cases_on `x = INT_MINw` >- EVAL_TAC >>
+  Cases_on `x = INT_MINw` >- (gvs [] >> EVAL_TAC) >>
   `w2i (-x) = -w2i x` by simp [w2i_neg] >> pop_assum (SUBST1_TAC o SYM) >> simp []
 QED
 
@@ -280,8 +287,9 @@ QED
 Theorem expand[local]:
   (xh * k + xl) * (yh * k + yl) = xh * yh * (k * k) + xh * yl * k + xl * yh * k + (xl * yl : num)
 Proof
-  simp [arithmeticTheory.LEFT_ADD_DISTRIB, arithmeticTheory.RIGHT_ADD_DISTRIB,
-        AC arithmeticTheory.MULT_ASSOC arithmeticTheory.MULT_COMM, AC arithmeticTheory.ADD_ASSOC arithmeticTheory.ADD_COMM]
+  rewrite_tac [arithmeticTheory.LEFT_ADD_DISTRIB, arithmeticTheory.RIGHT_ADD_DISTRIB] >>
+  simp_tac bool_ss [AC arithmeticTheory.MULT_ASSOC arithmeticTheory.MULT_COMM,
+                    AC arithmeticTheory.ADD_ASSOC arithmeticTheory.ADD_COMM]
 QED
 
 (* (x y) DIV 2^64, from the four products of the halves. *)
@@ -292,35 +300,37 @@ Theorem mulhu_num[local]:
 Proof
   ONCE_REWRITE_TAC [expand] >>
   qabbrev_tac `D = xh * yh` >> qabbrev_tac `B = xh * yl` >> qabbrev_tac `C = xl * yh` >> qabbrev_tac `A = xl * yl` >>
-  qabbrev_tac `S = A DIV 4294967296 + B MOD 4294967296 + C MOD 4294967296` >>
+  qabbrev_tac `Sv = A DIV 4294967296 + B MOD 4294967296 + C MOD 4294967296` >>
   `0 < 4294967296n` by simp [] >>
   `A = A DIV 4294967296 * 4294967296 + A MOD 4294967296 /\ A MOD 4294967296 < 4294967296 /\
    B = B DIV 4294967296 * 4294967296 + B MOD 4294967296 /\ C = C DIV 4294967296 * 4294967296 + C MOD 4294967296 /\
-   S = S DIV 4294967296 * 4294967296 + S MOD 4294967296 /\ S MOD 4294967296 < 4294967296` by
+   Sv = Sv DIV 4294967296 * 4294967296 + Sv MOD 4294967296 /\ Sv MOD 4294967296 < 4294967296` by
     metis_tac [arithmeticTheory.DIVISION] >>
-  `S = A DIV 4294967296 + B MOD 4294967296 + C MOD 4294967296` by simp [Abbr `S`] >>
+  `Sv = A DIV 4294967296 + B MOD 4294967296 + C MOD 4294967296` by simp [Abbr `Sv`] >>
   qpat_x_assum `Abbrev (D = _)` kall_tac >> qpat_x_assum `Abbrev (B = _)` kall_tac >>
   qpat_x_assum `Abbrev (C = _)` kall_tac >> qpat_x_assum `Abbrev (A = _)` kall_tac >>
-  qpat_x_assum `Abbrev (S = _)` kall_tac >>
-  irule arithmeticTheory.DIV_UNIQUE >> qexists_tac `S MOD 4294967296 * 4294967296 + A MOD 4294967296` >>
+  qpat_x_assum `Abbrev (Sv = _)` kall_tac >>
+  irule arithmeticTheory.DIV_UNIQUE >> qexists_tac `Sv MOD 4294967296 * 4294967296 + A MOD 4294967296` >>
   qabbrev_tac `Ad = A DIV 4294967296` >> qabbrev_tac `Am = A MOD 4294967296` >>
   qabbrev_tac `Bd = B DIV 4294967296` >> qabbrev_tac `Bm = B MOD 4294967296` >>
   qabbrev_tac `Cd = C DIV 4294967296` >> qabbrev_tac `Cm = C MOD 4294967296` >>
-  qabbrev_tac `Sd = S DIV 4294967296` >> qabbrev_tac `Sm = S MOD 4294967296` >>
+  qabbrev_tac `Sd = Sv DIV 4294967296` >> qabbrev_tac `Sm = Sv MOD 4294967296` >>
   rpt (qpat_x_assum `Abbrev _` kall_tac) >> decide_tac
 QED
 
 Theorem prod_lt[local]:
   a < 4294967296 /\ b < 4294967296 ==> a * b < 18446744073709551616n
 Proof
-  strip_tac >> irule arithmeticTheory.LESS_EQ_LESS_TRANS >> qexists_tac `4294967295 * 4294967295` >>
-  conj_tac >- (irule arithmeticTheory.LESS_MONO_MULT2 >> decide_tac) >> EVAL_TAC
+  strip_tac >> `a <= 4294967295 /\ b <= 4294967295` by decide_tac >>
+  `a * b <= 4294967295 * 4294967295` by metis_tac [arithmeticTheory.LESS_MONO_MULT2] >> fs []
 QED
 
 Theorem w2n_lo32[local]:
   w2n ((w : word64) && 0xFFFFFFFFw) = w2n w MOD 4294967296
 Proof
-  `w && 0xFFFFFFFFw = w2w (w2w w : word32)` by BBLAST_TAC >> simp [wordsTheory.w2n_w2w]
+  Cases_on `w` >> `(0xFFFFFFFFw : word64) = n2w (2 ** 32 - 1)` by simp [] >> pop_assum SUBST1_TAC >>
+  rewrite_tac [wordsTheory.WORD_AND_EXP_SUB1] >> fs [wordsTheory.w2n_n2w, wordsTheory.dimword_def] >>
+  `n MOD 4294967296 < 4294967296` by simp [] >> decide_tac
 QED
 
 Theorem w2n_hi32[local]:
@@ -332,13 +342,13 @@ QED
 Theorem mulw[local]:
   w2n (a : word64) = p /\ w2n (b : word64) = q /\ p < 4294967296 /\ q < 4294967296 ==> w2n (a * b) = p * q
 Proof
-  rw [wordsTheory.word_mul_def] >> irule arithmeticTheory.LESS_MOD >> simp [prod_lt]
+  rw [wordsTheory.word_mul_def] >> simp [prod_lt]
 QED
 
 Theorem addw[local]:
   w2n (a : word64) = p /\ w2n (b : word64) = q /\ p + q < 18446744073709551616 ==> w2n (a + b) = p + q
 Proof
-  rw [wordsTheory.word_add_def] >> irule arithmeticTheory.LESS_MOD >> simp []
+  rw [wordsTheory.word_add_def] >> simp []
 QED
 
 Theorem lt_div[local]:
@@ -367,9 +377,10 @@ Proof
    w2n (x && 0xFFFFFFFFw) = w2n x MOD 4294967296 /\ w2n (y && 0xFFFFFFFFw) = w2n y MOD 4294967296` by
     simp [w2n_lo32, w2n_hi32] >>
   `(w2n x * w2n y) DIV 18446744073709551616 < 18446744073709551616` by
-    (simp [arithmeticTheory.DIV_LT_X] >> irule arithmeticTheory.LESS_EQ_LESS_TRANS >>
-     qexists_tac `18446744073709551615 * 18446744073709551615` >>
-     conj_tac >- (irule arithmeticTheory.LESS_MONO_MULT2 >> decide_tac) >> EVAL_TAC) >>
+    (simp [arithmeticTheory.DIV_LT_X] >>
+     `w2n x <= 18446744073709551615 /\ w2n y <= 18446744073709551615` by decide_tac >>
+     `w2n x * w2n y <= 18446744073709551615 * 18446744073709551615` by metis_tac [arithmeticTheory.LESS_MONO_MULT2] >>
+     fs []) >>
   qabbrev_tac `xh = w2n x DIV 4294967296` >> qabbrev_tac `xl = w2n x MOD 4294967296` >>
   qabbrev_tac `yh = w2n y DIV 4294967296` >> qabbrev_tac `yl = w2n y MOD 4294967296` >>
   `(w2n x * w2n y) DIV 18446744073709551616 =
@@ -399,13 +410,13 @@ Proof
   `w2n (a0 >>> 32 + (t0 && M) + (t1 && M)) = Ad + Bm + Cm` by add_tac >>
   `w2n ((a0 >>> 32 + (t0 && M) + (t1 && M)) >>> 32) = (Ad + Bm + Cm) DIV 4294967296` by
     (rewrite_tac [w2n_hi32] >> asm_rewrite_tac []) >>
-  qabbrev_tac `S = Ad + Bm + Cm` >>
-  `S = S DIV 4294967296 * 4294967296 + S MOD 4294967296 /\ S MOD 4294967296 < 4294967296` by
+  qabbrev_tac `Sv = Ad + Bm + Cm` >>
+  `Sv = Sv DIV 4294967296 * 4294967296 + Sv MOD 4294967296 /\ Sv MOD 4294967296 < 4294967296` by
     metis_tac [arithmeticTheory.DIVISION] >>
-  qabbrev_tac `Sd = S DIV 4294967296` >> qabbrev_tac `Sm = S MOD 4294967296` >>
+  qabbrev_tac `Sd = Sv DIV 4294967296` >> qabbrev_tac `Sm = Sv MOD 4294967296` >>
   `w2n ((a0 >>> 32 + (t0 && M) + (t1 && M)) >>> 32 + d0 + t0 >>> 32 + t1 >>> 32) = Sd + D + Bd + Cd` by add_tac >>
   qmatch_goalsub_abbrev_tac `bigv = n2w Q` >>
-  `Q = w2n bigv` by decide_tac >> simp []
+  `Q = w2n bigv` by decide_tac >> pop_assum SUBST1_TAC >> rewrite_tac [wordsTheory.n2w_w2n]
 QED
 
 (* ---- Running the code ---- *)
@@ -416,49 +427,40 @@ Proof
   rw [regs_rel_def]
 QED
 
-val run_ss = [rrun_num, red_def, step_instr_def, binop_def, ibinop_def, relop_def, cvt_def, extend_def, eqz_def, bt_arity_def,
-              is_val_def, EL_LUPDATE, lreg_lt, scratch_lt, lreg_ne, scratch_ne, b32_def];
+val run_ss = [rrun_bind, rstep_def, red_def, step_instr_def, binop_def, ibinop_def, relop_def, cvt_def, extend_def, eqz_def, bt_arity_def,
+              is_val_def, EVERY_DEF, irelop_def, EL_LUPDATE, lreg_lt, scratch_lt, lreg_ne, scratch_ne, b32_def, divs_ok];
 
 val fin_ss = [regs_rel_def, keeps_def, EL_LUPDATE, set_r_def, set_reg_def, combinTheory.APPLY_UPDATE_THM, alu_eval_def,
-              ext_eval_def, ext_words, b32_ext, WORD_LO, WORD_LTi, wordsTheory.word_div_def, mod_word, rems_word, mulhu_word,
-              divs_minus1, wordsTheory.w2w_def, wordsTheory.w2n_w2w];
+              ext_eval_def, ext_words, zext_bits, b32_ext, irelop_def, WORD_LO, WORD_LTi, wordsTheory.word_div_def, mod_word,
+              rems_word, divs_minus1, wordsTheory.w2w_def, wordsTheory.w2n_w2w];
 
 val fin_tac =
-  simp fin_ss >> rw [] >> gvs [lreg_def, l_t0_def, l_t1_def, l_fuel_def, n_locals_def] >>
-  rpt IF_CASES_TAC >> gvs [] >> simp fin_ss;
+  simp fin_ss >> rw [] >> gvs [regs_rel_def, lreg_def, l_t0_def, l_t1_def, l_fuel_def, n_locals_def] >>
+  rpt IF_CASES_TAC >> gvs [] >> simp fin_ss >> TRY (simp [GSYM mulhu_word] >> NO_TAC);
+
+fun try_n n = qexists_tac [QUOTE (Int.toString n)] >> simp run_ss >> fin_tac >> NO_TAC;
+val run_tac = FIRST (map try_n [1, 2, 3, 4, 5, 8, 9, 38]);
 
 Theorem int_op_run:
   int_op op /\ op_pre op s /\ regs_rel s c.locals /\ nop_eval fo host p op s w = (INL s', w') ==>
   ?n c'. rrun imports hf n (c, op_code op ++ rest) = SOME (c', rest) /\ regs_rel s' c'.locals /\ keeps c c'
 Proof
-  strip_tac >> imp_res_tac regs_rel_unfold >>
-  Cases_on `op` >> gvs [int_op_def, op_pre_def, nop_eval_def, op_code_def, LET_THM]
-  >~ [`alu_code`] >- (
-    rename1 `alu_code f a b d` >>
-    Cases_on `f` >> gvs [alu_code_def, bin_code_def, cmp_code_def, mulhu_code_def] >>
-    TRY (qexists_tac `4` >> simp run_ss >> fin_tac >> NO_TAC) >>
-    TRY (qexists_tac `5` >> simp run_ss >> fin_tac >> NO_TAC) >>
-    qexists_tac `38` >> simp run_ss >> fin_tac)
-  >~ [`ext_code`] >- (
-    rename1 `ext_code f a b` >>
-    Cases_on `f` >> gvs [ext_code_def] >>
-    TRY (qexists_tac `3` >> simp run_ss >> fin_tac >> NO_TAC) >>
-    qexists_tac `4` >> simp run_ss >> fin_tac)
-  >~ [`divs_code`] >- (
-    rename1 `divs_code a b d` >>
-    simp [divs_code_def] >> Cases_on `s.regs d = -1w`
-    >- (qexists_tac `8` >> simp run_ss >> fin_tac)
-    >> qexists_tac `9` >> simp (divs_ok :: run_ss) >> fin_tac)
-  >> TRY (qexists_tac `1` >> simp run_ss >> fin_tac >> NO_TAC)
-  >> TRY (qexists_tac `2` >> simp run_ss >> fin_tac >> NO_TAC)
-  >> qexists_tac `4` >> simp (bin_code_def :: run_ss) >> fin_tac
+  strip_tac >> imp_res_tac regs_rel_unfold >> Cases_on `op` >>
+  gvs [int_op_def, op_pre_def, nop_eval_def, op_code_def, LET_THM] >>
+  TRY (qmatch_goalsub_rename_tac `alu_code ff _ _ _` >> Cases_on `ff`) >>
+  TRY (qmatch_goalsub_rename_tac `ext_code ff _ _` >> Cases_on `ff`) >>
+  gvs [alu_code_def, ext_code_def, bin_code_def, cmp_code_def, mulhu_code_def, divs_code_def] >>
+  TRY (qmatch_goalsub_rename_tac `LocalGet (lreg dd) :: Const (I64 (-1w)) :: _` >> Cases_on `s.regs dd = -1w`) >>
+  run_tac
 QED
 
 Theorem int_op_correct:
   int_op op /\ op_pre op s /\ regs_rel s c.locals /\ nop_eval fo host p op s w = (INL s', w') ==>
   ?c'. RTC (rnext imports hf) (c, op_code op ++ rest) (c', rest) /\ regs_rel s' c'.locals /\ keeps c c' /\ w' = w
 Proof
-  strip_tac >> drule_all int_op_run >> disch_then (qspecl_then [`imports`, `hf`, `rest`] strip_assume_tac) >>
-  first_x_assum (irule_at Any) >> simp [] >> drule rrun_rtc >> simp [] >>
+  strip_tac >>
+  `?n c'. rrun imports hf n (c, op_code op ++ rest) = SOME (c', rest) /\ regs_rel s' c'.locals /\ keeps c c'`
+    by metis_tac [int_op_run] >>
+  imp_res_tac rrun_rtc >> qexists_tac `c'` >> simp [] >>
   Cases_on `op` >> gvs [int_op_def, nop_eval_def, LET_THM]
 QED

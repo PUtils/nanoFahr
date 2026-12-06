@@ -29,7 +29,7 @@ QED
 Theorem red_vals:
   !xs vs es. red imports hf c vs (MAP Const xs ++ es) = red imports hf c (REVERSE xs ++ vs) es
 Proof
-  Induct >> simp [red_def] >> simp [GSYM listTheory.APPEND_ASSOC]
+  Induct >> simp [red_def] >> rewrite_tac [GSYM listTheory.APPEND_ASSOC, listTheory.APPEND]
 QED
 
 Theorem red_final:
@@ -42,8 +42,7 @@ Theorem red_app:
   !imports hf c vs es c' es' rest.
     red imports hf c vs es = RStep c' es' ==> red imports hf c vs (es ++ rest) = RStep c' (es' ++ rest)
 Proof
-  ho_match_mp_tac red_ind >> rpt conj_tac >> rpt gen_tac >> TRY strip_tac >>
-  simp [red_def] >> rpt strip_tac >> gvs [AllCaseEqs ()]
+  ho_match_mp_tac red_ind >> rpt strip_tac >> gvs [red_def, AllCaseEqs ()]
 QED
 
 Theorem red_label:
@@ -90,6 +89,19 @@ Theorem rrun_num:
          | _ => NONE
 Proof
   Cases_on `n` >> simp [rrun_def]
+QED
+
+Definition rstep_def:
+  rstep imports hf (x : 'h cfg # instr list) =
+    case red imports hf (FST x) [] (SND x) of RStep c' es' => SOME (c', es') | _ => NONE
+End
+
+(* rrun_num's form for rewriting: rrun imports hf (n - 1) is left unapplied until the step before it has a result, so that the
+   simplifier does not unfold it inside a case of red not yet decided. *)
+Theorem rrun_bind:
+  rrun imports hf n x = if n = 0 then SOME x else OPTION_BIND (rstep imports hf x) (rrun imports hf (n - 1))
+Proof
+  Cases_on `n` >> simp [rrun_def, rstep_def] >> Cases_on `red imports hf (FST x) [] (SND x)` >> simp []
 QED
 
 Theorem rrun_rtc:

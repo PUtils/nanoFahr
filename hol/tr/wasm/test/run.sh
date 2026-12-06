@@ -12,7 +12,10 @@ for i in $(seq 0 $((count - 1))); do wat2wasm "$out/t$i.wat" -o "$out/t$i.wasm";
 node "$here/run.mjs" "$out" > "$out/node.txt"
 HOL=${HOL:-$HOME/CLionProjects/proof-tools/pinned/HOL/bin/hol}
 RUN=${HOL_RUN:-$HOME/CLionProjects/proof-tools/hol-one.sh}
-(cd "$out" && cp "$here/run_hol.sml" . && $RUN "$HOL" --maxheap 4000M -I "$here/.." < run_hol.sml) > "$out/hol.log" 2>&1
+w=$(cd "$here/.." && pwd)
+sed '1,4s|^load "wasmCoreTheory";|val _ = loadPath := "'"$w"'" :: "'"$w"'/.hol/objs" :: !loadPath; load "wasmCoreTheory";|' \
+  "$here/run_hol.sml" > "$out/run_hol.sml"
+(cd "$out" && $RUN "$HOL" --maxheap 4000M < run_hol.sml) > "$out/hol.log" 2>&1
 grep -E '^[0-9]+ (val|trap|other|error)' "$out/hol.log" > "$out/hol.txt" || true
 n=$(wc -l < "$out/node.txt")
 h=$(wc -l < "$out/hol.txt")
