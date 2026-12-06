@@ -9,7 +9,7 @@ x86-64 reference binary, the HOL4 reference's answers were recorded on the Mac a
 |---|---|---|---|---|---|---|
 | macOS 26.3, Apple clang | Arm64 | pass | pass | pass | pass | pass |
 | Debian 12, gcc 12.2, glibc | Arm64 (native) | pass | pass | pass | pass, same step counts as macOS | pass (check, run_native, bench) |
-| Alpine 3.25, gcc 15.2, musl | x86-64 (emulated) | did not link: see 1, 2 below; rerun after the fixes not recorded | n/a (Arm64 code) | pass | did not build: same cause | n/a |
+| Alpine 3.25, gcc 15.2, musl | x86-64 (emulated) | builds and links after the fixes; vector and file checks not judged, see 5 | n/a (Arm64 code) | pass (first run) | pass, same step counts as macOS | n/a |
 | Alpine 3.25, gcc 15.2, musl | x86, 32-bit (emulated) | n/a (cake writes 64-bit code only) | n/a | pass | n/a | n/a |
 | FreeBSD 14.5 | Arm64 | not run: the VM panics at boot | | | | |
 | Windows 11 | Arm64 | not run | | | | |
@@ -30,5 +30,8 @@ x86-64 reference binary, the HOL4 reference's answers were recorded on the Mac a
    the x86-64 reference, and cake's Arm64 backend cannot do the reference's floats.
 3. The FreeBSD 14.5 arm64 VM panics in `msdosfs` (`vm_fault failed`) while it reads its cloud-init seed disk, before the network comes
    up. Its loader ignores console input. Detaching the seed disk from the VM should let it boot.
-4. Not yet run: the x86-64 rerun with fixes 3 and 1, Windows 11 arm64, armv7 and s390x. The Alpine images for armv7 and s390x are
+4. Not yet run: Windows 11 arm64, armv7 and s390x. The Alpine images for armv7 and s390x are
    downloaded.
+5. On the x86-64 guest the reference built from cake's x64 output asks `basis_ffi.c` for its default 1 GB heap and 1 GB stack, more than
+   the guest's 2 GB of memory, so every check against it failed with `malloc: Out of memory`. Rerun with more memory, or with
+   `CML_HEAP_SIZE`/`CML_STACK_SIZE` set for the reference.
