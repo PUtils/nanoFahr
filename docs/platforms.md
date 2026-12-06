@@ -1,0 +1,34 @@
+# Platforms
+
+What builds and runs off macOS on Apple Silicon. Each guest built the source of `main` (49a555e), with the fixes below. Assembly came
+from `cake` v3479 on the Mac: `--target=arm8` for Arm64 guests, `--target=x64` for x86-64. Backend B's code came from `nftr`. Each guest
+then ran `hol/vm/test/run.sh`'s steps without `cake`, plus `web/test/run.sh`'s native steps and the four benchmarks. On guests with no
+x86-64 reference binary, the HOL4 reference's answers were recorded on the Mac and replayed for the same inputs.
+
+| Guest | CPU | Proved VM (vectors, files, system, C API) | Compiled runner (`nfrun_compiled.S`) | C VM (`web/`) | Benchmarks | Backend B (`nf_run_native`) |
+|---|---|---|---|---|---|---|
+| macOS 26.3, Apple clang | Arm64 | pass | pass | pass | pass | pass |
+| Debian 12, gcc 12.2, glibc | Arm64 (native) | pass | pass | pass | pass, same step counts as macOS | pass (check, run_native, bench) |
+| Alpine 3.25, gcc 15.2, musl | x86-64 (emulated) | did not link: see 1, 2 below; rerun after the fixes not recorded | n/a (Arm64 code) | pass | did not build: same cause | n/a |
+| Alpine 3.25, gcc 15.2, musl | x86, 32-bit (emulated) | n/a (cake writes 64-bit code only) | n/a | pass | n/a | n/a |
+| FreeBSD 14.5 | Arm64 | not run: the VM panics at boot | | | | |
+| Windows 11 | Arm64 | not run | | | | |
+| armv7, s390x | | not run | | | | |
+
+## Fixed
+
+- Tests link `basis_ffi.c` with `-lm`, and `web/test/run.sh` links the native C VM with `-lm`. Off macOS, libm is a separate library.
+- The bench drivers and `web/test/vectors.c` define `_DEFAULT_SOURCE`. Without it, glibc hides `clock_gettime` and `MAP_ANON` under
+  `-std=c11`.
+- `nf_vm.c` defines `cml_clear`. cake's x86-64 code for the C API calls it, and cake's Arm64 code does not.
+
+## Open
+
+1. CakeML's `basis_ffi.c` uses `struct timeval` without including `sys/time.h`. glibc and macOS include it through other headers, musl
+   does not. Built here with `-include sys/time.h`; the fix belongs upstream.
+2. `hol/vm/test/run.sh` builds the reference with `cc -arch x86_64`, which is a macOS-only flag. An Arm64 Linux host has no way to run
+   the x86-64 reference, and cake's Arm64 backend cannot do the reference's floats.
+3. The FreeBSD 14.5 arm64 VM panics in `msdosfs` (`vm_fault failed`) while it reads its cloud-init seed disk, before the network comes
+   up. Its loader ignores console input. Detaching the seed disk from the VM should let it boot.
+4. Not yet run: the x86-64 rerun with fixes 3 and 1, Windows 11 arm64, armv7 and s390x. The Alpine images for armv7 and s390x are
+   downloaded.
