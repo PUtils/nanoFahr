@@ -79,8 +79,12 @@ echo 'NfSay("NF-END");' >> $B/Run.HC
 
 $T stop >/dev/null
 $T disk $files >/dev/null
-$T boot
-$T live || { $T shot $B/fail.png; $T stop; fail "the CD did not come up as expected: $B/fail.png"; }
+for try in 1 2 3; do
+    $T boot
+    $T live && break
+    $T shot $B/fail.png; $T stop
+    [ $try = 3 ] && fail "the CD did not come up as expected: $B/fail.png"
+done
 $T type '#include "C:/Run.HC";'
 $T key ret
 $T wait NF-BEGIN 600 || { $T shot $B/fail.png; $T stop; fail "the HolyC did not compile: $B/fail.png"; }

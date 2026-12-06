@@ -104,12 +104,16 @@ templeos/test.sh
 ```
 
 `NF_TOS_ISO` names the TempleOS ISO, by default `~/TempleOS-VM/TempleOS.ISO`. It is TempleOS V5.03 from templeos.org, and is not in
-this repository. `templeos/test.sh bench` or `templeos/test.sh vectors` runs one half.
+this repository. `templeos/test.sh bench` or `templeos/test.sh vectors` runs one half. `NF_TOS_VNC=1` also serves the guest's screen over VNC at
+`127.0.0.1:5901`, for watching it in Screen Sharing; QEMU's own window on macOS stalls the guest. microFahr's `host/templeos/`
+runs its programs, windows included, on this VM.
 
 What it took to drive, each found by running it: an `#include` in a file resolves against the shell's directory, not a `Cd` earlier in
 the same file, so the script names `C:/`; a `$` in a comment or a character constant ends the file's parse somewhere else; QEMU's
 monitor socket, polled every two seconds, stopped accepting connections, so the monitor is a pair of named pipes; and the live CD
-mounts a disk made by macOS's `diskutil` as `C:` once `Mount` has probed for it.
+mounts a disk made by macOS's `diskutil` as `C:` once `Mount` has probed for it. Each answer waits for the screen to hold still, but on a loaded host the boot can pause long
+enough to look finished, so the guest then says over the serial port that `C:` is there, and the boot is tried again if it does
+not.
 
 ## Later: the x86-64 translated code
 

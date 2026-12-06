@@ -4,7 +4,7 @@
 #
 #   templeos/tos.sh disk F...     a new disk holding the files F..., in its root
 #   templeos/tos.sh boot          start the machine from the CD, with the disk attached
-#   templeos/tos.sh live          answer the CD's two questions (install? tour?) and mount the disk as C:
+#   templeos/tos.sh live          answer the CD's two questions (install? tour?), mount the disk as C: and make it current
 #   templeos/tos.sh type "text"   type at the guest's prompt; key K... sends QEMU key names
 #   templeos/tos.sh shot F.png    what is on the screen
 #   templeos/tos.sh settle [max] [min]   wait until the screen stops changing
@@ -12,7 +12,8 @@
 #   templeos/tos.sh stop
 #
 # The ISO is not in this repository. NF_TOS_ISO names it (default ~/TempleOS-VM/TempleOS.ISO): TempleOS V5.03 from
-# templeos.org, checked against its md5sums.txt. Everything this writes is under build/templeos.
+# templeos.org, checked against its md5sums.txt. Everything this writes is under build/templeos. NF_TOS_VNC=N also serves the
+# screen over VNC on 127.0.0.1, display N (port 5900+N), for watching; QEMU's own window on macOS stalls the machine.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 B="$ROOT/build/templeos"
@@ -66,7 +67,7 @@ boot)
     qemu-system-x86_64 -m "${NF_TOS_MEM:-1024}" \
         -drive file="$DISK",format=raw,if=ide,index=0 \
         -drive file="$ISO",format=raw,if=ide,index=2,media=cdrom,readonly=on \
-        -boot d -display none -serial file:"$SERIAL" \
+        -boot d -display none ${NF_TOS_VNC:+-vnc 127.0.0.1:${NF_TOS_VNC}} -serial file:"$SERIAL" \
         -chardev pipe,id=mon,path="$MON" -mon chardev=mon -pidfile "$PIDF" -daemonize || die "qemu did not start"
     echo "booting (pid $(cat "$PIDF"))"
     ;;
@@ -142,6 +143,11 @@ live)
     "$0" type 'p'; "$0" settle 240 8 || exit 1
     "$0" type '1'; "$0" key ret; "$0" settle 240 8 || exit 1
     "$0" key ret; "$0" settle 120 4 || exit 1
+    # A still screen is not proof: on a loaded host the boot can pause long enough to look finished, and then the answers land
+    # in the shell. So the guest says over the serial port that C: is there, which it can only once all of the above worked.
+    "$0" type 'U8 *nf_live="NF-LIVE\n";if (Cd("C:/")) while (*nf_live) OutU8(0x3F8,*nf_live++);'
+    "$0" key ret
+    "$0" wait NF-LIVE 120 || exit 1
     ;;
 wait)
     text="${2:?}"; max="${3:-3600}"
