@@ -30,7 +30,7 @@ x86-64 reference binary, the HOL4 reference's answers were recorded on the Mac a
    the x86-64 reference, and cake's Arm64 backend cannot do the reference's floats.
 3. The FreeBSD 14.5 arm64 VM panics in `msdosfs` (`vm_fault failed`) while it reads its cloud-init seed disk, before the network comes
    up. Its loader ignores console input. Detaching the seed disk from the VM should let it boot.
-4. Not yet run: Windows 11 arm64, armv7 and s390x. The Alpine images for armv7 and s390x are
+4. Not yet run: Windows 11 arm64 (the VM has Python 3.12 but no C compiler: clang, gcc and cl are all missing), armv7 and s390x. The Alpine images for armv7 and s390x are
    downloaded.
 5. On the x86-64 guest the reference built from cake's x64 output asks `basis_ffi.c` for its default 1 GB heap and 1 GB stack, more than
    the guest's 2 GB of memory, so every check against it failed with `malloc: Out of memory`. Rerun with more memory, or with
