@@ -29,7 +29,7 @@ code throughout.
 | HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Equal, with debug names stripped |
-| HLSL | D3D12 on WARP, on a Windows runner | **Not run yet** | **Not run yet** | Not run |
+| HLSL | D3D12 on WARP, on a Windows runner | Equal (the 40 random kernels with floats) | Equal | Not run |
 
 Every SPIR-V module also passes `spirv-val`. glslang keeps HLSL's `precise` as `NoContraction`, but declares no rounding mode, so
 the HLSL rows above rest on the drivers rounding to nearest even by default, which all three do; Direct3D itself promises it. What testing found that the proofs do not cover:
@@ -43,7 +43,8 @@ the HLSL rows above rest on the drivers rounding to nearest even by default, whi
   (`spirv-opt --strip-debug`) the same modules run.
 
 **D3D12.** `test/d3d12_run.cpp` runs the kernels through D3D12, and `.github/workflows/gpu-d3d12.yml`, started by hand, builds it on a
-Windows runner, compiles the 40 random kernels in `test/hlsl` and the 14 float operations' in `test/hlsl/ops` with dxc, and runs them on WARP.
+Windows runner, compiles the 40 random kernels in `test/hlsl` and the 14 float operations' in `test/hlsl/ops` with dxc, and runs them on WARP. All
+are equal, the hardware float operations included.
 
 ### Other vendors
 
