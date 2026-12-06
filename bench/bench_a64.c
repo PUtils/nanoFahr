@@ -3,6 +3,7 @@
    fuel left, the registers and the memory. Then each program runs again from its start with less fuel than it needs, at several
    amounts, so that it stops out of fuel mid-run, and the two final states are compared again. Measurement only.
    Usage: bench_a64 DIR [RUNS] */
+#define _DEFAULT_SOURCE /* glibc hides clock_gettime and CLOCK_THREAD_CPUTIME_ID under -std=c11 without it */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
