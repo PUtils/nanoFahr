@@ -12,12 +12,12 @@
   ([`trFilesScript.sml`](../../hol/tr/pan/compiled/trFilesScript.sml)), 1.5 to 2.3 times faster than `nfrun`. No tool writes and
   compiles the translation for a file yet; the four are compiled in the logic. The proof does not depend on the target:
   `tr_file_correct_gen` holds for any 64-bit CakeML target whose configuration meets `tr_target_ok`, and each target adds only that
-  check and its own compiler equations. For x86-64, `sieve_compiled_correct_x64`
-  ([`trFilesX64Script.sml`](../../hol/tr/pan/compiled/trFilesX64Script.sml)) gives the same theorem for sieve's x86-64 code, and that
-  code, run under Rosetta 2, matches `nfrun` (`run_x64.sh`). For RV64, `sieve_compiled_correct_riscv`
-  ([`trFilesRiscvScript.sml`](../../hol/tr/pan/compiled/trFilesRiscvScript.sml)) is proved the same way; CakeML has no cv translation
-  of its RISC-V backend, so [`backend_riscv_cvScript.sml`](../../hol/vm/compiled/backend_riscv_cvScript.sml) supplies one. That code
-  has not been run.
+  check and its own compiler equations. The four benchmarks are also taken all the way for x86-64 (`*_compiled_correct_x64` in
+  [`trFilesX64Script.sml`](../../hol/tr/pan/compiled/trFilesX64Script.sml)) and for RV64 (`*_compiled_correct_riscv` in
+  [`trFilesRiscvScript.sml`](../../hol/tr/pan/compiled/trFilesRiscvScript.sml)). CakeML has no cv translation of its RISC-V backend,
+  so [`backend_riscv_cvScript.sml`](../../hol/vm/compiled/backend_riscv_cvScript.sml) supplies one. The code matches `nfrun` on 311
+  runs per benchmark on both: the x86-64 code under Rosetta 2 (`run_x64.sh`), and the RV64 code in an Alpine Linux guest under
+  `qemu-system-riscv64` (`run_riscv.sh`).
 - **Backend B**, NTL straight to Arm64: its run theorem is against the ARMv8 model (`a64_run_correct` in
   [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), and a proved program, `nftr`, writes its code out for a file
   (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 12 to 27 times faster than `vm_fast`, through `nf_run_native` in

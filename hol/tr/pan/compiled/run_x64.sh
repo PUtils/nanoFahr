@@ -1,8 +1,8 @@
 #!/bin/sh
-# run.sh for x86-64: runs sieve's x64 translation, the machine code sieve_compiled_correct_x64 is about, against nfrun: the same output,
-# message and exit status at every fuel from 0 to 300, at fuels across the whole run, and when the file is refused. On an x86-64 machine
-# both are built for it; on Apple Silicon nfrun is native and the translation runs under Rosetta. From the repository root, after
-# hol/vm/compiled and hol/tr/pan/compiled are built.
+# run.sh for x86-64: runs the four benchmarks' x64 translations, the machine code *_compiled_correct_x64 are about, against nfrun:
+# the same output, message and exit status at every fuel from 0 to 300, at fuels across the whole run, and when the file is refused.
+# On an x86-64 machine both are built for it; on Apple Silicon nfrun is native and the translations run under Rosetta. From the
+# repository root, after hol/vm/compiled and hol/tr/pan/compiled are built.
 set -e
 D=hol/tr/pan/compiled
 B=build/tr
@@ -20,7 +20,7 @@ same() {
   [ $a = $b ] && cmp -s $B/a.out $B/b.out || { echo "FAIL $p $*: nfrun $a $(cat $B/a.out), translated $b $(cat $B/b.out)"; exit 1; }
   n=$((n + 1))
 }
-for p in sieve; do
+for p in sieve matmul fib hash; do
   cc -arch x86_64 -O2 -std=c11 -o $B/${p}_x64 $D/${p}_compiled_x64.S hol/vm/rt/nfrt.c
   $B/nfas bench/programs/$p.nfahr -o $B/$p.nfb
   cmp $B/$p.nfb $D/$p.nfb || { echo "FAIL $p: its compile theory's bytes are not what nfas gives"; exit 1; }
