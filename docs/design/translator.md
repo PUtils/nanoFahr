@@ -465,6 +465,80 @@ call from the native code to the exported `nf_pk_step` does what `vm_step` does.
 makes for every call from C, since CakeML proves a program run from `main` and has no theorem for an exported function called from
 outside. Writing the code as `.long` words of the model's `Encode`, rather than as assembly text, keeps the assembler out of it.
 
+### Backend B on x86-64
+
+Backend B's counterpart for x86-64, for Intel Macs and x86-64 Linux, which today have only backend A. The same NTL, the same
+translator and optimisations, the same hand-over to `nf_pk_step`, and the same shape of proof, in `hol/tr/x64/`.
+
+**The model.** HOL4's L3 model of x86-64, `examples/l3-machine-code/x64` in the pinned HOL: `x64_state` with a flat byte memory, as
+`arm8_state` has, `x64_next` and `NextStateX64`, the model's own `encode` from an instruction to its bytes and `x64_decode` back, and
+`x64_stepLib` to evaluate a step from the bytes. It covers the integer instructions, loads and stores at any address, branches, and
+SSE. CakeML's x86-64 target is proved against the same model (`x64_encoder_correct`), so it is the model the runner's theorem already
+trusts on x86-64. As for Arm64, the code is the model's `encode` of the proved instructions, written out as bytes, so the assembler is
+not trusted.
+
+**Registers.** x86-64 has sixteen general registers, so the VM's sixteen cannot all have one, as they do on Arm64. Ten do, and the
+other six live in slots of the stack frame, which every arithmetic instruction can take as an operand:
+
+| What | x86-64 | Why there |
+|---|---|---|
+| ten VM registers | rbx, rbp, r12 to r15, rsi, rdi, r8, r9 | chosen per program: the ones its code uses most |
+| the other VM registers | `[rsp + 8j]`, slot j below 16 | an operand of `add`, `cmp`, `imul`, `mul` and `mov` as a register is |
+| fuel | r10 | |
+| memory base | r11 | an access is `[r11 + rax]` |
+| scratch | rax, rcx, rdx | rax the result and the address; rcx a shift's count, as `cl`; rdx the high half of `mul`, and `div` |
+| control block k, the hand-over's address, the bounds limits | the stack frame | the limits are compared as memory operands, `cmp rax, [rsp + d]` |
+
+Which VM registers get machine registers is a variable of the theorem (`vloc`, any map from the sixteen to distinct places that
+`vloc_ok` accepts), as the block bounds are for Arm64, so `nftr` chooses it per program with no proof. The benchmarks show why: fib's
+hot registers are r10 to r15, sieve's and matmul's are low ones.
+
+**Code.** Each NTL operation reads its operands through rax, rcx or rdx and writes its result from there: `mov rax, b; op rax, c;
+mov a, rax`, where b, c and a are each a register or a slot. Shifts take their count in `cl`, which x86-64 takes modulo 64 as
+`alu_eval` does. `mulhu` is `mul`, which leaves the high half in rdx. `ltu`, `eq` and `slt` are `cmp`, then `setb`, `sete` or
+`setl` and a zero extension. A constant is one `mov` of a sign-extended 32-bit immediate, to a register or a slot. Shorter forms
+come later, each with its own lemma: the operation in place when a is b and a register, and an operand straight from memory. Two
+things differ from Arm64:
+
+- `idiv` faults on −2^63 / −1, where `exec` gives −2^63 and a remainder of 0, so the code tests the divisor for −1 first. A
+  divisor of 0 is `NZero`'s, before.
+- A conditional branch reaches ±2 GB, so every one goes straight to its block; there is no near and far code as on Arm64.
+
+**Calling convention.** macOS and Linux both use the System V AMD64 convention: the function is
+`void NAME(nf_state *k, void (*step)(nf_state *))`, with k in rdi and `step` in rsi; rbx, rbp, r12 to r15 and rsp are the caller's
+and come back as they were; the stack is 16-byte aligned at every call. On entry the function pushes the six callee-saved registers,
+makes its frame (the six slots, k, `step` and the limits) so that rsp is 16-byte aligned, loads the VM's registers and the fuel,
+computes the limits, and goes through the `jr` table to the block for the pc. Windows x64 passes its arguments in rcx and rdx and
+also keeps rsi and rdi, so it needs its own entry and exit, later.
+
+**Hand-over.** As on Arm64: the hand-over for an instruction gives back the fuel from that instruction on, writes the VM's registers
+from their registers and slots to the register block (k + 32 points to it), the pc and the fuel to k and k + 8, puts k in rdi and
+calls `step` through its slot, `call [rsp + d]`. `nf_pk_step` keeps rbx, rbp and r12 to r15, but may change any VM register, so on
+return the code reloads them all, and the fuel, from the block; if the status at k + 16 is not 0 (`Running`) it returns, and
+otherwise it goes on through the `jr` table at the new pc. The assumption about the call is `vm_call_ok`'s, for this convention: called
+with rdi the control block holding a running state and rsp aligned, it returns with the control block holding the state one `step`
+leaves, the world that step leaves, rbx, rbp, r12 to r15 and rsp as they were, and the frame and the code unchanged.
+
+**What carries over.** Unchanged: NTL, `translate` and block merging, the choice of blocks and of likely `jr` targets, and in `nftr`
+the reading of the file, the choice of blocks and the CakeML program and its compiled theorem, with `.byte` lines for `.long` ones and
+`nftr-x64` as the marker; `nf_run_native` and its check of the bytecode; `bench/run_a64.sh`'s checks; and `a64ChainLib`, which knows
+nothing of the machine. The statements of `ins_correct`, `block_correct` and the run theorem are about `nop_eval` and `run` and stay
+as they are, with x86-64's state relation for Arm64's. Each layer below them is written again for the new machine: Step, Ops (Lower
+and the operation lemmas), Data and Check (loads, stores, the charge and the bounds check), Ins, Block, Mem and Run. Block and Run
+count positions in bytes, since an instruction is 1 to 15 of them, and Emit writes bytes.
+
+**The proof, first two layers.** In `hol/tr/x64/`, in progress: the moves, `imul` and `mul` are proved; the rest below is written and
+not yet checked.
+
+1. `x64StepScript.sml`: what each instruction the integer operations use does, as the model has it, for every place `vloc` may
+   choose: placed at rip by the model's `encode`, `NextStateX64` takes it to a named state. `mov` between rax, rcx or rdx and a
+   register or a slot, `mov` of an immediate to either, `add`, `sub`, `and`, `or`, `xor`, `imul`, `cmp` and `mul` with a register or
+   a slot as operand, `shl`, `shr` and `sar` by `cl`, `setb`, `sete` and `setl`, `movzx`, `movsx` and `movsxd`.
+2. `x64OpsScript.sml`: the places (`vloc`, `vloc_ok`), the state relation (`x64_regs`), what the code keeps (`x64_keeps`: the
+   stack pointer, every register outside the map but the scratch, and memory outside the slots), and for each straight-line
+   operation, `NAlu` but the checked `cadd`, `csub` and `cmul`, `NMov`, `NLi` and `NExt`, its code and the lemma that the code, run
+   from a state holding the VM state, ends holding the state `nop_eval` gives.
+
 ## Where it runs
 
 Ahead of time: no writable and executable memory at run time, which some platforms forbid.
