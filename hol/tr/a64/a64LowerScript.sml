@@ -115,6 +115,7 @@ QED
 Theorem cmp_set_correct:
   a < 16 /\ b < 16 /\ c < 16 /\ a64_regs s ms /\ a64_ok ms /\ code_at ms.MEM ms.PC (cmp_set cnd a b c) ==>
   ?ms'. NRC a64_next 2 ms ms' /\ ms'.PC = ms.PC + 8w /\ a64_keeps ms ms' /\
+        ms'.PSTATE = sub_flags ms.PSTATE (s.regs b) (s.regs c) /\
         a64_regs (set_r s a
           (if ConditionTest (cnd, word_msb (s.regs b - s.regs c), s.regs b = s.regs c, s.regs c <=+ s.regs b,
                              word_msb (s.regs b) <> word_msb (s.regs c) /\
@@ -136,6 +137,7 @@ Proof
   >- (unabbrev_all_tac >> simp [set_x_def])
   >- (unabbrev_all_tac >> rw [a64_keeps_def, set_x_def, a64_ok_def, combinTheory.APPLY_UPDATE_THM] >>
       fs [a64_ok_def, aligned_4, aligned_8])
+  >- (unabbrev_all_tac >> fs [a64_regs_def, set_x_def])
   >> unabbrev_all_tac >> fs [a64_regs_def, set_x_def, set_r_def, set_reg_def, sub_flags_def, combinTheory.APPLY_UPDATE_THM] >>
   rw [] >> gvs [vreg_11]
 QED
@@ -151,6 +153,24 @@ Theorem cmp_vals[local]:
      then 0w else 1w) = alu_eval Slt x y
 Proof
   rpt gen_tac >> simp [alu_eval_def, arm8_stepTheory.ConditionTest] >> rw [] >> FULL_BBLAST_TAC
+QED
+
+(* The condition cset tests for each compare: the result is 0 when it holds. *)
+Definition cmp_cnd_def:
+  cmp_cnd f = case f of Ltu => SOME (2w : word4) | Eq => SOME 1w | Slt => SOME 10w | _ => NONE
+End
+
+(* A compare's code leaves the flags telling whether its result is 0. *)
+Theorem cmp_flags:
+  cmp_cnd f = SOME cnd /\ alu_code f a b c = SOME is /\ a < 16 /\ b < 16 /\ c < 16 /\ a64_regs s ms /\ a64_ok ms /\
+  code_at ms.MEM ms.PC is ==>
+  ?ms'. NRC a64_next (LENGTH is) ms ms' /\ ms'.PC = ms.PC + n2w (4 * LENGTH is) /\ a64_keeps ms ms' /\
+        a64_regs (set_r s a (alu_eval f (s.regs b) (s.regs c))) ms' /\
+        (ConditionTest (cnd, ms'.PSTATE.N, ms'.PSTATE.Z, ms'.PSTATE.C, ms'.PSTATE.V) <=> alu_eval f (s.regs b) (s.regs c) = 0w)
+Proof
+  rpt strip_tac >> Cases_on `f` >> gvs [cmp_cnd_def, alu_code_def] >>
+  drule_all cmp_set_correct >> strip_tac >> qexists_tac `ms'` >> fs [cmp_set_def, GSYM cmp_vals] >>
+  simp [sub_flags_def] >> rw []
 QED
 
 fun single th =

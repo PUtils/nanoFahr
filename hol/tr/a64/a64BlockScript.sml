@@ -69,6 +69,34 @@ Proof
   `!a b c : word64. a + b + (c + -b) = a + c` by BBLAST_TAC >> asm_rewrite_tac []
 QED
 
+(* A conditional branch, cbz or cbnz reaches 1 MB either way: anywhere in code under 1 MB. *)
+Definition rel19_def:
+  rel19 (h : num) (t : num) : 19 word = n2w t - n2w h
+End
+
+Theorem at_rel19:
+  h < 2 ** 18 /\ t < 2 ** 18 ==> at base h + off19 (rel19 h t) = at base t
+Proof
+  strip_tac >>
+  `!x y : word64. x <+ 0x40000w /\ y <+ 0x40000w ==> off19 (w2w x - w2w y) = 4w * x - 4w * y`
+    by (rewrite_tac [off19_def] >> rpt strip_tac >> FULL_BBLAST_TAC) >>
+  pop_assum (qspecl_then [`n2w t`, `n2w h`] mp_tac) >> impl_tac >- fs [wordsTheory.WORD_LO] >>
+  `w2w (n2w t : word64) = n2w t : 19 word /\ w2w (n2w h : word64) = n2w h : 19 word`
+    by (rewrite_tac [wordsTheory.w2w_def, wordsTheory.w2n_n2w] >>
+        `t < dimword (:64) /\ h < dimword (:64)` by fs [] >> asm_simp_tac std_ss [arithmeticTheory.LESS_MOD]) >>
+  asm_rewrite_tac [rel19_def] >> disch_then SUBST1_TAC >> rewrite_tac [at_def, wordsTheory.word_mul_n2w] >>
+  rewrite_tac [wordsTheory.word_sub_def] >>
+  `!a b c : word64. a + b + (c + -b) = a + c` by BBLAST_TAC >> asm_rewrite_tac []
+QED
+
+Definition bcond_at_def:
+  bcond_at h t cnd = Branch (BranchConditional (off19 (rel19 h t), cnd))
+End
+
+Definition cbnz_at_def:
+  cbnz_at a h t = Branch (CompareAndBranch@64 (1w, F, off19 (rel19 h t), vreg a))
+End
+
 (* ---- Positions in the shared code ---- *)
 
 (* Where the code that calls vm_step starts, with a pc in x17, and the jump through the table. a64RunScript.sml has both. *)
@@ -86,22 +114,49 @@ Definition goto_at_def:
   goto_at h t = goto_code (rel26 h t)
 End
 
-(* jr: a compare and a branch for each likely target, then the check, then the table. *)
+(* jr: a compare and a branch for each likely target, then the check, then the table. In code under 1 MB (nr) the branch goes
+   straight to the target's block; else it jumps over a b. *)
 Definition jr_code_def:
-  jr_code loc n h c a [] =
-    cmpi_code (vreg a) (n2w n) 2w (n2w (c - (h + 3))) ++
-    [Data (LogicalShiftedRegister@64 (1w, LogicalOp_ORR, F, F, ShiftType_LSL, 0, vreg a, 31w, 17w))] ++ goto_at (h + 5) p_jump /\
-  jr_code loc n h c a (r :: rs) =
-    cmpi_code (vreg a) (n2w r) 1w 2w ++ goto_at (h + 4) (loc r) ++ jr_code loc n (h + 5) c a rs
+  jr_code nr loc n h c a [] =
+    (cmpv_code (vreg a) n ++ [Branch (BranchConditional (off19 (n2w (c - (h + LENGTH (cmpv_code (vreg a) n)))), 2w))]) ++
+    (Data (LogicalShiftedRegister@64 (1w, LogicalOp_ORR, F, F, ShiftType_LSL, 0, vreg a, 31w, 17w)) ::
+     goto_at (h + LENGTH (cmpv_code (vreg a) n) + 2) p_jump) /\
+  jr_code nr loc n h c a (r :: rs) =
+    if nr then (cmpv_code (vreg a) r ++ [bcond_at (h + LENGTH (cmpv_code (vreg a) r)) (loc r) 0w]) ++
+               jr_code nr loc n (h + LENGTH (cmpv_code (vreg a) r) + 1) c a rs
+    else (cmpv_code (vreg a) r ++ [Branch (BranchConditional (off19 2w, 1w))]) ++
+         (goto_at (h + LENGTH (cmpv_code (vreg a) r) + 1) (loc r) ++
+          jr_code nr loc n (h + LENGTH (cmpv_code (vreg a) r) + 2) c a rs)
 End
 
+(* jnz: in code under 1 MB, cbnz to the first target, then b to the second; else cbz over a b to the first. *)
 Definition exit_code_def:
-  exit_code loc lk n h c x =
+  exit_code nr loc lk n h c x =
     case x of
     | XGoto t pc => goto_at h (loc t)
-    | XBranch a t1 t2 pc => zero_code a 2w ++ goto_at (h + 1) (loc t1) ++ goto_at (h + 2) (loc t2)
-    | XJump a pc => jr_code loc n h c a (FILTER (\r. r < n) lk)
+    | XBranch a t1 t2 pc =>
+        if nr then cbnz_at a h (loc t1) :: goto_at (h + 1) (loc t2)
+        else zero_code a 2w ++ goto_at (h + 1) (loc t1) ++ goto_at (h + 2) (loc t2)
+    | XJump a pc => jr_code nr loc n h c a (FILTER (\r. r < n) lk)
     | _ => []
+End
+
+(* A compare whose result a bnz right after it tests: the bnz branches on the compare's flags, in code under 1 MB. *)
+Definition fuse_def:
+  fuse ins ins' =
+    case ins of
+    | Alu f a b c => (case ins' of Bnz a' t => if a' = a then cmp_cnd f else NONE | _ => NONE)
+    | _ => NONE
+End
+
+Definition fuses_def:
+  fuses nr p ins ps <=> nr /\ ps <> [] /\ TL ps = [] /\ IS_SOME (fuse ins (THE (fetch p (HD ps))))
+End
+
+(* The bnz at j, after the compare: b.cnd to its target when the result is not 0, then b to j + 1. *)
+Definition fused_code_def:
+  fused_code cnd ins' loc h (j : num) =
+    case ins' of Bnz a t => bcond_at h (loc t) (cnd ?? 1w) :: goto_at (h + 1) (loc (j + 1)) | _ => []
 End
 
 (* ---- The path, its code and its hand-overs ---- *)
@@ -119,12 +174,14 @@ Definition path_def:
 End
 
 Definition body_def:
-  body loc lk p h c [] = [] /\
-  body loc lk p h c (i :: ps) =
+  body nr loc lk p h c [] = [] /\
+  body nr loc lk p h c (i :: ps) =
     let ins = THE (fetch p i) in
     let ic = ins_code h c i ins in
-      ic ++ (if ps = [] then exit_code loc (lk i) p.code_len (h + LENGTH ic) c (SND (tr_instr i ins))
-             else body loc lk p (h + LENGTH ic) (c + 4) ps)
+      ic ++ (if ps = [] then exit_code nr loc (lk i) p.code_len (h + LENGTH ic) c (SND (tr_instr i ins))
+             else if fuses nr p ins ps then
+               fused_code (THE (fuse ins (THE (fetch p (HD ps))))) (THE (fetch p (HD ps))) loc (h + LENGTH ic) (HD ps)
+             else body nr loc lk p (h + LENGTH ic) (c + 4) ps)
 End
 
 (* The hand-over at pc i, n of the block's charge to give back: the pc goes in x17. *)
@@ -138,11 +195,11 @@ Definition stubs_def:
 End
 
 Definition block_def:
-  block loc lk cov p h i =
+  block nr loc lk cov p h i =
     let ps = path p (MIN (cov i) 4095) i in
       if ps = [] then li2_code 17w (n2w i) ++ goto_at (h + 2) p_step
-      else let c = h + 2 + LENGTH (body loc lk p 0 0 ps) in
-             charge_code (LENGTH ps) (n2w (c - (h + 1))) ++ body loc lk p (h + 2) c ps ++ stubs c ps
+      else let c = h + 2 + LENGTH (body nr loc lk p 0 0 ps) in
+             charge_code (LENGTH ps) (n2w (c - (h + 1))) ++ body nr loc lk p (h + 2) c ps ++ stubs c ps
 End
 
 (* ---- Lengths do not depend on where the code is ---- *)
@@ -160,23 +217,30 @@ Proof
 QED
 
 Theorem jr_len[local]:
-  !rs h c. LENGTH (jr_code loc n h c a rs) = 5 * LENGTH rs + 6
+  !rs h c h' c' loc'. LENGTH (jr_code nr loc n h c a rs) = LENGTH (jr_code nr loc' n h' c' a rs)
 Proof
-  Induct >> simp [jr_code_def, cmpi_len, goto_len]
+  Induct >> rw [jr_code_def, goto_len] >> metis_tac []
 QED
 
 Theorem exit_len[local]:
-  LENGTH (exit_code loc lk n h c x) = LENGTH (exit_code (K 0) lk n 0 0 x)
+  LENGTH (exit_code nr loc lk n h c x) = LENGTH (exit_code nr (K 0) lk n 0 0 x)
 Proof
-  Cases_on `x` >> simp [exit_code_def, goto_len, jr_len, zero_code_def]
+  Cases_on `x` >> rw [exit_code_def, goto_len, zero_code_def] >> metis_tac [jr_len]
+QED
+
+Theorem fused_len[local]:
+  LENGTH (fused_code cnd ins loc h j) = LENGTH (fused_code cnd ins loc' h' j)
+Proof
+  Cases_on `ins` >> simp [fused_code_def, goto_len]
 QED
 
 Theorem body_len:
-  !ps h c h' c' loc'. LENGTH (body loc lk p h c ps) = LENGTH (body loc' lk p h' c' ps)
+  !ps h c h' c' loc'. LENGTH (body nr loc lk p h c ps) = LENGTH (body nr loc' lk p h' c' ps)
 Proof
-  Induct >> rw [body_def]
-  >- metis_tac [ins_len, exit_len]
-  >> metis_tac [ins_len]
+  `!i ins h c h' c'. LENGTH (ins_code h c i ins) = LENGTH (ins_code h' c' i ins)` by metis_tac [ins_len] >>
+  `!x lk n h c h' c' loc loc'. LENGTH (exit_code nr loc lk n h c x) = LENGTH (exit_code nr loc' lk n h' c' x)`
+    by metis_tac [exit_len] >>
+  Induct >> rw [body_def] >> metis_tac [fused_len]
 QED
 
 Theorem stubs_len:
@@ -186,7 +250,7 @@ Proof
 QED
 
 Theorem block_len:
-  LENGTH (block loc lk cov p h i) = LENGTH (block (K 0) lk cov p 0 i)
+  LENGTH (block nr loc lk cov p h i) = LENGTH (block nr (K 0) lk cov p 0 i)
 Proof
   rw [block_def, li2_len, goto_len, charge_code_def, stubs_len] >> metis_tac [body_len]
 QED
@@ -355,10 +419,32 @@ Proof
 QED
 
 (* jr: the block of the pc in the register, the table with it in x17, or the hand-over when it is no pc at all. *)
+(* Code at a position of the code, with no word sums. *)
+Theorem code_at_at[local]:
+  (code_at m (at base h) (xs ++ ys) <=> code_at m (at base h) xs /\ code_at m (at base (h + LENGTH xs)) ys) /\
+  (code_at m (at base h) (x :: xs) <=> word_at m (at base h) (enc x) /\ code_at m (at base (h + 1)) xs)
+Proof
+  rw [code_at_append, code_at_def, at_add]
+QED
+
+(* Facts a compare with a pc gives. *)
+Theorem tests_lt[local]:
+  m < 2 ** 25 ==>
+  !f x. (ConditionTest (2w, (sub_flags f x (n2w m)).N, (sub_flags f x (n2w m)).Z, (sub_flags f x (n2w m)).C, (sub_flags f x (n2w m)).V)
+           <=> ~(w2n (x : word64) < m)) /\
+        (ConditionTest (0w, (sub_flags f x (n2w m)).N, (sub_flags f x (n2w m)).Z, (sub_flags f x (n2w m)).C, (sub_flags f x (n2w m)).V)
+           <=> w2n x = m) /\
+        (ConditionTest (1w, (sub_flags f x (n2w m)).N, (sub_flags f x (n2w m)).Z, (sub_flags f x (n2w m)).C, (sub_flags f x (n2w m)).V)
+           <=> w2n x <> m)
+Proof
+  strip_tac >> rpt gen_tac >> irule cmp_tests >> fs []
+QED
+
 Theorem jr_correct[local]:
-  !rs h ms. low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 5 * LENGTH rs + 6 <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
-    n < 2 ** 25 /\ (!i. i < n ==> loc i < 2 ** 25) /\ EVERY (\r. r < n) rs /\
-    code_at ms.MEM ms.PC (jr_code loc n h c a rs) ==>
+  !rs h ms. low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\
+    h + LENGTH (jr_code nr loc n h c a rs) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
+    n < 2 ** 25 /\ (!i. i < n ==> loc i < 2 ** 25) /\ (nr ==> c < 2 ** 18 /\ !i. i < n ==> loc i < 2 ** 18) /\
+    EVERY (\r. r < n) rs /\ code_at ms.MEM ms.PC (jr_code nr loc n h c a rs) ==>
     ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\
           if w2n (s.regs a) < n then
             (ms'.PC = at base (loc (w2n (s.regs a))) \/ (ms'.PC = at base p_jump /\ ms'.REG 17w = s.regs a))
@@ -367,68 +453,178 @@ Proof
   Induct
   >- (rpt strip_tac >> `a64_ok ms /\ ms.REG (vreg a) = s.regs a` by fs [a64_rel_def, a64_st_def, a64_regs_def] >>
       `vreg a <> 31w /\ vreg a <> 16w /\ vreg a <> 17w` by metis_tac [vreg_not] >>
-      qpat_x_assum `code_at _ _ _` mp_tac >> simp_tac std_ss [jr_code_def, code_at_append, cmpi_len, LENGTH_APPEND, LENGTH] >>
-      strip_tac >>
-      `low (at base h + 12w + off19 (n2w (c - (h + 3))))` by (rewrite_tac [at_add] >> irule low_off19 >> fs []) >>
-      inst_mp cmpi_lt [`r` |-> `vreg a`, `d` |-> `n2w (c - (h + 3))`] >>
-      impl_tac >- (asm_rewrite_tac [] >> fs []) >>
-      `h + 3 <= c /\ c < h + 3 + 2 ** 18` by (fs [] >> decide_tac) >>
-      asm_simp_tac std_ss [at_add, at_off19] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >> imp_res_tac same_ok >>
-      `a64_rel cx p s ms1` by metis_tac [rel_same] >>
+      qpat_x_assum `h + _ <= c` mp_tac >> qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [] >>
+      simp_tac std_ss [jr_code_def, code_at_at, LENGTH_APPEND, LENGTH, goto_len, code_at_def] >>
+      qabbrev_tac `k = LENGTH (cmpv_code (vreg a) n)` >> rpt strip_tac >>
+      `h + k <= c /\ c < h + k + 2 ** 18 /\ c <= 2 ** 25` by decide_tac >>
+      `at base (h + k) + off19 (n2w (c - (h + k))) = at base c` by (irule at_off19 >> asm_rewrite_tac []) >>
+      mp_tac (Q.INST [`r` |-> `vreg a`, `cnd` |-> `2w`, `d` |-> `n2w (c - (h + k))`] cmpvb_correct) >>
+      impl_tac >- (asm_rewrite_tac [at_add, code_at_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
+                   fs [low_base_def, markerTheory.Abbrev_def]) >>
+      disch_then (qx_choose_then `ms1` strip_assume_tac) >> imp_res_tac same_ok >>
+      `a64_rel cx p s ms1 /\ ms1.MEM = ms.MEM` by metis_tac [rel_same, a64_same_def] >>
+      qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac [UNDISCH (Q.INST [`m` |-> `n`] tests_lt), at_add] >> strip_tac >>
       reverse (Cases_on `w2n (s.regs a) < n`) >- (qexists_tac `ms1` >> fs []) >>
-      `ms1.PC = at base (h + 4)` by fs [] >>
+      `ms1.PC = at base (h + k + 1)` by (qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac []) >>
       `ms1.REG (vreg a) = s.regs a` by fs [a64_rel_def, a64_st_def, a64_regs_def] >>
       inst_mp step_mov [`ra` |-> `17w`, `rb` |-> `vreg a`, `ms` |-> `ms1`] >>
-      impl_tac >- (asm_rewrite_tac [] >> qpat_x_assum `code_at _ _ [_]` mp_tac >>
-                   asm_simp_tac std_ss [code_at_def, at_add] >> simp []) >>
+      impl_tac >- (asm_rewrite_tac [] >> fs []) >>
       asm_rewrite_tac [] >> strip_tac >>
       qabbrev_tac `ms2 = set_x ms1 17w (s.regs a)` >>
-      `RTC a64_next ms1 ms2 /\ a64_same ms1 ms2 /\ ms2.PC = at base (h + 5) /\ ms2.REG 17w = s.regs a`
+      `RTC a64_next ms1 ms2 /\ a64_same ms1 ms2 /\ ms2.PC = at base (h + k + 2) /\ ms2.REG 17w = s.regs a /\ ms2.MEM = ms.MEM`
         by (qunabbrev_tac `ms2` >> rpt conj_tac
             >- (irule relationTheory.RTC_SINGLE >> asm_rewrite_tac [a64_next_def])
             >- (rewrite_tac [a64_same_def] >> rpt conj_tac
                 >- simp [set_x_def] >- simp [set_x_def] >- (irule ok_set_x >> asm_rewrite_tac []) >>
                 rw [set_x_def, combinTheory.APPLY_UPDATE_THM])
-            >- (asm_simp_tac (srw_ss()) [set_x_def] >> `h + 5 = h + 4 + 1` by decide_tac >> asm_rewrite_tac [] >>
+            >- (asm_simp_tac (srw_ss()) [set_x_def] >> `h + k + 2 = h + k + 1 + 1` by decide_tac >> asm_rewrite_tac [] >>
                 rewrite_tac [at_add])
-            >> simp [set_x_def, combinTheory.APPLY_UPDATE_THM]) >>
+            >- simp [set_x_def, combinTheory.APPLY_UPDATE_THM]
+            >> simp [set_x_def]) >>
       imp_res_tac same_ok >>
-      inst_mp goto_at_correct [`ms` |-> `ms2`, `h` |-> `h + 5`, `t` |-> `p_jump`] >>
-      impl_tac >- (asm_rewrite_tac [] >> qpat_x_assum `code_at _ _ (goto_at _ _)` mp_tac >> asm_simp_tac std_ss [at_add] >>
-                   fs [p_jump_def]) >>
+      `code_at ms2.MEM ms2.PC (goto_at (h + k + 2) p_jump)` by (asm_rewrite_tac [] >> fs []) >>
+      inst_mp goto_at_correct [`ms` |-> `ms2`, `h` |-> `h + k + 2`, `t` |-> `p_jump`] >>
+      impl_tac >- (asm_rewrite_tac [] >> fs [p_jump_def]) >>
       disch_then (qx_choose_then `ms3` strip_assume_tac) >> imp_res_tac same_ok >>
-      qexists_tac `ms3` >> asm_rewrite_tac [] >> chain_tac rtc_trans [rel_same]) >>
-  rpt strip_tac >> rename1 `jr_code loc n k c a (r :: rs)` >>
+      qexists_tac `ms3` >> rpt conj_tac
+      >- (irule rtc_trans >> qexists_tac `ms2` >> asm_rewrite_tac [] >> irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- (irule rel_same >> qexists_tac `ms2` >> asm_rewrite_tac [] >> irule rel_same >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- fs [a64_same_def]
+      >> asm_rewrite_tac [] >> fs [a64_same_def]) >>
+  rpt strip_tac >> rename1 `jr_code nr loc n k0 c a (q :: rs)` >>
   `a64_ok ms /\ ms.REG (vreg a) = s.regs a` by fs [a64_rel_def, a64_st_def, a64_regs_def] >>
   `vreg a <> 31w /\ vreg a <> 16w` by metis_tac [vreg_not] >>
-  qpat_x_assum `code_at _ _ _` mp_tac >>
-  simp_tac std_ss [jr_code_def, code_at_append, cmpi_len, goto_len, LENGTH_APPEND] >> strip_tac >> fs [] >>
-    `low (at base k + 12w + off19 2w)` by (rewrite_tac [at_add, off2] >> fs [low_base_def]) >>
-  inst_mp cmpi_ne [`r` |-> `vreg a`, `n` |-> `r`, `d` |-> `2w`] >> impl_tac >- (asm_rewrite_tac [] >> fs []) >>
-  asm_rewrite_tac [at_add, off2] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >> imp_res_tac same_ok >>
-  `a64_rel cx p s ms1` by metis_tac [rel_same] >>
-  Cases_on `w2n (s.regs a) = r`
-  >- (`ms1.PC = at base (k + 4)` by fs [] >> `loc r < 2 ** 25` by fs [] >>
-      inst_mp goto_at_correct [`ms` |-> `ms1`, `h` |-> `k + 4`, `t` |-> `loc (r : num)`] >>
-      impl_tac >- (asm_rewrite_tac [] >> qpat_x_assum `code_at _ _ (goto_at _ _)` mp_tac >> asm_simp_tac std_ss [at_add] >>
-                   fs []) >>
+  `q < n /\ EVERY (\r. r < n) rs /\ q < 2 ** 25` by fs [] >>
+  qpat_x_assum `k0 + _ <= c` mp_tac >> qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [] >>
+  Cases_on `nr` >> simp_tac std_ss [jr_code_def, code_at_at, LENGTH_APPEND, LENGTH, goto_len, bcond_at_def, code_at_def] >>
+  qabbrev_tac `k = LENGTH (cmpv_code (vreg a) q)` >> rpt strip_tac
+  >- ((* near: b.eq straight to the target's block *)
+      qunabbrev_tac `k` >>
+      `k0 + LENGTH (cmpv_code (vreg a) q) < 2 ** 18 /\ loc q < 2 ** 18` by (fs [] >> decide_tac) >>
+      `at base (k0 + LENGTH (cmpv_code (vreg a) q)) + off19 (rel19 (k0 + LENGTH (cmpv_code (vreg a) q)) (loc q)) = at base (loc q)` by (irule at_rel19 >> asm_rewrite_tac []) >>
+      `low (at base (loc q))` by (qpat_x_assum `low_base _` mp_tac >> rewrite_tac [low_base_def] >> disch_then irule >> fs []) >>
+      mp_tac (Q.INST [`r` |-> `vreg a`, `n` |-> `q`, `cnd` |-> `0w`, `d` |-> `rel19 (k0 + LENGTH (cmpv_code (vreg a) q)) (loc q)`,
+                      `k` |-> `LENGTH (cmpv_code (vreg a) q)`] cmpvb_correct) >>
+      impl_tac >- (asm_rewrite_tac [at_add, code_at_def] >> fs []) >>
+      disch_then (qx_choose_then `ms1` strip_assume_tac) >> imp_res_tac same_ok >>
+      `a64_rel cx p s ms1 /\ ms1.MEM = ms.MEM` by metis_tac [rel_same, a64_same_def] >>
+      qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac [UNDISCH (Q.INST [`m` |-> `q`] tests_lt), at_add] >> strip_tac >>
+      Cases_on `w2n (s.regs a) = q`
+      >- (qexists_tac `ms1` >> fs []) >>
+      `ms1.PC = at base (k0 + LENGTH (cmpv_code (vreg a) q) + 1)` by (qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac []) >>
+      first_x_assum (qspecl_then [`k0 + LENGTH (cmpv_code (vreg a) q) + 1`, `ms1`] mp_tac) >>
+      impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+      disch_then (qx_choose_then `ms2` strip_assume_tac) >> qexists_tac `ms2` >> rpt conj_tac
+      >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >> asm_rewrite_tac [] >> fs [])
+  >> `at base (k0 + k) + off19 2w = at base (k0 + k + 2)` by rewrite_tac [off2] >>
+  mp_tac (Q.INST [`r` |-> `vreg a`, `n` |-> `q`, `cnd` |-> `1w`, `d` |-> `2w`] cmpvb_correct) >>
+  impl_tac >- (asm_rewrite_tac [at_add, code_at_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
+                   fs [low_base_def, markerTheory.Abbrev_def]) >>
+  disch_then (qx_choose_then `ms1` strip_assume_tac) >> imp_res_tac same_ok >>
+  `a64_rel cx p s ms1 /\ ms1.MEM = ms.MEM` by metis_tac [rel_same, a64_same_def] >>
+  qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac [UNDISCH (Q.INST [`m` |-> `q`] tests_lt), at_add] >> strip_tac >>
+  Cases_on `w2n (s.regs a) = q`
+  >- (`ms1.PC = at base (k0 + k + 1)` by (qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac []) >>
+      `loc q < 2 ** 25` by fs [] >>
+      `code_at ms1.MEM ms1.PC (goto_at (k0 + k + 1) (loc q))` by (asm_rewrite_tac [] >> fs []) >>
+      inst_mp goto_at_correct [`ms` |-> `ms1`, `h` |-> `k0 + k + 1`, `t` |-> `loc (q : num)`] >>
+      impl_tac >- (asm_rewrite_tac [] >> fs []) >>
       disch_then (qx_choose_then `ms2` strip_assume_tac) >> imp_res_tac same_ok >>
-      qexists_tac `ms2` >> asm_rewrite_tac [] >> chain_tac rtc_trans [rel_same]) >>
-  `ms1.PC = at base (k + 5)` by (fs [] >> `k + 3 + 2 = k + 5` by decide_tac >> fs []) >>
-  first_x_assum (qspecl_then [`k + 5`, `ms1`] mp_tac) >>
-  impl_tac >- (asm_rewrite_tac [] >> qpat_x_assum `code_at _ _ (jr_code _ _ _ _ _ _)` mp_tac >> asm_simp_tac std_ss [at_add] >>
-               fs []) >>
-  disch_then (qx_choose_then `ms2` strip_assume_tac) >>
-  qexists_tac `ms2` >> asm_rewrite_tac [] >> chain_tac rtc_trans []
+      qexists_tac `ms2` >> rpt conj_tac
+      >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- (irule rel_same >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- fs [a64_same_def]
+      >> fs []) >>
+  `ms1.PC = at base (k0 + k + 2)` by (qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac []) >>
+  first_x_assum (qspecl_then [`k0 + k + 2`, `ms1`] mp_tac) >>
+  impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+  disch_then (qx_choose_then `ms2` strip_assume_tac) >> qexists_tac `ms2` >> rpt conj_tac
+  >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+  >> asm_rewrite_tac [] >> fs []
+QED
+
+(* cbnz to the first target, then b to the second, in code under 1 MB. *)
+Theorem cbnz_branch_correct[local]:
+  low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 1 < 2 ** 18 /\ t1 < 2 ** 18 /\ t2 < 2 ** 25 /\
+  code_at ms.MEM ms.PC (cbnz_at a h t1 :: goto_at (h + 1) t2) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = at base (if s.regs a = 0w then t2 else t1)
+Proof
+  rewrite_tac [code_at_def, cbnz_at_def] >> strip_tac >>
+  `a64_ok ms /\ ms.REG (vreg a) = s.regs a` by fs [a64_rel_def, a64_st_def, a64_regs_def] >>
+  `aligned 2 ms.PC /\ vreg a <> 31w` by (fs [a64_ok_def] >> metis_tac [vreg_not]) >>
+  `h < 2 ** 18` by decide_tac >>
+  `ms.PC + off19 (rel19 h t1) = at base t1` by (asm_rewrite_tac [] >> irule at_rel19 >> asm_rewrite_tac []) >>
+  `aligned 2 (ms.PC + off19 (rel19 h t1))` by metis_tac [aligned_off] >>
+  `low (ms.PC + off19 (rel19 h t1))` by (asm_rewrite_tac [] >> fs [low_base_def]) >>
+  `code_at ms.MEM (at base (h + 1)) (goto_at (h + 1) t2)`
+    by (qpat_x_assum `code_at _ (_ + 4w) _` mp_tac >> asm_rewrite_tac [at_add]) >>
+  mp_tac (Q.INST [`rt` |-> `vreg a`, `d` |-> `rel19 h t1`] step_cbnz) >> impl_tac >- asm_rewrite_tac [] >>
+  asm_rewrite_tac [] >> strip_tac >> Cases_on `s.regs a = 0w`
+  >- (qabbrev_tac `ms1 = next_pc ms` >>
+      `RTC a64_next ms ms1 /\ a64_same ms ms1 /\ ms1.PC = at base (h + 1) /\ ms1.MEM = ms.MEM`
+        by (qunabbrev_tac `ms1` >> rpt conj_tac
+            >- (irule relationTheory.RTC_SINGLE >> rfs [a64_next_def])
+            >- (irule same_next >> asm_rewrite_tac [])
+            >- asm_rewrite_tac [next_pc_def, arm8Theory.arm8_state_accfupds, combinTheory.K_THM, at_add]
+            >> simp [next_pc_def]) >>
+      `a64_ok ms1 /\ a64_rel cx p s ms1` by metis_tac [same_ok, rel_same] >>
+      inst_mp goto_at_correct [`ms` |-> `ms1`, `h` |-> `h + 1`, `t` |-> `t2`] >>
+      impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+      disch_then (qx_choose_then `ms2` strip_assume_tac) >> qexists_tac `ms2` >> rpt conj_tac
+      >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- (irule rel_same >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- fs [a64_same_def]
+      >> asm_rewrite_tac []) >>
+  qexists_tac `goto_pc ms (at base t1)` >> rpt conj_tac
+  >- (irule relationTheory.RTC_SINGLE >> rfs [a64_next_def])
+  >- (irule rel_same >> qexists_tac `ms` >> asm_rewrite_tac [] >> irule same_goto >> metis_tac [])
+  >- simp [goto_pc_def]
+  >> asm_rewrite_tac [goto_pc_def, arm8Theory.arm8_state_accfupds, combinTheory.K_THM]
+QED
+
+(* The flags of a compare decide cnd; its opposite is cnd with the low bit flipped. *)
+Theorem cond_flip[local]:
+  (cnd = 1w \/ cnd = 2w \/ cnd = 10w : word4) ==> (ConditionTest (cnd ?? 1w, n, z, c, v) <=> ~ConditionTest (cnd, n, z, c, v))
+Proof
+  rw [] >> simp [arm8_stepTheory.ConditionTest]
+QED
+
+(* b.cnd to the first target when the compare's result is not 0, then b to the second. *)
+Theorem fused_branch_correct[local]:
+  low_base base /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 1 < 2 ** 18 /\ t1 < 2 ** 18 /\ t2 < 2 ** 25 /\
+  (ConditionTest (cnd ?? 1w, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) <=> (v : word64) <> 0w) /\
+  code_at ms.MEM ms.PC (bcond_at h t1 (cnd ?? 1w) :: goto_at (h + 1) t2) ==>
+  ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = at base (if v = 0w then t2 else t1)
+Proof
+  rewrite_tac [code_at_def, bcond_at_def] >> strip_tac >> `a64_ok ms` by fs [a64_rel_def, a64_st_def] >>
+  `h < 2 ** 18` by decide_tac >>
+  `ms.PC + off19 (rel19 h t1) = at base t1` by (asm_rewrite_tac [] >> irule at_rel19 >> asm_rewrite_tac []) >>
+  `low (ms.PC + off19 (rel19 h t1))` by (asm_rewrite_tac [] >> fs [low_base_def]) >>
+  `code_at ms.MEM (at base (h + 1)) (goto_at (h + 1) t2)`
+    by (qpat_x_assum `code_at _ (_ + 4w) _` mp_tac >> asm_rewrite_tac [at_add]) >>
+  drule_all bcond_correct >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
+  `a64_ok ms1 /\ a64_rel cx p s ms1 /\ ms1.MEM = ms.MEM` by metis_tac [same_ok, rel_same, a64_same_def] >>
+  qpat_x_assum `ms1.PC = _` mp_tac >> asm_rewrite_tac [] >> Cases_on `v = 0w` >> asm_rewrite_tac [] >> strip_tac
+  >- (`ms1.PC = at base (h + 1)` by asm_rewrite_tac [at_add] >>
+      inst_mp goto_at_correct [`ms` |-> `ms1`, `h` |-> `h + 1`, `t` |-> `t2`] >>
+      impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+      disch_then (qx_choose_then `ms2` strip_assume_tac) >> qexists_tac `ms2` >> rpt conj_tac
+      >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- (irule rel_same >> qexists_tac `ms1` >> asm_rewrite_tac [])
+      >- fs [a64_same_def]
+      >> asm_rewrite_tac []) >>
+  qexists_tac `ms1` >> asm_rewrite_tac []
 QED
 
 (* The exit of the last instruction of a path: s1 is the state its operations leave. A jr has none, so its hand-over finds the state
    the jr itself started from. *)
 Theorem exit_correct[local]:
   low_base base /\ ok_ins p.code_len i ins /\ a64_rel cx p s1 ms /\ s1.stat = Running /\ ms.PC = at base h /\
-  h + LENGTH (exit_code loc lk p.code_len h c (SND (tr_instr i ins))) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
+  h + LENGTH (exit_code nr loc lk p.code_len h c (SND (tr_instr i ins))) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
   p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) /\
-  code_at ms.MEM ms.PC (exit_code loc lk p.code_len h c (SND (tr_instr i ins))) ==>
+  (nr ==> c < 2 ** 18 /\ !i. i < p.code_len ==> loc i < 2 ** 18) /\
+  code_at ms.MEM ms.PC (exit_code nr loc lk p.code_len h c (SND (tr_instr i ins))) ==>
   ?ms'. RTC a64_next ms ms' /\ ms'.MEM = ms.MEM /\
         (arrive cx p base loc (nexit_eval p s1 (SND (tr_instr i ins))) ms' \/
          (?a. ins = Jr a) /\ a64_rel cx p s1 ms' /\ ms'.PC = at base c)
@@ -443,15 +639,21 @@ Proof
       qexists_tac `ms'` >> asm_rewrite_tac [] >> disj1_tac >> `a64_rel cx p s1 ms'` by metis_tac [rel_same] >>
       fs [arrive_def, nexit_eval_def, jump_def] >>
       inst_mp rel_vm [`s'` |-> `s1 with <| pc := t; stat := Running |>`, `s` |-> `s1`, `ms` |-> `ms'`] >> simp [])
-  >- (fs [exit_code_def, goto_len, zero_code_def] >>
-      inst_mp branch_at_correct [`s` |-> `s1`, `t1` |-> `loc (t1 : num)`, `t2` |-> `loc (t2 : num)`] >>
-      impl_tac >- (fs [zero_code_def] >> metis_tac []) >> strip_tac >>
+  >- (fs [exit_code_def] >>
+      `?ms'. RTC a64_next ms ms' /\ a64_rel cx p s1 ms' /\ ms'.MEM = ms.MEM /\
+             ms'.PC = at base (if s1.regs a = 0w then loc t2 else loc t1)`
+        by (Cases_on `nr` >> fs [goto_len, zero_code_def]
+            >- (inst_mp cbnz_branch_correct [`s` |-> `s1`, `t1` |-> `loc (t1 : num)`, `t2` |-> `loc (t2 : num)`] >>
+                impl_tac >- (fs [] >> decide_tac) >> metis_tac [])
+            >> inst_mp branch_at_correct [`s` |-> `s1`, `t1` |-> `loc (t1 : num)`, `t2` |-> `loc (t2 : num)`] >>
+            impl_tac >- (fs [zero_code_def] >> metis_tac []) >> metis_tac []) >>
+      pop_assum strip_assume_tac >>
       qexists_tac `ms'` >> asm_rewrite_tac [] >> disj1_tac >>
       qabbrev_tac `t = if s1.regs a = 0w then t2 else t1` >>
       `t < p.code_len /\ ms'.PC = at base (loc t)` by (qunabbrev_tac `t` >> rw [] >> fs []) >>
       asm_simp_tac (srw_ss()) [arrive_def, nexit_eval_def, jump_def] >>
       inst_mp rel_vm [`s'` |-> `s1 with <| pc := t; stat := Running |>`, `s` |-> `s1`, `ms` |-> `ms'`] >> simp [])
-  >> fs [exit_code_def, jr_len] >>
+  >> fs [exit_code_def] >>
   mp_tac (Q.SPECL [`FILTER (\r. r < p.code_len) lk`, `h`, `ms`] (Q.INST [`s` |-> `s1`, `n` |-> `p.code_len`] jr_correct)) >>
   impl_tac >- fs [EVERY_FILTER] >> strip_tac >>
   qexists_tac `ms'` >> asm_rewrite_tac [] >>
@@ -509,17 +711,98 @@ Proof
   metis_tac [out_same, out_trans]
 QED
 
+(* A compare and the bnz on its result, which branches on the compare's flags: two steps of the machine. *)
+Theorem fused_post[local]:
+  fuses nr p ins [j] /\ fetch p i = SOME ins /\ ok_ins p.code_len i ins /\ i < p.code_len /\
+  SND (tr_instr i ins) = XGoto j pc /\ chain p [j] /\ s.stat = Running /\ s.pc = i /\ mid cx p 2 s ms /\
+  ms.PC = at base h /\ low_base base /\
+  code_at ms.MEM ms.PC (ins_code h c i ins ++
+    fused_code (THE (fuse ins (THE (fetch p j)))) (THE (fetch p j)) loc (h + LENGTH (ins_code h c i ins)) j) /\
+  h + LENGTH (ins_code h c i ins) + 2 < 2 ** 18 /\ (!i. i < p.code_len ==> loc i < 2 ** 18) ==>
+  path_post fo host cx p base loc s w ms T
+Proof
+  strip_tac >> qpat_x_assum `chain p [j]` (strip_assume_tac o REWRITE_RULE [chain_def]) >> rename1 `fetch p j = SOME ins'` >>
+  `?f a b d t cnd. ins = Alu f a b d /\ ins' = Bnz a t /\ cmp_cnd f = SOME cnd`
+    by (qpat_x_assum `fuses _ _ _ _` mp_tac >> asm_rewrite_tac [fuses_def, HD, TL, optionTheory.THE_DEF] >>
+        Cases_on `ins` >> Cases_on `ins'` >> rw [fuse_def, optionTheory.IS_SOME_EXISTS] >> metis_tac []) >>
+  qpat_x_assum `ins = _` SUBST_ALL_TAC >> qpat_x_assum `ins' = _` SUBST_ALL_TAC >>
+  `j = i + 1 /\ pc = i` by fs [tr_instr_def] >> qpat_x_assum `j = _` SUBST_ALL_TAC >> qpat_x_assum `pc = _` SUBST_ALL_TAC >>
+  `a < 16 /\ b < 16 /\ d < 16 /\ i + 1 < p.code_len /\ alu_code f a b d <> NONE /\ t < p.code_len /\ i + 1 + 1 < p.code_len`
+    by fs [ok_ins_def] >>
+  `fuse (Alu f a b d) (Bnz a t) = SOME cnd` by simp [fuse_def] >>
+  Cases_on `alu_code f a b d` >- fs [] >> rename1 `alu_code f a b d = SOME is` >>
+  qpat_x_assum `code_at _ _ _` mp_tac >>
+  asm_simp_tac (srw_ss()) [ins_code_def, optionTheory.THE_DEF, fused_code_def] >>
+  simp_tac std_ss [code_at_append] >> strip_tac >>
+  qpat_x_assum `mid _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [mid_def]) >>
+  qabbrev_tac `s0 = s with fuel := s.fuel - 2` >>
+  `a64_ok ms /\ a64_regs s0 ms` by fs [a64_rel_def, a64_st_def] >>
+  inst_mp cmp_flags [`s` |-> `s0`, `c` |-> `d`] >> impl_tac >- asm_rewrite_tac [] >>
+  disch_then (qx_choose_then `ms1` strip_assume_tac) >>
+  qabbrev_tac `v = alu_eval f (s0.regs b) (s0.regs d)` >>
+  `a64_rel cx p (set_r s0 a v) ms1` by (ex_tac rel_keeps [`ms`] >> asm_rewrite_tac []) >>
+  `ms1.MEM = ms.MEM` by fs [a64_keeps_def] >>
+  `ms1.PC = at base (h + LENGTH is)` by asm_rewrite_tac [at_add] >>
+  `ConditionTest (cnd ?? 1w, ms1.PSTATE.N, ms1.PSTATE.Z, ms1.PSTATE.C, ms1.PSTATE.V) <=> v <> 0w`
+    by (`cnd = 1w \/ cnd = 2w \/ cnd = 10w` by (Cases_on `f` >> fs [cmp_cnd_def]) >> metis_tac [cond_flip]) >>
+  `(set_r s0 a v).regs a = v` by simp [set_r_def, set_reg_def, combinTheory.APPLY_UPDATE_THM] >>
+  inst_mp fused_branch_correct [`s` |-> `set_r s0 a v`, `ms` |-> `ms1`, `h` |-> `h + LENGTH (is : instruction list)`,
+                                `t1` |-> `loc (t : num)`, `t2` |-> `loc (i + 1 + 1)`] >>
+  `loc t < 2 ** 18 /\ loc (i + 1 + 1) < 2 ** 18` by (conj_tac >> first_assum irule >> asm_rewrite_tac []) >>
+  impl_tac >- (asm_rewrite_tac [] >> rpt conj_tac >> fs [ins_code_def]) >>
+  disch_then (qx_choose_then `ms2` strip_assume_tac) >>
+  (* The machine: the compare, then the bnz. *)
+  qabbrev_tac `tg = if v = 0w then i + 1 + 1 else t` >>
+  `tg < p.code_len` by (qunabbrev_tac `tg` >> rw []) >>
+  `step fo host p s w = (set_r s0 a v with <| fuel := s.fuel - 1; pc := i + 1; stat := Running |>, w)`
+    by (inst_mp step_ins [`f` |-> `s.fuel - 2`, `s1` |-> `set_r s0 a v`, `ins` |-> `Alu f a b d`] >>
+        impl_tac >- (fs [ok_ins_def, tr_instr_def, nops_eval_def, nop_eval_def, Abbr `s0`, Abbr `v`] >> decide_tac) >>
+        strip_tac >> fs [tr_instr_def, nexit_eval_def, jump_def]) >>
+  qabbrev_tac `s2 = set_r s0 a v with <| fuel := s.fuel - 1; pc := i + 1; stat := Running |>` >>
+  `step fo host p s2 w = (s2 with <| fuel := s.fuel - 2; pc := tg; stat := Running |>, w)`
+    by (inst_mp step_ins [`s` |-> `s2`, `f` |-> `s.fuel - 2`, `s1` |-> `s2 with fuel := s.fuel - 2`, `ins` |-> `Bnz a t`] >>
+        impl_tac >- (fs [Abbr `s2`, ok_ins_def, tr_instr_def, nops_eval_def] >> decide_tac) >>
+        strip_tac >> asm_rewrite_tac [] >> fs [tr_instr_def, nexit_eval_def, jump_def, Abbr `s2`, Abbr `tg`] >>
+        rw [] >> fs [set_r_def, set_reg_def, combinTheory.APPLY_UPDATE_THM]) >>
+  rewrite_tac [path_post_def] >>
+  qexistsl_tac [`2`, `s2 with <| fuel := s.fuel - 2; pc := tg; stat := Running |>`, `ms2`] >>
+  rpt conj_tac
+  >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac [] >> irule arithmeticTheory.NRC_RTC >> goal_assum drule)
+  >- (irule out_same >> fs [])
+  >- (rewrite_tac [arithmeticTheory.TWO, arithmeticTheory.ONE, run_def] >> asm_simp_tac std_ss [LET_THM, run_def])
+  >> disj1_tac >> conj_tac >- simp [] >>
+  `ms2.PC = at base (loc tg)` by (qunabbrev_tac `tg` >> Cases_on `v = 0w` >> fs []) >>
+  rewrite_tac [arrive_def] >> rpt conj_tac
+  >- (qpat_x_assum `a64_rel _ _ (set_r _ _ _) ms2` mp_tac >> match_mp_tac (DECIDE ``(a <=> b) ==> (b ==> a)``) >>
+      irule rel_vm >> simp [Abbr `s2`, Abbr `s0`, set_r_def])
+  >- simp []
+  >- simp []
+  >> disj1_tac >> simp []
+QED
+
 Theorem body_correct[local]:
   !ps h c s ms.
     ps <> [] /\ chain p ps /\ s.stat = Running /\ s.pc = HD ps /\ LENGTH ps < 4096 /\ mid cx p (LENGTH ps) s ms /\
     ms.PC = at base h /\ words_at ms.MEM base ws /\ code_safe cx p base ws /\ low_base base /\
-    sub_at ws h (MAP enc (body loc lk p h c ps)) /\ sub_at ws c (MAP enc (stubs c ps)) /\
-    h + LENGTH (body loc lk p h c ps) <= c /\ c + 4 * LENGTH ps < h + 2 ** 18 /\ c + 4 * LENGTH ps < 2 ** 25 /\
-    p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) ==>
+    sub_at ws h (MAP enc (body nr loc lk p h c ps)) /\ sub_at ws c (MAP enc (stubs c ps)) /\
+    h + LENGTH (body nr loc lk p h c ps) <= c /\ c + 4 * LENGTH ps < h + 2 ** 18 /\ c + 4 * LENGTH ps < 2 ** 25 /\
+    p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) /\
+    (nr ==> c + 4 * LENGTH ps < 2 ** 18 /\ !i. i < p.code_len ==> loc i < 2 ** 18) ==>
     path_post fo host cx p base loc s w ms T
 Proof
   Induct >- simp [] >> rpt strip_tac >> rename1 `i :: ps` >> rename1 `ms.PC = at base h` >>
   fs [chain_def] >>
+  Cases_on `fuses nr p ins ps`
+  >- (`?j. ps = [j]` by (Cases_on `ps` >> fs [fuses_def]) >> BasicProvers.VAR_EQ_TAC >> fs [] >>
+      qpat_x_assum `sub_at ws h _` mp_tac >> qpat_x_assum `h + _ <= c` mp_tac >>
+      simp_tac std_ss [body_def, LET_THM] >> asm_simp_tac std_ss [optionTheory.THE_DEF, HD] >> rpt strip_tac >>
+      `code_at ms.MEM (at base h) (ins_code h c i ins ++
+         fused_code (THE (fuse ins (THE (fetch p j)))) (THE (fetch p j)) loc (h + LENGTH (ins_code h c i ins)) j)`
+        by (irule code_of_sub >> qexists_tac `ws` >> asm_rewrite_tac [] >> fs [optionTheory.THE_DEF]) >>
+      `LENGTH (fused_code (THE (fuse ins (THE (fetch p j)))) (THE (fetch p j)) loc (h + LENGTH (ins_code h c i ins)) j) = 2`
+        by (qpat_x_assum `fuses _ _ _ _` mp_tac >> rw [fuses_def, optionTheory.IS_SOME_EXISTS] >>
+            Cases_on `ins` >> fs [fuse_def] >> Cases_on `THE (fetch p j)` >> fs [] >> rw [fused_code_def, goto_len]) >>
+      mp_tac fused_post >> impl_tac >- (asm_rewrite_tac [] >> rpt strip_tac >> `nr` by fs [fuses_def] >> fs [chain_def]) >> simp []) >>
   qpat_x_assum `sub_at ws h _` mp_tac >> qpat_x_assum `sub_at ws c _` mp_tac >> qpat_x_assum `h + _ <= c` mp_tac >>
   simp_tac std_ss [body_def, stubs_def, LET_THM] >> asm_simp_tac std_ss [MAP_APPEND, LENGTH_APPEND] >> rpt strip_tac >>
   imp_res_tac sub_split >> qabbrev_tac `ic = ins_code h c i ins` >>
@@ -550,10 +833,10 @@ Proof
       `words_at ms1.MEM base ws` by metis_tac [words_out] >>
       Cases_on `ps = []`
       >- (fs [] >>
-          `code_at ms1.MEM (at base (h + LENGTH ic)) (exit_code loc (lk i) p.code_len (h + LENGTH ic) c (SND (tr_instr i ins)))`
+          `code_at ms1.MEM (at base (h + LENGTH ic)) (exit_code nr loc (lk i) p.code_len (h + LENGTH ic) c (SND (tr_instr i ins)))`
             by metis_tac [code_of_sub] >>
           inst_mp exit_correct [`ms` |-> `ms1`, `h` |-> `h + LENGTH (ic : instruction list)`, `lk` |-> `lk (i : num)`] >>
-          impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+          impl_tac >- (asm_rewrite_tac [] >> rpt strip_tac >> fs []) >>
           `s1 with fuel := s.fuel - 1 = s1` by simp [state_component_equality] >>
           disch_then (qx_choose_then `ms2` strip_assume_tac)
           >- (rewrite_tac [path_post_def] >>
@@ -573,7 +856,7 @@ Proof
       first_x_assum (qspecl_then [`h + LENGTH ic`, `c + 4`, `s2`, `ms1`] mp_tac) >>
       impl_tac >- (asm_rewrite_tac [] >> fs [] >>
                    qpat_x_assum `sub_at ws (c + _) _` mp_tac >>
-                   simp [stub_def, refund_code_def, li2_len, goto_len]) >>
+                   simp [stub_def, refund_code_def, li2_len, goto_len] >> rpt strip_tac >> fs [arithmeticTheory.MULT_SUC]) >>
       rewrite_tac [path_post_def] >> strip_tac >>
       qexistsl_tac [`SUC j`, `s'`, `ms'`] >> asm_rewrite_tac [run_def] >> asm_simp_tac std_ss [LET_THM] >>
       chain_tac rtc_trans [out_trans])
@@ -587,26 +870,27 @@ QED
 Theorem block_correct:
   s.stat = Running /\ s.pc < p.code_len /\ a64_rel cx p s ms /\ ms.PC = at base (loc s.pc) /\
   words_at ms.MEM base ws /\ code_safe cx p base ws /\ low_base base /\
-  sub_at ws (loc s.pc) (MAP enc (block loc lk cov p (loc s.pc) s.pc)) /\
-  LENGTH (block (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ loc s.pc + LENGTH (block (K 0) lk cov p 0 s.pc) < 2 ** 25 /\
-  p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) ==>
+  sub_at ws (loc s.pc) (MAP enc (block nr loc lk cov p (loc s.pc) s.pc)) /\
+  LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ loc s.pc + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 25 /\
+  p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) /\
+  (nr ==> loc s.pc + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ !i. i < p.code_len ==> loc i < 2 ** 18) ==>
   path_post fo host cx p base loc s w ms T
 Proof
   strip_tac >> qabbrev_tac `h = loc s.pc` >> qabbrev_tac `ps = path p (MIN (cov s.pc) 4095) s.pc` >>
-  `LENGTH (block loc lk cov p h s.pc) = LENGTH (block (K 0) lk cov p 0 s.pc)` by metis_tac [block_len] >>
-  `code_at ms.MEM (at base h) (block loc lk cov p h s.pc)` by metis_tac [code_of_sub] >>
+  `LENGTH (block nr loc lk cov p h s.pc) = LENGTH (block nr (K 0) lk cov p 0 s.pc)` by metis_tac [block_len] >>
+  `code_at ms.MEM (at base h) (block nr loc lk cov p h s.pc)` by metis_tac [code_of_sub] >>
   Cases_on `ps = []`
-  >- (`block loc lk cov p h s.pc = li2_code 17w (n2w s.pc) ++ goto_at (h + 2) p_step` by simp [block_def] >> fs [] >>
+  >- (`block nr loc lk cov p h s.pc = li2_code 17w (n2w s.pc) ++ goto_at (h + 2) p_step` by simp [block_def] >> fs [] >>
       mp_tac to_step >> impl_tac >- (asm_rewrite_tac [] >> fs [li2_len, goto_len]) >> strip_tac >>
       ex_tac post_hand_here [`ms`, `ms'`] >> simp [out_def]) >>
-  qabbrev_tac `c = h + 2 + LENGTH (body loc lk p 0 0 ps)` >>
-  `block loc lk cov p h s.pc = charge_code (LENGTH ps) (n2w (c - (h + 1))) ++ body loc lk p (h + 2) c ps ++ stubs c ps`
+  qabbrev_tac `c = h + 2 + LENGTH (body nr loc lk p 0 0 ps)` >>
+  `block nr loc lk cov p h s.pc = charge_code (LENGTH ps) (n2w (c - (h + 1))) ++ body nr loc lk p (h + 2) c ps ++ stubs c ps`
     by simp [block_def] >>
-  `LENGTH (body loc lk p (h + 2) c ps) = LENGTH (body loc lk p 0 0 ps)` by metis_tac [body_len] >>
+  `LENGTH (body nr loc lk p (h + 2) c ps) = LENGTH (body nr loc lk p 0 0 ps)` by metis_tac [body_len] >>
   `LENGTH (charge_code (LENGTH ps) (n2w (c - (h + 1)))) = 2` by simp [charge_code_def] >>
-  `LENGTH (block (K 0) lk cov p 0 s.pc) = 2 + LENGTH (body loc lk p 0 0 ps) + 4 * LENGTH ps`
-    by (qpat_x_assum `LENGTH (block loc _ _ _ _ _) = _` (assume_tac o SYM) >> asm_rewrite_tac [LENGTH_APPEND, stubs_len]) >>
-  `h + 2 + LENGTH (body loc lk p 0 0 ps) = c` by simp [Abbr `c`] >>
+  `LENGTH (block nr (K 0) lk cov p 0 s.pc) = 2 + LENGTH (body nr loc lk p 0 0 ps) + 4 * LENGTH ps`
+    by (qpat_x_assum `LENGTH (block nr loc _ _ _ _ _) = _` (assume_tac o SYM) >> asm_rewrite_tac [LENGTH_APPEND, stubs_len]) >>
+  `h + 2 + LENGTH (body nr loc lk p 0 0 ps) = c` by simp [Abbr `c`] >>
   qpat_x_assum `sub_at _ _ _` mp_tac >> asm_rewrite_tac [MAP_APPEND] >> strip_tac >>
   drule sub_split >> strip_tac >> drule sub_split >> strip_tac >>
   fs [] >>
@@ -622,9 +906,9 @@ Proof
   `h + 1 <= c /\ c < h + 1 + 2 ** 18` by simp [] >>
   `ms1.PC = if s.fuel < LENGTH ps then at base c else at base (h + 2)` by asm_simp_tac std_ss [at_add, at_off19] >>
   `sub_at ws c (MAP enc (stubs c ps))`
-    by (`h + (LENGTH (charge_code (LENGTH ps) (n2w (c - (h + 1)))) + LENGTH (body loc lk p (h + 2) c ps)) = c` by decide_tac >>
+    by (`h + (LENGTH (charge_code (LENGTH ps) (n2w (c - (h + 1)))) + LENGTH (body nr loc lk p (h + 2) c ps)) = c` by decide_tac >>
         qpat_x_assum `sub_at ws _ (MAP enc (stubs _ _))` mp_tac >> pop_assum (fn th => rewrite_tac [th])) >>
-  `sub_at ws (h + 2) (MAP enc (body loc lk p (h + 2) c ps))`
+  `sub_at ws (h + 2) (MAP enc (body nr loc lk p (h + 2) c ps))`
     by (qpat_x_assum `sub_at ws (h + LENGTH _) _` mp_tac >> asm_rewrite_tac []) >>
   Cases_on `s.fuel < LENGTH ps`
   >- (`?r. stubs c ps = stub c (LENGTH ps) s.pc ++ r`
@@ -641,7 +925,7 @@ Proof
   `mid cx p (LENGTH ps) s ms1`
     by (rewrite_tac [mid_def] >> asm_rewrite_tac [] >> conj_tac >- (irule charge_done >> asm_rewrite_tac []) >> decide_tac) >>
   mp_tac (Q.SPECL [`ps`, `h + 2`, `c`, `s`, `ms1`] body_correct) >>
-  impl_tac >- (asm_rewrite_tac [] >> fs []) >>
+  impl_tac >- (asm_rewrite_tac [] >> rpt strip_tac >> fs []) >>
   rewrite_tac [path_post_def] >> strip_tac >> qexistsl_tac [`j`, `s'`, `ms'`] >> asm_rewrite_tac [] >>
   chain_tac rtc_trans [out_same, out_trans]
 QED

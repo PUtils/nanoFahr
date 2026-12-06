@@ -22,13 +22,19 @@ Definition loc_at_def:
   loc_at locs t = if t < length locs then sub locs t else 0n
 End
 
+(* Near branches when the whole function is under 1 MB with them. *)
+Definition n_near_def:
+  n_near ft n lk cov <=> 93 + n + SUM (GENLIST (\i. LENGTH (n_block T ft (\t. 0) lk cov n 0 i)) n) < 262144
+End
+
 Definition a64_nums_def:
   a64_nums ft n lk cov =
-    let bl = GENLIST (\i. LENGTH (n_block ft (\t. 0) lk cov n 0 i)) n ;
+    let nr = n_near ft n lk cov ;
+        bl = GENLIST (\i. LENGTH (n_block nr ft (\t. 0) lk cov n 0 i)) n ;
         locs = Vector (loc_list (93 + n) bl) in
       if loc_at locs n < 33554432 /\ EVERY (\l. l < 262144) bl then
         shared_nums ++ n_dispatch n ++ GENLIST (\i. 4 * (loc_at locs i - 93)) n ++
-        FLAT (GENLIST (\i. n_block ft (loc_at locs) lk cov n (loc_at locs i) i) n)
+        FLAT (GENLIST (\i. n_block nr ft (loc_at locs) lk cov n (loc_at locs i) i) n)
       else shared_nums ++ n_goto 84 45
 End
 
@@ -45,26 +51,34 @@ Proof
 QED
 
 Theorem jr_cong[local]:
-  !qs k. (!t. t < n ==> l1 t = l2 t) /\ EVERY (\r. r < n) qs ==> jr_code l1 n k c a qs = jr_code l2 n k c a qs
+  !qs k. (!t. t < n ==> l1 t = l2 t) /\ EVERY (\r. r < n) qs ==> jr_code nr l1 n k c a qs = jr_code nr l2 n k c a qs
 Proof
   Induct >> rw [jr_code_def]
 QED
 
 Theorem exit_cong[local]:
   ok_ins n i ins /\ (!t. t < n ==> l1 t = l2 t) ==>
-  exit_code l1 rs n h c (SND (tr_instr i ins)) = exit_code l2 rs n h c (SND (tr_instr i ins))
+  exit_code nr l1 rs n h c (SND (tr_instr i ins)) = exit_code nr l2 rs n h c (SND (tr_instr i ins))
 Proof
   strip_tac >> Cases_on `ins` >> fs [ok_ins_def, tr_instr_def, exit_code_def] >> irule jr_cong >> simp [EVERY_FILTER]
 QED
 
 Theorem body_cong[local]:
-  !ps h c. chain p ps /\ (!t. t < p.code_len ==> l1 t = l2 t) ==> body l1 lk p h c ps = body l2 lk p h c ps
+  !ps h c. chain p ps /\ (!t. t < p.code_len ==> l1 t = l2 t) ==> body nr l1 lk p h c ps = body nr l2 lk p h c ps
 Proof
-  Induct >> rw [body_def, chain_def] >> fs [] >> metis_tac [exit_cong]
+  Induct >- simp [body_def] >> rpt strip_tac >> fs [chain_def] >>
+  simp_tac std_ss [body_def, LET_THM] >> asm_simp_tac std_ss [optionTheory.THE_DEF] >>
+  Cases_on `ps = []` >> asm_rewrite_tac []
+  >- (AP_TERM_TAC >> irule exit_cong >> asm_rewrite_tac []) >>
+  Cases_on `fuses nr p ins ps` >> asm_rewrite_tac []
+  >- (Cases_on `ps` >> fs [fuses_def, chain_def] >> rename1 `fetch p j = SOME ins2` >> fs [] >>
+      qpat_x_assum `IS_SOME _` mp_tac >> Cases_on `ins` >> simp [fuse_def] >> Cases_on `ins2` >> simp [] >> rw [] >>
+      fs [ok_ins_def, fused_code_def]) >>
+  AP_TERM_TAC >> first_x_assum irule >> asm_rewrite_tac []
 QED
 
 Theorem block_cong[local]:
-  (!t. t < p.code_len ==> l1 t = l2 t) ==> block l1 lk cov p h i = block l2 lk cov p h i
+  (!t. t < p.code_len ==> l1 t = l2 t) ==> block nr l1 lk cov p h i = block nr l2 lk cov p h i
 Proof
   strip_tac >> rw [block_def] >> metis_tac [body_cong, path_chain]
 QED
@@ -73,18 +87,33 @@ QED
 Theorem a64_nums_words:
   n = p.code_len /\ (!i. i < n ==> ft i = fetch p i) ==> MAP n2w (a64_nums ft n lk cov) = a64_words lk cov p
 Proof
-  strip_tac >> qpat_x_assum `n = _` SUBST_ALL_TAC >> rewrite_tac [a64_nums_def, LET_THM] >> BETA_TAC >>
+  strip_tac >> qpat_x_assum `n = _` SUBST_ALL_TAC >>
+  reverse (Cases_on `p.code_len < 33554432`)
+  >- (rewrite_tac [a64_nums_def, LET_THM] >> BETA_TAC >>
+      qmatch_goalsub_abbrev_tac `Vector (loc_list _ bl)` >> qabbrev_tac `locs = Vector (loc_list (93 + p.code_len) bl)` >>
+      `LENGTH bl = p.code_len` by simp [Abbr `bl`] >>
+      `loc_at locs p.code_len = 93 + p.code_len + SUM bl`
+        by (simp [loc_at_def, Abbr `locs`, length_def, sub_def, loc_list_len, loc_list_el] >> metis_tac [TAKE_LENGTH_ID]) >>
+      rewrite_tac [a64_words_def] >>
+      `~fits lk cov p` by simp [fits_def, loc_def] >> `~(loc_at locs p.code_len < 33554432)` by simp [] >>
+      asm_rewrite_tac [] >> simp [shared_nums_thm, goto_nums, p_step_def]) >>
+  `!nr i. i < p.code_len ==> LENGTH (n_block nr ft (\t. 0) lk cov p.code_len 0 i) = LENGTH (block nr (K 0) lk cov p 0 i)`
+    by (rpt strip_tac >>
+        `MAP enc (block nr (\t. 0) lk cov p 0 i) = MAP n2w (n_block nr ft (\t. 0) lk cov p.code_len 0 i)` by (irule block_nums >> simp []) >>
+        `K 0 = (\t : num. 0n)` by simp [FUN_EQ_THM] >> pop_assum SUBST1_TAC >> metis_tac [LENGTH_MAP]) >>
+  `n_near ft p.code_len lk cov = near lk cov p`
+    by (`SUM (GENLIST (\i. LENGTH (n_block T ft (\t. 0) lk cov p.code_len 0 i)) p.code_len) =
+         SUM (GENLIST (\i. LENGTH (block T (K 0) lk cov p 0 i)) p.code_len)` by (AP_TERM_TAC >> rw [GENLIST_FUN_EQ]) >>
+        simp [n_near_def, near_def]) >>
+  rewrite_tac [a64_nums_def, LET_THM] >> BETA_TAC >> asm_rewrite_tac [] >>
   qmatch_goalsub_abbrev_tac `Vector (loc_list _ bl)` >> qabbrev_tac `locs = Vector (loc_list (93 + p.code_len) bl)` >>
   `LENGTH bl = p.code_len` by simp [Abbr `bl`] >>
   `loc_at locs p.code_len = 93 + p.code_len + SUM bl`
     by (simp [loc_at_def, Abbr `locs`, length_def, sub_def, loc_list_len, loc_list_el] >> metis_tac [TAKE_LENGTH_ID]) >>
-  rewrite_tac [a64_words_def] >> reverse (Cases_on `p.code_len < 33554432`)
-  >- (`~fits lk cov p` by simp [fits_def, loc_def] >> `~(loc_at locs p.code_len < 33554432)` by simp [] >>
-      asm_rewrite_tac [] >> simp [shared_nums_thm, goto_nums, p_step_def]) >>
+  rewrite_tac [a64_words_def] >>
   `bl = GENLIST (blen lk cov p) p.code_len`
     by (qunabbrev_tac `bl` >> irule GENLIST_CONG >> reverse conj_tac >- simp [] >> qx_gen_tac `j` >> strip_tac >> simp [blen_def] >>
-        `MAP enc (block (\t. 0) lk cov p 0 j) = MAP n2w (n_block ft (\t. 0) lk cov p.code_len 0 j)` by (irule block_nums >> simp []) >>
-        `K 0 = (\t : num. 0n)` by simp [FUN_EQ_THM] >> pop_assum SUBST1_TAC >> metis_tac [LENGTH_MAP]) >>
+        simp []) >>
   `!t. t <= p.code_len ==> loc_at locs t = loc lk cov p t`
     by (rpt strip_tac >> `t < p.code_len + 1` by decide_tac >>
         qunabbrev_tac `locs` >> asm_simp_tac std_ss [loc_at_def, length_def, sub_def, loc_list_len, loc_list_el, LENGTH_GENLIST, loc_def] >>
@@ -92,10 +121,11 @@ Proof
   `fits lk cov p <=> loc_at locs p.code_len < 33554432 /\ EVERY (\l. l < 262144) bl` by (simp [fits_def, EVERY_GENLIST, loc_def]) >>
   `MAP n2w (GENLIST (\i. 4 * (loc_at locs i - 93)) p.code_len) = GENLIST (tab lk cov p) p.code_len`
     by (simp [MAP_GENLIST] >> irule GENLIST_CONG >> reverse conj_tac >- simp [] >> qx_gen_tac `j` >> strip_tac >> simp [tab_def]) >>
-  `MAP n2w (FLAT (GENLIST (\i. n_block ft (loc_at locs) lk cov p.code_len (loc_at locs i) i) p.code_len)) =
+  `MAP n2w (FLAT (GENLIST (\i. n_block (near lk cov p) ft (loc_at locs) lk cov p.code_len (loc_at locs i) i) p.code_len)) =
    FLAT (GENLIST (blk_words lk cov p) p.code_len)`
     by (simp [MAP_FLAT, MAP_GENLIST] >> AP_TERM_TAC >> irule GENLIST_CONG >> reverse conj_tac >- simp [] >> qx_gen_tac `j` >> strip_tac >> simp [blk_words_def] >>
-        `block (loc lk cov p) lk cov p (loc lk cov p j) j = block (loc_at locs) lk cov p (loc lk cov p j) j`
+        `block (near lk cov p) (loc lk cov p) lk cov p (loc lk cov p j) j =
+         block (near lk cov p) (loc_at locs) lk cov p (loc lk cov p j) j`
           by (irule block_cong >> simp []) >>
         simp [block_nums]) >>
   qpat_x_assum `fits _ _ _ <=> _` (fn th => rewrite_tac [th]) >>

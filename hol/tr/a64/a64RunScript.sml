@@ -81,8 +81,13 @@ Definition shared_def:
   shared = enter_code ++ status_code ++ reload_code ++ step_code ++ leave_code
 End
 
+(* Whether the whole function is under 1 MB with near branches, which then reach anywhere in it. *)
+Definition near_def:
+  near lk cov p <=> 93 + p.code_len + SUM (GENLIST (\i. LENGTH (block T (K 0) lk cov p 0 i)) p.code_len) < 2 ** 18
+End
+
 Definition blen_def:
-  blen lk cov p i = LENGTH (block (K 0) lk cov p 0 i)
+  blen lk cov p i = LENGTH (block (near lk cov p) (K 0) lk cov p 0 i)
 End
 
 (* Where the block for pc i starts. *)
@@ -100,7 +105,7 @@ Definition tab_def:
 End
 
 Definition blk_words_def:
-  blk_words lk cov p i = MAP enc (block (loc lk cov p) lk cov p (loc lk cov p i) i)
+  blk_words lk cov p i = MAP enc (block (near lk cov p) (loc lk cov p) lk cov p (loc lk cov p i) i)
 End
 
 Definition a64_words_def:
@@ -858,7 +863,7 @@ QED
 
 Theorem sub_block[local]:
   fits lk cov p /\ i < p.code_len ==>
-  sub_at (a64_words lk cov p) (loc lk cov p i) (MAP enc (block (loc lk cov p) lk cov p (loc lk cov p i) i))
+  sub_at (a64_words lk cov p) (loc lk cov p i) (MAP enc (block (near lk cov p) (loc lk cov p) lk cov p (loc lk cov p i) i))
 Proof
   rw [a64_words_def, sub_at_def] >>
   `?rest. FLAT (GENLIST (blk_words lk cov p) p.code_len) =
@@ -880,6 +885,21 @@ Theorem loc_bounds[local]:
 Proof
   strip_tac >> fs [fits_def, EVERY_GENLIST] >> `SUM (GENLIST (blen lk cov p) i) + blen lk cov p i <= SUM (GENLIST (blen lk cov p) p.code_len)`
     by metis_tac [sum_mono] >> fs [loc_def]
+QED
+
+(* With near branches, the whole code is under 1 MB. *)
+Theorem near_bounds[local]:
+  near lk cov p /\ i <= p.code_len ==> loc lk cov p i < 2 ** 18 /\ (i < p.code_len ==> loc lk cov p i + blen lk cov p i < 2 ** 18)
+Proof
+  strip_tac >>
+  `loc lk cov p p.code_len < 2 ** 18`
+    by (`blen lk cov p = (\i. LENGTH (block T (K 0) lk cov p 0 i))` by (rw [FUN_EQ_THM, blen_def] >> fs []) >>
+        fs [loc_def, near_def]) >>
+  `!j. j < p.code_len ==> loc lk cov p j + blen lk cov p j <= loc lk cov p p.code_len`
+    by (rw [loc_def] >>
+        `SUM (GENLIST (blen lk cov p) j) + blen lk cov p j <= SUM (GENLIST (blen lk cov p) p.code_len)` by metis_tac [sum_mono] >>
+        decide_tac) >>
+  Cases_on `i = p.code_len` >- fs [] >> `i < p.code_len` by decide_tac >> res_tac >> fs []
 QED
 
 (* ---- 84: the dispatch ---- *)
@@ -1030,10 +1050,14 @@ Proof
         >- (qexists_tac `ms` >> asm_rewrite_tac [relationTheory.RTC_REFL])
         >> irule table_jump >> metis_tac []) >>
   `code_safe cx p base (a64_words lk cov p) /\ low_base base` by metis_tac [safe, words_small, lay_low] >>
-  inst_mp (INST_TYPE [alpha |-> ``:'w``] block_correct) [`ms` |-> `ms1`, `loc` |-> `loc lk cov p`, `ws` |-> `a64_words lk cov p`] >>
+  inst_mp (INST_TYPE [alpha |-> ``:'w``] block_correct) [`ms` |-> `ms1`, `loc` |-> `loc lk cov p`, `ws` |-> `a64_words lk cov p`,
+                                                     `nr` |-> `near lk cov p`] >>
+  `near lk cov p ==> loc lk cov p s.pc + blen lk cov p s.pc < 2 ** 18 /\ !i. i < p.code_len ==> loc lk cov p i < 2 ** 18`
+    by (strip_tac >> `s.pc <= p.code_len` by decide_tac >> conj_tac >- metis_tac [near_bounds] >>
+        rpt strip_tac >> `i <= p.code_len` by decide_tac >> metis_tac [near_bounds]) >>
   impl_tac
-  >- (imp_res_tac loc_bounds >> fs [blen_def] >> conj_tac >- metis_tac [sub_block] >> rpt strip_tac >> imp_res_tac loc_bounds >>
-      fs []) >>
+  >- (rewrite_tac [GSYM blen_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> TRY (irule sub_block >> fs [] >> NO_TAC) >>
+      rpt strip_tac >> imp_res_tac loc_bounds >> fs []) >>
   rewrite_tac [path_post_def] >> disch_then (qx_choosel_then [`j`, `s1`, `ms2`] strip_assume_tac)
   >- (`s1.stat = Running` by fs [arrive_def] >> imp_res_tac run_fuel >> `s1.fuel < f` by fs [] >>
       `out cx p ms ms2` by metis_tac [out_same, out_trans] >>
@@ -1162,7 +1186,7 @@ QED
 (* An instruction that would fall off the end of the code is never in a block, so its own block only hands it over. *)
 Theorem last_falls_off:
   fetch p i = SOME ins /\ SND (tr_instr i ins) = XGoto t pc /\ p.code_len <= t ==>
-  block at_pc lk cov p h i = li2_code 17w (n2w i) ++ goto_at (h + 2) p_step
+  block nr at_pc lk cov p h i = li2_code 17w (n2w i) ++ goto_at (h + 2) p_step
 Proof
   strip_tac >> `~ok_ins p.code_len i ins` by (Cases_on `ins` >> fs [tr_instr_def, ok_ins_def]) >>
   `!k. path p k i = []` by (Cases >> rw [path_def]) >> simp [block_def]

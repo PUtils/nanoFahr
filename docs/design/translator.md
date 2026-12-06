@@ -13,7 +13,7 @@
   compiles the translation for a file yet; the four are compiled in the logic.
 - **Backend B**, NTL straight to Arm64: its run theorem is against the ARMv8 model (`a64_run_correct` in
   [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), and a proved program, `nftr`, writes its code out for a file
-  (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 11 to 19 times faster than `vm_fast`, through `nf_run_native` in
+  (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 12 to 27 times faster than `vm_fast`, through `nf_run_native` in
   the C API.
 
 The decisions at the end are open.**
@@ -339,9 +339,9 @@ registers across blocks or SIMD, as for NTL to NTL.
    state. `arm8_stepLib` steps the instruction from its bits with the fields left symbolic, so a lemma is a few lines. Proved:
    `add`, `sub`, `mul`, `umulh`, `lslv`, `lsrv`, `asrv`, `udiv`, `sdiv`, `and`, `orr`, `eor`, `mov`, `cmp` (with the flags it sets),
    `cset`, `csel`, `msub`, `sxtb`, `sxth`, `sxtw`, `movz`, `movk`, `adr`, `ldrb` and `strb` at a base plus an index register,
-   `ldrh`, `ldr w`, `ldrsw`, `ldr x`, `strh`, `str w` and `str x` there at an aligned address, `ldr x` and `str x` at a base plus an
-   immediate, `add`, `sub` and `subs` of a 12-bit immediate, `add` and `sub` on the stack pointer, `tst` for the three alignment
-   masks, and the branches `b`, `br`, `blr`, `ret`, `b.cond`, `cbz` and `cbnz`.
+   `ldrh`, `ldr w`, `ldr x`, `strh`, `str w` and `str x` there at any address, `ldrsw` there at an aligned address, `ldr x` and `str x`
+   at a base plus an immediate, `add`, `sub` and `subs` of a 12-bit immediate, `add` and `sub` on the stack pointer, `tst` for the
+   three alignment masks, and the branches `b`, `br`, `blr`, `ret`, `b.cond`, `cbz` and `cbnz`.
 2. `a64LowerScript.sml`: the register map (`vreg`), the state relation, and `alu_code_correct` for `NAlu`: its code, run from a
    state holding the VM state, ends holding the state `nop_eval` gives, with the memory, the fuel and every register outside the map
    unchanged. It covers every operation the backend translates (all but the checked `cadd`, `csub` and `cmul`).
@@ -394,15 +394,19 @@ What it assumes:
   instance's memory ends inside the address space. The code starts at least 128 MB below 2^55, and the hand-over and the return
   address are below it, which any user-space address is.
 - `inv_ok`: what else `vm_step` needs of memory, the bytecode for one, lies outside what this function writes.
-- `a64_ok`: the processor is in user mode, little-endian, with no exception pending. The stack alignment check and address tagging
-  can be on or off, as the system has them.
+- `a64_ok`: the processor is in user mode, little-endian, with no exception pending, and the alignment check on loads and stores
+  (`SCTLR_EL1.A`) off, as macOS and Linux run user programs. The stack alignment check and address tagging can be on or off, as the
+  system has them.
 - The status codes: 0 for `Running`, and not 0 for any other.
 
 It says nothing of the vector registers, which the model does not have and the code does not use.
 
-A direct branch reaches 128 MB, and a conditional one 1 MB. A program whose code would be 128 MB or more, or with a block of 1 MB or
-more, gets the shared code alone, which hands over every instruction. It is then slower than the interpreter, but the theorem holds
-for it as well.
+A direct branch reaches 128 MB, and a conditional one 1 MB. When the whole function is under 1 MB (`near`), a conditional branch
+goes straight to a block: a `jnz` is `cbnz` to its target, a `jr` tries each return address with `cmp` and `b.eq` to its block, and
+a `jnz` right after a compare of the register it tests (`ltu`, `eq`, `slt`) branches on the compare's flags. Otherwise a conditional
+branch jumps over a `b`, which reaches 128 MB. A compare with a constant below 4096 is one `cmp`; a larger one goes through x16. A
+program whose code would be 128 MB or more, or with a block of 1 MB or more, gets the shared code alone, which hands over every
+instruction. It is then slower than the interpreter, but the theorem holds for it as well.
 
 **The program that writes the code.** `nftr NAME < program.nfb > name.S` writes one function,
 `void NAME(nf_state *k, void (*step)(nf_state *))`, as `.long` words, for `nf_run_native`, which passes `nf_pk_step` as `step`. It is
@@ -425,31 +429,31 @@ written as HOL functions and turned into a CakeML program:
 `NFTR=hol/tr/a64/nftr/compiled/nftr bench/run_a64.sh` checks and times its code. On an M1 Pro the six programs in `bench/a64/` leave
 the VM's state at every fuel from 0 to 59, and the four workloads leave it at the end and at ten points out of fuel.
 `bench/a64/run_native.c` does the same for a program that calls the host, with the host's calls compared, and for instances whose code
-is not the code translated, with each of its bytes changed in turn. Seconds, best of 3, load 5, 2026-12-03:
+is not the code translated, with each of its bytes changed in turn. Seconds, best of 5, load 9, 2026-12-05, with the prototype run
+just before for comparison:
 
-| Workload | `vm_fast` | Arm64 (`nftr`) | Native C | Times `vm_fast` | Times C |
-|---|---|---|---|---|---|
-| sieve | 0.589 | 0.045 | 0.026 | 13.2 | 1.7 |
-| matmul | 0.683 | 0.037 | 0.009 | 18.6 | 4.1 |
-| fib | 0.980 | 0.072 | 0.030 | 13.6 | 2.4 |
-| hash | 0.598 | 0.052 | 0.051 | 11.5 | 1.0 |
+| Workload | `vm_fast` | Arm64 (`nftr`) | Arm64 (prototype) | Native C | Times `vm_fast` | Times C |
+|---|---|---|---|---|---|---|
+| sieve | 0.592 | 0.044 | 0.045 | 0.026 | 13.5 | 1.7 |
+| matmul | 0.673 | 0.025 | 0.025 | 0.009 | 27.1 | 2.8 |
+| fib | 0.949 | 0.047 | 0.054 | 0.029 | 20.4 | 1.6 |
+| hash | 0.587 | 0.051 | 0.051 | 0.051 | 11.5 | 1.0 |
 
-**What the proved code leaves out that the prototype has.** The proved code takes as long as the prototype's on sieve and hash, and 1.4
-to 1.5 times as long on matmul and fib. Each of these makes it slower than the prototype:
+The proved code is as fast as the prototype on sieve, matmul and hash, and faster on fib. Two measures brought it there: loads and stores proved at any address, so no alignment test (matmul and fib
+had taken a third longer with it), and the direct conditional branches above (fib had taken 1.4 times as long without them).
 
-- the fused compare and branch: here a compare sets its register, and the branch tests that register;
-- unaligned accesses of 2, 4 and 8 bytes, which are handed over here, after a test of the address on every such access;
-- shorter constants, which are one instruction below 2^16 here and four otherwise, and no address instruction for an access whose
-  offset is 0.
+An access whose offset is 0 checks and uses its base register itself; any other computes its address in x16 first.
+
+A constant is built as the prototype builds it (`lis_code`): its background is all ones when more of its four 16-bit halves are all
+ones than are zero, and 0 otherwise; `movn` or `movz` sets the first half that differs from the background, and `movk` each other
+one. A constant equal to its background is one `movn` or `movz`.
 
 **What the model and its library ask for that hardware does not.** `arm8_stepLib` gives its load and store theorems for aligned
-addresses only, though the model itself faults on an unaligned access only when `SCTLR.A` is set, as hardware does. A VM access can
-be at any address. So a wider access tests its address (`tst`, `b.ne`, two instructions) and takes the proved aligned path when it
-is aligned, and otherwise hands the instruction over to `vm_step`, as a failed bounds check does, so the unaligned case needs no
-proof of its own beyond the hand-over's; a path of byte accesses, proved from the byte lemmas, can replace the hand-over if programs
-need unaligned accesses to be fast. The instance's memory starts 8-aligned, so the VM address decides. The other way is to prove the
-unaligned accesses from the model's `Mem` and `write'Mem` directly, with `SCTLR_EL1.A` off among the conditions: no test in the
-code, a larger proof. `arm8_stepLib` also evaluates loads and stores with the stack alignment check off (`SCTLR_EL1.SA0`), and
+addresses only, though the model itself faults on an unaligned access only when `SCTLR.A` is set, or for an atomic or ordered
+access, as hardware does. A VM access can be at any address. So `a64StepScript.sml` evaluates the model's `Mem` and `write'Mem` for
+an access at any address itself, with `SCTLR_EL1.A` off among the conditions (`a64_ok`), and the code has no alignment test. An
+earlier version tested the address (`tst`, `b.ne`) and handed an unaligned access over to `vm_step`; on matmul and fib that test cost
+a third of the time. `arm8_stepLib` also evaluates loads and stores with the stack alignment check off (`SCTLR_EL1.SA0`), and
 branches with address tagging off (`TCR_EL1.TBI0` and `TBI1`), and systems run programs with both on. So `a64StepScript.sml`
 evaluates those instructions from the model's definitions itself. The check is made only when the base is the stack pointer, which
 it never is here. Tagging changes a branch's target only when its top byte or bit 55 is set, so each branch lemma asks for a target
