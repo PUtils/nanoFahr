@@ -204,7 +204,34 @@ In `hol/tr/ia32/`, in backend B's layers, after `ia32ModelScript.sml`, which loa
    `step` does to the control block and the instance and keeps the frame. The run is a sequence of `X86_NEXT` steps and steps of
    the host, each the call of step.
 
-`ia32Emit` and `nftr/`, the function's bytes for a file and the program that writes them, are next.
+9. `ia32EmitScript.sml`: `ia32_image p`, the function's bytes and then the `jr` table's words, which is what `ia32_run_correct`
+   asks to be in memory from the function's start. `ia32_image_eval` is the same with the blocks' offsets computed once.
+   `emit/ia32EmitLib.sml` evaluates it in the logic for a .nfb file: the bytes it writes are the right side of a theorem
+   `ia32_image (loaded_prog f im) = [...]`, where `parse` accepts f as im. Backend B's nftr is a program compiled in the logic; this
+   evaluation is not one, and takes from seconds to about a minute for each file of `bench/programs`.
+
+## Running it
+
+`bench/ia32/run.sh` writes the code for `bench/a64`'s tests and `bench/programs` and runs it in a qemu-system-i386 guest. The guest,
+`bench/ia32/guest.c`, is a freestanding multiboot kernel. It calls the image's start with a control block, registers and memory laid
+out as `nf_vm.c` lays them out, and a step that sends the state to the host over the serial line. On the host, `bench/ia32/run.c`
+does each step with `nf_step`, which is `vm.pnk`'s step: the step that `ia32_run_correct` takes as given. When the function returns,
+the host compares the whole final state with `nf_run_slow` on the same file and fuel: pc, fuel, status, halt value, registers and
+memory. A changed immediate in an image makes the comparison fail.
+
+Every program matches at every fuel from 0 to 59. Each of `bench/programs` also matches at a fuel of 10^9, enough to finish:
+
+| Program | Ends | Hand-overs in the full run |
+|---|---|---|
+| mem, div, jrbad, end | MemFault, DivZero, BadPc, BadPc | 5 at fuel 59 |
+| jrmid, loop, host | halted | 5, 6, 5 at fuel 59 |
+| fib | halted, 9227465 | 1 |
+| sieve | halted, 6542 | 1 |
+| hash | halted | 1 |
+| matmul | halted, 1084258 | 1 |
+
+In the tests the hand-overs are the instructions the backend leaves to the step: divisions, host calls, the trap or halt that ends
+the run. In the four workloads the only hand-over is the final halt: everything else runs as the backend's own code.
 
 What the run theorem will ask of the processor, beyond what the model states: the code's bytes are in memory readable and executable
 and are never written, and the instruction cache agrees with memory on them when the function is called. Then `X86_NEXT_REL` from any
