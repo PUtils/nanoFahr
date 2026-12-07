@@ -1,0 +1,410 @@
+(* The NTL backend for 32-bit ARM (docs/design/translator-armv6k.md): where the VM's registers live, the code of each integer
+   operation, and one lemma per operation, that its code, run from a state holding the VM state, ends holding the state the
+   operation leaves (nop_eval in ntlScript.sml).
+
+   The 16 VM registers are 64 bits each and ARM mode has 13 general registers of 32, so the VM's registers stay in the instance's
+   register block, at r4: register j is the eight bytes at r4 + 8j, little-endian. An operation loads its operands with ldrd into
+   r0:r1 and r2:r3, computes into r0:r1, and stores r0:r1 with strd. *)
+Theory arm32Ops
+Ancestors
+  machine ntl arm32Step
+Libs
+  wordsLib blastLib
+
+(* ---- Where the VM's registers live ---- *)
+
+(* Byte k of VM register j is at base + 8j + k. *)
+Definition regs_at_def:
+  regs_at (m : word32 -> word8) (base : word32) (r : num -> word64) <=>
+    !j k. j < 16 /\ k < 8 ==> m (base + n2w (8 * j + k)) = byte_of (r j) k
+End
+
+Definition in_block_def:
+  in_block (base : word32) x <=> ?n. n < 128 /\ x = base + n2w n
+End
+
+Definition arm32_next_def:
+  arm32_next ms ms' <=> NextStateARM ms = SOME ms'
+End
+
+Definition code_at_def:
+  code_at m a [] = T /\
+  code_at m a (ci :: cs) = (word_at m a (enc ci) /\ code_at m (a + 4w) cs)
+End
+
+(* What an operation's code leaves alone: every register but the pc and the scratch registers r0 to r3 and r12, and the memory
+   outside the register block. *)
+Definition arm32_keeps_def:
+  arm32_keeps base ms ms' <=>
+    arm32_ok ms' /\
+    (!n. n <> RName_PC /\ n <> RName_0usr /\ n <> RName_1usr /\ n <> RName_2usr /\ n <> RName_3usr /\ n <> RName_12usr ==>
+         ms'.REG n = ms.REG n) /\
+    (!x. ~in_block base x ==> ms'.MEM x = ms.MEM x)
+End
+
+(* ---- The code ---- *)
+
+Definition ldrd0_def:
+  ldrd0 (j : num) = (14w : word4, Load (LoadDual (T, T, F, 0w, 1w, 4w, immediate_form2 (w2w (n2w (8 * j) : word8)))))
+End
+
+Definition ldrd2_def:
+  ldrd2 (j : num) = (14w : word4, Load (LoadDual (T, T, F, 2w, 3w, 4w, immediate_form2 (w2w (n2w (8 * j) : word8)))))
+End
+
+Definition strd0_def:
+  strd0 (j : num) = (14w : word4, Store (StoreDual (T, T, F, 0w, 1w, 4w, immediate_form2 (w2w (n2w (8 * j) : word8)))))
+End
+
+(* Data processing with registers: opcode, set flags, d, n, m. *)
+Overload dp = ``\opc s d n m. (14w : word4, Data (Register (opc, s, d, n, m, SRType_LSL, 0)))``
+
+(* NAlu f a b c: the operands loaded, the computation, the result stored. Shifts, mulhu and the checked operations are handed
+   over for now, so they have no code here. *)
+Definition alu_mid_def:
+  alu_mid f =
+    case f of
+    | Add => SOME [dp 4w T 0w 0w 2w; dp 5w F 1w 1w 3w]
+    | Sub => SOME [dp 2w T 0w 0w 2w; dp 6w F 1w 1w 3w]
+    | And => SOME [dp 0w F 0w 0w 2w; dp 0w F 1w 1w 3w]
+    | Or => SOME [dp 12w F 0w 0w 2w; dp 12w F 1w 1w 3w]
+    | Xor => SOME [dp 1w F 0w 0w 2w; dp 1w F 1w 1w 3w]
+    | Ltu => SOME [(14w, Data (TestCompareRegister (2w, 0w, 2w, SRType_LSL, 0))); dp 6w T 12w 1w 3w;
+                   (14w, Data (Move (F, F, 0w, 0w))); (3w, Data (Move (F, F, 0w, 1w))); (14w, Data (Move (F, F, 1w, 0w)))]
+    | Slt => SOME [(14w, Data (TestCompareRegister (2w, 0w, 2w, SRType_LSL, 0))); dp 6w T 12w 1w 3w;
+                   (14w, Data (Move (F, F, 0w, 0w))); (11w, Data (Move (F, F, 0w, 1w))); (14w, Data (Move (F, F, 1w, 0w)))]
+    | Eq => SOME [(14w, Data (TestCompareRegister (2w, 0w, 2w, SRType_LSL, 0)));
+                  (0w, Data (TestCompareRegister (2w, 1w, 3w, SRType_LSL, 0)));
+                  (14w, Data (Move (F, F, 0w, 0w))); (0w, Data (Move (F, F, 0w, 1w))); (14w, Data (Move (F, F, 1w, 0w)))]
+    | _ => NONE
+End
+
+Definition alu_code_def:
+  alu_code f a b c = OPTION_MAP (\mid. [ldrd0 b; ldrd2 c] ++ mid ++ [strd0 a]) (alu_mid f)
+End
+
+(* ---- Addresses in the register block ---- *)
+
+Theorem w2w_off[local]:
+  j < 16 ==> (w2w (n2w (8 * j) : word8) : word32) = n2w (8 * j)
+Proof
+  strip_tac >> `8 * j < 256` by decide_tac >> simp [wordsTheory.w2w_def, wordsTheory.w2n_n2w]
+QED
+
+Theorem addr_off[local]:
+  j < 16 ==> (!(base : word32) i. w2w (n2w (8 * j) : word8) + base + n2w i = base + n2w (8 * j + i)) /\
+             (!(base : word32). w2w (n2w (8 * j) : word8) + base = base + n2w (8 * j))
+Proof
+  strip_tac >> `(w2w (n2w (8 * j) : word8) : word32) = n2w (8 * j)` by (`8 * j < 256` by decide_tac >> simp [wordsTheory.w2w_def, wordsTheory.w2n_n2w]) >>
+  asm_rewrite_tac [GSYM wordsTheory.word_add_n2w] >>
+  simp_tac bool_ss [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM]
+QED
+
+Theorem aligned_off:
+  aligned 2 (base : word32) /\ j < 16 ==> aligned 2 (w2w (n2w (8 * j) : word8) + base)
+Proof
+  rpt strip_tac >> `(w2w (n2w (8 * j) : word8) : word32) = n2w (8 * j)` by (`8 * j < 256` by decide_tac >> simp [wordsTheory.w2w_def, wordsTheory.w2n_n2w]) >>
+  asm_rewrite_tac [] >>
+  `(n2w (8 * j) : word32) = 8w * n2w j` by simp [wordsTheory.word_mul_n2w] >> pop_assum SUBST1_TAC >>
+  fs [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC
+QED
+
+Theorem aligned4:
+  aligned 2 (x : word32) ==> aligned 2 (x + 4w)
+Proof
+  rw [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC
+QED
+
+Theorem aligned_add:
+  aligned 2 (x : word32) ==> (aligned 2 (x + y) <=> aligned 2 y)
+Proof
+  rw [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC
+QED
+
+Theorem aligned_lits[local]:
+  aligned 2 (4w : word32) /\ aligned 2 (8w : word32) /\ aligned 2 (12w : word32) /\ aligned 2 (16w : word32) /\
+  aligned 2 (20w : word32) /\ aligned 2 (24w : word32) /\ aligned 2 (28w : word32) /\ aligned 2 (32w : word32) /\
+  aligned 2 (36w : word32) /\ aligned 2 (40w : word32) /\ aligned 2 (44w : word32) /\ aligned 2 (48w : word32)
+Proof
+  EVAL_TAC
+QED
+
+(* Two bytes of the register block are at the same address only when they are the same byte. *)
+Theorem off_eq[local]:
+  a < 16 /\ j < 16 /\ k < 8 ==>
+  (!i. i < 8 ==> ((base : word32) + n2w (8 * a + i) = base + n2w (8 * j + k) <=> a = j /\ i = k)) /\
+  ((base : word32) + n2w (8 * a) = base + n2w (8 * j + k) <=> a = j /\ k = 0)
+Proof
+  strip_tac >> `8 * a < 4294967296 /\ 8 * j + k < 4294967296` by decide_tac >>
+  rpt conj_tac >> rpt strip_tac >>
+  rewrite_tac [wordsTheory.WORD_EQ_ADD_LCANCEL, wordsTheory.n2w_11, wordsTheory.dimword_32] >>
+  TRY (`8 * a + i < 4294967296` by decide_tac) >> asm_simp_tac std_ss [arithmeticTheory.LESS_MOD] >> TRY intLib.COOPER_TAC
+QED
+
+Theorem off_eq0[local]:
+  a < 16 /\ j < 16 ==>
+  (!i. i < 8 ==> ((base : word32) + n2w (8 * a + i) = base + n2w (8 * j) <=> a = j /\ i = 0)) /\
+  ((base : word32) + n2w (8 * a) = base + n2w (8 * j) <=> a = j)
+Proof
+  strip_tac >> `8 * a < 4294967296 /\ 8 * j < 4294967296` by decide_tac >> rpt conj_tac >> rpt strip_tac >>
+  rewrite_tac [wordsTheory.WORD_EQ_ADD_LCANCEL, wordsTheory.n2w_11, wordsTheory.dimword_32] >>
+  TRY (`8 * a + i < 4294967296` by decide_tac) >> asm_simp_tac std_ss [arithmeticTheory.LESS_MOD] >> TRY intLib.COOPER_TAC
+QED
+
+Theorem in_block_off[local]:
+  a < 16 ==> (!i. i < 8 ==> in_block base (base + n2w (8 * a + i))) /\ in_block base (base + n2w (8 * a))
+Proof
+  rw [in_block_def] >- (qexists_tac `8 * a + i` >> simp []) >> qexists_tac `8 * a` >> simp []
+QED
+
+Theorem in_block_off2[local]:
+  a < 16 ==> (!i. i < 8 ==> in_block base (n2w (8 * a + i) + base)) /\ in_block base (n2w (8 * a) + base)
+Proof
+  rw [in_block_def]
+  >- (qexists_tac `8 * a + i` >> simp [wordsTheory.WORD_ADD_COMM])
+  >> qexists_tac `8 * a` >> simp [wordsTheory.WORD_ADD_COMM]
+QED
+
+(* ---- Loading and storing a VM register ---- *)
+
+Theorem regs_at_bytes[local]:
+  !m base r j. regs_at m base r /\ j < 16 ==>
+    m (base + n2w (8 * j)) = byte_of (r j) 0 /\ m (base + n2w (8 * j + 1)) = byte_of (r j) 1 /\
+    m (base + n2w (8 * j + 2)) = byte_of (r j) 2 /\ m (base + n2w (8 * j + 3)) = byte_of (r j) 3 /\
+    m (base + n2w (8 * j + 4)) = byte_of (r j) 4 /\ m (base + n2w (8 * j + 5)) = byte_of (r j) 5 /\
+    m (base + n2w (8 * j + 6)) = byte_of (r j) 6 /\ m (base + n2w (8 * j + 7)) = byte_of (r j) 7
+Proof
+  rpt gen_tac >> rewrite_tac [regs_at_def] >> strip_tac >> rpt conj_tac >>
+  map_every (fn k => TRY (first_assum (qspecl_then [`j`, k] (mp_tac o REWRITE_RULE [arithmeticTheory.ADD_0])) >>
+                          impl_tac >- simp [] >> disch_then ACCEPT_TAC))
+    [`0`, `1`, `2`, `3`, `4`, `5`, `6`, `7`]
+QED
+
+Theorem regs_at_gen[local]:
+  regs_at m base r ==>
+  (!j k. j < 16 /\ k < 8 ==> m (base + n2w (8 * j + k)) = byte_of (r j) k) /\
+  (!j. j < 16 ==> m (base + n2w (8 * j)) = byte_of (r j) 0)
+Proof
+  rewrite_tac [regs_at_def] >> strip_tac >> conj_tac >> rpt strip_tac >-
+  (first_assum irule >> asm_rewrite_tac []) >>
+  first_assum (qspecl_then [`j`, `0`] (mp_tac o REWRITE_RULE [arithmeticTheory.ADD_0])) >>
+  impl_tac >- simp [] >> disch_then ACCEPT_TAC
+QED
+
+Theorem ldrd0_pair:
+  !ms. arm32_ok ms /\ b < 16 /\ regs_at ms.MEM (ms.REG RName_4usr) r /\ aligned 2 (ms.REG RName_4usr) /\
+       word_at ms.MEM (ms.REG RName_PC) (enc (ldrd0 b)) ==>
+       NextStateARM ms = SOME (ms with <| CurrentCondition := 14w; Encoding := Encoding_ARM;
+         REG := ms.REG⦇RName_PC ↦ ms.REG RName_PC + 4w; RName_1usr ↦ (63 >< 32) (r b); RName_0usr ↦ (31 >< 0) (r b)⦈;
+         undefined := F |>)
+Proof
+  rpt strip_tac >> drule_all aligned_off >> strip_tac >>
+  mp_tac (Q.SPEC `ms` (Q.INST [`imm` |-> `n2w (8 * b)`] step_ldrd0)) >>
+  impl_tac >- fs [ldrd0_def] >>
+  drule addr_off >> strip_tac >> asm_rewrite_tac [] >>
+  drule_all regs_at_bytes >> strip_tac >> asm_rewrite_tac [] >> strip_tac >> rw [armTheory.arm_state_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >>
+  rw [machineTheory.byte_of_def] >> TRY BBLAST_TAC
+QED
+
+Theorem ldrd2_pair:
+  !ms. arm32_ok ms /\ b < 16 /\ regs_at ms.MEM (ms.REG RName_4usr) r /\ aligned 2 (ms.REG RName_4usr) /\
+       word_at ms.MEM (ms.REG RName_PC) (enc (ldrd2 b)) ==>
+       NextStateARM ms = SOME (ms with <| CurrentCondition := 14w; Encoding := Encoding_ARM;
+         REG := ms.REG⦇RName_PC ↦ ms.REG RName_PC + 4w; RName_3usr ↦ (63 >< 32) (r b); RName_2usr ↦ (31 >< 0) (r b)⦈;
+         undefined := F |>)
+Proof
+  rpt strip_tac >> drule_all aligned_off >> strip_tac >>
+  mp_tac (Q.SPEC `ms` (Q.INST [`imm` |-> `n2w (8 * b)`] step_ldrd2)) >>
+  impl_tac >- fs [ldrd2_def] >>
+  drule addr_off >> strip_tac >> asm_rewrite_tac [] >>
+  drule_all regs_at_bytes >> strip_tac >> asm_rewrite_tac [] >> strip_tac >> rw [armTheory.arm_state_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >>
+  rw [machineTheory.byte_of_def] >> TRY BBLAST_TAC
+QED
+
+Theorem strd0_pair:
+  !ms. arm32_ok ms /\ a < 16 /\ regs_at ms.MEM (ms.REG RName_4usr) r /\ aligned 2 (ms.REG RName_4usr) /\
+       word_at ms.MEM (ms.REG RName_PC) (enc (strd0 a)) ==>
+       ?m'. NextStateARM ms = SOME (ms with <| CurrentCondition := 14w; Encoding := Encoding_ARM; MEM := m';
+              REG := ms.REG⦇RName_PC ↦ ms.REG RName_PC + 4w⦈; undefined := F |>) /\
+            regs_at m' (ms.REG RName_4usr) ((a =+ (ms.REG RName_1usr @@ ms.REG RName_0usr)) r) /\
+            (!x. ~in_block (ms.REG RName_4usr) x ==> m' x = ms.MEM x)
+Proof
+  rpt strip_tac >> drule_all aligned_off >> strip_tac >>
+  mp_tac (Q.SPEC `ms` (Q.INST [`imm` |-> `n2w (8 * a)`] step_strd0)) >>
+  impl_tac >- fs [strd0_def] >>
+  drule addr_off >> strip_tac >> asm_rewrite_tac [] >> strip_tac >>
+  qmatch_asmsub_abbrev_tac `arm_state_MEM_fupd (K mm)` >> qexists_tac `mm` >> rpt conj_tac >|
+  [asm_simp_tac (srw_ss()) [armTheory.arm_state_component_equality],
+   qunabbrev_tac `mm` >> drule regs_at_gen >> strip_tac >> rewrite_tac [regs_at_def] >> rpt strip_tac >>
+   Cases_on `a = j` >| [
+     `k = 0 \/ k = 1 \/ k = 2 \/ k = 3 \/ k = 4 \/ k = 5 \/ k = 6 \/ k = 7` by decide_tac >>
+     rpt BasicProvers.VAR_EQ_TAC >>
+     asm_simp_tac std_ss [arithmeticTheory.ADD_0, off_eq, off_eq0, combinTheory.APPLY_UPDATE_THM] >>
+     simp [machineTheory.byte_of_def] >> TRY BBLAST_TAC,
+     asm_simp_tac std_ss [off_eq, combinTheory.APPLY_UPDATE_THM]],
+   qunabbrev_tac `mm` >> rpt strip_tac >> simp_tac std_ss [combinTheory.APPLY_UPDATE_THM] >>
+   rpt (IF_CASES_TAC >- gvs [in_block_off, in_block_off2]) >> simp []]
+QED
+
+(* ---- Running code ---- *)
+
+val _ = augment_srw_ss [rewrites [combinTheory.APPLY_UPDATE_THM]];
+
+(* One step of the code: lem gives, for the state X the goal has reached, the step to the next state. *)
+fun step lem (asl, g) =
+  let val count_conv = QUANT_CONV (LAND_CONV (RATOR_CONV (RATOR_CONV (RAND_CONV numLib.num_CONV))))
+      fun go (asl, g) =
+        let val X = rand (find_term (fn t => is_comb t andalso is_const (rator t) andalso
+                                             fst (dest_const (rator t)) = "NextStateARM") g) in
+          (mp_tac (lem X) >> impl_tac
+           >- (rpt conj_tac >> ((fs [arm32_ok_def, aligned4, aligned_add, aligned_lits] >> NO_TAC) ORELSE
+                                (fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, COND_RAND] >> NO_TAC))) >>
+           strip_tac >> asm_simp_tac (srw_ss()) []) (asl, g)
+        end
+  in (TRY (CONV_TAC count_conv) >>
+      rewrite_tac [arithmeticTheory.NRC, arm32_next_def] >> simp_tac bool_ss [PULL_EXISTS] >> go) (asl, g) end;
+
+fun at th = fn X => SPEC X th;
+
+(* ---- 64-bit arithmetic on pairs of words ---- *)
+
+Theorem awc_fst:
+  !a b c. FST (add_with_carry (a, b, c)) = a + b + (if c then 1w else 0w)
+Proof
+  rw [wordsTheory.add_with_carry_def] >> simp [GSYM wordsTheory.word_add_n2w]
+QED
+
+Theorem awc_ovf:
+  !a b c. SND (SND (add_with_carry (a, b, c))) <=>
+          (word_msb a <=> word_msb b) /\ (word_msb a <=/=> word_msb (a + b + (if c then 1w else 0w)))
+Proof
+  rw [wordsTheory.add_with_carry_def] >> simp [GSYM wordsTheory.word_add_n2w]
+QED
+
+Theorem awc_carry:
+  !a b : word32 c. FST (SND (add_with_carry (a, b, c))) <=> 4294967296 <= w2n a + w2n b + (if c then 1 else 0)
+Proof
+  rw [wordsTheory.add_with_carry_def, wordsTheory.w2n_n2w, arithmeticTheory.X_MOD_Y_EQ_X, arithmeticTheory.NOT_LESS]
+QED
+
+Theorem mod_lt[local]:
+  !A B N. A < N /\ B < N ==> ((A + B) MOD N < A <=> N <= A + B)
+Proof
+  rpt strip_tac >> Cases_on `A + B < N` >- simp [arithmeticTheory.LESS_MOD] >>
+  `0 < N /\ N <= A + B /\ A + B - N < N` by decide_tac >>
+  `(A + B) MOD N = A + B - N` by (qspecl_then [`A + B`, `N`] mp_tac arithmeticTheory.SUB_MOD >> simp [arithmeticTheory.LESS_MOD]) >>
+  simp []
+QED
+
+Theorem carry_add:
+  !a b : word32. FST (SND (add_with_carry (a, b, F))) <=> a + b <+ a
+Proof
+  Cases >> Cases >> fs [awc_carry, wordsTheory.WORD_LO, wordsTheory.word_add_n2w, wordsTheory.w2n_n2w, mod_lt]
+QED
+
+Theorem carry_sub:
+  !a b : word32 c. FST (SND (add_with_carry (a, ~b, c))) <=> if c then b <=+ a else b <+ a
+Proof
+  Cases >> Cases >> Cases >>
+  fs [awc_carry, wordsTheory.word_1comp_n2w, wordsTheory.WORD_LS, wordsTheory.WORD_LO, wordsTheory.w2n_n2w] >> decide_tac
+QED
+
+(* The flags sbcs leaves, read as a signed comparison of the high words, and 64-bit comparisons in halves. Bit-blasting the
+   64-bit forms directly is too slow, so the code's results are reduced to these. *)
+Theorem sbc_lt:
+  !a b : word32 c. (word_bit 31 (a + ~b + (if c then 1w else 0w)) <=>
+     ((word_msb a <=> word_msb (~b)) /\ (word_msb a <=/=> word_msb (a + ~b + (if c then 1w else 0w))))) <=>
+     ~(a < b \/ (a = b /\ ~c))
+Proof
+  simp_tac (srw_ss()) [wordsTheory.word_bit_def] >> rpt gen_tac >> Cases_on `c` >> simp_tac std_ss [] >> BBLAST_TAC
+QED
+
+Theorem lt_pair:
+  !x y : word64. x < y <=> ((63 >< 32) x : word32) < (63 >< 32) y \/
+                           (((63 >< 32) x : word32) = (63 >< 32) y /\ ((31 >< 0) x : word32) <+ (31 >< 0) y)
+Proof
+  BBLAST_TAC
+QED
+
+Theorem eq_pair:
+  !x y : word64. (x = y) <=> ((63 >< 32) x : word32) = (63 >< 32) y /\ ((31 >< 0) x : word32) = (31 >< 0) y
+Proof
+  BBLAST_TAC
+QED
+
+val arith_rws = [alu_eval_def, awc_fst, awc_ovf, carry_add, carry_sub, wordsTheory.ADD_WITH_CARRY_SUB, wordsTheory.word_bit_def];
+val arith_tac = rpt (pop_assum kall_tac) >> simp arith_rws >> rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC;
+
+val slt_tac =
+  rpt (pop_assum kall_tac) >>
+  simp_tac std_ss [alu_eval_def, awc_fst, awc_ovf, carry_sub, sbc_lt, lt_pair, wordsTheory.WORD_NOT_LOWER_EQUAL] >>
+  rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC;
+
+val eq_tac =
+  rpt (pop_assum kall_tac) >> simp_tac (srw_ss()) [alu_eval_def, COND_RAND] >>
+  CONV_TAC (DEPTH_CONV (fn t => if is_eq t andalso type_of (lhs t) = ``:word64`` andalso not (wordsSyntax.is_word_concat (lhs t))
+                                then ISPECL [lhs t, rhs t] eq_pair else NO_CONV t)) >>
+  rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC;
+
+(* ---- Each operation ---- *)
+
+(* The goal for operation f, with its code k instructions long. *)
+fun op_goal f = ``!ms s a b c.
+  a < 16 /\ b < 16 /\ c < 16 /\ arm32_ok ms /\ regs_at ms.MEM (ms.REG RName_4usr) s.regs /\ aligned 2 (ms.REG RName_4usr) /\
+  code_at ms.MEM (ms.REG RName_PC) (THE (alu_code ^f a b c)) ==>
+  ?ms'. NRC arm32_next (LENGTH (THE (alu_code ^f a b c))) ms ms' /\
+        ms'.REG RName_PC = ms.REG RName_PC + n2w (4 * LENGTH (THE (alu_code ^f a b c))) /\
+        arm32_keeps (ms.REG RName_4usr) ms ms' /\
+        regs_at ms'.MEM (ms.REG RName_4usr) (set_reg s.regs a (alu_eval ^f (s.regs b) (s.regs c)))``;
+
+Theorem regs_at_imp[local]:
+  x = y ==> regs_at m base ((a =+ x) r) ==> regs_at m base ((a =+ y) r)
+Proof
+  rpt strip_tac >> BasicProvers.VAR_EQ_TAC >> first_assum ACCEPT_TAC
+QED
+
+Theorem regs_at_cong[local]:
+  regs_at m base ((a =+ x) r) /\ x = y ==> regs_at m base ((a =+ y) r)
+Proof
+  rpt strip_tac >> BasicProvers.VAR_EQ_TAC >> first_assum ACCEPT_TAC
+QED
+
+val ld = [at (Q.INST [`r` |-> `s.regs`] ldrd0_pair), at (Q.INST [`r` |-> `s.regs`, `b` |-> `c`] ldrd2_pair)];
+val st = at (Q.INST [`r` |-> `s.regs`] strd0_pair);
+
+fun op_tac_v vtac mids =
+  rpt gen_tac >> strip_tac >> fs [alu_code_def, alu_mid_def, code_at_def] >>
+  map_every step (ld @ map at mids @ [st]) >>
+  simp [arithmeticTheory.NRC] >> rpt conj_tac >>
+  TRY (simp [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.word_add_n2w] >> NO_TAC) >>
+  TRY (rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, combinTheory.APPLY_UPDATE_THM] >> NO_TAC) >>
+  TRY (rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, COND_RAND, combinTheory.APPLY_UPDATE_THM] >> NO_TAC) >>
+  TRY (qpat_x_assum `regs_at m' _ _` mp_tac >> simp [machineTheory.set_reg_def] >>
+       match_mp_tac regs_at_imp >> vtac);
+val op_tac = op_tac_v arith_tac;
+
+Theorem add_correct = prove (op_goal ``Add``, op_tac [step_adds, step_adc]);
+Theorem sub_correct = prove (op_goal ``Sub``, op_tac [step_subs, step_sbc]);
+Theorem and_correct = prove (op_goal ``And``, op_tac [step_and0, step_and1]);
+Theorem or_correct = prove (op_goal ``Or``, op_tac [step_orr0, step_orr1]);
+Theorem xor_correct = prove (op_goal ``Xor``, op_tac [step_eor0, step_eor1]);
+Theorem ltu_correct = prove (op_goal ``Ltu``, op_tac [step_cmp02, step_sbcs12, step_mov0_0, step_movcc, step_mov1_0]);
+Theorem slt_correct = prove (op_goal ``Slt``, op_tac_v slt_tac [step_cmp02, step_sbcs12, step_mov0_0, step_movlt, step_mov1_0]);
+Theorem eq_correct = prove (op_goal ``Eq``, op_tac_v eq_tac [step_cmp02, step_cmpeq13, step_mov0_0, step_moveq, step_mov1_0]);
+
+(* Every operation with code here: run from a state holding the VM state, its code ends holding the state the operation leaves.
+   The others are handed over. *)
+Theorem alu_code_correct:
+  !f a b c ms s.
+    IS_SOME (alu_code f a b c) /\ a < 16 /\ b < 16 /\ c < 16 /\ arm32_ok ms /\
+    regs_at ms.MEM (ms.REG RName_4usr) s.regs /\ aligned 2 (ms.REG RName_4usr) /\
+    code_at ms.MEM (ms.REG RName_PC) (THE (alu_code f a b c)) ==>
+    ?ms'. NRC arm32_next (LENGTH (THE (alu_code f a b c))) ms ms' /\
+          ms'.REG RName_PC = ms.REG RName_PC + n2w (4 * LENGTH (THE (alu_code f a b c))) /\
+          arm32_keeps (ms.REG RName_4usr) ms ms' /\
+          regs_at ms'.MEM (ms.REG RName_4usr) (set_reg s.regs a (alu_eval f (s.regs b) (s.regs c)))
+Proof
+  rpt strip_tac >> Cases_on `f` >> TRY (fs [alu_code_def, alu_mid_def] >> NO_TAC) >>
+  FIRST (map (fn th => drule_all th >> disch_then ACCEPT_TAC)
+    [add_correct, sub_correct, and_correct, or_correct, xor_correct, ltu_correct, slt_correct, eq_correct])
+QED
