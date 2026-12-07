@@ -1,10 +1,12 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Backend W: NTL to WebAssembly</h1>
 
-**Status: 2026-12-06. Started. The WebAssembly semantics is written ([`hol/tr/wasm/wasmCoreScript.sml`](../../hol/tr/wasm/wasmCoreScript.sml)),
-and the code for NTL's integer operations is proved against it (`int_op_correct` in
-[`wasmLowerScript.sml`](../../hol/tr/wasm/wasmLowerScript.sml)), with no cheats or oracles. 200 random modules of the subset give the
-same outcome under node and under the semantics. Blocks, the dispatch, the hand-over and the run theorem are not done. Nothing
-writes code yet.**
+**Status: 2026-12-07. The translation is written and proved end to end against the WebAssembly semantics
+([`hol/tr/wasm/wasmCoreScript.sml`](../../hol/tr/wasm/wasmCoreScript.sml)), with no cheats or oracles: `wasm_run_correct` in
+[`wasmRunScript.sml`](../../hol/tr/wasm/wasmRunScript.sml) says that invoking the function with the control block's address runs
+the machine as `run` does, for any program, any fuel and any choice of blocks. `wasm_module`
+([`wasmEmitScript.sml`](../../hol/tr/wasm/wasmEmitScript.sml)) encodes the function as a binary module. The four benchmarks'
+modules, evaluated in HOL and run under node with `web/`'s C VM as the hand-over, agree with `nfrun` on 310 runs each, and run 3 to
+6 times faster than it. The binary encoder is not proved, and nothing outside HOL writes a module for a file yet.**
 
 Backend B takes NTL ([translator.md](translator.md)) straight to Arm64, proved against the L3 model of Armv8. Backend W does the
 same for WebAssembly, so that a web page runs a program as native code made for it, proved, instead of the tested C VM in `web/`.
@@ -21,16 +23,16 @@ semantics is written here, and trusted, as the GPU backends' models of MSL, SPIR
 2. **The engine runs the module by the specification.** A browser's WebAssembly engine, or wasmtime, stands where the CPU stands
    for backend B. Its bugs are below the line, as the CPU's are.
 3. **The hand-over import does one machine step.** The code imports `step` and calls it with the control block's address for every
-   instruction it does not translate. The run theorem will assume that the call returns with the control block holding the state
-   one `step` of the machine leaves, and changes no byte of memory outside the instance's own, as backend B assumes of a call of
-   `nf_pk_step` (`vm_call_ok`). What implements it is the web build's choice: `web/`'s tested C VM today, or the runner compiled by
+   instruction it does not translate. The run theorem assumes (`hf_ok`) that the call returns with the control block holding the
+   state one `step` of the machine leaves and the host's state the world it leaves, keeps the memory's length, and keeps `Inv`,
+   whatever else of memory the caller relies on, as backend B assumes of a call of `nf_pk_step` (`vm_call_ok`). What implements it is the web build's choice: `web/`'s tested C VM today, or the runner compiled by
    `pan_to_wasm` ([webassembly.md](webassembly.md), route (d)) once that is proved.
 4. **The binary.** Until an encoder is proved against a decoder, as SPIR-V's is (`spv_enc_dec`), the encoding of the module is
    trusted too. The engine's validator checks it is a well-formed module, but not that it is this one.
 5. **The page's script**, which instantiates the module, gives it the memory and the `step` import, and calls it, is trusted as
    `nfrt.c` is.
 
-**Not trusted:** everything in `hol/tr/wasm` but `wasmCoreScript.sml` is proved from it.
+**Not trusted:** everything in `hol/tr/wasm` but `wasmCoreScript.sml` and `wasmEmitScript.sml` is proved from the first.
 
 **Evidence for item 1.** [`hol/tr/wasm/test`](../../hol/tr/wasm/test) runs random modules of the subset under node (V8) and under
 `wasmCore` evaluated in HOL, and compares the outcome: trap or result, the result, and the memory's first and last 128 bytes, where
@@ -160,7 +162,7 @@ register block and the instance's memory, where the host put them; their address
 | k + 40 | the instance's memory's address, its base |
 | k + 48 | the instance's memory's size |
 
-These are backend B's offsets, with addresses below 2^32. VM address `a` is linear address `base + a`. The run theorem will assume
+These are backend B's offsets, with addresses below 2^32. VM address `a` is linear address `base + a`. The run theorem assumes
 that the instance's memory ends inside the linear memory, `base + mem_size <= |data|`, so with the bounds check passed, the engine's
 own check passes too, and the address the `i32.add` makes does not wrap. The bounds limits, `mem_size − n` for n = 1, 2, 4, 8, are
 `i64` locals computed on entry and after each hand-over, as backend B keeps them in x2 to x5. Engines check a WebAssembly access
@@ -174,11 +176,12 @@ instructions from that one on, so the hand-over sees the fuel `step` would, and 
 through, is always handed over. In the semantics, the call is `Invoke` of a host function: its effect is the parameter `hf`, and
 the run theorem's hypothesis on `hf` is item 3 above.
 
-**The run theorem, to come.** In the shape of `a64_run_correct`: invoking the function with k, from a memory whose control block
-holds a machine state s, under any `hf` that does one `step`, `wstep` reaches the function's end with the control block holding
-`run` from s for s.fuel + 1 steps, and the host's world the one that run leaves.
+**The run theorem.** In the shape of `a64_run_correct`: invoking the function with k, from a memory whose control block holds a
+machine state s, under any `hf` that does one `step` (`hf_ok`), `wnext` reaches the function's end, a configuration with no
+instructions left and no step, with the control block holding `run` from s for s.fuel + 1 steps, and the host's world the one that
+run leaves.
 
-## The proof, so far
+## The proof
 
 In `hol/tr/wasm/`, with no cheats or oracles:
 
@@ -192,9 +195,35 @@ In `hol/tr/wasm/`, with no cheats or oracles:
    the registers `nop_eval` gives, and the memory, the host's state and every other local as they were. It covers `NLi`, `NMov`,
    `NSetReg`, `NExt`, every `NAlu` but the checked three, and the four divisions once the divisor is not 0.
 
-Left, in order: fuel charges, checks, loads and stores against the memory layout above; blocks with their exits and label depths;
-the dispatch loop and its invariant; the hand-over; the run theorem; an emitter and a proved binary encoder; then `nftr`'s
-counterpart writing a `.wasm` for a file, and the web page loading it.
+4. `wasmCtxScript.sml`: the labels around the code as a list of frames (`plug`), and the steps that enter and leave them; memory
+   as bytes, read eight at a time (`mem_d`), and what a store changes and keeps.
+5. `wasmInsScript.sml`: the code of each instruction the backend translates, with its zero test and bounds check, and
+   `ins_correct`: the code ends at the code after it with the state the instruction leaves, or at the hand-over with the state it
+   started from. Loads and stores are proved against the layout above (`wrel`), the bounds limits included.
+6. `wasmBlockScript.sml`: the block at each pc, a path of up to `cov j` instructions charged at once, its exit, the dispatch, the
+   nest of blocks and the hand-over's code; `block_correct`: a block runs at least one machine step, and ends at a block, or at the
+   hand-over with the state `step` is to be given.
+7. `wasmRunScript.sml`: the function, the control block (`cb`), the entry, the hand-over (`hand_correct`, under `hf_ok`), the loop
+   (`loop_correct`, by induction on the fuel), and `wasm_run_correct`.
+8. `wasmEmitScript.sml`, **trusted**: the binary format, chapter 5 of the specification, and `wasm_module cov p`, the module whose
+   function is `wfunc p.code_len cov p`. It imports the hand-over as function 0, `nf.step`, and the memory as `nf.mem`, and exports
+   the function as `run`.
+
+**Evidence for the module.** [`hol/tr/wasm/test/emit.sh`](../../hol/tr/wasm/test/emit.sh) evaluates `wasm_module` in HOL for
+sieve, matmul, fib and hash, with every block 32 instructions long at most, and runs each module under node, the hand-over being
+`web/nf_vm.c`'s `nf_step` on the control block ([`wstep.c`](../../hol/tr/wasm/test/wstep.c)). At every fuel from 0 to 300, at
+seven large ones, at the default and with too little memory allowed, the exit status and the output are `nfrun`'s. V8 accepts each
+module, so each is well formed. At the default fuel:
+
+| File | Module, bytes | `nfrun` | Module under node | `nf_step` alone under node |
+|---|---|---|---|---|
+| sieve | 2,635 | 0.76 s | 0.25 s | 3.92 s |
+| matmul | 8,395 | 0.94 s | 0.15 s | 4.06 s |
+| fib | 2,681 | 1.29 s | 0.27 s | 4.91 s |
+| hash | 5,806 | 0.73 s | 0.18 s | 3.76 s |
+
+Left: a proved encoder, against a decoder, as SPIR-V's is; a choice of blocks from the program's leaders, as backend B's `starts`,
+instead of 32 everywhere; `nftr`'s counterpart writing a `.wasm` for a file; and the web page loading it.
 
 ## Open decisions
 
