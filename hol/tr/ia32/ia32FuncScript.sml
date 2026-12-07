@@ -263,15 +263,14 @@ Proof
   impl_tac >- asm_rewrite_tac [] >> simp []
 QED
 
-
 (* ---- The status and the pc ---- *)
 
-(* At h: to h + 57 (out) when the status is not 0, else to h + 79 (the hand-over) when the pc is not a pc of the code, else on
-   to h + 42 (the jr table) with the pc in EAX. *)
+(* At h: to ex (out) when the status is not 0, else to hp0 (the hand-over) when the pc is not a pc of the code, else on to
+   h + 42 (the jr table) with the pc in EAX. *)
 Definition res_code_def:
-  res_code h n = [LdD EAX EDI 16; OpS BOr EAX EDI 20; jcc_to CNE (h + 6) (h + 57);
-                  LdD EAX EDI 4; OpI BCmp EAX 0w; jcc_to CNE (h + 21) (h + 79);
-                  LdD EAX EDI 0; OpI BCmp EAX (n2w n); jcc_to CNB (h + 36) (h + 79)]
+  res_code h n ex hp0 = [LdD EAX EDI 16; OpS BOr EAX EDI 20; jcc_to CNE (h + 6) ex;
+                         LdD EAX EDI 4; OpI BCmp EAX 0w; jcc_to CNE (h + 21) hp0;
+                         LdD EAX EDI 0; OpI BCmp EAX (n2w n); jcc_to CNB (h + 36) hp0]
 End
 
 val flag_rw = [aseq_def, aexec_def, put_def, next_def, scratch_def, dbase_def, baddr_def, enc_length, bop_do_def, bop_ok_def,
@@ -280,23 +279,23 @@ val flag_rw = [aseq_def, aexec_def, put_def, next_def, scratch_def, dbase_def, b
                rd_upd];
 
 Theorem res_in:
-  code_has cs h (res_code h n) /\ A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ n < 4294967296 /\
+  code_has cs h (res_code h n ex hp0) /\ A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ n < 4294967296 /\
   rd_ok4 A (A.R EDI) /\ rd_ok4 A (A.R EDI + 4w) /\ rd_ok4 A (A.R EDI + 16w) /\ rd_ok4 A (A.R EDI + 20w) /\
   rd4 A (A.R EDI) = w2w (pc : word64) /\ rd4 A (A.R EDI + 4w) = w2w (pc >>> 32) /\
   rd4 A (A.R EDI + 16w) = w2w (st : word64) /\ rd4 A (A.R EDI + 20w) = w2w (st >>> 32) ==>
   ?m A'. arun (SUC m) base cs A = SOME A' /\ keeps A A' /\ A'.B = A.B /\ A'.M = A.M /\ A'.RD = A.RD /\ A'.WR = A.WR /\
-         A'.E = base + n2w (if st <> 0w then h + 57 else if w2n pc < n then h + 42 else h + 79) /\
+         A'.E = base + n2w (if st <> 0w then ex else if w2n pc < n then h + 42 else hp0) /\
          (st = 0w /\ w2n pc < n ==> A'.R EAX = n2w (w2n pc))
 Proof
   strip_tac >>
-  `res_code h n = ([LdD EAX EDI 16; OpS BOr EAX EDI 20] ++ [jcc_to CNE (h + 6) (h + 57)]) ++
-                  (([LdD EAX EDI 4; OpI BCmp EAX 0w] ++ [jcc_to CNE (h + 21) (h + 79)]) ++
-                   ([LdD EAX EDI 0; OpI BCmp EAX (n2w n)] ++ [jcc_to CNB (h + 36) (h + 79)]))` by simp [res_code_def] >>
+  `res_code h n ex hp0 = ([LdD EAX EDI 16; OpS BOr EAX EDI 20] ++ [jcc_to CNE (h + 6) (ex)]) ++
+                  (([LdD EAX EDI 4; OpI BCmp EAX 0w] ++ [jcc_to CNE (h + 21) (hp0)]) ++
+                   ([LdD EAX EDI 0; OpI BCmp EAX (n2w n)] ++ [jcc_to CNB (h + 36) (hp0)]))` by simp [res_code_def] >>
   pop_assum SUBST_ALL_TAC >> drule code_split >> strip_tac >> drule code_split >> strip_tac >>
   `LENGTH (bytes [LdD EAX EDI 16; OpS BOr EAX EDI 20]) = 6 /\ LENGTH (bytes [LdD EAX EDI 4; OpI BCmp EAX 0w]) = 9 /\
    LENGTH (bytes [LdD EAX EDI 0; OpI BCmp EAX (n2w n)]) = 9 /\
-   LENGTH (bytes ([LdD EAX EDI 16; OpS BOr EAX EDI 20] ++ [jcc_to CNE (h + 6) (h + 57)])) = 12 /\
-   LENGTH (bytes ([LdD EAX EDI 4; OpI BCmp EAX 0w] ++ [jcc_to CNE (h + 21) (h + 79)])) = 15` by
+   LENGTH (bytes ([LdD EAX EDI 16; OpS BOr EAX EDI 20] ++ [jcc_to CNE (h + 6) (ex)])) = 12 /\
+   LENGTH (bytes ([LdD EAX EDI 4; OpI BCmp EAX 0w] ++ [jcc_to CNE (h + 21) (hp0)])) = 15` by
     simp [bytes_def, enc_length, jcc_to_def] >>
   qpat_x_assum `code_has cs (h + _) (_ ++ _)` mp_tac >> asm_rewrite_tac [] >> strip_tac >>
   drule code_split >> asm_rewrite_tac [] >> strip_tac >>
@@ -305,13 +304,13 @@ Proof
   qabbrev_tac `A1 = A with <| R := (EAX =+ sw) A.R; F := logic_flags A.F sw; E := base + n2w (h + 6) |>` >>
   `aseq [LdD EAX EDI 16; OpS BOr EAX EDI 20] A = SOME A1` by
     (simp ([Abbr `A1`, Abbr `sw`] @ flag_rw) >> asm_rewrite_tac [GSYM word_add_n2w, GSYM WORD_ADD_ASSOC] >> simp []) >>
-  mp_tac (Q.INST [`is` |-> `[LdD EAX EDI 16; OpS BOr EAX EDI 20]`, `c` |-> `CNE`, `t` |-> `h + 57`, `A1` |-> `A1`] branch3) >>
+  mp_tac (Q.INST [`is` |-> `[LdD EAX EDI 16; OpS BOr EAX EDI 20]`, `c` |-> `CNE`, `t` |-> `ex`, `A1` |-> `A1`] branch3) >>
   impl_tac >- (asm_rewrite_tac [] >> simp [Abbr `A1`, is_je_def, cnd_ok_def, logic_flags_def, pzs_def,
                                           combinTheory.APPLY_UPDATE_THM]) >>
   `cnd_val CNE A1.F <=> st <> 0w` by simp [Abbr `A1`, cnd_val_def, logic_flags_def, pzs_def, combinTheory.APPLY_UPDATE_THM] >>
   asm_rewrite_tac [] >> simp_tac std_ss [listTheory.LENGTH] >> strip_tac >>
   Cases_on `st <> 0w`
-  >- (qexistsl_tac [`2`, `A1 with E := base + n2w (h + 57)`] >> rfs [Abbr `A1`, keeps_def, combinTheory.APPLY_UPDATE_THM]) >>
+  >- (qexistsl_tac [`2`, `A1 with E := base + n2w (ex)`] >> rfs [Abbr `A1`, keeps_def, combinTheory.APPLY_UPDATE_THM]) >>
   `st = 0w` by metis_tac [] >>
   qpat_x_assum `arun 3 _ _ _ = _` mp_tac >> asm_rewrite_tac [] >> simp_tac std_ss [] >> strip_tac >>
   qabbrev_tac `B1 = A1 with E := base + n2w (h + 12)` >>
@@ -322,7 +321,7 @@ Proof
   `aseq [LdD EAX EDI 4; OpI BCmp EAX 0w] B1 = SOME A2` by
     (simp ([Abbr `A2`, Abbr `B1`, Abbr `A1`] @ flag_rw) >> asm_rewrite_tac [GSYM word_add_n2w, GSYM WORD_ADD_ASSOC] >> simp []) >>
   `h + 12 + LENGTH (bytes [LdD EAX EDI 4; OpI BCmp EAX 0w]) = h + 21` by simp [] >>
-  mp_tac (Q.INST [`is` |-> `[LdD EAX EDI 4; OpI BCmp EAX 0w]`, `c` |-> `CNE`, `t` |-> `h + 79`, `A1` |-> `A2`,
+  mp_tac (Q.INST [`is` |-> `[LdD EAX EDI 4; OpI BCmp EAX 0w]`, `c` |-> `CNE`, `t` |-> `hp0`, `A1` |-> `A2`,
                   `h` |-> `h + 12`, `A` |-> `B1`] branch3) >>
   impl_tac >- (asm_rewrite_tac [] >> simp [Abbr `A2`, Abbr `B1`, is_je_def, cnd_ok_def, bop_flags_def, arith_flags_def, pzs_def,
                                           x86_opsemTheory.sub_with_borrow_out_def, combinTheory.APPLY_UPDATE_THM]) >>
@@ -331,8 +330,8 @@ Proof
           combinTheory.APPLY_UPDATE_THM] >>
   asm_rewrite_tac [] >> simp_tac std_ss [listTheory.LENGTH] >> strip_tac >>
   Cases_on `hw <> 0w`
-  >- (qexistsl_tac [`5`, `A2 with E := base + n2w (h + 79)`] >>
-      `arun (SUC 5) base cs A = SOME (A2 with E := base + n2w (h + 79))` by
+  >- (qexistsl_tac [`5`, `A2 with E := base + n2w (hp0)`] >>
+      `arun (SUC 5) base cs A = SOME (A2 with E := base + n2w (hp0))` by
         (rewrite_tac [DECIDE ``SUC 5 = 3 + 3``] >> irule arun_chain >> qexists_tac `B1` >> asm_rewrite_tac [] >>
          qpat_x_assum `arun 3 _ _ B1 = _` mp_tac >> asm_simp_tac std_ss []) >>
       asm_rewrite_tac [] >> simp [Abbr `A2`, Abbr `B1`, Abbr `A1`, keeps_def, combinTheory.APPLY_UPDATE_THM]) >>
@@ -345,9 +344,9 @@ Proof
     (simp ([Abbr `A3`, Abbr `B2`, Abbr `A2`, Abbr `B1`, Abbr `A1`] @ flag_rw) >>
      asm_rewrite_tac [GSYM word_add_n2w, GSYM WORD_ADD_ASSOC] >> simp []) >>
   `h + 27 + LENGTH (bytes [LdD EAX EDI 0; OpI BCmp EAX (n2w n)]) = h + 36` by simp [] >>
-  `code_has cs (h + 27) ([LdD EAX EDI 0; OpI BCmp EAX (n2w n)] ++ [jcc_to CNB (h + 36) (h + 79)])` by
+  `code_has cs (h + 27) ([LdD EAX EDI 0; OpI BCmp EAX (n2w n)] ++ [jcc_to CNB (h + 36) (hp0)])` by
     (qpat_x_assum `code_has cs (h + LENGTH _ + LENGTH _) _` mp_tac >> asm_rewrite_tac [] >> simp []) >>
-  mp_tac (Q.INST [`is` |-> `[LdD EAX EDI 0; OpI BCmp EAX (n2w n)]`, `c` |-> `CNB`, `t` |-> `h + 79`, `A1` |-> `A3`,
+  mp_tac (Q.INST [`is` |-> `[LdD EAX EDI 0; OpI BCmp EAX (n2w n)]`, `c` |-> `CNB`, `t` |-> `hp0`, `A1` |-> `A3`,
                   `h` |-> `h + 27`, `A` |-> `B2`] branch3) >>
   impl_tac >- (asm_rewrite_tac [] >> simp [Abbr `A3`, Abbr `B2`, is_je_def, cnd_ok_def, bop_flags_def, arith_flags_def, pzs_def,
                                           x86_opsemTheory.sub_with_borrow_out_def, combinTheory.APPLY_UPDATE_THM]) >>
@@ -356,7 +355,7 @@ Proof
           combinTheory.APPLY_UPDATE_THM, WORD_LO] >>
   asm_rewrite_tac [] >> simp_tac std_ss [listTheory.LENGTH] >> strip_tac >>
   `arun 6 base cs A = SOME B2` by (rewrite_tac [DECIDE ``(6:num) = 3 + 3``] >> metis_tac [arun_chain]) >>
-  qexistsl_tac [`8`, `A3 with E := if ~(lw <+ n2w n) then base + n2w (h + 79) else base + n2w (h + 42)`] >>
+  qexistsl_tac [`8`, `A3 with E := if ~(lw <+ n2w n) then base + n2w (hp0) else base + n2w (h + 42)`] >>
   conj_tac
   >- (rewrite_tac [DECIDE ``SUC 8 = 6 + 3``] >> irule arun_chain >> qexists_tac `B2` >> asm_rewrite_tac [] >>
       qpat_x_assum `arun 3 _ _ B2 = _` mp_tac >> simp []) >>
