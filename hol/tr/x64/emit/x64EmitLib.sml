@@ -1,0 +1,34 @@
+(* The function's bytes for a .nfb file, as x64Emit's x64_bytes_eval gives them, evaluated in the logic: the bytes written are the right
+   side of a theorem whose left side is x64_bytes x64_vloc (K cov) (loaded_prog f im), where parse accepts f as im. *)
+structure x64EmitLib :> x64EmitLib =
+struct
+open HolKernel boolLib bossLib wordsLib fileTheory x64EmitTheory;
+
+val lims = ``<| max_code := 2 ** 64 ; max_mem := 2 ** 64 ; max_io := 2 ** 64 ; max_caps := 2 ** 64 ; allow_modules := 1w |> : limits``;
+
+val () = computeLib.add_funs [x64Theory.encode_def, x64Theory.rex_prefix_def, x64Theory.not_byte_def, x64Theory.is_rax_def];
+
+fun bytes_thm cov ints =
+  let
+    val fb = listSyntax.mk_list (map (fn i => wordsSyntax.mk_wordii (i, 8)) ints, ``:word8``)
+    val pth = EVAL ``parse ^lims ^fb``
+    val (c, im) = dest_comb (rhs (concl pth))
+    val _ = (is_const c andalso fst (dest_const c) = "Accepted") orelse
+            raise Fail ("x64EmitLib: the file is refused: " ^ term_to_string (rhs (concl pth)))
+    val k = numSyntax.term_of_int cov
+    val th = INST [``vloc : num -> loc`` |-> ``x64_vloc``, ``cov : num -> num`` |-> ``K ^k : num -> num``,
+                   ``p : prog`` |-> ``loaded_prog ^fb ^im``] x64_bytes_eval
+    val ith = CONV_RULE (RAND_CONV EVAL) th
+    val _ = listSyntax.is_list (rhs (concl ith)) andalso null (hyp ith) orelse raise Fail "x64EmitLib: no bytes"
+  in (pth, ith) end;
+
+fun emit cov (nfb, out) =
+  let
+    val f = BinIO.openIn nfb
+    val ints = map Word8.toInt (Word8Vector.foldr (op ::) [] (BinIO.inputAll f))
+    val _ = BinIO.closeIn f
+    val (_, ith) = bytes_thm cov ints
+    val bs = map (Word8.fromInt o wordsSyntax.uint_of_word) (fst (listSyntax.dest_list (rhs (concl ith))))
+    val g = BinIO.openOut out
+  in BinIO.output (g, Word8Vector.fromList bs); BinIO.closeOut g end;
+end

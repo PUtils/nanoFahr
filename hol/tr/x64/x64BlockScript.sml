@@ -64,11 +64,11 @@ QED
 
 (* Where the code that calls vm_step starts, with a pc in rax, and the jump through the table. x64RunScript.sml has both. *)
 Definition p_step_def:
-  p_step = 64n
+  p_step = 132n
 End
 
 Definition p_jump_def:
-  p_jump = 128n
+  p_jump = 137n
 End
 
 (* ---- Exits ---- *)
