@@ -154,10 +154,9 @@ Definition op_code_def:
     | _ => NONE
 End
 
+(* The instructions that may go somewhere other than the next one. *)
 Definition is_je_def:
-  is_je (Je k) = T /\ is_je (Ld r j) = F /\ is_je (St j r) = F /\ is_je (Op b r j) = F /\ is_je (OpR b r1 r2) = F /\
-  is_je (OpI b r w) = F /\ is_je (MovR r1 r2) = F /\ is_je (MovI r w) = F /\ is_je (MulM j) = F /\ is_je (Sh s r k) = F /\
-  is_je (TestI r w) = F
+  is_je i <=> case i of Je _ => T | Jcc _ _ => T | Jmp _ => T | Call _ => T | CallR _ => T | JmpR _ => T | Ret => T | _ => F
 End
 
 Definition aseq_def:
@@ -174,7 +173,7 @@ QED
 Theorem enc_pos:
   !i. 0 < LENGTH (enc i)
 Proof
-  Cases >> simp [enc_length]
+  Cases >> simp [enc_length] >> rw []
 QED
 
 Theorem fetch_append:
@@ -190,7 +189,7 @@ QED
 Theorem aexec_next:
   !i A A'. aexec i A = SOME A' /\ ~is_je i ==> A'.E = A.E + n2w (LENGTH (enc i))
 Proof
-  Cases >> rw [aexec_def, is_je_def, bop_do_def, put_def, next_def, AllCaseEqs ()] >> rw []
+  Cases >> rw [aexec_def, is_je_def, bop_do_def, opd_do_def, put_def, next_def, wr4_def, wr1_def, AllCaseEqs ()] >> rw []
 QED
 
 Theorem straight:
