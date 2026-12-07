@@ -1,7 +1,8 @@
 # Backend T: NTL to Thumb, for microcontrollers
 
-**Status: proposed. Nothing is proved or built yet; the integer operations, against HOL4's L3 model of ARMv6-M, are the first
-step (`hol/tr/thumb/`).** The decisions at the end are open.
+**Status: proposed; the first step is proved.** `mov`, the extensions and the integer `NAlu` operations other than the
+multiplications and the checked ones are proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`). Nothing is built yet. The
+decisions at the end are open.
 
 Backend B ([translator.md](translator.md)) takes NTL straight to Arm64 and is proved against the L3 ARMv8 model. Backend T does
 the same for the Cortex-M processors that small spacecraft fly. CakeML has no backend for them: its 32-bit Arm backend writes
@@ -164,16 +165,20 @@ state:
 | Backend B | Backend T | Contents |
 |---|---|---|
 | `a64Step` | `thumbStep` | one lemma per Thumb instruction the backend uses, from `m0_stepLib` |
-| `a64Lower` | `thumbLower` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
+| `a64Lower` | `thumbLower`, `thumbArith`, `thumbCmp`, `thumbShift`, `thumbAlu` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
 | `a64Data`, `a64Check`, `a64Ops` | `thumbData`, `thumbCheck`, `thumbOps` | constants, memory, checks, divisions, `jr` |
 | `a64Ins`, `a64Block` | `thumbIns`, `thumbBlock` | one lemma for every operation; blocks |
 | `a64Emit`, `a64Run` | `thumbEmit`, `thumbRun` | the bytes, and the run theorem |
 | `nftr/` | `nftr/` | the program that writes the code out, proved |
 
-The first step is **`thumbLower`**, for `mov`, the extensions and the integer `NAlu` operations other than the multiplications and
-the checked ones. Each lemma will say the code, from a state where the register file holds the VM's registers, ends with the register file holding
-`set_r s a (alu_eval f (s.regs b) (s.regs c))`, the pc after the code, and every other byte of memory and every register outside r0
-to r5 as they were. The step theorems come from `m0_stepLib`, with no oracle and no cheat.
+The first step, proved, is the integer operations: `mov`, the extensions and the `NAlu` operations other than the multiplications
+and the checked ones. `thumbLower` holds the register file and the code; `thumbArith`, `thumbCmp` and `thumbShift` prove each
+operation on `tsem`'s abstract state; `thumbAlu` gathers them. `alu_thumb_correct` takes the `NAlu` ones to the model (`mov` and
+the extensions are proved on the abstract state, and `truns_correct` takes them there the same way): from a state where the
+register file at r7 holds the VM's registers, the code runs, one `NextStateM0` step per instruction, to a state where the register
+file holds `set_r s a (alu_eval f (s.regs b) (s.regs c))`, the pc is after the code, r6, r7, r8 to r12, the stack pointers and the
+link register are as they were, and no byte of memory outside the register file has changed. The step theorems come from
+`m0_stepLib`, with no oracle and no cheat.
 
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 
