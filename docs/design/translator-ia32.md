@@ -192,8 +192,19 @@ In `hol/tr/ia32/`, in backend B's layers, after `ia32ModelScript.sml`, which loa
    which is why the `adc` of a carry into it cannot wrap. A shift by a register is the ladder
    of six stages, each a `test` and a `je` over a step: each step is proved once, and the ladder is the composition of the steps
    taken, which is the shift by the count's six low bits. This is the first milestone.
-5. `ia32Check`, `ia32Block`, `ia32Emit` and `nftr/`, as backend B's, next: bounds checks, fuel, the `jr` table, the block lemma, the
-   function's bytes, and the program that writes them.
+5. `ia32DataScript.sml` and `ia32CheckScript.sml`: loads and stores of the instance once checked, the fuel charge and its refund,
+   and the bounds check, on the abstract state.
+6. `ia32BlockScript.sml`: the block of each pc and `block_correct`: from a block, with the VM's state where `ia_rel` says, the code
+   runs one NTL step and arrives at the next pc's block, or at the hand-over with the pc in EAX.
+7. `ia32FuncScript.sml`: the shared code around the blocks: res, the `jr` table, the hand-over and its call.
+8. `ia32MainScript.sml`: the whole function, `fcode p`, entry, body and leave code, and the table after it. `ia32_run_correct`: a
+   call of the function from a state where the control block at k says the VM's state, with the frame and the table where the
+   layout puts them, ends where `run` with the fuel the VM had ends, returned to the caller with ESP 4 above and EBX, ESI, EDI and
+   EBP as they were. The step is a hypothesis, `vm_call_ok`, as in backend B: whatever the call of step does, it does what one
+   `step` does to the control block and the instance and keeps the frame. The run is a sequence of `X86_NEXT` steps and steps of
+   the host, each the call of step.
+
+`ia32Emit` and `nftr/`, the function's bytes for a file and the program that writes them, are next.
 
 What the run theorem will ask of the processor, beyond what the model states: the code's bytes are in memory readable and executable
 and are never written, and the instruction cache agrees with memory on them when the function is called. Then `X86_NEXT_REL` from any
