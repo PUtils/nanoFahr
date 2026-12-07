@@ -513,3 +513,407 @@ Proof
   >- simp []
   >> TRY (first_assum ACCEPT_TAC) >> fs [wr4_fields] >> metis_tac []
 QED
+Definition lim_code_def:
+  lim_code (d : word32) = [MovR EAX ECX; OpI BSub EAX d; OpR BSbb EDX EDX; OpI BXor EDX 0xFFFFFFFFw; OpR BAnd EAX EDX; Push EAX]
+End
+Definition entry1_def:
+  entry1 = [Push EBP; Push EBX; Push ESI; Push EDI; LdD EDI ESP 20; LdD EAX ESP 24; Push EAX]
+End
+Definition entry2_def:
+  entry2 = [LdD EBP EDI 32; LdD ESI EDI 40; LdD ECX EDI 48; Pop EAX; OpI BAdd EAX 75w; Push EAX] ++
+           lim_code 7w ++ lim_code 3w ++ lim_code 1w ++ [Push ECX]
+End
+Definition entry_code_def:
+  entry_code = entry1 ++ [Call 0w] ++ entry2
+End
+Definition leave_code_def:
+  leave_code = [SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP; Ret]
+End
+Theorem entry_lens:
+  LENGTH (bytes entry1) = 13 /\ LENGTH (bytes entry2) = 75 /\ LENGTH (bytes entry_code) = 93 /\
+  LENGTH (bytes leave_code) = 11
+Proof
+  EVAL_TAC
+QED
+val flag_rw2 = [aseq_def, aexec_def, put_def, next_def, scratch_def, dbase_def, baddr_def, enc_length, bop_do_def, bop_ok_def,
+                bop_res_def, bop_flags_def, arith_flags_def, logic_flags_def, pzs_def, cf_def,
+                x86_opsemTheory.sub_with_borrow_out_def, combinTheory.APPLY_UPDATE_THM, ia32InsTheory.ast_component_equality];
+Theorem mask_bit:
+  !(y : word32) b z. ~(y + -1w * (n2w (bool2num b) + y)) && z = if b then 0w else z
+Proof
+  Cases_on `b` >> simp [] >> rewrite_tac [EVAL ``bool2num T``, EVAL ``bool2num F``] >> BBLAST_TAC
+QED
+Theorem lim_seq:
+  wr_ok4 A (A.R ESP - 4w) ==>
+  ?A'. aseq (lim_code d) A = SOME A' /\ A'.M = (wr4 A (A.R ESP - 4w) (if A.R ECX <+ d then 0w else A.R ECX - d)).M /\
+       A'.RD = A.RD /\ A'.WR = A.WR /\ A'.B = A.B /\ A'.E = A.E + 19w /\ A'.R ESP = A.R ESP - 4w /\
+       !r. r <> EAX /\ r <> EDX /\ r <> ESP ==> A'.R r = A.R r
+Proof
+  strip_tac >>
+  `case aseq (lim_code d) A of NONE => F | SOME A' =>
+     A'.M = (wr4 A (A.R ESP - 4w) (if A.R ECX <+ d then 0w else A.R ECX - d)).M /\
+     A'.RD = A.RD /\ A'.WR = A.WR /\ A'.B = A.B /\ A'.E = A.E + 19w /\ A'.R ESP = A.R ESP - 4w /\
+     !r. r <> EAX /\ r <> EDX /\ r <> ESP ==> A'.R r = A.R r` by
+    (fs (lim_code_def :: ia32FuncTheory.wr_upd :: flag_rw2) >> simp [wr4_def, mask_bit, combinTheory.APPLY_UPDATE_THM]) >>
+  Cases_on `aseq (lim_code d) A` >> fs []
+QED
+
+Theorem apart4_lt:
+  i + 4 <= j /\ j < 4294967292 ==> apart4 (a + n2w i) (a + n2w j) /\ apart4 (a + n2w j) (a + n2w i)
+Proof
+  rw [apart4_def] >> simp [WORD_EQ_ADD_LCANCEL, add_n2w] >> strip_tac >> fs [n2w_11] >> rfs []
+QED
+Theorem wr4_ok:
+  (wr_ok4 (wr4 A a w) x <=> wr_ok4 A x) /\ (rd_ok4 (wr4 A a w) x <=> rd_ok4 A x)
+Proof
+  simp [wr_ok4_def, rd_ok4_def, wr4_fields]
+QED
+Theorem seg1:
+  A.R ESP = sp + 40w /\ wr_ok4 A (sp + 36w) /\ wr_ok4 A (sp + 32w) /\ wr_ok4 A (sp + 28w) /\ wr_ok4 A (sp + 24w) /\
+  wr_ok4 A (sp + 20w) /\ rd_ok4 A (sp + 44w) /\ rd4 A (sp + 44w) = k /\ rd_ok4 A (sp + 48w) /\ rd4 A (sp + 48w) = stp ==>
+  aseq entry1 A =
+    SOME (wr4 (wr4 (wr4 (wr4 (wr4 A (sp + 36w) (A.R EBP)) (sp + 32w) (A.R EBX)) (sp + 28w) (A.R ESI)) (sp + 24w) (A.R EDI))
+              (sp + 20w) stp with
+          <| R := (ESP =+ sp + 20w) ((EAX =+ stp) ((EDI =+ k) A.R)); E := A.E + 13w |>)
+Proof
+  strip_tac >>
+  simp ([entry1_def, apart4_lt, rd4_wr4_apart, wr4_ok, rd4_wr4_same, ia32FuncTheory.wr_upd, rd_upd, wr4_upd, wr4_fields] @ flag_rw2) >>
+  simp [ia32InsTheory.ast_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw []
+QED
+Theorem wr4_rgn:
+  ~rgn a n c /\ d + 4 <= n ==> (wr4 A (a + n2w d) w).M c = A.M c
+Proof
+  strip_tac >> irule wr4_out >> rpt strip_tac >> fs [add_n2w] >> qpat_x_assum `~rgn _ _ _` mp_tac >> simp [rgn_in]
+QED
+Theorem ctl_not_stk:
+  lay p k m sp t0 /\ d < 56 ==> ~rgn sp 40 (k + n2w d)
+Proof
+  rewrite_tac [lay_def] >> rpt strip_tac >> qpat_x_assum `rgn sp 40 _` mp_tac >> rewrite_tac [rgn_def] >> strip_tac >>
+  `rgn (sp - 12w) 56 (k + n2w d)` by
+    (rewrite_tac [rgn_def] >> qexists_tac `12 + j` >> asm_rewrite_tac [GSYM sp_off] >> decide_tac) >>
+  `rgn k 56 (k + n2w d)` by (irule rgn_in >> asm_rewrite_tac []) >>
+  metis_tac [apart_def]
+QED
+Definition e2a_def:
+  e2a = [LdD EBP EDI 32; LdD ESI EDI 40; LdD ECX EDI 48; Pop EAX; OpI BAdd EAX 75w; Push EAX]
+End
+Theorem entry2_split:
+  entry2 = e2a ++ lim_code 7w ++ lim_code 3w ++ lim_code 1w ++ [Push ECX]
+Proof
+  simp [entry2_def, e2a_def]
+QED
+Theorem seg2a:
+  A.R ESP = sp + 16w /\ A.R EDI = k /\ rd_ok4 A (k + 32w) /\ rd_ok4 A (k + 40w) /\ rd_ok4 A (k + 48w) /\
+  rd_ok4 A (sp + 16w) /\ wr_ok4 A (sp + 16w) ==>
+  case aseq e2a A of NONE => F | SOME A' =>
+    A' = wr4 A (sp + 16w) (rd4 A (sp + 16w) + 75w) with
+         <| R := (ESP =+ sp + 16w) ((EAX =+ rd4 A (sp + 16w) + 75w) ((ECX =+ rd4 A (k + 48w))
+                   ((ESI =+ rd4 A (k + 40w)) ((EBP =+ rd4 A (k + 32w)) A.R)))); F := A'.F; E := A.E + 17w |>
+Proof
+  strip_tac >>
+  simp ([e2a_def, apart4_lt, rd4_wr4_apart, wr4_ok, rd4_wr4_same, ia32FuncTheory.wr_upd, rd_upd, wr4_upd, wr4_fields] @ flag_rw2) >>
+  simp [ia32InsTheory.ast_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw []
+QED
+
+Theorem lim_word:
+  z < 4294967296 /\ d < 4294967296 ==>
+  (if (n2w z : word32) <+ n2w d then 0w else n2w z - n2w d) = (n2w (z - d) : word32)
+Proof
+  rw [WORD_LO] >> fs [] >> simp [n2w_sub]
+QED
+Theorem rd4_M:
+  A'.M = A.M ==> rd4 A' a = rd4 A a
+Proof
+  simp [rd4_def]
+QED
+Theorem apart4_0:
+  4 <= j /\ j < 4294967292 ==> apart4 a (a + n2w j) /\ apart4 (a + n2w j) a
+Proof
+  strip_tac >> mp_tac (Q.INST [`i` |-> `0`] apart4_lt) >> asm_simp_tac std_ss [WORD_ADD_0]
+QED
+Theorem lims_run:
+  A.R ESP = sp + 16w /\ A.R ECX = n2w z /\ z < 4294967296 /\
+  wr_ok4 A (sp + 12w) /\ wr_ok4 A (sp + 8w) /\ wr_ok4 A (sp + 4w) /\ wr_ok4 A sp ==>
+  ?A'. aseq (lim_code 7w ++ lim_code 3w ++ lim_code 1w ++ [Push ECX]) A = SOME A' /\
+       A'.RD = A.RD /\ A'.WR = A.WR /\ A'.B = A.B /\ A'.E = A.E + 58w /\ A'.R ESP = sp /\
+       (!r. r <> EAX /\ r <> EDX /\ r <> ESP ==> A'.R r = A.R r) /\
+       (!c. ~rgn sp 16 c ==> A'.M c = A.M c) /\
+       rd4 A' sp = n2w z /\ rd4 A' (sp + 4w) = n2w (z - 1) /\ rd4 A' (sp + 8w) = n2w (z - 3) /\
+       rd4 A' (sp + 12w) = n2w (z - 7)
+Proof
+  strip_tac >>
+  `sp + 16w - 4w = sp + 12w /\ sp + 12w - 4w = sp + 8w /\ sp + 8w - 4w = sp + 4w /\ sp + 4w - 4w = sp` by
+    simp_tac (srw_ss ()) [] >>
+  mp_tac (Q.INST [`d` |-> `7w`] lim_seq) >> asm_rewrite_tac [] >> disch_then (qx_choose_then `A1` strip_assume_tac) >>
+  mp_tac (Q.INST [`d` |-> `3w`, `A` |-> `A1`] lim_seq) >> impl_tac >- metis_tac [wr_ok4_same] >>
+  disch_then (qx_choose_then `A2` strip_assume_tac) >>
+  mp_tac (Q.INST [`d` |-> `1w`, `A` |-> `A2`] lim_seq) >> impl_tac >- metis_tac [wr_ok4_same] >>
+  disch_then (qx_choose_then `A3` strip_assume_tac) >>
+  `A1.R ECX = n2w z /\ A2.R ECX = n2w z /\ A3.R ECX = n2w z` by metis_tac [EVAL ``ECX = EAX``, EVAL ``ECX = EDX``, EVAL ``ECX = ESP``] >>
+  `A1.R ESP = sp + 12w /\ A2.R ESP = sp + 8w /\ A3.R ESP = sp + 4w` by metis_tac [] >>
+  `wr_ok4 A3 sp` by metis_tac [wr_ok4_same] >>
+  qabbrev_tac `A4 = wr4 A3 sp (n2w z) with <| R := (ESP =+ sp) A3.R; E := A3.E + 1w |>` >>
+  `aexec (Push ECX) A3 = SOME A4` by simp [Abbr `A4`, aexec_def, put_def, next_def, enc_length, wr4_fields] >>
+  `A1.M = (wr4 A (sp + 12w) (n2w (z - 7))).M /\ A2.M = (wr4 A1 (sp + 8w) (n2w (z - 3))).M /\
+   A3.M = (wr4 A2 (sp + 4w) (n2w (z - 1))).M` by
+    (rpt conj_tac >> qpat_x_assum `A1.M = _` mp_tac >> qpat_x_assum `A2.M = _` mp_tac >> qpat_x_assum `A3.M = _` mp_tac >>
+     asm_rewrite_tac [] >> rpt strip_tac >> asm_rewrite_tac [] >>
+     `(7:num) < 4294967296 /\ (3:num) < 4294967296 /\ (1:num) < 4294967296` by simp [] >> metis_tac [lim_word]) >>
+  `(!a. rd4 A3 a = rd4 (wr4 A2 (sp + 4w) (n2w (z - 1))) a) /\ (!a. rd4 A2 a = rd4 (wr4 A1 (sp + 8w) (n2w (z - 3))) a) /\
+   (!a. rd4 A1 a = rd4 (wr4 A (sp + 12w) (n2w (z - 7))) a)` by (rpt conj_tac >> gen_tac >> irule rd4_M >> asm_rewrite_tac []) >>
+  qexists_tac `A4` >> rpt conj_tac
+  >- simp [aseq_append, aseq_def]
+  >- simp [Abbr `A4`, wr4_fields]
+  >- simp [Abbr `A4`, wr4_fields]
+  >- simp [Abbr `A4`, wr4_fields]
+  >- simp [Abbr `A4`, wr4_fields]
+  >- simp [Abbr `A4`, wr4_fields]
+  >- (simp [Abbr `A4`, wr4_fields, combinTheory.APPLY_UPDATE_THM] >> metis_tac [])
+  >- (rpt strip_tac >> qunabbrev_tac `A4` >> simp_tac (srw_ss ()) [wr4_fields] >>
+      `!j. j < 4 ==> c <> sp + n2w j` by (rpt strip_tac >> `j < 16` by decide_tac >> metis_tac [rgn_in]) >>
+      `(wr4 A3 sp (n2w z)).M c = A3.M c` by (irule wr4_out >> metis_tac []) >>
+      `A3.M c = A2.M c /\ A2.M c = A1.M c /\ A1.M c = A.M c` by (rpt conj_tac
+        >- (qpat_assum `A3.M = (wr4 A2 (sp + 4w) _).M` (fn th => rewrite_tac [th]) >> irule wr4_rgn >> qexists_tac `16` >> simp [])
+        >- (qpat_assum `A2.M = (wr4 A1 (sp + 8w) _).M` (fn th => rewrite_tac [th]) >> irule wr4_rgn >> qexists_tac `16` >> simp [])
+        >> qpat_assum `A1.M = (wr4 A (sp + 12w) _).M` (fn th => rewrite_tac [th]) >> irule wr4_rgn >> qexists_tac `16` >>
+           simp []) >>
+      asm_rewrite_tac [])
+  >> qunabbrev_tac `A4` >> asm_simp_tac std_ss [rd_upd, rd4_wr4_same, rd4_wr4_apart, apart4_0, apart4_lt]
+QED
+Definition stk_ok_def:
+  stk_ok A sp <=>
+    EVERY (\d. rd_ok4 A (sp + n2w d) /\ wr_ok4 A (sp + n2w d)) [0; 4; 8; 12; 16; 20; 24; 28; 32; 36] /\
+    rd_ok4 A (sp - 4w) /\ wr_ok4 A (sp - 4w) /\ rd_ok4 A (sp - 8w) /\ wr_ok4 A (sp - 8w) /\
+    rd_ok4 A (sp - 12w) /\ wr_ok4 A (sp - 12w) /\ rd_ok4 A (sp + 40w) /\ rd_ok4 A (sp + 44w) /\ rd_ok4 A (sp + 48w)
+End
+Theorem code_entry:
+  code_has entry_code 0 entry1 /\ code_has entry_code 13 [Call 0w] /\ code_has entry_code 18 entry2
+Proof
+  rw [code_has_def, entry_code_def] >- (qexistsl_tac [`[]`, `[Call 0w] ++ entry2`] >> simp [bytes_def])
+  >- (qexistsl_tac [`entry1`, `entry2`] >> simp [entry_lens])
+  >> qexistsl_tac [`entry1 ++ [Call 0w]`, `[]`] >> simp [bytes_append, entry_lens] >> EVAL_TAC
+QED
+Theorem rd4_keep:
+  (!j. j < 4 ==> A'.M (a + n2w j) = A.M (a + n2w j)) ==> rd4 A' a = rd4 A a
+Proof
+  strip_tac >> rewrite_tac [rd4_def] >>
+  first_assum (qspec_then `0` mp_tac) >> first_assum (qspec_then `1` mp_tac) >> first_assum (qspec_then `2` mp_tac) >>
+  first_x_assum (qspec_then `3` mp_tac) >> simp_tac std_ss [WORD_ADD_0] >> rpt strip_tac >> fs []
+QED
+Theorem ctl_rd:
+  lay p k m sp t0 /\ (!c. ~rgn sp 40 c ==> A'.M c = A.M c) /\ d + 4 <= 56 ==> rd4 A' (k + n2w d) = rd4 A (k + n2w d)
+Proof
+  strip_tac >> irule rd4_keep >> rpt strip_tac >>
+  `k + n2w d + n2w j = k + n2w (d + j)` by rewrite_tac [GSYM WORD_ADD_ASSOC, word_add_n2w] >>
+  pop_assum SUBST1_TAC >> qpat_x_assum `!c. _` irule >>
+  mp_tac (Q.INST [`d` |-> `d + j`] ctl_not_stk) >> impl_tac >- (asm_rewrite_tac [] >> decide_tac) >> simp_tac std_ss []
+QED
+Theorem rd4_above:
+  (!c. ~rgn a n c ==> A'.M c = A.M c) /\ n <= i /\ i < 4294967292 ==> rd4 A' (a + n2w i) = rd4 A (a + n2w i)
+Proof
+  strip_tac >> irule rd4_keep >> rpt strip_tac >> qpat_x_assum `!c. _` irule >>
+  rewrite_tac [rgn_def, GSYM WORD_ADD_ASSOC, word_add_n2w, WORD_EQ_ADD_LCANCEL] >> rpt strip_tac >>
+  `i + j < 4294967296 /\ j' < 4294967296` by decide_tac >> fs [n2w_11]
+QED
+Theorem rd4_with:
+  rd4 (A with R := r) a = rd4 A a /\ rd4 (A with E := e) a = rd4 A a /\ rd4 (A with F := f) a = rd4 A a
+Proof
+  simp [rd4_def]
+QED
+Theorem entry_e1:
+  A.E = fb /\ A.R ESP = sp + 40w /\ stk_ok A sp /\ rd4 A (sp + 44w) = k /\ rd4 A (sp + 48w) = stp ==>
+  ?A1. arun 7 fb entry_code A = SOME A1 /\ A1.E = fb + 13w /\ A1.RD = A.RD /\ A1.WR = A.WR /\ A1.B = A.B /\
+       A1.R ESP = sp + 20w /\ A1.R EDI = k /\ (!r. r <> ESP /\ r <> EAX /\ r <> EDI ==> A1.R r = A.R r) /\
+       (!c. ~rgn sp 40 c ==> A1.M c = A.M c) /\
+       rd4 A1 (sp + 20w) = stp /\ rd4 A1 (sp + 24w) = A.R EDI /\ rd4 A1 (sp + 28w) = A.R ESI /\
+       rd4 A1 (sp + 32w) = A.R EBX /\ rd4 A1 (sp + 36w) = A.R EBP
+Proof
+  rewrite_tac [stk_ok_def, listTheory.EVERY_DEF] >> BETA_TAC >> strip_tac >>
+  mp_tac seg1 >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
+  qmatch_asmsub_abbrev_tac `aseq entry1 A = SOME A1` >>
+  mp_tac (Q.INST [`is` |-> `entry1`, `cs` |-> `entry_code`, `h` |-> `0`, `base` |-> `fb`, `A'` |-> `A1`] seq_straight) >>
+  impl_tac >- (asm_rewrite_tac [code_entry, WORD_ADD_0, entry_lens] >> rewrite_tac [entry1_def] >> EVAL_TAC) >>
+  rewrite_tac [entry_lens, EVAL ``LENGTH entry1``] >> strip_tac >> qexists_tac `A1` >> asm_rewrite_tac [] >>
+  simp_tac (srw_ss ()) [Abbr `A1`, wr4_fields, combinTheory.APPLY_UPDATE_THM] >> rpt conj_tac
+  >- (rpt strip_tac >> simp [Q.INST [`n` |-> `40`] wr4_rgn])
+  >> simp [rd4_with, rd4_wr4_same, rd4_wr4_apart, apart4_lt]
+QED
+Theorem entry_e2:
+  A1.E = fb + 13w /\ A1.R ESP = sp + 20w /\ A1.R EDI = k /\ stk_ok A1 sp /\ lay p k m sp t0 /\
+  rd_ok4 A1 (k + 32w) /\ rd_ok4 A1 (k + 40w) /\ rd_ok4 A1 (k + 48w) /\
+  rd4 A1 (k + 32w) = ebp /\ rd4 A1 (k + 40w) = m /\ rd4 A1 (k + 48w) = n2w z /\ z < 4294967296 ==>
+  ?n A4. arun n fb entry_code A1 = SOME A4 /\ A4.E = fb + 93w /\ A4.RD = A1.RD /\ A4.WR = A1.WR /\ A4.B = A1.B /\
+         A4.R EDI = k /\ A4.R ESI = m /\ A4.R EBP = ebp /\ A4.R ESP = sp /\ A4.R EBX = A1.R EBX /\
+         (!c. ~rgn sp 20 c ==> A4.M c = A1.M c) /\ rd4 A4 (sp + 16w) = fb + 93w /\
+         rd4 A4 sp = n2w z /\ rd4 A4 (sp + 4w) = n2w (z - 1) /\ rd4 A4 (sp + 8w) = n2w (z - 3) /\
+         rd4 A4 (sp + 12w) = n2w (z - 7)
+Proof
+  rewrite_tac [stk_ok_def, listTheory.EVERY_DEF] >> BETA_TAC >> rewrite_tac [WORD_ADD_0] >> strip_tac >>
+  qabbrev_tac `A2 = wr4 A1 (sp + 16w) (fb + 18w) with <| R := (ESP =+ sp + 16w) A1.R; E := fb + 18w |>` >>
+  `aexec (Call 0w) A1 = SOME A2` by
+    (`sp + 20w - 4w = sp + 16w /\ fb + 13w + 5w = fb + 18w` by simp_tac (srw_ss ()) [] >>
+     asm_simp_tac (srw_ss ()) [Abbr `A2`, aexec_def, put_def, next_def, enc_length, wr4_fields]) >>
+  `arun 1 fb entry_code A1 = SOME A2` by
+    (irule one_in >> rewrite_tac [entry_lens] >> simp_tac std_ss [] >> qexistsl_tac [`13`, `Call 0w`] >> asm_rewrite_tac [code_entry]) >>
+  `A2.R ESP = sp + 16w /\ A2.R EDI = k /\ A2.RD = A1.RD /\ A2.WR = A1.WR /\ A2.B = A1.B /\ A2.E = fb + 18w /\
+   (!r. r <> ESP ==> A2.R r = A1.R r) /\ rd4 A2 (sp + 16w) = fb + 18w /\ (!c. ~rgn sp 20 c ==> A2.M c = A1.M c)` by
+    (simp_tac (srw_ss ()) [Abbr `A2`, wr4_fields, combinTheory.APPLY_UPDATE_THM, rd4_with, rd4_wr4_same] >>
+     asm_rewrite_tac [] >> rpt strip_tac >> irule wr4_rgn >> qexists_tac `20` >> asm_rewrite_tac [] >> decide_tac) >>
+  `!d. d + 4 <= 56 ==> rd4 A2 (k + n2w d) = rd4 A1 (k + n2w d)` by
+    (rpt strip_tac >> mp_tac (Q.INST [`A'` |-> `A2`, `A` |-> `A1`] ctl_rd) >> impl_tac
+     >- (asm_rewrite_tac [] >> rpt strip_tac >> qpat_x_assum `!c. ~rgn sp 20 c ==> _` irule >> fs [rgn_def] >>
+         rpt strip_tac >> first_x_assum (qspec_then `j` mp_tac) >> simp []) >>
+     simp_tac std_ss []) >>
+  mp_tac (Q.INST [`A` |-> `A2`] seg2a) >> impl_tac >- (qpat_assum `A2.WR = _` (fn th => rewrite_tac [GEN_ALL (MATCH_MP wr_ok4_same th)]) >>
+                qpat_assum `A2.RD = _` (fn th => rewrite_tac [GEN_ALL (MATCH_MP rd_ok4_same th)]) >> asm_rewrite_tac []) >>
+  Cases_on `aseq e2a A2` >- rewrite_tac [optionTheory.option_case_def] >> rewrite_tac [optionTheory.option_case_def] >> BETA_TAC >> rename1 `aseq e2a A2 = SOME A3` >> strip_tac >>
+  `A3.R ESP = sp + 16w /\ A3.R ECX = n2w z /\ A3.R ESI = m /\ A3.R EBP = ebp /\ A3.R EDI = k /\ A3.R EBX = A1.R EBX /\
+   A3.RD = A1.RD /\ A3.WR = A1.WR /\ A3.B = A1.B /\ A3.E = fb + 35w /\ rd4 A3 (sp + 16w) = fb + 93w /\
+   (!c. ~rgn sp 20 c ==> A3.M c = A1.M c)` by
+    (qpat_x_assum `A3 = _` (fn th => ONCE_REWRITE_TAC [th]) >>
+     simp_tac (srw_ss ()) [wr4_fields, combinTheory.APPLY_UPDATE_THM, rd4_with, rd4_wr4_same] >> rpt conj_tac
+     >- (first_x_assum (qspec_then `48` mp_tac) >> simp_tac std_ss [] >> asm_rewrite_tac [])
+     >- (first_x_assum (qspec_then `40` mp_tac) >> simp_tac std_ss [] >> asm_rewrite_tac [])
+     >- (first_x_assum (qspec_then `32` mp_tac) >> simp_tac std_ss [] >> asm_rewrite_tac [])
+     >- asm_rewrite_tac []
+     >- (first_x_assum (qspec_then `EBX` mp_tac) >> simp_tac (srw_ss ()) [])
+     >- asm_rewrite_tac []
+     >- asm_rewrite_tac []
+     >- asm_rewrite_tac []
+     >- (asm_rewrite_tac [] >> simp_tac (srw_ss ()) [])
+     >- (asm_rewrite_tac [] >> simp_tac (srw_ss ()) [])
+     >> rpt strip_tac >> `(wr4 A2 (sp + 16w) (fb + 93w)).M c = A2.M c` by (irule wr4_rgn >> qexists_tac `20` >> simp []) >>
+     simp []) >>
+  qpat_x_assum `A3 = _` kall_tac >>
+  mp_tac (Q.INST [`A` |-> `A3`] lims_run) >> impl_tac >- (qpat_assum `A3.WR = _` (fn th => rewrite_tac [GEN_ALL (MATCH_MP wr_ok4_same th)]) >> asm_rewrite_tac []) >>
+  disch_then (qx_choose_then `A4` strip_assume_tac) >>
+  `aseq entry2 A2 = SOME A4` by
+    (`entry2 = e2a ++ (lim_code 7w ++ lim_code 3w ++ lim_code 1w ++ [Push ECX])` by
+       rewrite_tac [entry2_split, listTheory.APPEND_ASSOC] >>
+     pop_assum SUBST1_TAC >> once_rewrite_tac [aseq_append] >> qpat_assum `aseq e2a A2 = _` SUBST1_TAC >>
+     simp_tac std_ss [optionTheory.option_case_def] >> first_assum ACCEPT_TAC) >>
+  mp_tac (Q.INST [`is` |-> `entry2`, `cs` |-> `entry_code`, `h` |-> `18`, `base` |-> `fb`, `A` |-> `A2`, `A'` |-> `A4`]
+            seq_straight) >>
+  impl_tac >- (asm_rewrite_tac [code_entry, entry_lens] >> rewrite_tac [entry2_def, lim_code_def] >> EVAL_TAC) >>
+  rewrite_tac [entry_lens] >> strip_tac >>
+  qexistsl_tac [`1 + LENGTH entry2`, `A4`] >> rpt conj_tac
+  >- (irule arun_chain >> qexists_tac `A2` >> asm_rewrite_tac [])
+  >- (asm_rewrite_tac [] >> simp_tac (srw_ss ()) [])
+  >- metis_tac []
+  >- metis_tac []
+  >- metis_tac []
+  >- (`A4.R EDI = A3.R EDI` by (qpat_assum `!r. r <> EAX /\ _ ==> _` (qspec_then `EDI` mp_tac) >> simp_tac (srw_ss ()) []) >> metis_tac [])
+  >- (`A4.R ESI = A3.R ESI` by (qpat_assum `!r. r <> EAX /\ _ ==> _` (qspec_then `ESI` mp_tac) >> simp_tac (srw_ss ()) []) >> metis_tac [])
+  >- (`A4.R EBP = A3.R EBP` by (qpat_assum `!r. r <> EAX /\ _ ==> _` (qspec_then `EBP` mp_tac) >> simp_tac (srw_ss ()) []) >> metis_tac [])
+  >- asm_rewrite_tac []
+  >- (`A4.R EBX = A3.R EBX` by (qpat_assum `!r. r <> EAX /\ _ ==> _` (qspec_then `EBX` mp_tac) >> simp_tac (srw_ss ()) []) >> metis_tac [])
+  >- (rpt strip_tac >> `~rgn sp 16 c` by (fs [rgn_def] >> rpt strip_tac >> first_x_assum (qspec_then `j` mp_tac) >> simp []) >>
+      metis_tac [])
+  >- (mp_tac (Q.INST [`A'` |-> `A4`, `A` |-> `A3`, `a` |-> `sp`, `n` |-> `16`, `i` |-> `16`] rd4_above) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac std_ss []) >> disch_then SUBST1_TAC >> asm_rewrite_tac [])
+  >> asm_rewrite_tac []
+QED
+Theorem stk_ok_same:
+  A'.RD = A.RD /\ A'.WR = A.WR ==> (stk_ok A' sp <=> stk_ok A sp)
+Proof
+  strip_tac >> `(!a. rd_ok4 A' a <=> rd_ok4 A a) /\ (!a. wr_ok4 A' a <=> wr_ok4 A a)` by metis_tac [rd_ok4_same, wr_ok4_same] >>
+  asm_rewrite_tac [stk_ok_def]
+QED
+Theorem rgn_mono:
+  ~rgn a n c /\ m <= n ==> ~rgn a m c
+Proof
+  rw [rgn_def] >> rpt strip_tac >> first_x_assum (qspec_then `j` mp_tac) >> simp []
+QED
+Theorem entry_run:
+  A.E = fb /\ A.R ESP = sp + 40w /\ stk_ok A sp /\ rd4 A (sp + 44w) = k /\ rd4 A (sp + 48w) = stp /\
+  lay p k m sp t0 /\ rd_ok4 A (k + 32w) /\ rd_ok4 A (k + 40w) /\ rd_ok4 A (k + 48w) /\
+  rd4 A (k + 32w) = ebp /\ rd4 A (k + 40w) = m /\ rd4 A (k + 48w) = n2w p.mem_size /\ p.mem_size < 4294967296 ==>
+  ?n A'. arun n fb entry_code A = SOME A' /\ A'.E = fb + 93w /\ A'.RD = A.RD /\ A'.WR = A.WR /\ A'.B = A.B /\
+         A'.R EDI = k /\ A'.R ESI = m /\ A'.R EBP = ebp /\ A'.R ESP = sp /\
+         (!c. ~rgn sp 40 c ==> A'.M c = A.M c) /\
+         rd4 A' (sp + 16w) = fb + 93w /\ rd4 A' (sp + 20w) = stp /\ rd4 A' (sp + 24w) = A.R EDI /\
+         rd4 A' (sp + 28w) = A.R ESI /\ rd4 A' (sp + 32w) = A.R EBX /\ rd4 A' (sp + 36w) = A.R EBP /\ lims_at p A'
+Proof
+  strip_tac >>
+  qpat_assum `stk_ok A sp` (strip_assume_tac o REWRITE_RULE [WORD_ADD_0] o BETA_RULE o
+                            REWRITE_RULE [stk_ok_def, listTheory.EVERY_DEF]) >>
+  mp_tac entry_e1 >> impl_tac >- asm_rewrite_tac [] >> disch_then (qx_choose_then `A1` strip_assume_tac) >>
+  `!d. d + 4 <= 56 ==> rd4 A1 (k + n2w d) = rd4 A (k + n2w d)` by
+    (rpt strip_tac >> mp_tac (Q.INST [`A'` |-> `A1`] ctl_rd) >> asm_rewrite_tac [] >> simp_tac std_ss []) >>
+  `rd4 A1 (k + 32w) = ebp /\ rd4 A1 (k + 40w) = m /\ rd4 A1 (k + 48w) = n2w p.mem_size` by
+    (qpat_assum `!d. _` (qspec_then `32` mp_tac) >> qpat_assum `!d. _` (qspec_then `40` mp_tac) >>
+     qpat_assum `!d. _` (qspec_then `48` mp_tac) >> simp_tac std_ss [] >> rpt strip_tac >> asm_rewrite_tac []) >>
+  mp_tac (Q.INST [`z` |-> `p.mem_size`] entry_e2) >>
+  impl_tac
+  >- (qpat_assum `A1.WR = _` (fn th => qpat_assum `A1.RD = _` (fn th2 =>
+        rewrite_tac [MATCH_MP stk_ok_same (CONJ th2 th), GEN_ALL (MATCH_MP rd_ok4_same th2)])) >>
+      asm_rewrite_tac []) >>
+  disch_then (qx_choosel_then [`n`, `A4`] strip_assume_tac) >>
+  qexistsl_tac [`7 + n`, `A4`] >> rpt conj_tac
+  >- (irule arun_chain >> qexists_tac `A1` >> asm_rewrite_tac [])
+  >- asm_rewrite_tac []
+  >- asm_rewrite_tac []
+  >- asm_rewrite_tac []
+  >- asm_rewrite_tac []
+  >- asm_rewrite_tac []
+  >- asm_rewrite_tac []
+  >- asm_rewrite_tac []
+  >- asm_rewrite_tac []
+  >- (rpt strip_tac >> `~rgn sp 20 c` by (irule rgn_mono >> qexists_tac `40` >> asm_rewrite_tac [] >> decide_tac) >>
+      metis_tac [])
+  >- asm_rewrite_tac []
+  >- (mp_tac (Q.INST [`A'` |-> `A4`, `A` |-> `A1`, `a` |-> `sp`, `n` |-> `20`, `i` |-> `20`] rd4_above) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac std_ss []) >> disch_then SUBST1_TAC >> asm_rewrite_tac [])
+  >- (mp_tac (Q.INST [`A'` |-> `A4`, `A` |-> `A1`, `a` |-> `sp`, `n` |-> `20`, `i` |-> `24`] rd4_above) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac std_ss []) >> disch_then SUBST1_TAC >> asm_rewrite_tac [])
+  >- (mp_tac (Q.INST [`A'` |-> `A4`, `A` |-> `A1`, `a` |-> `sp`, `n` |-> `20`, `i` |-> `28`] rd4_above) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac std_ss []) >> disch_then SUBST1_TAC >> asm_rewrite_tac [])
+  >- (mp_tac (Q.INST [`A'` |-> `A4`, `A` |-> `A1`, `a` |-> `sp`, `n` |-> `20`, `i` |-> `32`] rd4_above) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac std_ss []) >> disch_then SUBST1_TAC >> asm_rewrite_tac [])
+  >- (mp_tac (Q.INST [`A'` |-> `A4`, `A` |-> `A1`, `a` |-> `sp`, `n` |-> `20`, `i` |-> `36`] rd4_above) >>
+      impl_tac >- (asm_rewrite_tac [] >> simp_tac std_ss []) >> disch_then SUBST1_TAC >> asm_rewrite_tac [])
+  >> rewrite_tac [lims_at_def] >> `A4.RD = A.RD` by asm_rewrite_tac [] >>
+  qpat_x_assum `A4.RD = A.RD` (fn th => rewrite_tac [GEN_ALL (MATCH_MP rd_ok4_same th)]) >>
+  asm_rewrite_tac [] >> Cases >> rewrite_tac [lim_d_def, lim_def, width_bytes_def, WORD_ADD_0] >> asm_rewrite_tac [] >>
+  simp_tac arith_ss []
+QED
+Theorem code_leave:
+  code_has leave_code 0 [SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP] /\ code_has leave_code 10 [Ret]
+Proof
+  rw [code_has_def, leave_code_def] >- (qexistsl_tac [`[]`, `[Ret]`] >> simp [bytes_def])
+  >> qexistsl_tac [`[SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP]`, `[]`] >> EVAL_TAC
+QED
+Theorem leave_run:
+  A.E = lb /\ A.R ESP = sp /\ rd_ok4 A (sp + 24w) /\ rd_ok4 A (sp + 28w) /\ rd_ok4 A (sp + 32w) /\
+  rd_ok4 A (sp + 36w) /\ rd_ok4 A (sp + 40w) ==>
+  ?A'. arun 6 lb leave_code A = SOME A' /\ A'.E = rd4 A (sp + 40w) /\ A'.M = A.M /\ A'.RD = A.RD /\ A'.WR = A.WR /\
+       A'.B = A.B /\ A'.R ESP = sp + 44w /\ A'.R EDI = rd4 A (sp + 24w) /\ A'.R ESI = rd4 A (sp + 28w) /\
+       A'.R EBX = rd4 A (sp + 32w) /\ A'.R EBP = rd4 A (sp + 36w) /\
+       !r. r <> ESP /\ r <> EDI /\ r <> ESI /\ r <> EBX /\ r <> EBP ==> A'.R r = A.R r
+Proof
+  strip_tac >>
+  `case aseq [SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP] A of NONE => F | SOME A5 =>
+     A5.E = lb + 10w /\ A5.M = A.M /\ A5.RD = A.RD /\ A5.WR = A.WR /\ A5.B = A.B /\ A5.R ESP = sp + 40w /\
+     A5.R EDI = rd4 A (sp + 24w) /\ A5.R ESI = rd4 A (sp + 28w) /\ A5.R EBX = rd4 A (sp + 32w) /\
+     A5.R EBP = rd4 A (sp + 36w) /\
+     !r. r <> ESP /\ r <> EDI /\ r <> ESI /\ r <> EBX /\ r <> EBP ==> A5.R r = A.R r` by
+    (`sp + 24w + 4w = sp + 28w /\ sp + 28w + 4w = sp + 32w /\ sp + 32w + 4w = sp + 36w /\ sp + 36w + 4w = sp + 40w` by
+       simp_tac (srw_ss ()) [] >>
+     asm_simp_tac (srw_ss ()) ([combinTheory.APPLY_UPDATE_THM, rd_upd, ia32FuncTheory.wr_upd, rd4_with] @ flag_rw2) >> rw [] >> simp []) >>
+  Cases_on `aseq [SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP] A` >- fs [] >>
+  fs [] >> rename1 `aseq _ A = SOME A5` >>
+  mp_tac (Q.INST [`is` |-> `[SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP]`, `cs` |-> `leave_code`, `h` |-> `0`,
+                  `base` |-> `lb`, `A'` |-> `A5`] seq_straight) >>
+  impl_tac >- (asm_rewrite_tac [code_leave, WORD_ADD_0, entry_lens] >> EVAL_TAC) >>
+  rewrite_tac [EVAL ``LENGTH [SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP]``,
+               EVAL ``LENGTH (bytes [SpOp BAdd 24w; Pop EDI; Pop ESI; Pop EBX; Pop EBP])``] >> strip_tac >>
+  qexists_tac `put A5 ESP (A5.R ESP + 4w) with E := rd4 A5 (A5.R ESP)` >>
+  `rd4 A5 = rd4 A` by simp [FUN_EQ_THM, rd4_def] >>
+  `rd_ok4 A5 (sp + 40w)` by metis_tac [rd_ok4_same] >>
+  conj_tac
+  >- (`(6:num) = 5 + 1` by decide_tac >> pop_assum SUBST1_TAC >>
+      irule arun_chain >> qexists_tac `A5` >> asm_rewrite_tac [] >> irule one_in >> rewrite_tac [entry_lens] >>
+      simp_tac std_ss [] >> qexistsl_tac [`10`, `Ret`] >> asm_rewrite_tac [code_leave] >>
+      simp [aexec_def])
+  >> simp [put_def, combinTheory.APPLY_UPDATE_THM]
+QED
