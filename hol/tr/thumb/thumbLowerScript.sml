@@ -159,6 +159,15 @@ Definition shr_ops_def:
              TLslI 3w 1w 0w; TLsls 3w 4w; TOrrs 0w 3w; TLslI 3w 1w 0w; TLsrs 3w 5w; TOrrs 0w 3w; TLsrs 1w 2w]
 End
 
+(* Arithmetic shift right by n = y mod 64. An asrs by 32 to 255 gives the sign, not 0, so the term for n >= 32, hi >> (n - 32), is
+   masked by ~((n - 32) >> 31), which is 0 when n < 32. *)
+Definition sra_ops_def:
+  sra_ops = [TMovI 4w 63w; TAnds 2w 4w; TMovI 4w 32w; TSubs 5w 2w 4w; TSubs 4w 4w 2w;
+             TLsrs 0w 2w; TLslI 3w 1w 0w; TLsls 3w 4w; TOrrs 0w 3w;
+             TLslI 3w 1w 0w; TAsrs 3w 5w; TAsrI 5w 5w 31w; TMvns 5w 5w; TAnds 3w 5w; TOrrs 0w 3w;
+             TAsrs 1w 2w]
+End
+
 Definition mov_tcode_def:
   mov_tcode a b = ld2 b 0w 1w ++ st2 a
 End
@@ -177,6 +186,7 @@ Definition alu_tcode_def:
     | Eq => SOME (bin a b c [TEors 0w 2w; TEors 1w 3w; TOrrs 0w 1w; TRsbs 1w 0w; TMovI 0w 0w; TAdcs 0w 0w; TMovI 1w 0w])
     | Shl => SOME (bin a b c shl_ops)
     | Shr => SOME (bin a b c shr_ops)
+    | Sra => SOME (bin a b c sra_ops)
     | _ => NONE
 End
 
