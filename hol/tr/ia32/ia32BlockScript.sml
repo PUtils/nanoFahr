@@ -486,3 +486,370 @@ Proof
   fs [Abbr `A2`, Abbr `A1`, keeps_def, combinTheory.APPLY_UPDATE_THM] >>
   `w2n (r a) < 4294967296` by (fs [high_zero] >> rfs []) >> simp [Abbr `lw`, w2w_def, w2n_n2w] >> rfs []
 QED
+
+(* ---- The operations ---- *)
+
+val code_defs = [op_code_def, alu_code_def, ext_code_def, li_code_def, mov_code_def, two_code_def, ltu_code_def,
+                 slt_code_def, eq_code_def, mul_code_def, mulhu_code_def, shift_code_def, ladder_def, stage_def,
+                 shl_step_def, shr_step_def, sra_step_def, bit_out_def];
+
+Theorem op_pure:
+  op_code op = SOME is ==> EVERY pure is
+Proof
+  Cases_on `op` >> simp code_defs >> BasicProvers.every_case_tac >> rw code_defs >> simp [pure_def]
+QED
+
+(* An operation at h: on after its code, with the block holding the new registers. *)
+Theorem op_in:
+  op_code op = SOME is /\ op_ok op /\ code_has cs h is /\ A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\
+  ia_rel p s A ==>
+  ?n A'. arun n base cs A = SOME A' /\ A'.E = base + n2w (h + LENGTH (bytes is)) /\
+         ia_rel p (s with regs := op_regs op s.regs) A' /\ frame p A A'
+Proof
+  strip_tac >> `vm_blk s.regs A` by fs [ia_rel_def, ia_st_def] >> drule_all op_correct >> rewrite_tac [runs_to_def] >>
+  strip_tac >> drule arun_perm >> drule op_pure >> rpt strip_tac >> fs [] >>
+  drule_at (Pos (el 1)) arun_in >> disch_then (qspecl_then [`h`, `cs`] mp_tac) >> impl_tac >- simp [] >> strip_tac >>
+  `A.E - n2w h = base` by asm_rewrite_tac [WORD_ADD_SUB] >> fs [] >> qexistsl_tac [`n`, `A'`] >> asm_rewrite_tac [] >> rpt conj_tac
+  >- (rewrite_tac [GSYM word_add_n2w] >> simp [])
+  >- (irule rel_regs >> simp [] >> qexists_tac `A` >> simp [])
+  >> irule frame_pure >> simp []
+QED
+
+(* ---- Loads and stores ---- *)
+
+Theorem check_lo_len:
+  LENGTH (bytes (check_lo wd d)) = 10
+Proof
+  simp [check_lo_def, bytes_def, enc_length]
+QED
+
+Theorem bounds_small:
+  ia_rel p s A /\ in_bounds p x n ==> x < dimword (:32)
+Proof
+  rw [ia_rel_def, ia_st_def, vm_mem_def, in_bounds_def] >> decide_tac
+QED
+
+Theorem neg_mod:
+  (n2w ((4294967296 - x MOD 4294967296) MOD 4294967296) : word32) = - n2w x
+Proof
+  simp [word_2comp_n2w]
+QED
+
+(* The check at h, with the stub at c: on at h + 34 when the access is in bounds, else at c. *)
+Theorem check_in:
+  code_has cs h (check_hi b imm (n2w c - n2w (h + 24)) ++
+                 check_lo wd (n2w c - n2w (h + 24 + LENGTH (bytes (check_lo wd 0w))))) /\
+  A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ ia_rel p s A /\ b < 16 ==>
+  ?m A'. arun (SUC m) base cs A = SOME A' /\ ia_rel p s A' /\ frame p A A' /\ A'.B = A.B /\
+         A'.E = base + n2w (if in_bounds p (ea s b imm) (width_bytes wd) then h + 34 else c)
+Proof
+  rewrite_tac [check_lo_len] >> strip_tac >>
+  qabbrev_tac `d1 = (n2w c - n2w (h + 24) : word32)` >> qabbrev_tac `d2 = (n2w c - n2w (h + 24 + 10) : word32)` >>
+  drule code_split >> strip_tac >>
+  `LENGTH (bytes (check_hi b imm d1)) = 24` by simp [check_hi_def, bytes_def, enc_length] >> fs [] >>
+  mp_tac (Q.INST [`d1` |-> `d1`] check_hi_correct) >> impl_tac >- simp [] >> strip_tac >>
+  qpat_x_assum `aseq _ _ = _` mp_tac >>
+  `check_hi b imm d1 = [Ld EAX (lo b); OpI BAdd EAX imm; Ld EDX (hi b); OpI BAdc EDX (sx imm)] ++ [Jcc CNE d1]` by
+    simp [check_hi_def] >>
+  pop_assum (fn th => RULE_ASSUM_TAC (REWRITE_RULE [th]) >> rewrite_tac [th]) >> strip_tac >>
+  drule_at (Pos last) seq_last >> disch_then (qspecl_then [`h`, `cs`, `base`] mp_tac) >>
+  impl_tac >- fs [is_je_def] >> simp_tac std_ss [listTheory.LENGTH] >> strip_tac >>
+  drule arun_perm >> strip_tac >>
+  `LENGTH (bytes ([Ld EAX (lo b); OpI BAdd EAX imm; Ld EDX (hi b); OpI BAdc EDX (sx imm)] ++ [Jcc CNE d1])) = 24` by
+    simp [bytes_def, enc_length] >> fs [] >>
+  Cases_on `ea s b imm < dimword (:32)` >> fs []
+  >- (`A'.R EAX = w2w (s.regs b + sw2sw imm)` by metis_tac [WORD_ADD_COMM] >>
+      `A'.E = base + n2w (h + 24)` by (rewrite_tac [GSYM word_add_n2w] >> simp []) >>
+      mp_tac (Q.INST [`A` |-> `A'`, `d2` |-> `d2`] check_lo_correct) >> impl_tac >- fs [] >> strip_tac >>
+      qpat_x_assum `aseq (check_lo _ _) _ = _` mp_tac >>
+      `check_lo wd d2 = [OpS BCmp EAX ESP (lim_d wd)] ++ [Jcc CNB d2]` by simp [check_lo_def] >>
+      pop_assum (fn th => RULE_ASSUM_TAC (REWRITE_RULE [th]) >> rewrite_tac [th]) >> strip_tac >>
+      drule_at (Pos last) seq_last >> disch_then (qspecl_then [`h + 24`, `cs`, `base`] mp_tac) >>
+      impl_tac >- fs [is_je_def] >> simp_tac std_ss [listTheory.LENGTH] >> strip_tac >>
+      drule arun_perm >> strip_tac >>
+      qexistsl_tac [`6`, `A''`] >> rewrite_tac [DECIDE ``SUC 6 = 5 + 2``, arun_add] >> asm_rewrite_tac [] >>
+      `LENGTH (bytes ([OpS BCmp EAX ESP (lim_d wd)] ++ [Jcc CNB d2])) = 10` by simp [bytes_def, enc_length] >>
+      asm_rewrite_tac [] >> simp_tac (srw_ss ()) [] >> asm_rewrite_tac [] >>
+      conj_tac >- (irule frame_pure >> fs [keeps_def]) >>
+      Cases_on `in_bounds p (ea s b imm) (width_bytes wd)` >> asm_rewrite_tac [WORD_ADD_0]
+      >- (rewrite_tac [GSYM word_add_n2w, GSYM WORD_ADD_ASSOC] >> simp []) >>
+      qunabbrev_tac `d2` >> rewrite_tac [neg_mod, GSYM word_add_n2w] >> n2w_abbr_tac >> simp [WORD_LEFT_ADD_DISTRIB])
+  >> qexistsl_tac [`4`, `A'`] >> asm_rewrite_tac [] >>
+  `~in_bounds p (ea s b imm) (width_bytes wd)` by (strip_tac >> drule_all bounds_small >> fs []) >>
+  asm_rewrite_tac [] >>
+  conj_tac >- fs [] >> conj_tac >- (irule frame_pure >> simp []) >>
+  qunabbrev_tac `d1` >> rewrite_tac [neg_mod, GSYM word_add_n2w] >> n2w_abbr_tac >> simp [WORD_LEFT_ADD_DISTRIB]
+QED
+
+Theorem load_in:
+  code_has cs h (load_code wd a b imm) /\ A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ ia_rel p s A /\
+  a < 16 /\ b < 16 /\ in_bounds p (ea s b imm) (width_bytes wd) ==>
+  ?n A'. arun n base cs A = SOME A' /\ A'.E = base + n2w (h + LENGTH (bytes (load_code wd a b imm))) /\
+         ia_rel p (s with regs := set_reg s.regs a (load_le s.mem (ea s b imm) (width_bytes wd))) A' /\ frame p A A'
+Proof
+  strip_tac >> `vm_blk s.regs A /\ vm_mem p s.mem A` by fs [ia_rel_def, ia_st_def] >>
+  mp_tac (Q.INST [`r` |-> `s.regs`, `m` |-> `s.mem`] load_seq) >> impl_tac >- fs [ea_def] >> strip_tac >>
+  drule_at (Pos last) seq_straight >> disch_then (qspecl_then [`h`, `cs`, `base`] mp_tac) >>
+  impl_tac >- (Cases_on `wd` >> fs [load_code_def, ld_acc_def, is_je_def]) >> strip_tac >>
+  qexistsl_tac [`LENGTH (load_code wd a b imm)`, `A'`] >> asm_rewrite_tac [] >> conj_tac
+  >- (irule rel_regs >> fs [ea_def] >> qexists_tac `A` >> simp [])
+  >> irule frame_pure >> simp []
+QED
+
+Theorem store_in:
+  code_has cs h (store_code wd a b imm) /\ A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ ia_rel p s A /\
+  a < 16 /\ b < 16 /\ in_bounds p (ea s b imm) (width_bytes wd) ==>
+  ?n A'. arun n base cs A = SOME A' /\ A'.E = base + n2w (h + LENGTH (bytes (store_code wd a b imm))) /\
+         ia_rel p (s with mem := mem_write s.mem (ea s b imm) (width_bytes wd) (s.regs a)) A' /\ frame p A A'
+Proof
+  strip_tac >> `vm_blk s.regs A /\ vm_mem p s.mem A` by fs [ia_rel_def, ia_st_def] >>
+  mp_tac (Q.INST [`r` |-> `s.regs`, `m` |-> `s.mem`] store_seq) >> impl_tac >- fs [ea_def] >> strip_tac >>
+  drule_at (Pos last) seq_straight >> disch_then (qspecl_then [`h`, `cs`, `base`] mp_tac) >>
+  impl_tac >- (Cases_on `wd` >> fs [store_code_def, st_acc_def, is_je_def]) >> strip_tac >>
+  qexistsl_tac [`LENGTH (store_code wd a b imm)`, `A'`] >> asm_rewrite_tac [] >> conj_tac
+  >- (irule rel_store >> fs [ea_def] >> qexists_tac `A` >> simp [])
+  >> fs [frame_def]
+QED
+
+(* ---- One block ---- *)
+
+(* At the block of a running state's pc, or at the jr table with the pc in eax. *)
+Definition arrive_def:
+  arrive p base loc jp s A <=>
+    ia_rel p s A /\ s.stat = Running /\ s.pc < p.code_len /\
+    (A.E = base + n2w (loc s.pc) \/ A.E = base + n2w jp /\ A.R EAX = n2w s.pc)
+End
+
+(* The code holds every block at its place. *)
+Definition codes_def:
+  codes cs loc hp jp p <=>
+    LENGTH (bytes cs) < 4294967296 /\ p.code_len < 4294967296 /\
+    !i. i < p.code_len ==> code_has cs (loc i) (block loc hp jp p (loc i) i)
+End
+
+Theorem st_rm:
+  s'.regs = s.regs /\ s'.mem = s.mem ==> (ia_st p s' A v <=> ia_st p s A v)
+Proof
+  simp [ia_st_def]
+QED
+
+Theorem rel_jump:
+  t < p.code_len ==> (ia_rel p (jump p s t pc) A <=> ia_rel p s A) /\ (jump p s t pc).pc = t /\
+                     (jump p s t pc).stat = Running
+Proof
+  simp [jump_def, ia_rel_def, ia_st_def]
+QED
+
+Theorem sw2sw_small:
+  n < 2147483648 ==> sw2sw (n2w n : word32) = (n2w n : word64)
+Proof
+  strip_tac >> `~BIT 31 n` by (irule bitTheory.NOT_BIT_GT_TWOEXP >> simp []) >>
+  simp [sw2sw_def, bitTheory.SIGN_EXTEND_def, LET_THM]
+QED
+
+Theorem arun_chain:
+  arun m base cs A = SOME A1 /\ arun n base cs A1 = SOME A2 ==> arun (m + n) base cs A = SOME A2
+Proof
+  simp [arun_add]
+QED
+
+Theorem goto_arrive:
+  code_has cs h [jmp_to h (loc t)] /\ A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ ia_rel p s A /\
+  t < p.code_len ==>
+  ?A'. arun 1 base cs A = SOME A' /\ arrive p base loc jp (jump p s t pc) A' /\ frame p A A'
+Proof
+  strip_tac >> drule_all goto_in >> strip_tac >> qexists_tac `A with E := base + n2w (loc t)` >>
+  simp [arrive_def, rel_jump] >> conj_tac
+  >- (irule rel_frame >> qexists_tac `A` >> simp [keeps_def])
+  >> irule frame_pure >> simp [keeps_def]
+QED
+
+(* An integer operation, then the goto. *)
+Theorem op_goto:
+  op_code op = SOME is /\ op_ok op /\ code_has cs h (is ++ [jmp_to (h + LENGTH (bytes is)) (loc t)]) /\
+  A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ ia_rel p s A /\ t < p.code_len ==>
+  ?n A'. arun n base cs A = SOME A' /\ frame p A A' /\
+         arrive p base loc jp (jump p (s with regs := op_regs op s.regs) t pc) A'
+Proof
+  strip_tac >> drule code_split >> strip_tac >> drule_all op_in >> strip_tac >>
+  drule_all goto_arrive >> disch_then (qspecl_then [`pc`, `jp`] strip_assume_tac) >>
+  qexistsl_tac [`n + 1`, `A''`] >> metis_tac [arun_chain, frame_trans]
+QED
+
+(* The operations of instruction i, then its exit. *)
+Definition after_def:
+  after fo host p i ins s (w : 'w) =
+    case nops_eval fo host p (FST (tr_instr i ins)) s w of
+    | (INL s', w') => (nexit_eval p s' (SND (tr_instr i ins)), w')
+    | (INR s', w') => (s', w')
+End
+
+(* At the stub c with the state as it was, or arrived with the state the instruction gives. *)
+Definition ends_def:
+  ends p base loc jp c s r (w : 'w) A <=>
+    A.E = base + n2w c /\ ia_rel p s A \/ ?s'. r = (s', w) /\ arrive p base loc jp s' A
+End
+
+val native_tm =
+  ``ok_ins p.code_len s.pc ins /\
+    code_has cs h (ins_code h c s.pc ins ++
+                   exit_code loc jp p.code_len (h + LENGTH (bytes (ins_code h c s.pc ins))) c (SND (tr_instr s.pc ins))) /\
+    A.E = base + n2w h /\ LENGTH (bytes cs) < 4294967296 /\ p.code_len < 4294967296 /\ ia_rel p s A ==>
+    ?n A'. arun n base cs A = SOME A' /\ frame p A A' /\
+           ends p base loc jp c s (after fo host p s.pc ins s w) w A'``;
+fun native_goal ins = subst [``ins : instr`` |-> ins] native_tm;
+
+fun op_tac0 pre o1 i1 t1 =
+  strip_tac >> fs [ins_code_def, exit_code_def, tr_instr_def, ok_ins_def] >> pre >>
+  mp_tac (Q.INST [`op` |-> o1, `is` |-> i1, `t` |-> t1, `pc` |-> `s.pc`] op_goto) >>
+  simp [op_code_def, op_ok_def] >> strip_tac >>
+  qexistsl_tac [`n`, `A'`] >> simp [ends_def, after_def, tr_instr_def, nops_eval_def, nop_eval_def, nexit_eval_def, set_r_def, LET_THM] >>
+  fs [op_regs_def];
+val op_tac = op_tac0 ALL_TAC;
+
+val native_li = store_thm ("native_li", native_goal ``Li a imm``, op_tac `NLi a imm` `li_code a imm` `s.pc + 1`);
+val native_mov = store_thm ("native_mov", native_goal ``Mov a b``, op_tac `NMov a b` `mov_code a b` `s.pc + 1`);
+val native_ext = store_thm ("native_ext", native_goal ``Ext f a b``, op_tac `NExt f a b` `ext_code f a b` `s.pc + 1`);
+val native_alu = store_thm ("native_alu", native_goal ``Alu f a b d``,
+  op_tac0 (Cases_on `alu_code f a b d` >> fs []) `NAlu f a b d` `THE (alu_code f a b d)` `s.pc + 1`);
+val native_jal = store_thm ("native_jal", native_goal ``Jal a t``,
+  op_tac `NLi a (n2w (s.pc + 1))` `li_code a (n2w (s.pc + 1))` `t` >>
+  `sw2sw (n2w (s.pc + 1) : word32) = (n2w (s.pc + 1) : word64)` by (irule sw2sw_small >> simp []) >> fs []);
+
+(* A load or a store: the check, the access, then the goto. *)
+fun mem_tac ins code lemma st =
+  strip_tac >> fs [ok_ins_def] >>
+  qabbrev_tac `ck = check_hi b imm (n2w c - n2w (h + 24)) ++ check_lo wd (n2w c - n2w (h + 24 + LENGTH (bytes (check_lo wd 0w))))` >>
+  `ins_code h c s.pc ^ins = ck ++ ^code` by simp [ins_code_def, Abbr `ck`] >>
+  `LENGTH (bytes ck) = 34` by simp ([Abbr `ck`, check_lo_len] @ len_rw) >>
+  qpat_x_assum `code_has _ _ _` mp_tac >>
+  asm_rewrite_tac [tr_instr_def, exit_code_def, bytes_append, listTheory.LENGTH_APPEND, GSYM listTheory.APPEND_ASSOC] >>
+  BETA_TAC >> simp_tac (srw_ss ()) [] >> strip_tac >>
+  drule code_split >> asm_rewrite_tac [] >> strip_tac >>
+  qpat_x_assum `code_has cs h (ck ++ _)` (strip_assume_tac o MATCH_MP code_split) >>
+  RULE_ASSUM_TAC (REWRITE_RULE [bytes_append, listTheory.LENGTH_APPEND]) >> rfs [] >>
+  mp_tac check_in >> impl_tac >- fs [Abbr `ck`] >> strip_tac >>
+  rename1 `arun (SUC m) base cs A = SOME A1` >>
+  Cases_on `in_bounds p (ea s b imm) (width_bytes wd)` >> fs []
+  >- (mp_tac (Q.INST [`h` |-> `h + 34`, `A` |-> `A1`] lemma) >> impl_tac >- fs [] >> strip_tac >>
+      rename1 `arun n base cs A1 = SOME A2` >>
+      mp_tac (Q.INST [`h` |-> `h + (LENGTH (bytes ^code) + 34)`, `A` |-> `A2`, `t` |-> `s.pc + 1`, `pc` |-> `s.pc`, `s` |-> st]
+                     goto_arrive) >>
+      impl_tac >- fs [] >> strip_tac >>
+      qexistsl_tac [`SUC m + n + 1`, `A'`] >> rpt conj_tac >- metis_tac [arun_chain] >- metis_tac [frame_trans] >>
+      simp [ends_def, after_def, tr_instr_def, nops_eval_def, nop_eval_def, nexit_eval_def, set_r_def, LET_THM]) >>
+  qexistsl_tac [`SUC m`, `A1`] >> simp [ends_def];
+
+val native_load = store_thm ("native_load", native_goal ``Load wd a b imm``,
+  mem_tac ``Load wd a b imm`` ``load_code wd a b imm`` load_in
+    `s with regs := set_reg s.regs a (load_le s.mem (ea s b imm) (width_bytes wd))`);
+val native_store = store_thm ("native_store", native_goal ``Store wd a b imm``,
+  mem_tac ``Store wd a b imm`` ``store_code wd a b imm`` store_in
+    `s with mem := mem_write s.mem (ea s b imm) (width_bytes wd) (s.regs a)`);
+
+
+val native_jmp = store_thm ("native_jmp", native_goal ``machine$Jmp t``,
+  strip_tac >> `bytes [] = []` by simp [bytes_def] >> fs [ok_ins_def, ins_code_def, exit_code_def, tr_instr_def] >>
+  mp_tac (Q.INST [`pc` |-> `s.pc`] goto_arrive) >> impl_tac >- fs [] >> strip_tac >>
+  qexistsl_tac [`1`, `A'`] >> simp [ends_def, after_def, tr_instr_def, nops_eval_def, nexit_eval_def]);
+
+val native_bnz = store_thm ("native_bnz", native_goal ``Bnz a t``,
+  strip_tac >> `bytes [] = []` by simp [bytes_def] >> fs [ok_ins_def, ins_code_def, exit_code_def, tr_instr_def] >>
+  `vm_blk s.regs A` by fs [ia_rel_def, ia_st_def] >>
+  mp_tac (Q.INST [`r` |-> `s.regs`, `t1` |-> `loc (t : num) : num`, `t2` |-> `loc (s.pc + 1)`] branch_in) >> impl_tac >- fs [] >>
+  strip_tac >> qexistsl_tac [`SUC m`, `A'`] >>
+  `ia_rel p s A'` by (irule rel_frame >> qexists_tac `A` >> simp []) >>
+  simp [ends_def, after_def, tr_instr_def, nops_eval_def, nexit_eval_def, frame_pure] >>
+  Cases_on `s.regs a = 0w` >> fs [arrive_def, rel_jump]);
+
+val native_jr = store_thm ("native_jr", native_goal ``Jr a``,
+  strip_tac >> `bytes [] = []` by simp [bytes_def] >> fs [ok_ins_def, ins_code_def, exit_code_def, tr_instr_def] >>
+  `vm_blk s.regs A` by fs [ia_rel_def, ia_st_def] >>
+  mp_tac (Q.INST [`r` |-> `s.regs`, `n` |-> `p.code_len`] jr_in) >> impl_tac >- fs [] >>
+  strip_tac >> qexistsl_tac [`SUC m`, `A'`] >>
+  `ia_rel p s A'` by (irule rel_frame >> qexists_tac `A` >> simp []) >>
+  simp [ends_def, after_def, tr_instr_def, nops_eval_def, nexit_eval_def, frame_pure] >>
+  Cases_on `w2n (s.regs a) < p.code_len` >> fs [arrive_def, rel_jump]);
+
+
+val native_in = store_thm ("native_in", native_tm,
+  Cases_on `ins` >> TRY (simp [ok_ins_def] >> NO_TAC) >>
+  FIRST (map MATCH_ACCEPT_TAC [native_li, native_mov, native_ext, native_alu, native_load, native_store, native_jmp,
+                               native_bnz, native_jal, native_jr]));
+
+Theorem charge_len:
+  LENGTH (bytes (charge_code 1 d)) = 22
+Proof
+  simp [charge_code_def, bytes_def, enc_length]
+QED
+
+Theorem stub_land:
+  base + n2w (h + 22) + (n2w c - n2w (h + 22)) = base + n2w c : word32
+Proof
+  rewrite_tac [GSYM WORD_ADD_ASSOC, WORD_SUB_ADD2]
+QED
+
+
+(* One block: from its pc, either to the hand-over with the state as it was, or arrived where the step goes. *)
+Theorem block_correct:
+  codes cs loc hp jp p /\ s.stat = Running /\ s.pc < p.code_len /\ ia_rel p s A /\ A.E = base + n2w (loc s.pc) ==>
+  ?n A'. arun (SUC n) base cs A = SOME A' /\ frame p A A' /\
+         (hand p base hp s A' \/ ?s'. step fo host p s w = (s', w) /\ arrive p base loc jp s' A')
+Proof
+  strip_tac >> fs [codes_def] >> first_x_assum (qspec_then `s.pc` mp_tac) >> asm_rewrite_tac [] >>
+  qabbrev_tac `h = loc s.pc` >>
+  `code_has cs h (hand_code hp h s.pc) ==> ?n A'. arun (SUC n) base cs A = SOME A' /\ frame p A A' /\ hand p base hp s A'` by
+    (strip_tac >> mp_tac (Q.INST [`i` |-> `s.pc`] hand_code_correct) >> impl_tac >- fs [] >> strip_tac >>
+     qexistsl_tac [`1`, `A'`] >> fs [hand_def, DECIDE ``SUC 1 = 2``]) >>
+  Cases_on `fetch p s.pc` >- (simp [block_def] >> metis_tac []) >>
+  rename1 `fetch p s.pc = SOME ins` >>
+  reverse (Cases_on `ok_ins p.code_len s.pc ins`) >- (simp [block_def] >> metis_tac []) >>
+  asm_rewrite_tac [block_def, optionTheory.option_case_def, LET_THM] >> BETA_TAC >>
+  qabbrev_tac `x = SND (tr_instr s.pc ins)` >>
+  qabbrev_tac `h2 = h + 22 + LENGTH (bytes (ins_code 0 0 s.pc ins))` >>
+  qabbrev_tac `c = h2 + LENGTH (bytes (exit_code loc jp p.code_len 0 0 x))` >>
+  strip_tac >>
+qpat_x_assum `code_has cs h (if _ then _ else _)` mp_tac >> asm_rewrite_tac [GSYM listTheory.APPEND_ASSOC] >> strip_tac >>
+  drule code_split >> rewrite_tac [charge_len] >> strip_tac >>
+  qpat_x_assum `code_has cs (h + 22) _` mp_tac >> rewrite_tac [listTheory.APPEND_ASSOC] >> strip_tac >>
+  drule code_split >> strip_tac >>
+  `LENGTH (bytes (ins_code (h + 22) c s.pc ins)) = LENGTH (bytes (ins_code 0 0 s.pc ins))` by MATCH_ACCEPT_TAC ins_len >>
+  `LENGTH (bytes (exit_code loc jp p.code_len h2 c x)) = LENGTH (bytes (exit_code loc jp p.code_len 0 0 x))` by
+    MATCH_ACCEPT_TAC exit_len >>
+  `h + 22 + LENGTH (bytes (ins_code (h + 22) c s.pc ins)) = h2` by simp [Abbr `h2`] >>
+  `h + 22 + LENGTH (bytes (ins_code (h + 22) c s.pc ins ++ exit_code loc jp p.code_len h2 c x)) = c` by
+    (rewrite_tac [bytes_append, listTheory.LENGTH_APPEND] >> simp [Abbr `c`, Abbr `h2`]) >>
+  qpat_x_assum `code_has cs (h + 22 + _) (stub _ _ _)` mp_tac >> asm_rewrite_tac [] >> strip_tac >>
+mp_tac (Q.INST [`d` |-> `n2w c - n2w (h + 22)`] charge_in) >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
+  `s.fuel < dimword (:64)` by fs [ia_rel_def] >>
+  Cases_on `s.fuel < 1`
+  >- (`A1.E = base + n2w c` by asm_rewrite_tac [stub_land] >>
+      mp_tac (Q.INST [`A` |-> `A1`, `i` |-> `s.pc`] stub_in) >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
+      qexistsl_tac [`10`, `A'`] >> rpt conj_tac
+      >- (rewrite_tac [DECIDE ``SUC 10 = 5 + 6``] >> metis_tac [arun_chain])
+      >- metis_tac [frame_trans]
+      >> simp []) >>
+  `A1.E = base + n2w (h + 22)` by asm_simp_tac std_ss [WORD_ADD_0] >>
+  `ia_rel p (s with fuel := s.fuel - 1) A1` by (mp_tac (Q.INST [`n` |-> `1`, `A` |-> `A1`] charge_done) >> simp []) >>
+  mp_tac (Q.INST [`s` |-> `s with fuel := s.fuel - 1`, `h` |-> `h + 22`, `A` |-> `A1`] native_in) >>
+  simp_tac (srw_ss ()) [] >>
+  impl_tac >- (asm_rewrite_tac [] >> qunabbrev_tac `x` >> asm_rewrite_tac []) >> strip_tac >>
+  rename1 `arun n base cs A1 = SOME A2` >>
+  `step fo host p s w = after fo host p s.pc ins (s with fuel := s.fuel - 1) w` by
+    (rewrite_tac [after_def] >> irule step_native >> asm_rewrite_tac []) >>
+  fs [ends_def]
+  >- (`ia_st p s A2 (n2w s.fuel - 1w)` by
+        (`ia_st p (s with fuel := s.fuel - 1) A2 (n2w (s.fuel - 1))` by fs [ia_rel_def] >>
+         `n2w (s.fuel - 1) = n2w s.fuel - 1w : word64` by (irule n2w_sub >> decide_tac) >>
+         `(s with fuel := s.fuel - 1).regs = s.regs /\ (s with fuel := s.fuel - 1).mem = s.mem` by simp [] >>
+         metis_tac [st_rm]) >>
+      mp_tac (Q.INST [`A` |-> `A2`, `i` |-> `s.pc`] stub_in) >> impl_tac >- fs [] >> strip_tac >>
+      qexistsl_tac [`4 + n + 6`, `A'`] >> rpt conj_tac
+      >- (rewrite_tac [DECIDE ``SUC (4 + n + 6) = 5 + n + 6``] >> metis_tac [arun_chain])
+      >- metis_tac [frame_trans]
+      >> simp []) >>
+  qexistsl_tac [`4 + n`, `A2`] >> rpt conj_tac
+  >- (rewrite_tac [DECIDE ``SUC (4 + n) = 5 + n``] >> metis_tac [arun_chain])
+  >- metis_tac [frame_trans]
+  >> metis_tac []
+QED
