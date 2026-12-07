@@ -274,6 +274,26 @@ Proof
   asm_simp_tac (srw_ss ()) [wr4_def, combinTheory.APPLY_UPDATE_THM]
 QED
 
+(* The charge and the refund write only the fuel's bytes. *)
+fun inst8 k = first_assum (qspec_then k ((fn th => assume_tac th >> assume_tac (GSYM th)) o
+                  ONCE_REWRITE_RULE [WORD_ADD_COMM] o SIMP_RULE arith_ss []));
+
+Theorem charge_mem:
+  aseq (charge_code n d) A = SOME A' ==> A'.RD = A.RD /\ A'.WR = A.WR /\ !c. ~fuel_byte A c ==> A'.M c = A.M c
+Proof
+  simp_tac std_ss [charge_code_def, aseq_def] >> simp (bop_do_def :: charge_rw) >> strip_tac >> fs [AllCaseEqs ()] >>
+  rw [] >> simp [wr4_fields] >> fs [fuel_byte_def] >> MAP_EVERY inst8 [`0`,`1`,`2`,`3`,`4`,`5`,`6`,`7`] >>
+  asm_simp_tac (srw_ss ()) [wr4_def, combinTheory.APPLY_UPDATE_THM]
+QED
+
+Theorem refund_mem:
+  aseq (refund_code n) A = SOME A' ==> A'.RD = A.RD /\ A'.WR = A.WR /\ !c. ~fuel_byte A c ==> A'.M c = A.M c
+Proof
+  simp_tac std_ss [refund_code_def, aseq_def] >> simp (bop_do_def :: charge_rw) >> strip_tac >> fs [AllCaseEqs ()] >>
+  rw [] >> simp [wr4_fields] >> fs [fuel_byte_def] >> MAP_EVERY inst8 [`0`,`1`,`2`,`3`,`4`,`5`,`6`,`7`] >>
+  asm_simp_tac (srw_ss ()) [wr4_def, combinTheory.APPLY_UPDATE_THM]
+QED
+
 (* ---- The bounds check ---- *)
 
 (* The high half of the offset's sign extension. *)
