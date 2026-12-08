@@ -72,7 +72,9 @@ Definition layout_def:
     (* The scratch buffers share no word with anything else, nor with each other. *)
     (!j. j < 24 + p.io_cap ==> scratch_apart k r m c h dm p (byte_align (h.sb + n2w j)) /\
                                (!j'. j' < 16 + p.io_cap ==> byte_align (h.sb + n2w j) <> byte_align (h.ob + n2w j'))) /\
-    (!j. j < 16 + p.io_cap ==> scratch_apart k r m c h dm p (byte_align (h.ob + n2w j)))
+    (!j. j < 16 + p.io_cap ==> scratch_apart k r m c h dm p (byte_align (h.ob + n2w j))) /\
+    (* The v128 module is outside these theorems: vm_step runs it, but nothing here says what it does. *)
+    ~word_bit 2 p.modules
 End
 
 (* The words a step may write: the control block, the registers, the instance's memory and the scratch buffers. frame says a memory
@@ -366,6 +368,12 @@ QED
 
 Theorem mods_bit:
   ((mods && 1w : word64) = 0w) <=> ~word_bit 0 mods
+Proof
+  BBLAST_TAC
+QED
+
+Theorem mods_bit2:
+  ((mods && 4w : word64) = 0w) <=> ~word_bit 2 mods
 Proof
   BBLAST_TAC
 QED

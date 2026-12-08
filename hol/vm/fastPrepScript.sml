@@ -41,7 +41,12 @@ val slow_nums = [1, 4, 5, 6, 7, 26, 27, 30, 31, 64, 65, 80, 81, 82, 83, 96, 97, 
 val byte_eq = prove(``w2n (b : word8) = n ==> b = n2w n``, rw[] >> simp[]);
 val slow_thms = map (fn n => prove (``w2n (p.code_byte (8 * i)) = ^(numSyntax.term_of_int n) ==> prep_entry p i = (0w, 0w)``,
   strip_tac >> imp_res_tac byte_eq >> simp[prep_entry_def, fetch_def, LET_THM, module_on_def] >> rw[] >>
-  simp[decode_def, LET_THM, alu_of_opcode_def, is_reg_def] >> rw[] >> simp[entry_of_def, alu_kind_def])) slow_nums;
+  simp[decode_def, LET_THM, alu_of_opcode_def, is_reg_def] >> rw[] >> simp[entry_of_def, alu_kind_def])) slow_nums @
+  (* The v128 module's: whatever they decode to, a vector instruction has no entry. *)
+  map (fn n => prove (``w2n (p.code_byte (8 * i)) = ^(numSyntax.term_of_int n) ==> prep_entry p i = (0w, 0w)``,
+  strip_tac >> imp_res_tac byte_eq >> simp[prep_entry_def, fetch_def, LET_THM, module_on_def] >> rw[] >>
+  simp[decode_def, LET_THM, alu_of_opcode_def, vdecode_def] >> rw[] >> every_case_tac >> fs[entry_of_def]))
+    [128, 129, 130, 131, 132, 133];
 
 Theorem prep_entry_slow:
   ~MEM (w2n (p.code_byte (8 * i))) fast_ops ==> prep_entry p i = (0w, 0w)

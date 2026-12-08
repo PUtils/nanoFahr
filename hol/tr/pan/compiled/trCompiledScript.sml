@@ -59,7 +59,7 @@ Theorem tr_semantics:
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
-       i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+       ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw) ==>
   ?ffi0. ffi0.oracle = s.ffi.oracle /\ semantics_decls s «main» (tr_decls L fb) = nfrun_behaviour ab allow fb ffi0
@@ -126,7 +126,7 @@ Theorem tr_compiled_correct_gen:
     (* The file, and what it asks for, fit in the heap. *)
     320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
     (!i. parse (args_lims ab) fb = Accepted i ==>
-         i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+         ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
          320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count +
            8 * ((i.i_io_cap + 31) DIV 8) + 8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw) ==>
     ?ffi0. ffi0.oracle = s.ffi.oracle /\
@@ -193,7 +193,7 @@ Theorem tr_compiled_correct:
     (* The file, and what it asks for, fit in the heap. *)
     320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
     (!i. parse (args_lims ab) fb = Accepted i ==>
-         i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+         ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
          320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count +
            8 * ((i.i_io_cap + 31) DIV 8) + 8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw) ==>
     ?ffi0. ffi0.oracle = s.ffi.oracle /\
@@ -218,7 +218,8 @@ Definition file_heap_def:
 End
 
 Definition file_ok_def:
-  file_ok fb <=> LENGTH fb < 2 ** 56 /\ (file_image fb).i_io_cap < 2 ** 32 /\ (file_image fb).i_mem_size < 2 ** 56
+  file_ok fb <=> LENGTH fb < 2 ** 56 /\ (file_image fb).i_io_cap < 2 ** 32 /\ (file_image fb).i_mem_size < 2 ** 56 /\
+    ~word_bit 2 (file_image fb).i_modules
 End
 
 (* CakeML's compiler, with configuration c, gives these bytes for the file's translation, and they behave as nfrun does on the file. *)

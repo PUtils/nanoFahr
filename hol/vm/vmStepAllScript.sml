@@ -6,12 +6,14 @@ Ancestors
   vmOpT1 vmOpT2 vmOpT3 vmOpT4 vmOpT5 vmOpT6 vmOpT7 vmOpT16 vmOpT17 vmOpT18 vmOpT19 vmOpT20 vmOpT21 vmOpT22 vmOpT23 vmOpT24
   vmOpT25 vmOpT26 vmOpT27 vmOpT28 vmOpT29 vmOpT30 vmOpT31 vmOpT32 vmOpT33 vmOpT34 vmOpT35 vmOpT36 vmOpT37 vmOpT38 vmOpT39 vmOpT40 vmOpT48
   vmOpT49 vmOpT50 vmOpT51 vmOpT64 vmOpT65 vmOpT80 vmOpT81 vmOpT82 vmOpT83 vmOpT96 vmOpT97 vmOpT98 vmOpT99 vmOpT100 vmOpT101
-  vmOpT102 vmOpT104 vmOpT105 vmOpT106 vmOpT107 vmOpT108 vmOpIll
+  vmOpT102 vmOpT104 vmOpT105 vmOpT106 vmOpT107 vmOpT108 vmOpT128 vmOpT129 vmOpT130 vmOpT131
+  vmOpT132 vmOpT133 vmOpIll
 Libs
   preamble
 
 val ops = [1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 48,
-           49, 50, 51, 64, 65, 80, 81, 82, 83, 96, 97, 98, 99, 100, 101, 102, 104, 105, 106, 107, 108];
+           49, 50, 51, 64, 65, 80, 81, 82, 83, 96, 97, 98, 99, 100, 101, 102, 104, 105, 106, 107, 108, 128, 129, 130, 131,
+           132, 133];
 val op_thms = map (fn n => (n, DB.fetch ("vmOpT" ^ Int.toString n) ("vm_step_op" ^ Int.toString n))) ops;
 
 (* srw_ss leaves most bytes as w2n b = N and turns a few into b = Nw: bring each to b = n2w N. *)

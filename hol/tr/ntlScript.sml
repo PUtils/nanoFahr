@@ -35,6 +35,7 @@ Datatype:
       | NSetReg num word64
       | NHost num num                      (* capability, pc: the word call, with its own check *)
       | NHostIo num num                    (* capability, pc: the byte call, with its own checks *)
+      | NVec instr                         (* a v128 instruction's effect, its access already checked: vexec *)
 End
 
 Datatype:
@@ -60,6 +61,34 @@ Definition ea_def:
   ea (s : state) b (imm : word32) = w2n (s.regs b + sw2sw imm)
 End
 
+(* What a v128 instruction does to the state, a load or store already checked, as exec does it. *)
+Definition vexec_def:
+  vexec fo (s : state) ins =
+    case ins of
+    | VLoad a b imm => s with vregs := (a =+ vlanes L64 (\k. load_le s.mem (ea s b imm + 8 * k) 8) (s.vregs a)) s.vregs
+    | VStore a b imm =>
+        s with mem := mem_write (mem_write s.mem (ea s b imm) 8 (vget L64 (s.vregs a) 0)) (ea s b imm + 8) 8 (vget L64 (s.vregs a) 1)
+    | VInt _ _ a _ _ _ => s with vregs := (a =+ vresult fo s.regs s.vregs ins) s.vregs
+    | VFlt _ _ a _ _ => s with vregs := (a =+ vresult fo s.regs s.vregs ins) s.vregs
+    | VBit _ a _ _ => s with vregs := (a =+ vresult fo s.regs s.vregs ins) s.vregs
+    | VMov f ln a b _ n =>
+        if f = VExtract then set_r s a (vget ln (s.vregs b) n) else s with vregs := (a =+ vresult fo s.regs s.vregs ins) s.vregs
+    | _ => s
+End
+
+(* vexec touches only the registers, the vector registers and the memory. *)
+Theorem vexec_pc[simp]:
+  vexec fo (s with pc := q) i = vexec fo s i with pc := q
+Proof
+  Cases_on `i` >> rw[vexec_def, set_r_def, ea_def, state_component_equality]
+QED
+
+Theorem vexec_keeps[simp]:
+  (vexec fo s i).pc = s.pc /\ (vexec fo s i).fuel = s.fuel /\ (vexec fo s i).stat = s.stat
+Proof
+  Cases_on `i` >> rw[vexec_def, set_r_def]
+QED
+
 (* One operation: INL the state to go on from, or INR the state the run stops in. *)
 Definition nop_eval_def:
   nop_eval fo (host : 'w hosts) p op (s : state) (w : 'w) =
@@ -83,6 +112,7 @@ Definition nop_eval_def:
     | NLoad wd a b imm => (INL (set_r s a (load_le s.mem (ea s b imm) (width_bytes wd))), w)
     | NStore wd a b imm => (INL (s with mem := mem_write s.mem (ea s b imm) (width_bytes wd) (r a)), w)
     | NSetReg a v => (INL (set_r s a v), w)
+    | NVec ins => (INL (vexec fo s ins), w)
     | NHost cap pc =>
         if p.granted cap then
           let (ret, w') = host.h_word cap (r 1) (r 2) w in (INL (set_r s 0 ret), w')
@@ -166,6 +196,9 @@ Definition tr_instr_def:
     | Jr a => ([], XJump a i)
     | Host cap => ([NHost cap i], XGoto (i + 1) i)
     | HostIo cap => ([NHostIo cap i], XGoto (i + 1) i)
+    | VLoad a b imm => ([NCheck b imm 16 i; NVec ins], XGoto (i + 1) i)
+    | VStore a b imm => ([NCheck b imm 16 i; NVec ins], XGoto (i + 1) i)
+    | _ => ([NVec ins], XGoto (i + 1) i)
 End
 
 Definition tr_block_def:
@@ -193,12 +226,12 @@ Proof
   rw[goto_def, jump_def, stop_def, state_component_equality]
 QED
 
-val ev_ss = [nops_eval_def, nop_eval_def, nexit_eval_def, exec_def, goto_jump, set_r_def, ea_def, stop_here, LET_THM];
+val ev_ss = [nops_eval_def, nop_eval_def, nexit_eval_def, exec_def, goto_jump, set_r_def, ea_def, stop_here, LET_THM, vexec_def];
 
 (* Every case comes down to the fuel test, which the block makes as its first operation, then the instruction's own effect. *)
 val fuel_split = TRY (qmatch_goalsub_rename_tac `if s.fuel < cc then _ else _` >> Cases_on `s.fuel < cc`) >>
   asm_simp_tac (srw_ss()) ev_ss >> TRY (pairarg_tac >> asm_simp_tac (srw_ss()) ev_ss) >>
-  simp[jump_def] >> rw[] >> gvs[stop_def, state_component_equality];
+  simp[jump_def] >> rw[] >> gvs[stop_def, state_component_equality, cost_def, opcode_cost_def];
 
 Theorem translate_step:
   nstep fo host p (translate p) s w = step fo host p s w
@@ -206,7 +239,7 @@ Proof
   simp[nstep_def, step_def, translate_def, step_cost_def] >> Cases_on `s.stat = Running` >> simp[] >>
   reverse (Cases_on `s.pc < p.code_len`) >> simp[] >>
   simp[tr_block_def] >> Cases_on `fetch p s.pc` >> simp ev_ss >- (rw[] >> simp[stop_def, state_component_equality]) >>
-  rename1 `fetch p s.pc = SOME ins` >> Cases_on `ins` >> simp (tr_instr_def :: ev_ss) >> fuel_split
+  rename1 `fetch p s.pc = SOME ins` >> Cases_on `ins` >> simp (cost_def :: opcode_cost_def :: tr_instr_def :: ev_ss) >> fuel_split
 QED
 
 (* So a run of the translated blocks is a run of the machine, state and world alike. *)

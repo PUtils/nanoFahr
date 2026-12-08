@@ -117,7 +117,7 @@ fun main() {
   var ro = ((io + 23) >>> 3) << 3;
   var rm = ((m + 7) >>> 3) << 3;
   var tb = f + rl;
-  if ((avail - (ra + rl)) <+ ((c << 3) + rs + ro + rm + (n << 4) + 256)) { var 1 r5 = report(a, 2, 0, 0, 0); return 0; }
+  if ((avail - (ra + rl)) <+ ((c << 3) + rs + ro + rm + (n << 4))) { var 1 r5 = report(a, 2, 0, 0, 0); return 0; }
   var 1 g = grant(f + 56, c, al, alen, tb);
   if (g == 0) { var 1 r6 = report(a, 1, 8, 0, 0); return 0; }
   var sb = tb + (c << 3);
@@ -142,10 +142,8 @@ fun main() {
   st (k + 96), io;
   st (k + 104), sb;
   st (k + 112), ob;
-  st (k + 120), pt + (n << 4);
   var i = 0;
   while (i <+ 16) { st (@base + 128 + (i << 3)), 0; i = i + 1; }
-  var 1 z2 = zero(pt + (n << 4), 256);
   // fast.pnk: vm_prep writes the table at pt, 16 bytes an instruction, then vm_fast runs from it, ending as vm_run would.
   var 1 z = vm_prep(k, pt);
   var 1 s = vm_fast(k, pt);

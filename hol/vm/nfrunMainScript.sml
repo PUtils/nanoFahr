@@ -102,7 +102,7 @@ Theorem layout_regions:
   LENGTH h.caps = c /\ h.tb = B + n2w (320 + 8 * ra + 8 * rl) /\ h.sb = B + n2w (320 + 8 * ra + 8 * rl + 8 * c) /\
   h.ob = B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs) /\
   56 + 4 * c + 8 * p.code_len <= 8 * rl /\ 24 + p.io_cap <= 8 * rs /\ 16 + p.io_cap <= 8 * ro /\
-  320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + p.mem_size <= 8 * nw ==>
+  320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + p.mem_size <= 8 * nw /\ ~word_bit 2 p.modules ==>
   layout B (B + 128w) (B + n2w (320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro)) (B + n2w (320 + 8 * ra + 56 + 4 * c)) h dm p
 Proof
   strip_tac >> rewrite_tac[layout_def, scratch_apart_def, ctrl_def] >> asm_rewrite_tac[] >>
@@ -847,7 +847,7 @@ Theorem loaded_ok:
   (!y. y < 8 * nw ==> mem_load_byte M4 dm F (B + n2w y) <> NONE) /\
   (!j. j < LENGTH fb ==> mem_load_byte M4 dm F (B + n2w (320 + 8 * ra + j)) = SOME (EL j fb)) /\
   (!k. k < c ==> M4 (B + n2w (320 + 8 * ra + 8 * rl + 8 * k)) = Word (capw (\j. EL (56 + j) fb) k)) /\
-  parse l fb = Accepted i /\ c = i.i_cap_count /\ n = i.i_code_len /\ io = i.i_io_cap /\ m = i.i_mem_size /\ d = i.i_data_len /\
+  parse l fb = Accepted i /\ ~word_bit 2 i.i_modules /\ c = i.i_cap_count /\ n = i.i_code_len /\ io = i.i_io_cap /\ m = i.i_mem_size /\ d = i.i_data_len /\
   56 + 4 * c + 8 * n + d = LENGTH fb /\ d <= m /\ io < 4294967296 /\ fuel < 18446744073709551616 /\
   LENGTH fb <= 8 * rl /\ 24 + io <= 8 * rs /\ 16 + io <= 8 * ro /\ 320 + 8 * ra + 8 * rl + 8 * c + 8 * rs + 8 * ro + m <= 8 * nw /\
   TB = B + n2w (320 + 8 * ra + 8 * rl) /\ SB = B + n2w (320 + 8 * ra + 8 * rl + 8 * c) /\
@@ -1106,7 +1106,7 @@ Theorem load_correct:
   FLOOKUP s.locals «avail» = SOME (ValWord (n2w (8 * nw - 320))) /\ FLOOKUP s.locals «ra» = SOME (ValWord (n2w (8 * ra))) /\
   FLOOKUP s.locals «rl» = SOME (ValWord (n2w (8 * rl))) /\ FLOOKUP s.locals «fuel» = SOME (ValWord (n2w fuel)) /\
   ra = (LENGTH allow + 7) DIV 8 /\ rl = (LENGTH fb + 7) DIV 8 /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
-  parse l fb = Accepted i /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+  parse l fb = Accepted i /\ ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
   320 + 8 * ra + 8 * rl + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) + 8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
   file_at s.memory s.memaddrs F (s.base_addr + n2w (320 + 8 * ra)) fb /\
   (!j. j < LENGTH allow ==> mem_load_byte s.memory s.memaddrs F (s.base_addr + 320w + n2w j) = SOME (EL j allow)) /\
@@ -1244,7 +1244,7 @@ Theorem main_runs:
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\ 3 * LENGTH fb + 100 <= t.clock /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
        runner_ok (:'ffi) prepd rc t.code (loaded_prog fb i) (loaded_state fb i (le64 ab 0)) /\
-       i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+       ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
        (300 + rc + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb + 210 <= t.clock) ==>
@@ -1356,7 +1356,7 @@ Theorem main_correct:
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\ 3 * LENGTH fb + 100 <= t.clock /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
-       i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+       ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw /\
        (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb + 210 <= t.clock) ==>

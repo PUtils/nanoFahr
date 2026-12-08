@@ -91,6 +91,12 @@ Proof
   BBLAST_TAC
 QED
 
+Theorem bit2_thm:
+  word_bit 2 (ms:word64) <=> ms && 4w = 4w
+Proof
+  BBLAST_TAC
+QED
+
 Definition pow2_def:
   pow2 0 = 1n /\ pow2 (SUC n) = 2 * pow2 n
 End
@@ -180,8 +186,39 @@ Proof
   Induct >> simp[upto_def, rich_listTheory.COUNT_LIST_SNOC]
 QED
 
+(* lanes and the bytes of imm without a division by a variable, so that decode has no precondition. *)
+Theorem lanes_thm:
+  lanes ln = case ln of L8 => 16n | L16 => 8 | L32 => 4 | L64 => 2
+Proof
+  Cases_on `ln` >> EVAL_TAC
+QED
+
+Theorem imm_byte_thm:
+  imm_byte imm 0 = w2n imm MOD 256 /\ imm_byte imm 1 = (w2n imm DIV 256) MOD 256 /\
+  imm_byte imm 2 = (w2n imm DIV 65536) MOD 256 /\ imm_byte imm 3 = (w2n imm DIV 16777216) MOD 256
+Proof
+  simp[machineTheory.imm_byte_def]
+QED
+
+(* vlanes as its own recursion, in place of FOLDL. *)
+Definition vfold_def:
+  vfold ln f (v : num -> word8) [] = v /\ vfold ln f v (k :: ks) = vfold ln f (vset ln v k (f k)) ks
+End
+
+Theorem vfold_thm[local]:
+  !ks v. FOLDL (\acc k. vset ln acc k (f k)) v ks = vfold ln f v ks
+Proof
+  Induct >> simp[vfold_def]
+QED
+
+Theorem vlanes_thm:
+  vlanes ln f v = vfold ln f v (upto (lanes ln))
+Proof
+  simp[machineTheory.vlanes_def, upto_thm, vfold_thm]
+QED
+
 val word_rw = [shl_thm |> GSYM, shr_thm |> GSYM, sar_thm |> GSYM, mul_thm, div_thm, mod_thm, lt_thm, sext32_thm, ext_thm,
-               bit0_thm, combinTheory.UPDATE_def, EVAL ``INT_MINw : word64``, EVAL ``INT_MAXw : word64``, machineTheory.undefined_word_def,
+               bit0_thm, bit2_thm, combinTheory.UPDATE_def, EVAL ``INT_MINw : word64``, EVAL ``INT_MAXw : word64``, machineTheory.undefined_word_def,
                EVAL ``(2:int) ** 63``, pow2_thm, GSYM npow_thm, GSYM upto_thm];
 
 (* exec with quot and rem replaced: they are only reached with a non-zero divisor, where they are equal. *)
@@ -233,7 +270,7 @@ val r = translate upto_def;
 val r = translate (machineTheory.lane_of_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.lane_code_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.lane_bytes_def |> REWRITE_RULE word_rw);
-val r = translate (machineTheory.lanes_def |> REWRITE_RULE word_rw);
+val r = translate (lanes_thm |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.viop_of_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.viop_code_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.flane_of_def |> REWRITE_RULE word_rw);
@@ -247,8 +284,7 @@ val r = translate (machineTheory.vmop_code_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.vint_ok_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.vflt_ok_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.vmov_ok_def |> REWRITE_RULE word_rw);
-val r = translate (machineTheory.imm_byte_def |> REWRITE_RULE word_rw);
-val r = translate (machineTheory.vdecode_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vdecode_def |> REWRITE_RULE [imm_byte_thm] |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.decode_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.module_on_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.imm_of_bytes_def |> REWRITE_RULE word_rw);
@@ -279,7 +315,8 @@ val r = translate (machineTheory.f_to_long_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.fun1_eval_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.vget_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.vset_def |> REWRITE_RULE word_rw);
-val r = translate (machineTheory.vlanes_def |> REWRITE_RULE word_rw);
+val r = translate (vfold_def |> REWRITE_RULE word_rw);
+val r = translate (vlanes_thm |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.lane_signed_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.mask_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.vint_eval_def |> REWRITE_RULE word_rw);
@@ -325,9 +362,8 @@ Proof
 QED
 
 val v_rw = [npow_nonzero, lanes_def, lane_bytes_def];
-fun vside name q = prove_side name q (rw[side name] >> rpt (TRY (Cases_on `ln`)) >> simp (v_rw @ known ()));
+fun vside name q = prove_side name q (rw[side name] >> simp (v_rw @ known ()) >> TRY (Cases_on `ln` >> simp (v_rw @ known ())));
 val _ = vside "lanes" `!ln. lanes_side ln <=> T`;
-val _ = vside "imm_byte" `!imm k. imm_byte_side imm k <=> T`;
 val _ = vside "vint_ok" `!f ln a b c n. vint_ok_side f ln a b c n <=> T`;
 val _ = vside "vmov_ok" `!f ln a b c n. vmov_ok_side f ln a b c n <=> T`;
 val _ = vside "vdecode" `!op a b c imm. vdecode_side op a b c imm <=> T`;

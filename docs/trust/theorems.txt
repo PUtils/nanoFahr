@@ -145,6 +145,7 @@ thm nfrunMain.main_correct ok
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
   3 * LENGTH fb + 100 <= t.clock /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
+       ~word_bit 2 i.i_modules /\
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
        8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
@@ -186,6 +187,7 @@ thm nfrunSafe.main_safe ok
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
   3 * LENGTH fb + 100 <= t.clock /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
+       ~word_bit 2 i.i_modules /\
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
        8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
@@ -271,6 +273,7 @@ thm nfrunCompiled.nfrun_compiled_correct ok
       320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <=
       8 * nw /\
       (!i. parse (args_lims ab) fb = Accepted i ==>
+           ~word_bit 2 i.i_modules /\
            i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
            320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
            8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +

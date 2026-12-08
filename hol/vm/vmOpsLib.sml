@@ -241,4 +241,11 @@ val illegal_thm = (``^illegal_hyp ==> ^vm_concl``,
   qpat_x_assum `~MEM _ known_ops` (assume_tac o REWRITE_RULE [wordsTheory.w2w_def] o REWRITE_RULE [GSYM is_known_byte]) >>
   setup_with mem_ss0 >>
   qpat_x_assum `fetch _ _ = NONE` (fn th => simp[step_def, step_cost_1, th]) >> leaf_tac);
+
+(* The v128 module's opcodes, which layout keeps off: the VM traps them as illegal, as the machine's fetch does. *)
+val v128_off_thm = fn n => (``^(op_hyp n) ==> ^vm_concl``,
+  rpt strip_tac >> `~word_bit 2 p.modules` by fs[layout_def] >>
+  `fetch p s.pc = NONE` by (simp[fetch_def, module_on_def] >> fs[arithmeticTheory.MULT_COMM]) >>
+  `(p.modules && 4w) = 0w` by simp[mods_bit2] >>
+  setup_tac >> qpat_x_assum `fetch _ _ = NONE` (fn th => simp[step_def, step_cost_1, th]) >> leaf_tac);
 end
