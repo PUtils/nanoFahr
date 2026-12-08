@@ -417,29 +417,34 @@ Each stage ends in something measured or proved. The heavy, measured work (stage
 | 4 | **(started)** The lowering proved in general: lowered NTL under the host's plaintext model equals the original; the obliviousness theorem. The straight-line ALU fragment is proved in `hol/fhe/fheHostScript.sml` — a whole block of register ALU ops lowers to a circuit that computes the same registers the machine's own NTL semantics do (`lower_correct`, with `nops_eval_alu` tying the block to `nop_eval`), and the operation trace a run performs is the same for every input (`lower_oblivious`). Memory and control ops extend this | `lower_correct`, `lower_oblivious` |
 | 5 | **(started)** The noise plan: a model in HOL4, the parameter check, the run's failure bound from the loop bounds. The worst-case (deterministic) form is proved in `hol/fhe/fheNoiseScript.sml` — a noise recurrence over the stage-1 circuit (fresh input, additive linear growth, scalar scaling, bootstrap reset), a decidable per-gate check, and `noise_plan_sound`: a checked plan keeps every handle's noise below the threshold (so every bootstrap input and output decrypts correctly) and bounds the run's decryption-failure probability by `budget * pfail`, the budget being the static bootstrap count the loop bounds supply. That the real T-uniform noise stays under this recurrence is the cryptographic assumption, as in TRUST.md; the variance-model form (decision 2) proves a tail bound instead and needs probability in HOL4 | `noise_plan_sound` |
 | 6 | **(started)** The revealing decrypter and its `reverse{}` integration; the "as strong as this component" statement in TRUST.md. For the ALU fragment it is proved in `hol/fhe/fheRevealScript.sml` — the plaintext-model decrypter (`decrypt`, a left inverse of `encrypt`), the single-result `reveal`, and `reveal_end_to_end`: the original NTL program runs without stopping and the one value a region reveals from the lowered encrypted run is exactly its output register. The decrypter's own hardening (key provider, licence token) is `reverse{}`'s, stated as assumed in [TRUST.md](../../TRUST.md) — the whole is as strong as that component and no stronger | A protected region runs and reveals one result end to end |
-| 7 | frc: secret values, if-conversion, oblivious loops, range-bounded secret indexing. The language changes are proposals for decision | Fahr programs with protected regions |
+| 7 | frc: secret values (a `secret` type qualifier, decision 5), if-conversion (to the new `sel` instruction, decision 6), oblivious loops, range-bounded secret indexing; targeting secret constants in public code first (decision 3). The language calls are settled in [Decisions](#decisions) | Fahr programs with protected regions |
 | 8 | Speed: lookup fusion, multi-value PBS, static carries, the bootstrapper-in-Fahr loop, GPU | Measured against stage 3 |
 | 9 | Encrypted code: a constant-time nanoFahr interpreter through the same backend, for a secret core | Steps per second, measured |
 | Later | BGV/BFV or CKKS-based bootstrapping as a batch mode | When a workload needs it |
 
 ## Decisions
 
-Open, for choosing. Fahr-family syntax and semantics are the user's call; the language rows here are proposals only.
+Fahr-family syntax and semantics are the project's call; the language rows here are proposals. Decisions 1, 3, 5 and 6 are settled
+(marked **Decided** below); 2, 4 and 7 are open.
 
-1. **The revealing boundary.** Reveal only through the `reverse{}`-hardened decrypter (recommended), accept a trusted enclave where
-   one exists (Mac has none programmable), or pursue obfuscation for a secret core (toy scale today). This decides item 4 of the
-   design.
+1. **The revealing boundary.** **Decided: reveal only through the `reverse{}`-hardened decrypter.** The alternatives — a trusted
+   enclave where one exists (Mac has none programmable) or obfuscation for a secret core (toy scale today) — are not taken. This
+   decides item 4 of the design.
 2. **The noise proof:** a worst-case bound (simpler, never fails, larger parameters, slower by an amount stage 5 measures) or the
    variance model (what the libraries use, faster parameters, needs probability in HOL4). Either is sound; the variance model is
    the default if the worst-case penalty is large.
-3. **How much is encrypted:** secret constants in public code (the start), a secret choice among k programs, or a fully encrypted
-   secret core on the universal machine.
+3. **How much is encrypted:** **Decided: start with secret constants in public code** — immediates, tables and state encrypted,
+   instructions public, at the per-op costs already measured. A secret choice among k programs and a fully encrypted secret core on
+   the universal machine are later, higher-cost scopes the same mechanisms extend to.
 4. **Delivery:** lowering to host calls on an FHE capability, so every backend runs it (recommended), or a separate whole-circuit
    compiler that emits TFHE-rs code directly. The second schedules better; the lazy host gets most of that back.
-5. **What the language says about secrecy.** A secret qualifier on types, a secret capability for inputs, or secrecy inferred from
-   which inputs are encrypted.
-6. **Whether nanoFahr gains a `select` instruction.** Oblivious code today is mask arithmetic, a multiply or `and`s; a `sel rA, rB,
-   rC, rD` would be one encrypted select (5 ms at 64 bits on GPU) and one cheap instruction elsewhere. It changes the ISA.
+5. **What the language says about secrecy.** **Decided: a `secret` qualifier on types** (e.g. `secret u64`) — local, explicit, and
+   the form the proved secrecy checker verifies most directly against frc's labels. A secret capability for inputs and secrecy
+   inferred from which inputs are encrypted are not taken.
+6. **Whether nanoFahr gains a `select` instruction.** **Decided: add a `sel rA, rB, rC, rD` instruction** — one encrypted select
+   (5 ms at 64 bits on GPU) and one cheap instruction on every other backend, the direct target of if-conversion. It changes the
+   ISA, so the machine, the encoding, every backend and their proofs must cover it; mask arithmetic (a multiply or `and`s) is no
+   longer the only way to write an oblivious branch.
 7. **Whether to batch bootstraps and vectorize the arithmetic, and whether the lowering plans for it from the start.** A
    programmable bootstrap dominates every op; three levers spread or share that cost, and they differ in what they help — latency
    (a single secret runs faster) or throughput (many items for the price of one):
