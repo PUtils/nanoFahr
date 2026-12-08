@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations other than multiplication and shifts are proved against HOL4's L3 model of ARM,
+**Status: started. The integer operations other than shifts are proved against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
 
@@ -62,8 +62,8 @@ block (a loop's counter and its addresses) and written back at the block's exits
 ## Operations
 
 An operation loads its operands with `ldrd` into r0:r1 and r2:r3, computes into r0:r1, and stores r0:r1 with `strd`. Each line below
-is the computing part. `Add`, `Sub`, `And`, `Or`, `Xor`, `Ltu`, `Slt` and `Eq` are proved (`alu_code_correct` in
-`hol/tr/arm32/arm32OpsScript.sml`); `Mul`, the shifts, `Mulhu`, `NExt`, `NMov` and `NLi` are to come, and are handed over until then.
+is the computing part. `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, `Ltu`, `Slt` and `Eq` are proved (`alu_code_correct` in
+`hol/tr/arm32/arm32OpsScript.sml`); the shifts, `Mulhu`, `NExt`, `NMov` and `NLi` are to come, and are handed over until then.
 
 | NTL | ARM |
 |---|---|

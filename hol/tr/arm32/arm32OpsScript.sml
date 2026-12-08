@@ -60,12 +60,15 @@ End
 Overload dp = ``\opc s d n m. (14w : word4, Data (Register (opc, s, d, n, m, SRType_LSL, 0)))``
 
 (* NAlu f a b c: the operands loaded, the computation, the result stored. Shifts, mulhu and the checked operations are handed
-   over for now, so they have no code here. *)
+   over for now, so they have no code here. Mul is mul r3, r0, r3; mla r3, r1, r2, r3; umull r0, r1, r0, r2; add r1, r1, r3:
+   the low 64 bits of the product, from the three partial products that reach them. *)
 Definition alu_mid_def:
   alu_mid f =
     case f of
     | Add => SOME [dp 4w T 0w 0w 2w; dp 5w F 1w 1w 3w]
     | Sub => SOME [dp 2w T 0w 0w 2w; dp 6w F 1w 1w 3w]
+    | Mul => SOME [(14w, Multiply (Multiply32 (F, 3w, 0w, 3w))); (14w, Multiply (MultiplyAccumulate (F, 3w, 1w, 2w, 3w)));
+                   (14w, Multiply (MultiplyLong (F, F, F, 1w, 0w, 0w, 2w))); dp 4w F 1w 1w 3w]
     | And => SOME [dp 0w F 0w 0w 2w; dp 0w F 1w 1w 3w]
     | Or => SOME [dp 12w F 0w 0w 2w; dp 12w F 1w 1w 3w]
     | Xor => SOME [dp 1w F 0w 0w 2w; dp 1w F 1w 1w 3w]
@@ -332,6 +335,81 @@ Proof
   BBLAST_TAC
 QED
 
+(* The low 64 bits of a product from 32-bit halves: lo x * lo y in full, plus the two cross products shifted up by 32. *)
+Theorem shift32[local]:
+  !(z : word32) (w : word64). ((31 >< 0) w = z) ==> 4294967296w * (w2w z : word64) = 4294967296w * w
+Proof
+  rpt strip_tac >> BasicProvers.VAR_EQ_TAC >> BBLAST_TAC
+QED
+
+Theorem join[local]:
+  !p : word64. 4294967296w * w2w ((63 >< 32) p : word32) + w2w ((31 >< 0) p : word32) = p
+Proof
+  BBLAST_TAC
+QED
+
+Theorem split[local]:
+  !(u : word32) (v : word32). ((u @@ v) : word64) = 4294967296w * w2w u + w2w v
+Proof
+  rpt gen_tac >>
+  `((63 >< 32) ((u @@ v) : word64) : word32) = u /\ ((31 >< 0) ((u @@ v) : word64) : word32) = v` by BBLAST_TAC >>
+  CONV_TAC (LAND_CONV (REWR_CONV (GSYM join))) >> asm_rewrite_tac []
+QED
+
+Theorem lo_w2w[local]:
+  !a : word32. (31 >< 0) (w2w a : word64) = a
+Proof
+  BBLAST_TAC
+QED
+
+Theorem ring[local]:
+  !(ha : word32) (la : word32) (hb : word32) (lb : word32).
+    ((4294967296w : word64) * w2w ha + w2w la) * (4294967296w * w2w hb + w2w lb) =
+    (w2w la * w2w lb : word64) + 4294967296w * ((w2w ha : word64) * w2w lb + w2w la * w2w hb)
+Proof
+  rpt gen_tac >> simp_tac (srw_ss()) [wordsTheory.WORD_LEFT_ADD_DISTRIB, wordsTheory.WORD_RIGHT_ADD_DISTRIB] >>
+  `(4294967296w : word64) * 4294967296w = 0w` by EVAL_TAC >>
+  metis_tac [wordsTheory.WORD_MULT_ASSOC, wordsTheory.WORD_MULT_COMM, wordsTheory.WORD_ADD_COMM, wordsTheory.WORD_ADD_ASSOC,
+             wordsTheory.WORD_MULT_CLAUSES, wordsTheory.WORD_ADD_0]
+QED
+
+Theorem lo_mid[local]:
+  !(H : word32) (a : word32) (b : word32) (c : word32) (d : word32).
+    (31 >< 0) ((w2w H : word64) + (w2w a * w2w b + w2w c * w2w d)) = (H + (a * b + c * d) : word32)
+Proof
+  rpt gen_tac >> simp_tac (srw_ss()) [wordsTheory.WORD_EXTRACT_OVER_ADD, wordsTheory.WORD_EXTRACT_OVER_MUL, lo_w2w]
+QED
+
+Theorem mid[local]:
+  !(H : word32) (a : word32) (b : word32) (c : word32) (d : word32).
+    4294967296w * (w2w (H + (a * b + c * d)) : word64) = 4294967296w * (w2w H + (w2w a * w2w b + w2w c * w2w d))
+Proof
+  rpt gen_tac >> irule shift32 >> rewrite_tac [lo_mid]
+QED
+
+Theorem mul_halves[local]:
+  !(xh : word32) (xl : word32) (yh : word32) (yl : word32).
+    (((((63 >< 32) ((w2w xl : word64) * w2w yl) : word32) + (xh * yl + xl * yh)) @@
+      ((31 >< 0) ((w2w xl : word64) * w2w yl) : word32)) : word64) = ((xh @@ xl) : word64) * (yh @@ yl)
+Proof
+  rpt gen_tac >> rewrite_tac [split, mid, ring] >>
+  CONV_TAC (RAND_CONV (LAND_CONV (REWR_CONV (GSYM join)))) >>
+  rewrite_tac [wordsTheory.WORD_LEFT_ADD_DISTRIB] >>
+  simp_tac bool_ss [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM]
+QED
+
+Theorem mul_pair:
+  !(x : word64) (y : word64).
+    (((((63 >< 32) ((w2w ((31 >< 0) x : word32) : word64) * w2w ((31 >< 0) y : word32)) : word32) +
+       (((63 >< 32) x : word32) * (31 >< 0) y + (31 >< 0) x * (63 >< 32) y)) @@
+      ((31 >< 0) ((w2w ((31 >< 0) x : word32) : word64) * w2w ((31 >< 0) y : word32)) : word32)) : word64) = x * y
+Proof
+  rpt gen_tac >> rewrite_tac [mul_halves] >>
+  `((((63 >< 32) x : word32) @@ ((31 >< 0) x : word32)) : word64) = x /\
+   ((((63 >< 32) y : word32) @@ ((31 >< 0) y : word32)) : word64) = y` by BBLAST_TAC >>
+  asm_rewrite_tac []
+QED
+
 val arith_rws = [alu_eval_def, awc_fst, awc_ovf, carry_add, carry_sub, wordsTheory.ADD_WITH_CARRY_SUB, wordsTheory.word_bit_def];
 val arith_tac = rpt (pop_assum kall_tac) >> simp arith_rws >> rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC;
 
@@ -345,6 +423,12 @@ val eq_tac =
   CONV_TAC (DEPTH_CONV (fn t => if is_eq t andalso type_of (lhs t) = ``:word64`` andalso not (wordsSyntax.is_word_concat (lhs t))
                                 then ISPECL [lhs t, rhs t] eq_pair else NO_CONV t)) >>
   rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC;
+
+val mul_tac =
+  rpt (pop_assum kall_tac) >> simp_tac std_ss [alu_eval_def] >>
+  (CONV_TAC (RAND_CONV (REWR_CONV (GSYM mul_pair))) >>
+    simp_tac bool_ss [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM,
+                      AC wordsTheory.WORD_MULT_ASSOC wordsTheory.WORD_MULT_COMM]);
 
 (* ---- Each operation ---- *)
 
@@ -372,19 +456,25 @@ QED
 val ld = [at (Q.INST [`r` |-> `s.regs`] ldrd0_pair), at (Q.INST [`r` |-> `s.regs`, `b` |-> `c`] ldrd2_pair)];
 val st = at (Q.INST [`r` |-> `s.regs`] strd0_pair);
 
+fun head_is c (asl, g) =
+  (let val h = fst (strip_comb g) in
+     if is_const h andalso fst (dest_const h) = c then ALL_TAC else NO_TAC end) (asl, g);
 fun op_tac_v vtac mids =
   rpt gen_tac >> strip_tac >> fs [alu_code_def, alu_mid_def, code_at_def] >>
   map_every step (ld @ map at mids @ [st]) >>
   simp [arithmeticTheory.NRC] >> rpt conj_tac >>
-  TRY (simp [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.word_add_n2w] >> NO_TAC) >>
-  TRY (rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, combinTheory.APPLY_UPDATE_THM] >> NO_TAC) >>
-  TRY (rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, COND_RAND, combinTheory.APPLY_UPDATE_THM] >> NO_TAC) >>
-  TRY (qpat_x_assum `regs_at m' _ _` mp_tac >> simp [machineTheory.set_reg_def] >>
-       match_mp_tac regs_at_imp >> vtac);
+  TRY (head_is "regs_at" >> qpat_x_assum `regs_at m' _ _` mp_tac >> simp [machineTheory.set_reg_def] >>
+       match_mp_tac regs_at_imp >> vtac >> NO_TAC) >>
+  TRY (head_is "arm32_keeps" >>
+       ((rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, combinTheory.APPLY_UPDATE_THM] >> NO_TAC) ORELSE
+        (rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, COND_RAND, combinTheory.APPLY_UPDATE_THM] >> NO_TAC))) >>
+  TRY (head_is "=" >> simp [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.word_add_n2w] >> NO_TAC) >>
+  NO_TAC;
 val op_tac = op_tac_v arith_tac;
 
 Theorem add_correct = prove (op_goal ``Add``, op_tac [step_adds, step_adc]);
 Theorem sub_correct = prove (op_goal ``Sub``, op_tac [step_subs, step_sbc]);
+Theorem mul_correct = prove (op_goal ``Mul``, op_tac_v mul_tac [step_mul3, step_mla3, step_umull, step_add1]);
 Theorem and_correct = prove (op_goal ``And``, op_tac [step_and0, step_and1]);
 Theorem or_correct = prove (op_goal ``Or``, op_tac [step_orr0, step_orr1]);
 Theorem xor_correct = prove (op_goal ``Xor``, op_tac [step_eor0, step_eor1]);
@@ -406,5 +496,5 @@ Theorem alu_code_correct:
 Proof
   rpt strip_tac >> Cases_on `f` >> TRY (fs [alu_code_def, alu_mid_def] >> NO_TAC) >>
   FIRST (map (fn th => drule_all th >> disch_then ACCEPT_TAC)
-    [add_correct, sub_correct, and_correct, or_correct, xor_correct, ltu_correct, slt_correct, eq_correct])
+    [add_correct, sub_correct, mul_correct, and_correct, or_correct, xor_correct, ltu_correct, slt_correct, eq_correct])
 QED
