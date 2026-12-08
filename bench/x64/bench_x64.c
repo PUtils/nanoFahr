@@ -17,10 +17,12 @@ uint64_t native_sieve(void), native_matmul(void), native_fib(void), native_hash(
 extern void nf_pk_step(uint64_t k);
 typedef nf_native_fn code_fn;
 #define RUN(f, in) (f)(nf_state_of(in), (void (*)(nf_state *))(void (*)(void))nf_pk_step)
-code_fn x64_sieve, x64_matmul, x64_fib, x64_hash;
-static const char *names[] = {"sieve", "matmul", "fib", "hash"};
-static uint64_t (*natives[])(void) = {native_sieve, native_matmul, native_fib, native_hash};
-static code_fn *x64[] = {x64_sieve, x64_matmul, x64_fib, x64_hash};
+/* fib* is fib's code with places chosen for it (vloc_by fib_order), from the same file. */
+code_fn x64_sieve, x64_matmul, x64_fib, x64_hash, x64_fibp;
+static const char *names[] = {"sieve", "matmul", "fib", "hash", "fib*"};
+static const char *files[] = {"sieve", "matmul", "fib", "hash", "fib"};
+static uint64_t (*natives[])(void) = {native_sieve, native_matmul, native_fib, native_hash, native_fib};
+static code_fn *x64[] = {x64_sieve, x64_matmul, x64_fib, x64_hash, x64_fibp};
 
 static double now(void) {
   struct timespec t;
@@ -68,9 +70,9 @@ int main(int argc, char **argv) {
   int bad = 0;
   printf("%-7s %12s %9s %9s %9s %8s %8s %s\n", "program", "steps", "vm_fast s", "x86-64 s", "native s", "x fast", "x native",
          "check");
-  for (int p = 0; p < 4; p++) {
+  for (int p = 0; p < 5; p++) {
     char path[4096];
-    snprintf(path, sizeof path, "%s/%s.nfb", argv[1], names[p]);
+    snprintf(path, sizeof path, "%s/%s.nfb", argv[1], files[p]);
     uint64_t len;
     uint8_t *file = slurp(path, &len);
     nf_limits lim = {~0ULL, 1ULL << 26, 1ULL << 16, 16, 1};
