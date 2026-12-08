@@ -546,6 +546,87 @@ Theorem ltu_correct = prove (op_goal ``Ltu``, op_tac [step_cmp02, step_sbcs12, s
 Theorem slt_correct = prove (op_goal ``Slt``, op_tac_v slt_tac [step_cmp02, step_sbcs12, step_mov0_0, step_movlt, step_mov1_0]);
 Theorem eq_correct = prove (op_goal ``Eq``, op_tac_v eq_tac [step_cmp02, step_cmpeq13, step_mov0_0, step_moveq, step_mov1_0]);
 
+(* ---- Moves, extensions and constants ---- *)
+
+Definition mov_code_def:
+  mov_code a b = [ldrd0 b; strd0 a]
+End
+
+(* The extension of r0 into r0:r1. *)
+Definition ext_mid_def:
+  ext_mid Sext8 = [(14w, Media (ExtendByte (F, 0w, 15w, 0w, 0))); (14w, Data (ShiftImmediate (F, F, 1w, 0w, SRType_ASR, 31)))] /\
+  ext_mid Sext16 = [(14w, Media (ExtendHalfword (F, 0w, 15w, 0w, 0))); (14w, Data (ShiftImmediate (F, F, 1w, 0w, SRType_ASR, 31)))] /\
+  ext_mid Sext32 = [(14w, Data (ShiftImmediate (F, F, 1w, 0w, SRType_ASR, 31)))] /\
+  ext_mid Zext32 = [(14w : word4, Data (Move (F, F, 1w, 0w)))]
+End
+
+Definition ext_code_def:
+  ext_code f a b = [ldrd0 b] ++ ext_mid f ++ [strd0 a]
+End
+
+(* The constant's four bytes into r0, each by a rotated 8-bit immediate, and its sign into r1. *)
+Definition li_code_def:
+  li_code a (imm : word32) =
+    [(14w, Data (Move (F, F, 0w, w2w ((7 >< 0) imm : word8))));
+     (14w, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0xC00w || w2w ((15 >< 8) imm : word8))));
+     (14w, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0x800w || w2w ((23 >< 16) imm : word8))));
+     (14w, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0x400w || w2w ((31 >< 24) imm : word8))));
+     (14w, Data (ShiftImmediate (F, F, 1w, 0w, SRType_ASR, 31))); strd0 a]
+End
+
+fun data_goal code v = ``!ms s a b.
+  a < 16 /\ b < 16 /\ arm32_ok ms /\ regs_at ms.MEM (ms.REG RName_4usr) s.regs /\ aligned 2 (ms.REG RName_4usr) /\
+  code_at ms.MEM (ms.REG RName_PC) ^code ==>
+  ?ms'. NRC arm32_next (LENGTH ^code) ms ms' /\
+        ms'.REG RName_PC = ms.REG RName_PC + n2w (4 * LENGTH ^code) /\
+        arm32_keeps (ms.REG RName_4usr) ms ms' /\
+        regs_at ms'.MEM (ms.REG RName_4usr) (set_reg s.regs a ^v)``;
+
+val data_vtac = rpt (pop_assum kall_tac) >> simp_tac std_ss [ext_eval_def] >> BBLAST_TAC;
+
+fun data_tac defs steps =
+  rpt gen_tac >> strip_tac >> fs (code_at_def :: defs) >>
+  map_every step steps >>
+  simp [arithmeticTheory.NRC] >> rpt conj_tac >>
+  TRY (head_is "regs_at" >> qpat_x_assum `regs_at m' _ _` mp_tac >> simp [machineTheory.set_reg_def] >>
+       match_mp_tac regs_at_imp >> data_vtac >> NO_TAC) >>
+  TRY (head_is "arm32_keeps" >>
+       rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, combinTheory.APPLY_UPDATE_THM] >> NO_TAC) >>
+  TRY (head_is "=" >> simp [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.word_add_n2w] >> NO_TAC) >>
+  NO_TAC;
+
+val ld0 = at (Q.INST [`r` |-> `s.regs`] ldrd0_pair);
+
+(* NMov a b. *)
+Theorem mov_correct = prove (data_goal ``mov_code a b`` ``s.regs b``, data_tac [mov_code_def] [ld0, st]);
+
+(* NExt f a b. *)
+fun ext_goal f = data_goal ``ext_code ^f a b`` ``ext_eval ^f (s.regs b)``;
+Theorem sext8_correct = prove (ext_goal ``Sext8``, data_tac [ext_code_def, ext_mid_def] [ld0, at step_sxtb0, at step_asr1_0_31, st]);
+Theorem sext16_correct = prove (ext_goal ``Sext16``, data_tac [ext_code_def, ext_mid_def] [ld0, at step_sxth0, at step_asr1_0_31, st]);
+Theorem sext32_correct = prove (ext_goal ``Sext32``, data_tac [ext_code_def, ext_mid_def] [ld0, at step_asr1_0_31, st]);
+Theorem zext32_correct = prove (ext_goal ``Zext32``, data_tac [ext_code_def, ext_mid_def] [ld0, at step_mov1_0, st]);
+
+Theorem ext_code_correct:
+  !f ms s a b.
+    a < 16 /\ b < 16 /\ arm32_ok ms /\ regs_at ms.MEM (ms.REG RName_4usr) s.regs /\ aligned 2 (ms.REG RName_4usr) /\
+    code_at ms.MEM (ms.REG RName_PC) (ext_code f a b) ==>
+    ?ms'. NRC arm32_next (LENGTH (ext_code f a b)) ms ms' /\
+          ms'.REG RName_PC = ms.REG RName_PC + n2w (4 * LENGTH (ext_code f a b)) /\
+          arm32_keeps (ms.REG RName_4usr) ms ms' /\
+          regs_at ms'.MEM (ms.REG RName_4usr) (set_reg s.regs a (ext_eval f (s.regs b)))
+Proof
+  Cases >> rpt strip_tac >>
+  FIRST (map (fn th => drule_all th >> disch_then ACCEPT_TAC) [sext8_correct, sext16_correct, sext32_correct, zext32_correct])
+QED
+
+(* NLi a imm: the sign-extended immediate. *)
+Theorem li_correct = prove (data_goal ``li_code a imm`` ``sw2sw (imm : word32) : word64``,
+  data_tac [li_code_def]
+    [at (Q.INST [`b` |-> `(7 >< 0) (imm : word32)`] step_mov0_b), at (Q.INST [`b` |-> `(15 >< 8) (imm : word32)`] step_orr0_b8),
+     at (Q.INST [`b` |-> `(23 >< 16) (imm : word32)`] step_orr0_b16), at (Q.INST [`b` |-> `(31 >< 24) (imm : word32)`] step_orr0_b24),
+     at step_asr1_0_31, st]);
+
 (* Every operation with code here: run from a state holding the VM state, its code ends holding the state the operation leaves.
    The others are handed over. *)
 Theorem alu_code_correct:

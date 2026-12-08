@@ -82,8 +82,14 @@ Proof
   BBLAST_TAC
 QED
 
+Theorem v2w8b[local]:
+  !w : word8. v2w [w ' 7; w ' 6; w ' 5; w ' 4; w ' 3; w ' 2; w ' 1; w ' 0] = w
+Proof
+  BBLAST_TAC
+QED
+
 val clean_ss = srw_ss() ++ bitstringLib.v2w_n2w_ss;
-val clean_rws = [R_user, wordsTheory.SHIFT_ZERO, wordsTheory.WORD_ADD_0, combinTheory.UPDATE_EQ, v2w12, v2w8];
+val clean_rws = [R_user, wordsTheory.SHIFT_ZERO, wordsTheory.WORD_ADD_0, combinTheory.UPDATE_EQ, v2w12, v2w8, v2w8b];
 
 (* The model's theorem for instruction bits v, condition case x, under ev, with the state ms and user mode. *)
 fun model_thm ev x v =
@@ -194,6 +200,18 @@ val _ = orrs "step_orr0_1lsr3" 0 1 ``SRType_LSR`` 3;
 (* movpl r0, r1, asr r3 *)
 val step_movpl_t = step_lemma "step_movpl_t" [false, true] ``(5w : word4, Data (ShiftRegister (F, F, 0w, 1w, SRType_ASR, 3w)))``;
 val step_movpl_f = step_lemma "step_movpl_f" [true, false] ``(5w : word4, Data (ShiftRegister (F, F, 0w, 1w, SRType_ASR, 3w)))``;
+
+(* ---- Moves, extensions and constants ---- *)
+
+val _ = step_lemma "step_sxtb0" [true] ``(^al, Media (ExtendByte (F, 0w, 15w, 0w, 0)))``;
+val _ = step_lemma "step_sxth0" [true] ``(^al, Media (ExtendHalfword (F, 0w, 15w, 0w, 0)))``;
+val _ = step_lemma "step_asr1_0_31" [true] ``(^al, Data (ShiftImmediate (F, F, 1w, 0w, SRType_ASR, 31)))``;
+
+(* The four bytes of a constant: mov r0, #b0; orr r0, r0, #b1 << 8; orr r0, r0, #b2 << 16; orr r0, r0, #b3 << 24. *)
+val _ = step_lemma "step_mov0_b" [true] ``(^al, Data (Move (F, F, 0w, w2w (b : word8))))``;
+val _ = step_lemma "step_orr0_b8" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0xC00w || w2w (b : word8))))``;
+val _ = step_lemma "step_orr0_b16" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0x800w || w2w (b : word8))))``;
+val _ = step_lemma "step_orr0_b24" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0x400w || w2w (b : word8))))``;
 
 (* ---- The register block: a pair of words at r4 plus an 8-bit immediate ---- *)
 

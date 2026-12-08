@@ -63,7 +63,8 @@ block (a loop's counter and its addresses) and written back at the block's exits
 
 An operation loads its operands with `ldrd` into r0:r1 and r2:r3, computes into r0:r1, and stores r0:r1 with `strd`. Each line below
 is the computing part. `Add`, `Sub`, `Mul`, `Shl`, `Shr`, `Sra`, `And`, `Or`, `Xor`, `Ltu`, `Slt` and `Eq` are proved (`alu_code_correct` in
-`hol/tr/arm32/arm32OpsScript.sml`); `Mulhu`, `NExt`, `NMov` and `NLi` are to come, and are handed over until then.
+`hol/tr/arm32/arm32OpsScript.sml`), and so are `NMov`, `NExt` and `NLi` (`mov_correct`, `ext_code_correct`, `li_correct`); `Mulhu`
+is to come, and is handed over until then.
 
 | NTL | ARM |
 |---|---|
@@ -79,7 +80,7 @@ is the computing part. `Add`, `Sub`, `Mul`, `Shl`, `Shr`, `Sra`, `And`, `Or`, `X
 | `NAlu Cadd`, `Csub`, `Cmul` | handed over, as on Arm64 |
 | `NExt` | `sxtb`, `sxth` (ARMv6) then `asr r1, r0, #31`; `Sext32` is the `asr` alone; `Zext32` is `mov r1, #0` |
 | `NMov` | the two loads and the two stores |
-| `NLi` | the low word as `mov` or `mvn` of a rotated 8-bit value and up to three `orr`, or one load from a constant beside the block; the high word `mov r1, #0` or `mvn r1, #0` |
+| `NLi` | the low word as `mov` of its low byte and three `orr` of the others, each a rotated 8-bit immediate; the high word `asr r1, r0, #31`; then `strd`. Shorter forms for small constants can come later |
 | `NZero`, `NDivu`, `NDivs`, `NRemu`, `NRems` | handed over: ARMv6K has no divide |
 
 A shift by a register uses the register's low byte, and a left or right shift by 32 to 255 gives 0. That makes a 64-bit shift by n,
