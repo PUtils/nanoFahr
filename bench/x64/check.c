@@ -18,7 +18,7 @@ int main(int argc, char **argv) {
   int bad = 0;
   for (unsigned p = 0; p < N; p++) {
     char path[4096];
-    snprintf(path, sizeof path, "%s/%s.nfb", argv[1], names[p]);
+    snprintf(path, sizeof path, "%s/t_%s.nfb", argv[1], names[p]);
     FILE *f = fopen(path, "rb");
     if (!f) { perror(path); return 2; }
     static uint8_t b[1 << 16];
