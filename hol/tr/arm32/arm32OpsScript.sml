@@ -59,9 +59,17 @@ End
 (* Data processing with registers: opcode, set flags, d, n, m. *)
 Overload dp = ``\opc s d n m. (14w : word4, Data (Register (opc, s, d, n, m, SRType_LSL, 0)))``
 
-(* NAlu f a b c: the operands loaded, the computation, the result stored. Shifts, mulhu and the checked operations are handed
-   over for now, so they have no code here. Mul is mul r3, r0, r3; mla r3, r1, r2, r3; umull r0, r1, r0, r2; add r1, r1, r3:
-   the low 64 bits of the product, from the three partial products that reach them. *)
+(* The shift count masked to 6 bits in r2, and its distance from 32 both ways in r3 and r12; orr d, d, m, <shift> s. *)
+Overload and63 = ``(14w : word4, Data (ArithLogicImmediate (0w, F, 2w, 2w, 63w)))``
+Overload sub32 = ``(14w : word4, Data (ArithLogicImmediate (2w, F, 3w, 2w, 32w)))``
+Overload rsb32 = ``(14w : word4, Data (ArithLogicImmediate (3w, F, 12w, 2w, 32w)))``
+Overload orrs = ``\d m t r. (14w : word4, Data (RegisterShiftedRegister (12w, F, d, d, m, t, r)))``
+
+(* NAlu f a b c: the operands loaded, the computation, the result stored. Mulhu and the checked operations are handed over for
+   now, so they have no code here. Mul is mul r3, r0, r3; mla r3, r1, r2, r3; umull r0, r1, r0, r2; add r1, r1, r3:
+   the low 64 bits of the product, from the three partial products that reach them. A shift by n works on the halves: ARM
+   shifts by the low byte of a register, and a count of 32 or more, or a negative one, which wraps to 224 or more, gives 0, so
+   each half is the or of the pieces that reach it (asr by such a count gives the sign, so Sra picks the low half with movpl). *)
 Definition alu_mid_def:
   alu_mid f =
     case f of
@@ -69,6 +77,13 @@ Definition alu_mid_def:
     | Sub => SOME [dp 2w T 0w 0w 2w; dp 6w F 1w 1w 3w]
     | Mul => SOME [(14w, Multiply (Multiply32 (F, 3w, 0w, 3w))); (14w, Multiply (MultiplyAccumulate (F, 3w, 1w, 2w, 3w)));
                    (14w, Multiply (MultiplyLong (F, F, F, 1w, 0w, 0w, 2w))); dp 4w F 1w 1w 3w]
+    | Shl => SOME [and63; sub32; rsb32; (14w, Data (ShiftRegister (F, F, 1w, 1w, SRType_LSL, 2w)));
+                   orrs 1w 0w SRType_LSL 3w; orrs 1w 0w SRType_LSR 12w; (14w, Data (ShiftRegister (F, F, 0w, 0w, SRType_LSL, 2w)))]
+    | Shr => SOME [and63; sub32; rsb32; (14w, Data (ShiftRegister (F, F, 0w, 0w, SRType_LSR, 2w)));
+                   orrs 0w 1w SRType_LSL 12w; orrs 0w 1w SRType_LSR 3w; (14w, Data (ShiftRegister (F, F, 1w, 1w, SRType_LSR, 2w)))]
+    | Sra => SOME [and63; rsb32; (14w, Data (ArithLogicImmediate (2w, T, 3w, 2w, 32w)));
+                   (14w, Data (ShiftRegister (F, F, 0w, 0w, SRType_LSR, 2w))); orrs 0w 1w SRType_LSL 12w;
+                   (5w, Data (ShiftRegister (F, F, 0w, 1w, SRType_ASR, 3w))); (14w, Data (ShiftRegister (F, F, 1w, 1w, SRType_ASR, 2w)))]
     | And => SOME [dp 0w F 0w 0w 2w; dp 0w F 1w 1w 3w]
     | Or => SOME [dp 12w F 0w 0w 2w; dp 12w F 1w 1w 3w]
     | Xor => SOME [dp 1w F 0w 0w 2w; dp 1w F 1w 1w 3w]
@@ -410,6 +425,45 @@ Proof
   asm_rewrite_tac []
 QED
 
+(* Shifts by a count in a register, as shifts by a word, which BBLAST reads. *)
+Theorem lsl_bv[local]:
+  !(w : word32) (b : word8). w << w2n b = w <<~ (w2w b : word32)
+Proof
+  simp [wordsTheory.word_lsl_bv_def, wordsTheory.w2n_w2w]
+QED
+
+Theorem lsr_bv[local]:
+  !(w : word32) (b : word8). w >>> w2n b = w >>>~ (w2w b : word32)
+Proof
+  simp [wordsTheory.word_lsr_bv_def, wordsTheory.w2n_w2w]
+QED
+
+Theorem asr_bv[local]:
+  !(w : word32) (b : word8). w >> w2n b = w >>~ (w2w b : word32)
+Proof
+  simp [wordsTheory.word_asr_bv_def, wordsTheory.w2n_w2w]
+QED
+
+Theorem mod64[local]:
+  !y : word64. w2n y MOD 64 = w2n (y && 63w)
+Proof
+  Cases >> `(63w : word64) = n2w (2 ** 6 - 1)` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  rewrite_tac [wordsTheory.WORD_AND_EXP_SUB1, wordsTheory.w2n_n2w, wordsTheory.dimword_64] >> rewrite_tac [EVAL ``2n ** 6``] >>
+  `n MOD 64 < 18446744073709551616` by
+    (irule arithmeticTheory.LESS_TRANS >> qexists_tac `64` >> simp_tac std_ss [arithmeticTheory.MOD_LESS] >> EVAL_TAC) >>
+  pop_assum (fn th => rewrite_tac [MATCH_MP arithmeticTheory.LESS_MOD th]) >>
+  `(18446744073709551616 : num) = 64 * 288230376151711744` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  irule arithmeticTheory.MOD_MULT_MOD >> EVAL_TAC
+QED
+
+Theorem sh64[local]:
+  (!(x : word64) (y : word64). x << (w2n y MOD 64) = x <<~ (y && 63w)) /\
+  (!(x : word64) (y : word64). x >>> (w2n y MOD 64) = x >>>~ (y && 63w)) /\
+  (!(x : word64) (y : word64). x >> (w2n y MOD 64) = x >>~ (y && 63w))
+Proof
+  rewrite_tac [mod64, wordsTheory.word_lsl_bv_def, wordsTheory.word_lsr_bv_def, wordsTheory.word_asr_bv_def]
+QED
+
 val arith_rws = [alu_eval_def, awc_fst, awc_ovf, carry_add, carry_sub, wordsTheory.ADD_WITH_CARRY_SUB, wordsTheory.word_bit_def];
 val arith_tac = rpt (pop_assum kall_tac) >> simp arith_rws >> rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC;
 
@@ -429,6 +483,10 @@ val mul_tac =
   (CONV_TAC (RAND_CONV (REWR_CONV (GSYM mul_pair))) >>
     simp_tac bool_ss [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM,
                       AC wordsTheory.WORD_MULT_ASSOC wordsTheory.WORD_MULT_COMM]);
+
+val shift_tac =
+  rpt (pop_assum kall_tac) >> simp_tac std_ss [alu_eval_def, sh64, lsl_bv, lsr_bv, asr_bv] >>
+  rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC;
 
 (* ---- Each operation ---- *)
 
@@ -475,6 +533,12 @@ val op_tac = op_tac_v arith_tac;
 Theorem add_correct = prove (op_goal ``Add``, op_tac [step_adds, step_adc]);
 Theorem sub_correct = prove (op_goal ``Sub``, op_tac [step_subs, step_sbc]);
 Theorem mul_correct = prove (op_goal ``Mul``, op_tac_v mul_tac [step_mul3, step_mla3, step_umull, step_add1]);
+Theorem shl_correct = prove (op_goal ``Shl``, op_tac_v shift_tac
+  [step_and2_63, step_sub3_32, step_rsb12_32, step_lsl1_2, step_orr1_0lsl3, step_orr1_0lsr12, step_lsl0_2]);
+Theorem shr_correct = prove (op_goal ``Shr``, op_tac_v shift_tac
+  [step_and2_63, step_sub3_32, step_rsb12_32, step_lsr0_2, step_orr0_1lsl12, step_orr0_1lsr3, step_lsr1_2]);
+Theorem sra_correct = prove (op_goal ``Sra``, op_tac_v shift_tac
+  [step_and2_63, step_rsb12_32, step_subs3_32, step_lsr0_2, step_orr0_1lsl12, step_movpl, step_asr1_2]);
 Theorem and_correct = prove (op_goal ``And``, op_tac [step_and0, step_and1]);
 Theorem or_correct = prove (op_goal ``Or``, op_tac [step_orr0, step_orr1]);
 Theorem xor_correct = prove (op_goal ``Xor``, op_tac [step_eor0, step_eor1]);
@@ -496,5 +560,5 @@ Theorem alu_code_correct:
 Proof
   rpt strip_tac >> Cases_on `f` >> TRY (fs [alu_code_def, alu_mid_def] >> NO_TAC) >>
   FIRST (map (fn th => drule_all th >> disch_then ACCEPT_TAC)
-    [add_correct, sub_correct, mul_correct, and_correct, or_correct, xor_correct, ltu_correct, slt_correct, eq_correct])
+    [add_correct, sub_correct, mul_correct, shl_correct, shr_correct, sra_correct, and_correct, or_correct, xor_correct, ltu_correct, slt_correct, eq_correct])
 QED

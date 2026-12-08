@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations other than shifts are proved against HOL4's L3 model of ARM,
+**Status: started. The integer operations are proved against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
 
@@ -62,8 +62,8 @@ block (a loop's counter and its addresses) and written back at the block's exits
 ## Operations
 
 An operation loads its operands with `ldrd` into r0:r1 and r2:r3, computes into r0:r1, and stores r0:r1 with `strd`. Each line below
-is the computing part. `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, `Ltu`, `Slt` and `Eq` are proved (`alu_code_correct` in
-`hol/tr/arm32/arm32OpsScript.sml`); the shifts, `Mulhu`, `NExt`, `NMov` and `NLi` are to come, and are handed over until then.
+is the computing part. `Add`, `Sub`, `Mul`, `Shl`, `Shr`, `Sra`, `And`, `Or`, `Xor`, `Ltu`, `Slt` and `Eq` are proved (`alu_code_correct` in
+`hol/tr/arm32/arm32OpsScript.sml`); `Mulhu`, `NExt`, `NMov` and `NLi` are to come, and are handed over until then.
 
 | NTL | ARM |
 |---|---|
@@ -74,7 +74,7 @@ is the computing part. `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, `Ltu`, `Slt` and
 | `NAlu Ltu` | `cmp r0, r2; sbcs r12, r1, r3; mov r0, #0; movlo r0, #1; mov r1, #0` |
 | `NAlu Slt` | the same with `movlt` |
 | `NAlu Eq` | `cmp r0, r2; cmpeq r1, r3; mov r0, #0; moveq r0, #1; mov r1, #0` |
-| `NAlu Shl`, `Shr`, `Sra` | the count masked to 6 bits, then six instructions with shifts by a register (below) |
+| `NAlu Shl`, `Shr`, `Sra` | `and r2, r2, #63`, `32 − n` and `n − 32` into r12 and r3, then four instructions with shifts by a register (below) |
 | `NAlu Mulhu` | handed over at first; natively four `umull`/`umlal` and the carries |
 | `NAlu Cadd`, `Csub`, `Cmul` | handed over, as on Arm64 |
 | `NExt` | `sxtb`, `sxth` (ARMv6) then `asr r1, r0, #31`; `Sext32` is the `asr` alone; `Zext32` is `mov r1, #0` |
@@ -83,10 +83,11 @@ is the computing part. `Add`, `Sub`, `Mul`, `And`, `Or`, `Xor`, `Ltu`, `Slt` and
 | `NZero`, `NDivu`, `NDivs`, `NRemu`, `NRems` | handed over: ARMv6K has no divide |
 
 A shift by a register uses the register's low byte, and a left or right shift by 32 to 255 gives 0. That makes a 64-bit shift by n,
-0 ≤ n < 64, straight-line code: for `Shl`, `lsl r1, r1, n; rsb r12, n, #32; orr r1, r1, r0, lsr r12; sub r12, n, #32;
-orr r1, r1, r0, lsl r12; lsl r0, r0, n`. When n < 32, `n − 32` is negative and its low byte at least 224, so its shift gives 0; when
-n ≥ 32 the same holds of `32 − n`. `Sra` needs the second shift only when n ≥ 32 (`subs`, then `orrpl` with `asr`), since an
-arithmetic shift by 32 or more gives the sign, not 0.
+0 ≤ n < 64, straight-line code: for `Shl`, `lsl r1, r1, r2; orr r1, r1, r0, lsl r3; orr r1, r1, r0, lsr r12; lsl r0, r0, r2`,
+and `Shr` the mirror image. When n < 32, `n − 32` is negative and its low byte at least 224, so its shift gives 0; when n > 32 the
+same holds of `32 − n`, and at n = 32 both pieces are the same word. `Sra` computes the low word as `Shr` does from the first
+piece and, when n ≥ 32 (`subs r3, r2, #32` leaves N clear), replaces it with `movpl r0, r1, asr r3`, since an arithmetic shift by
+32 or more gives the sign, not 0; the high word is `asr r1, r1, r2`.
 
 ## Fuel, checks and exits
 

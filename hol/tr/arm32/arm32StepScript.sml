@@ -125,7 +125,7 @@ fun step_lemma name x ci =
       val tac = gen_tac >> strip_tac >> `ms.CPSR.M = 16w` by fs [arm32_ok_def] >>
                 `ms.Architecture = ARMv6K \/ ms.Architecture = ARMv7_A` by fs [arm32_ok_def] >>
                 pop_assum strip_assume_tac >| [from th6, from th7]
-  in save_thm (name, prove (goal, tac)) end;
+  in save_thm (name, prove (goal, tac)) before print ("step lemma " ^ name ^ "\n") end;
 
 (* ---- Data processing on pairs of words ---- *)
 
@@ -165,6 +165,35 @@ val step_movlt_t = step_lemma "step_movlt_t" [false, true] (mov ``11w : word4`` 
 val step_movlt_f = step_lemma "step_movlt_f" [true, false] (mov ``11w : word4`` 0 1);
 val step_moveq_t = step_lemma "step_moveq_t" [false, true] (mov ``0w : word4`` 0 1);
 val step_moveq_f = step_lemma "step_moveq_f" [true, false] (mov ``0w : word4`` 0 1);
+
+(* ---- Shifts of a pair by a register: the count masked to 6 bits, its distance from 32 both ways ---- *)
+
+fun imm12 i = wordsSyntax.mk_wordii (i, 12);
+fun ali name opc s d n i = step_lemma name [true] ``(^al, Data (ArithLogicImmediate (^(w4 opc), ^(if s then T else F), ^(w4 d), ^(w4 n), ^(imm12 i))))``;
+val _ = ali "step_and2_63" 0 false 2 2 63;
+val _ = ali "step_sub3_32" 2 false 3 2 32;
+val _ = ali "step_subs3_32" 2 true 3 2 32;
+val _ = ali "step_rsb12_32" 3 false 12 2 32;
+
+(* mov d, n, <shift> s *)
+fun shr name d n t sr = step_lemma name [true] ``(^al, Data (ShiftRegister (F, F, ^(w4 d), ^(w4 n), ^t, ^(w4 sr))))``;
+val _ = shr "step_lsl0_2" 0 0 ``SRType_LSL`` 2;
+val _ = shr "step_lsl1_2" 1 1 ``SRType_LSL`` 2;
+val _ = shr "step_lsr0_2" 0 0 ``SRType_LSR`` 2;
+val _ = shr "step_lsr1_2" 1 1 ``SRType_LSR`` 2;
+val _ = shr "step_asr1_2" 1 1 ``SRType_ASR`` 2;
+
+(* orr d, d, m, <shift> s *)
+fun orrs name d m t sr = step_lemma name [true]
+  ``(^al, Data (RegisterShiftedRegister (12w, F, ^(w4 d), ^(w4 d), ^(w4 m), ^t, ^(w4 sr))))``;
+val _ = orrs "step_orr1_0lsl3" 1 0 ``SRType_LSL`` 3;
+val _ = orrs "step_orr1_0lsr12" 1 0 ``SRType_LSR`` 12;
+val _ = orrs "step_orr0_1lsl12" 0 1 ``SRType_LSL`` 12;
+val _ = orrs "step_orr0_1lsr3" 0 1 ``SRType_LSR`` 3;
+
+(* movpl r0, r1, asr r3 *)
+val step_movpl_t = step_lemma "step_movpl_t" [false, true] ``(5w : word4, Data (ShiftRegister (F, F, 0w, 1w, SRType_ASR, 3w)))``;
+val step_movpl_f = step_lemma "step_movpl_f" [true, false] ``(5w : word4, Data (ShiftRegister (F, F, 0w, 1w, SRType_ASR, 3w)))``;
 
 (* ---- The register block: a pair of words at r4 plus an 8-bit immediate ---- *)
 
@@ -207,6 +236,19 @@ Proof
   >- (drule_all step_moveq_t >> rw [])
   >> drule_all step_moveq_f >> rw [] >>
   rw [armTheory.arm_state_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw []
+QED
+
+Theorem step_movpl:
+  !ms. arm32_ok ms /\ word_at ms.MEM (ms.REG RName_PC) (enc (5w, Data (ShiftRegister (F, F, 0w, 1w, SRType_ASR, 3w)))) ==>
+  NextStateARM ms = SOME (ms with <| CurrentCondition := 5w; Encoding := Encoding_ARM;
+    REG := ms.REG⦇RName_PC ↦ ms.REG RName_PC + 4w;
+                   RName_0usr ↦ if ms.CPSR.N then ms.REG RName_0usr
+                                else ms.REG RName_1usr >> w2n ((7 >< 0) (ms.REG RName_3usr) : word8)⦈; undefined := F |>)
+Proof
+  rpt strip_tac >> Cases_on `ms.CPSR.N`
+  >- (drule_all step_movpl_f >> rw [] >>
+      rw [armTheory.arm_state_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw [])
+  >> drule_all step_movpl_t >> rw []
 QED
 
 Theorem step_cmpeq13:
