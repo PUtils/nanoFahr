@@ -362,13 +362,19 @@ Proof
 QED
 
 val v_rw = [npow_nonzero, lanes_def, lane_bytes_def];
-fun vside name q = prove_side name q (rw[side name] >> simp (v_rw @ known ()) >> TRY (Cases_on `ln` >> simp (v_rw @ known ())));
+fun vside name q = prove_side name q (rpt gen_tac >> rw[side name] >> simp (v_rw @ known ()) >>
+  TRY (Cases_on `ln` >> simp (v_rw @ known ())));
 val _ = vside "lanes" `!ln. lanes_side ln <=> T`;
 val _ = vside "vint_ok" `!f ln a b c n. vint_ok_side f ln a b c n <=> T`;
 val _ = vside "vmov_ok" `!f ln a b c n. vmov_ok_side f ln a b c n <=> T`;
 val _ = vside "vdecode" `!op a b c imm. vdecode_side op a b c imm <=> T`;
 val _ = vside "decode" `!op a b c imm. decode_side op a b c imm <=> T`;
 val _ = vside "vlanes" `!ln f v. vlanes_side ln f v <=> T`;
+val _ = vside "vint_eval" `!f ln n x y. vint_eval_side f ln n x y <=> T`;
+val _ = vside "vflt64" `!fo f x y. vflt64_side fo f x y <=> T`;
+val _ = prove_side "vflt_eval" `!fo f fl x y. vflt_eval_side fo f fl x y <=> T`
+          (rpt gen_tac >> Cases_on `fl` >> simp (side "vflt_eval" :: known ()));
+val _ = vside "vbit_eval" `!f d x y. vbit_eval_side f d x y <=> T`;
 val _ = vside "vresult" `!fo r v i. vresult_side fo r v i <=> T`;
 
 (* quot and rem need a non-zero divisor, and divs and rems only reach them past the test for one. *)
