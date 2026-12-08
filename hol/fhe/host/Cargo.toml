@@ -1,0 +1,14 @@
+[package]
+name = "nf-fhe-host"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Measurement-only prototype: nothing here is proved and nothing ships from it.
+# It times the TFHE-rs operations the lowered NTL emits, on this machine's CPU.
+
+[dependencies]
+tfhe = { version = "1.8", features = ["integer", "shortint", "pbs-stats"] }
+
+[profile.release]
+opt-level = 3
