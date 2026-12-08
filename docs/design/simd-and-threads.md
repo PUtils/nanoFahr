@@ -34,7 +34,7 @@ it can still be used by a translator combining two vectors, if that can be shown
 | Register pairs, as `q64` uses | None | No isolation argument changes | At most 8 vectors, with no registers left for counters and addresses. Poor fit for hardware |
 | Memory to memory | None | No isolation argument changes | Three bounds checks per operation, and a translator would have to rediscover registers |
 
-**Recommended: a vector register file, in a module.** Keeping floats in the ordinary registers was right
+**The design: a vector register file, in a module.** Keeping floats in the ordinary registers was right
 because separate ones bought nothing. Here they buy the whole point. With the module off, the registers are
 unreachable, and the theorem can say so, as `run_floats_unreachable` does for floats. The state change has to be
 added to `agree`, `state_wf` and `state_vals`, and the proofs should otherwise be mostly mechanical. How much
@@ -60,9 +60,7 @@ maximum, which hardware does not agree on. f32 lanes can be specified through f6
 translator can use the hardware's f32 instructions then rests on double rounding being harmless, which was tested
 for scalars, and would need a theorem.
 
-### Choices left open, with recommendations
-
-The shape above is fixed. These details are not, and each has a recommendation.
+### The encoding and its details
 
 **1. Opcodes and the module bit.** Six opcodes in a fresh block, in a new module `v128`, 4 in the header's module word (1 is `f64`, 2 `q64`):
 
@@ -75,8 +73,8 @@ The shape above is fixed. These details are not, and each has a recommendation.
 | 132 `vload` | Load 16 bytes | `vA :=` memory at `rB + imm` |
 | 133 `vstore` | Store 16 bytes | memory at `rB + imm := vA` |
 
-Load and store take their own opcodes because they need `imm` for the offset, as scalar loads do. Recommended over
-putting them in `vmov` with no offset, which costs an `add` in every array loop. Option: 112 and up, after `q64`.
+Load and store take their own opcodes because they need `imm` for the offset, as scalar loads do. Putting them in `vmov`
+with no offset would cost an `add` in every array loop.
 
 **2. The `imm` layout.** Byte 0 the operation, byte 1 the lane type, byte 2 a lane index, shift count or shuffle
 selector, byte 3 zero. Any value not listed, and any nonzero byte an operation does not use, traps `Illegal`, so every
@@ -89,12 +87,12 @@ instruction keeps one encoding. Lane types: 0 i8x16, 1 i16x8, 2 i32x4, 3 i64x2; 
 | `vbit` | 0 and, 1 or, 2 xor, 3 andn (`vB` and not `vC`), 4 select: `vA := (vB and vA) or (vC and not vA)` |
 
 Comparisons give all ones or all zeros per lane. Float lanes follow the scalar rules: one canonical NaN, comparisons
-false on a NaN, f32 lanes computed through f64. **Recommended:** constant shift counts. Hardware takes them cheaply
+false on a NaN, f32 lanes computed through f64. Shift counts are constants. Hardware takes them cheaply
 everywhere, and a count in a register differs between NEON, SSE2 and WebAssembly once it reaches the lane width.
 `andn` is not in the list above but is one instruction on all three targets and saves one per select built by hand.
 
-**3. Select.** The mask is the destination, as NEON's `BSL` does, because there are only three register fields.
-Option: the mask in `vC` and the destination overwriting `vB`, which reads worse in assembly.
+**3. Select.** The mask is the destination, as NEON's `BSL` does, because there are only three register fields. The mask in `vC`
+with the destination overwriting `vB` would read worse in assembly.
 
 **4. `vmov`.** Byte 0 the operation, byte 1 the lane type, byte 2 the lane:
 
@@ -107,7 +105,7 @@ Option: the mask in `vC` and the destination overwriting `vB`, which reads worse
 | 4 `shuf vA, vB, sel` | 32-bit lanes: lane i of `vA :=` lane `(sel >> 2i) & 3` of `vB`, as SSE2's `pshufd` |
 | 5 `swz vA, vB, vC` | Byte i of `vA :=` byte `vC[i]` of `vB`, or 0 if that is 16 or more, as NEON's `TBL` and WebAssembly's swizzle |
 
-Signed extraction is `extract` then `sext8`, `sext16` or `sext32`. **Recommended:** these two shuffles. A general
+Signed extraction is `extract` then `sext8`, `sext16` or `sext32`. There are these two shuffles because a general
 two-source byte shuffle needs 80 bits of selector, more than `imm` has. `swz` is one instruction on NEON and WebAssembly
 and a short sequence on x86-64, where SSE2 has no byte shuffle.
 
