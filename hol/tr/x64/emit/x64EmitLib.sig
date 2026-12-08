@@ -5,4 +5,7 @@ sig
   val bytes_thm : int -> int list -> thm * thm
   (* emit cov (nfb, out): reads the .nfb file and writes the function's bytes to out *)
   val emit : int -> string * string -> unit
+  (* the same for other places of the VM's registers, a term vloc with vloc_ok vloc proved *)
+  val bytes_thm_with : term -> int -> int list -> thm * thm
+  val emit_with : term -> int -> string * string -> unit
 end

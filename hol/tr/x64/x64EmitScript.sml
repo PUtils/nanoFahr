@@ -5,7 +5,7 @@
    first ten in the ten registers of the pool and the other six in slots, and x64_vloc_ok says x64_run_correct holds for it. *)
 Theory x64Emit
 Ancestors
-  list rich_list machine x64Step x64Ops x64Block x64Run
+  list rich_list indexedLists machine x64Step x64Ops x64Block x64Run
 Libs
   wordsLib
 
@@ -71,4 +71,22 @@ Proof
   rewrite_tac [locf_bloc, LET_THM] >> BETA_TAC >>
   `blk_bytes vloc cov p = \i. block vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i` by simp [FUN_EQ_THM, blk_bytes_def] >>
   asm_rewrite_tac [x64_bytes_def, fits_def] >> simp []
+QED
+
+(* Places chosen for a program: the VM registers in order, the first ten of the order in the pool, the rest in slots (by their own
+   number, so that every slot is below 16). fib_order puts in the pool the nine registers bench/programs/fib.nfahr uses. *)
+Definition vloc_by_def:
+  vloc_by order j =
+    if findi j order < 10 then LReg (EL (findi j order) pool) else LSlot j
+End
+
+Definition fib_order_def:
+  fib_order = [0; 1; 2; 8; 10; 12; 13; 14; 15; 3; 4; 5; 6; 7; 9; 11] : num list
+End
+
+Theorem fib_vloc_ok:
+  vloc_ok (vloc_by fib_order)
+Proof
+  rewrite_tac [vloc_ok_def, BETA_RULE (ISPEC ``\j. loc_ok (vloc_by fib_order j)`` below16),
+               BETA_RULE (ISPEC ``\i j. vloc_by fib_order i = vloc_by fib_order j`` below16_2)] >> EVAL_TAC
 QED

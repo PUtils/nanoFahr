@@ -573,19 +573,37 @@ The script also emits the four workloads. Under Rosetta 2 they leave the VM's st
 about the code, so they are timed on x86-64 itself: `bench/x64/linux.sh DIR` builds the files `run_x64.sh` writes with the
 machine's C compiler, runs the check above, and runs `bench/x64/bench_x64.c`, which is `bench_a64.c` for this code: each run checked
 against `nf_run`'s whole final state, and again at ten amounts of fuel too small to finish. `bench/x64/kaggle/` runs it on a Kaggle
-CPU machine through `hol-remote`. On an Intel Xeon at 2.20 GHz (4 cores, gcc 13.3), 2026-12-08, with `x64_vloc` for every program
-and `cov` 32, all seven programs and all four workloads agree with the VM. Seconds, best of 5:
+CPU machine through `hol-remote`, together with the same four workloads written in Python and Lua (`bench/interp/`, the same
+loops over the same data, 64-bit arithmetic masked in Python and in a `uint64_t` in LuaJIT, each run's output checked against the
+VM's), timed by `bench/interp/run.py` in the interpreter's CPU time. On an Intel Xeon at 2.20 GHz (4 cores, gcc 13.3), 2026-12-08,
+with `x64_vloc` for every program and `cov` 32, all seven programs and all four workloads agree with the VM. Seconds, best of 5:
 
 | Workload | `vm_fast` | x86-64 | Native C | Times `vm_fast` | Times C |
 |---|---|---|---|---|---|
-| sieve | 1.544 | 0.149 | 0.037 | 10.3 | 4.0 |
-| matmul | 1.950 | 0.119 | 0.021 | 16.4 | 5.6 |
-| fib | 2.286 | 0.202 | 0.020 | 11.3 | 10.1 |
-| hash | 1.366 | 0.105 | 0.060 | 13.0 | 1.8 |
+| sieve | 1.547 | 0.150 | 0.041 | 10.3 | 3.7 |
+| matmul | 1.953 | 0.119 | 0.021 | 16.4 | 5.6 |
+| fib | 2.290 | 0.202 | 0.019 | 11.3 | 10.6 |
+| hash | 1.365 | 0.104 | 0.059 | 13.1 | 1.8 |
 
-Against C it is slower than Arm64's code, as the fixed choice of places predicts: `x64_vloc` puts VM registers 10 to 15 in slots,
-and fib's hot registers are r10 to r15, so its every operation goes through memory. Choosing the places per program, as `nftr`
-is to, and the shorter forms above are what is left.
+In the same run, CPython 3.13.18, Lua 5.4.6 and LuaJIT 2.1 (2.1.1703358377), with how many times faster the x86-64 code is:
+
+| Workload | Python | Lua 5.4 | LuaJIT | Times faster than Python | Than Lua | Than LuaJIT |
+|---|---|---|---|---|---|---|
+| sieve | 8.067 | 0.655 | 0.100 | 54 | 4.4 | 0.67 |
+| matmul | 12.140 | 1.209 | 0.087 | 102 | 10.2 | 0.73 |
+| fib | 2.028 | 0.875 | 0.114 | 10.0 | 4.3 | 0.56 |
+| hash | 13.029 | 0.625 | 0.064 | 125 | 6.0 | 0.62 |
+
+LuaJIT's trace compiler is faster than the code on all four: it charges no fuel and checks no bounds, and keeps a loop's values in
+registers across its iterations.
+
+**Places chosen per program.** `x64_vloc` puts VM registers 10 to 15 in slots, and fib's are r0, r1, r2, r8, r10 and r12 to r15. `vloc_by
+fib_order` (`x64EmitScript.sml`, with `fib_vloc_ok`) puts all nine in the pool, and `emit.sh` with `VLOC` writes fib's code for it,
+checked and timed in the same run as `fib*`: 0.211 s, against 0.202 s for `x64_vloc`. It gains nothing: an operand in a slot is
+an L1 load or store, which the Xeon overlaps with the rest. Fib's time most likely goes to its calls and returns: each `jal` is a
+jump and each `jr r15` a jump through the `jr` table, an indirect branch whose target changes from call to call, which the CPU's
+return-address predictor never sees, and each block charges fuel and goes through memory for the stack. Returns lowered to `call`
+and `ret` are what fib needs.
 
 ## Where it runs
 
