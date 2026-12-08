@@ -200,8 +200,11 @@ In `hol/tr/rv32/`, B's layers:
    steps of `rv32_cstep` over code in a region that no store writes; the operations' code meets the side conditions anywhere
    (`lseq_simple`). Then the instance's memory from a1 (`rv32_mem`), and the aligned accesses: `load_correct` and `store_correct`
    for each width, against `load_le` and `mem_write`. The address is the base's low half plus the offset plus a1, made canonical by
-   `srai`; 8 bytes are two words, the second at offset 4, which the memory's place below or above 2^31 keeps from crossing it.
-5. Then, as in B: the rest of Data (constants, spills, the unaligned path), Check (charge, bounds, zero test, exits), Ins, Block, Emit, Run, and
+   `srai`; 8 bytes are two words, the second at offset 4, which the memory's place below or above 2^31 keeps from crossing it. An
+   access at any other address is bytes: `load_ub_correct` and `store_ub_correct`, against the same `load_le` and `mem_write`.
+   And the spills: `spill_ld_correct` and `spill_st_correct` move VM register 8 + j between a pair and the register block, whose
+   address is the word at k + 32 (`blk`). Constants need nothing more: `NLi`'s immediate is a word32, which `li_code` covers.
+5. Then, as in B: Check (charge, bounds, zero test, exits), Ins, Block, Emit, Run, and
    `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations

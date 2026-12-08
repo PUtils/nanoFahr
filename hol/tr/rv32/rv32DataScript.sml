@@ -7,7 +7,11 @@
    The instance's memory starts at the address in a1 (rv32_mem). An access forms its address in S1: the low half of the base, plus
    the offset, which goes through S2 by lui and addi, plus a1, and then srai S1, S1, 0, which makes it canonical for L3 and changes
    nothing on RV32. Its check has shown that the access lies in the instance's memory, so the high half of the address is 0 and is
-   not needed here. An aligned access is one lbu, lhu or lw (one sb, sh or sw), and 8 bytes are two words, the second at offset 4. *)
+   not needed here. An aligned access is one lbu, lhu or lw (one sb, sh or sw), and 8 bytes are two words, the second at offset 4.
+   Any other access goes a byte at a time (load_ub_correct, store_ub_correct).
+
+   VM registers 8 to 15 live in the register block, whose address is the word at k + 32, k in a0: spill_ld_correct and
+   spill_st_correct move one of them between the block and a pair. *)
 Theory rv32Data
 Ancestors
   machine rv32Spec rv32Ops rv32L3
@@ -473,4 +477,247 @@ Theorem acc_len:
   LENGTH (store_code wd d bl off) = if wd = W64 then 7 else 6
 Proof
   PairCases_on `d` >> Cases_on `wd` >> simp [addr_code_def, li32_code_def, load_code_def, store_code_def]
+QED
+
+
+(* ---- Spills: VM registers 8 to 15, in the register block ---- *)
+
+Overload A0 = ``10w : word5``
+
+(* The register block's address: the low word of k's slot at offset 32. *)
+Definition blk_def:
+  blk t = rd_mem t.mem (rx t A0 + 32w) 4
+End
+
+(* What L3 needs of k and of the block: word-aligned, and no offset the code uses takes an address across 2^31. *)
+Definition blk_ok_def:
+  blk_ok t <=> naturally_aligned (rx t A0) 4 /\ nov (rx t A0) 32w /\ naturally_aligned (blk t) 4 /\ !k. k < 64 ==> nov (blk t) (n2w k)
+End
+
+(* VM register 8 + j to and from a pair: the block's address into S1, then a word for each half. *)
+Definition spill_ld_code_def:
+  spill_ld_code (l, h) j = [Load LW S1 A0 32w; Load LW l S1 (n2w (8 * j)); Load LW h S1 (n2w (8 * j + 4))]
+End
+
+Definition spill_st_code_def:
+  spill_st_code (l, h) j = [Load LW S1 A0 32w; Store SW S1 l (n2w (8 * j)); Store SW S1 h (n2w (8 * j + 4))]
+End
+
+Theorem off_sw[local]:
+  j < 8 ==> sw2sw (n2w (8 * j) : word12) = (n2w (8 * j) : word32) /\ sw2sw (n2w (8 * j + 4) : word12) = (n2w (8 * j + 4) : word32)
+Proof
+  strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7` by DECIDE_TAC >> gvs [] >> EVAL_TAC
+QED
+
+Theorem al8[local]:
+  !a : word32 j. naturally_aligned a 4 /\ j < 8 ==>
+    naturally_aligned (a + 32w) 4 /\ naturally_aligned (a + n2w (8 * j)) 4 /\ naturally_aligned (a + n2w (8 * j + 4)) 4
+Proof
+  rpt gen_tac >> strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7` by DECIDE_TAC >> gvs [] >>
+  pop_assum mp_tac >> rewrite_tac [al_bits] >> BBLAST_TAC
+QED
+
+val sp_pre =
+  PairCases_on `d` >> rw [blk_ok_def] >> imp_res_tac off_sw >>
+  `naturally_aligned (rx t A0 + 32w) 4` by metis_tac [al8] >>
+  `naturally_aligned (blk t + n2w (8 * j)) 4 /\ naturally_aligned (blk t + n2w (8 * j + 4)) 4` by metis_tac [al8] >>
+  `nov (blk t) (n2w (8 * j)) /\ nov (blk t) (n2w (8 * j + 4))` by (conj_tac >> first_x_assum irule >> DECIDE_TAC) >>
+  qpat_x_assum `!k. k < 64 ==> _` kall_tac >>
+  fs [blk_def, rx_def, pr_ok_def] >> qabbrev_tac `b = rd_mem t.mem (t.x 10w + 32w) 4`;
+
+Theorem spill_ld_correct:
+  j < 8 /\ blk_ok t /\ A0 IN C /\ pr_ok d /\ FST d <> A0 /\ SND d <> A0 ==>
+  ?t'. lseq R C (spill_ld_code d j) t = SOME t' /\
+       rx t' (FST d) = rd_mem t.mem (blk t + n2w (8 * j)) 4 /\ rx t' (SND d) = rd_mem t.mem (blk t + n2w (8 * j + 4)) 4 /\
+       kept t t' d
+Proof
+  sp_pre >> simp ([spill_ld_code_def, lop_ext_def, lop_bytes_def, kept_def] @ run_rw) >>
+  simp [combinTheory.APPLY_UPDATE_THM] >> rw [] >> gvs [combinTheory.APPLY_UPDATE_THM]
+QED
+
+(* The block's bytes for the slot must be outside R, where the code is. *)
+Theorem spill_st_correct:
+  j < 8 /\ blk_ok t /\ A0 IN C /\ pr_ok d /\
+  (!k. k < 4 ==> ~R (blk t + n2w k + n2w (8 * j)) /\ ~R (blk t + n2w k + n2w (8 * j + 4))) ==>
+  ?t'. lseq R C (spill_st_code d j) t = SOME t' /\
+       t'.mem = wr_mem (wr_mem t.mem (blk t + n2w (8 * j)) 4 (rx t (FST d))) (blk t + n2w (8 * j + 4)) 4 (rx t (SND d)) /\
+       !r. r <> S1 ==> rx t' r = rx t r
+Proof
+  sp_pre >> simp ([spill_st_code_def, lop_ext_def, lop_bytes_def, sop_bytes_def] @ run_rw) >>
+  simp [combinTheory.APPLY_UPDATE_THM] >> rw [] >> gvs [combinTheory.APPLY_UPDATE_THM]
+QED
+
+(* ---- Loads and stores at any address, a byte at a time ---- *)
+
+(* An access the check has not found aligned: lbu, then shifted and or-ed in, for each further byte; a store takes each byte with srli
+   and stores it with sb. A byte access is always aligned. *)
+
+Definition ldb_def:
+  ldb r (q : num) k = [Load LBU S2 S1 (n2w (q + k)); Shift SLLI S2 S2 (n2w (8 * k)); Op OR r r S2]
+End
+
+Definition ld2_code_def:
+  ld2_code r q = Load LBU r S1 (n2w q) :: ldb r q 1
+End
+
+Definition ld4_code_def:
+  ld4_code r q = Load LBU r S1 (n2w q) :: ldb r q 1 ++ ldb r q 2 ++ ldb r q 3
+End
+
+Definition stb_def:
+  stb r (q : num) k = [Shift SRLI S2 r (n2w (8 * k)); Store SB S1 S2 (n2w (q + k))]
+End
+
+Definition st2_code_def:
+  st2_code r q = Store SB S1 r (n2w q) :: stb r q 1
+End
+
+Definition st4_code_def:
+  st4_code r q = Store SB S1 r (n2w q) :: stb r q 1 ++ stb r q 2 ++ stb r q 3
+End
+
+Definition load_ub_code_def:
+  load_ub_code W8 d bl off = load_code W8 d bl off /\
+  load_ub_code W16 (dl, dh) bl off = addr_code bl off ++ ld2_code dl 0 ++ [mv dh 0w] /\
+  load_ub_code W32 (dl, dh) bl off = addr_code bl off ++ ld4_code dl 0 ++ [mv dh 0w] /\
+  load_ub_code W64 (dl, dh) bl off = addr_code bl off ++ ld4_code dl 0 ++ ld4_code dh 4
+End
+
+Definition store_ub_code_def:
+  store_ub_code W8 d bl off = store_code W8 d bl off /\
+  store_ub_code W16 (al, ah) bl off = addr_code bl off ++ st2_code al 0 /\
+  store_ub_code W32 (al, ah) bl off = addr_code bl off ++ st4_code al 0 /\
+  store_ub_code W64 (al, ah) bl off = addr_code bl off ++ st4_code al 0 ++ st4_code ah 4
+End
+
+Theorem nov_j[local]:
+  !a : word32 j. j < 8 /\ (a <+ n2w (2147483648 - j) \/ 0x80000000w <=+ a /\ a <+ n2w (4294967296 - j)) ==> nov a (n2w j)
+Proof
+  rpt gen_tac >> strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7` by DECIDE_TAC >>
+  gvs [] >> rewrite_tac [nov_def] >> rpt (pop_assum mp_tac) >> BBLAST_TAC
+QED
+
+Theorem nov_acc[local]:
+  rv32_mem n m t /\ w2n (e : word64) + nb <= n /\ j < nb /\ nb <= 8 ==> nov ((31 >< 0) e + rx t A1) (n2w j)
+Proof
+  rewrite_tac [rv32_mem_def] >> rpt strip_tac >> (Cases_on `j = 0` >- simp [nov0]) >>
+  `w2n e < 2 ** 32` by fs [] >> simp [lo_w2n] >> irule nov_j >>
+  `(4294967296 - j) MOD 4294967296 = 4294967296 - j /\ (2147483648 - j) MOD 4294967296 = 2147483648 - j` by simp [] >>
+  simp [wordsTheory.WORD_LO, wordsTheory.WORD_LS, wordsTheory.word_add_def, wordsTheory.w2n_n2w] >>
+  `w2n e + w2n (rx t A1) < 4294967296` by fs [] >> simp [] >>
+  fs [wordsTheory.dimword_32] >> rpt (qpat_x_assum `!k. _` kall_tac) >> rpt (pop_assum mp_tac) >> DECIDE_TAC
+QED
+
+val sw8 = LIST_CONJ (map (fn j => EVAL ``sw2sw (n2w ^(numSyntax.term_of_int j) : word12) : word32``) [1, 2, 3, 4, 5, 6, 7]);
+
+fun nov_tac nb =
+  map_every (fn j => sg `nov ((31 >< 0) (x + sw2sw off) + rx t A1) (n2w ^(numSyntax.term_of_int j))`
+                       >- (mp_tac (Q.INST [`nb` |-> `^(numSyntax.term_of_int nb)`, `j` |-> `^(numSyntax.term_of_int j)`, `e` |-> `x + sw2sw (off : word32)`] nov_acc) >>
+                           simp []))
+            (List.tabulate (nb, I));
+
+val ad_ub_tac =
+  qabbrev_tac `ad = (31 >< 0) (x + sw2sw off) + rx t A1` >>
+  qpat_x_assum `rx t1 S1 = _` (assume_tac o SIMP_RULE (srw_ss()) [] o REWRITE_RULE [rx_def]) >>
+  qpat_x_assum `t.mem (_ + 0w) = _` (assume_tac o SIMP_RULE (srw_ss()) []) >>
+  qpat_x_assum `nov _ 0w` kall_tac >>
+  TRY (qpat_x_assum `rx t bl = _` kall_tac);
+
+fun ub_pre nb =
+  PairCases_on `d` >> strip_tac >>
+  mp_tac (Q.SPECL [`bl`, `R`, `C`, `off`, `t`, `x`] addr_correct) >> impl_tac >- simp [] >> strip_tac >>
+  nov_tac nb >> bytes_tac nb >> ad_ub_tac;
+
+fun ub_load nb ld =
+  ub_pre nb >>
+  simp ([load_ub_code_def, ld2_code_def, ld4_code_def, ldb_def, lseq_append, rich_listTheory.FOLDL_APPEND, rd1, ld, nov0, pr_ok_def, lop_ext_def, lop_bytes_def,
+         al_bits, holds_def, kept_def, sw8] @ run_rw) >> load_fin;
+
+(* The same, at any address, a byte at a time. *)
+Theorem load_ub_correct:
+  pr_ok d /\ FST d <> A1 /\ SND d <> A1 /\ ~scratch bl /\ rx t bl = (31 >< 0) (x : word64) /\ rv32_mem n m t /\
+  w2n (x + sw2sw off) + width_bytes wd <= n ==>
+  ?t'. lseq R C (load_ub_code wd d bl off) t = SOME t' /\ holds t' d (load_le m (w2n (x + sw2sw off)) (width_bytes wd)) /\ kept t t' d
+Proof
+  Cases_on `wd`
+  >- (mp_tac (Q.INST [`wd` |-> `W8`] load_correct) >> simp [acc_align_def, al_bits, load_ub_code_def])
+  >> rewrite_tac [width_bytes_def]
+  >- ub_load 2 ld2
+  >- ub_load 4 ld4
+  >> ub_load 8 ld8
+QED
+
+(* store_rel and store_rel8 for any state whose memory is the write's. *)
+Theorem store_rel_any[local]:
+  rv32_mem n m t /\ t'.x A1 = t.x A1 /\ t'.mem = wr_mem t.mem ((31 >< 0) e + rx t A1) nb w /\ w2n (e : word64) + nb <= n /\
+  0 < nb /\ nb <= 4 /\ (!j. j < nb ==> byte_of v j = w2w (w >>> (8 * j))) ==>
+  rv32_mem n (mem_write m (w2n e) nb v) t'
+Proof
+  strip_tac >> `t' = t' with <| pc := t'.pc ; mem := wr_mem t.mem ((31 >< 0) e + rx t A1) nb w |>`
+    by simp [rv32_component_equality] >>
+  pop_assum SUBST1_TAC >> irule store_rel >> simp []
+QED
+
+Theorem store_rel8_any[local]:
+  rv32_mem n m t /\ t'.x A1 = t.x A1 /\ w2n (e : word64) + 8 <= n /\
+  t'.mem = wr_mem (wr_mem t.mem ((31 >< 0) e + rx t A1) 4 ((31 >< 0) v)) ((31 >< 0) e + rx t A1 + 4w) 4 ((63 >< 32) v) ==>
+  rv32_mem n (mem_write m (w2n e) 8 v) t'
+Proof
+  strip_tac >>
+  `t' = t' with <| pc := t'.pc ; mem := wr_mem (wr_mem t.mem ((31 >< 0) e + rx t A1) 4 ((31 >< 0) v)) ((31 >< 0) e + rx t A1 + 4w) 4 ((63 >< 32) v) |>`
+    by simp [rv32_component_equality] >>
+  pop_assum SUBST1_TAC >> irule store_rel8 >> simp []
+QED
+
+val wr1 = EVAL ``wr_mem m a 1 v``;
+val wr2 = EVAL ``wr_mem m a 2 v`` |> SIMP_RULE (srw_ss()) [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.LSR_ADD];
+val wr4 = EVAL ``wr_mem m a 4 v`` |> SIMP_RULE (srw_ss()) [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.LSR_ADD];
+
+fun ub_store_pre nb =
+  PairCases_on `d` >> strip_tac >>
+  mp_tac (Q.SPECL [`bl`, `R`, `C`, `off`, `t`, `x`] addr_correct) >> impl_tac >- simp [] >> strip_tac >>
+  imp_res_tac rout >> nov_tac nb >>
+  `t1.x d0 = (31 >< 0) v /\ t1.x d1 = (63 >< 32) v /\ t1.x A1 = t.x A1 /\ d0 <> 0w /\ d1 <> 0w` by
+    (fs [holds_def, pr_ok_def, rx_def] >>
+     qpat_x_assum `!r. ~scratch r ==> _` (fn th => map_every (fn q => mp_tac (Q.SPEC q th)) [`d0`, `d1`, `A1`]) >>
+     simp [scratch_def, rx_def]) >>
+  qabbrev_tac `ad = (31 >< 0) (x + sw2sw off) + rx t A1` >>
+  qpat_x_assum `rx t1 S1 = _` (assume_tac o SIMP_RULE (srw_ss()) [] o REWRITE_RULE [rx_def]) >>
+  qpat_x_assum `nov _ 0w` kall_tac >> qpat_x_assum `pr_ok _` (strip_assume_tac o REWRITE_RULE [pr_ok_def]) >>
+  `~R ad` by (qpat_x_assum `!j. j < _ ==> ~R (ad + _)` (qspec_then `0` mp_tac) >> simp []);
+
+fun ub_store nb =
+  ub_store_pre nb >>
+  simp ([store_ub_code_def, st2_code_def, st4_code_def, stb_def, lseq_append, rich_listTheory.FOLDL_APPEND, wr1, nov0, sop_bytes_def,
+         al_bits, sw8] @ run_rw) >>
+  rpt conj_tac >>
+  FIRST [qpat_x_assum `!j. j < _ ==> ~R _` (qspec_then `0` mp_tac) >> simp [] >> NO_TAC,
+         qunabbrev_tac `ad` >> irule store_rel_any >> simp [bytes_lo] >> qexistsl_tac [`t`, `(31 >< 0) v`] >>
+           simp [wr2, wr4, rx_def, combinTheory.APPLY_UPDATE_THM] >> NO_TAC,
+         qunabbrev_tac `ad` >> irule store_rel8_any >> simp [] >> qexists_tac `t` >>
+           simp [wr4, rx_def, combinTheory.APPLY_UPDATE_THM] >> NO_TAC,
+         rw [] >> qpat_x_assum `!r. ~scratch r ==> _` (qspec_then `r` mp_tac) >> simp [scratch_def, rx_def] >> NO_TAC];
+
+(* The same, at any address, a byte at a time. *)
+Theorem store_ub_correct:
+  pr_ok d /\ ~scratch bl /\ rx t bl = (31 >< 0) (x : word64) /\ holds t d v /\ rv32_mem n m t /\
+  w2n (x + sw2sw off) + width_bytes wd <= n /\ (!k. k < n ==> ~R (rx t A1 + n2w k)) ==>
+  ?t'. lseq R C (store_ub_code wd d bl off) t = SOME t' /\ rv32_mem n (mem_write m (w2n (x + sw2sw off)) (width_bytes wd) v) t' /\
+       !r. ~scratch r ==> rx t' r = rx t r
+Proof
+  Cases_on `wd`
+  >- (mp_tac (Q.INST [`wd` |-> `W8`] store_correct) >> simp [acc_align_def, al_bits, store_ub_code_def])
+  >> rewrite_tac [width_bytes_def]
+  >- ub_store 2
+  >- ub_store 4
+  >> ub_store 8
+QED
+
+Theorem ub_flows:
+  EVERY flows (load_ub_code wd d bl off) /\ EVERY flows (store_ub_code wd d bl off) /\ EVERY flows (spill_ld_code d j) /\
+  EVERY flows (spill_st_code d j)
+Proof
+  PairCases_on `d` >> Cases_on `wd` >>
+  simp [load_ub_code_def, store_ub_code_def, spill_ld_code_def, spill_st_code_def, ld2_code_def, ld4_code_def, ldb_def, st2_code_def,
+        st4_code_def, stb_def, acc_flows, flows_def, plain_def, mv_def]
 QED
