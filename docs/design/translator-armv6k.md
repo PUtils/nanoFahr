@@ -1,6 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, and the exits `XGoto`, `XBranch` and `XJump` are proved
+**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, the exits `XGoto`, `XBranch` and `XJump`, and one lemma for every instruction the backend translates
+(`ins_correct`) are proved
 against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
@@ -117,6 +118,13 @@ piece and, when n ≥ 32 (`subs r3, r2, #32` leaves N clear), replaces it with `
   aligned, so `bx` stays in ARM mode. The table needs no relocation, so the code is position-independent. `goto_correct`,
   `branch_correct` and `jump_correct` are in `hol/tr/arm32/arm32ExitScript.sml`.
 - **`XHalt`, `XTrap`**: handed over.
+
+`ins_correct` in `hol/tr/arm32/arm32InsScript.sml` is backend B's lemma of the same name: from a state in `arm32_rel` at an
+instruction's code, the code ends after itself in the state the instruction's operations leave, or at the hand-over in the state it
+started from. An access's code is the bounds check, the alignment test and the access, both tests branching to the hand-over. What
+the code may write is the instance's memory and the register block (`out`); every other byte, the code among them, is left alone.
+The lemma assumes the memory base 8-aligned. `Jal` is translated when the return pc is below 2^31, so that `NLi`'s sign extension
+gives it.
 
 A conditional branch reaches as far as `b`, 32 MB, so unlike on Arm64 no code size changes the shape of a branch. A program whose code
 would be 32 MB or more gets the shared code alone, which hands over every instruction.

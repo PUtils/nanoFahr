@@ -261,7 +261,8 @@ Theorem load_correct:
     x + width_bytes wd <= p.mem_size /\ x MOD width_bytes wd = 0 /\ code_at ms.MEM (ms.REG RName_PC) (load_code wd a) ==>
     ?ms'. NRC arm32_next (LENGTH (load_code wd a)) ms ms' /\
           ms'.REG RName_PC = ms.REG RName_PC + n2w (4 * LENGTH (load_code wd a)) /\
-          arm32_st cx p (set_r s a (load_le s.mem x (width_bytes wd))) ms' /\ fuel_of ms' = fuel_of ms
+          arm32_st cx p (set_r s a (load_le s.mem x (width_bytes wd))) ms' /\ fuel_of ms' = fuel_of ms /\
+          !z. ~in_block (ms.REG RName_4usr) z ==> ms'.MEM z = ms.MEM z
 Proof
   rpt strip_tac >> mp_tac (Q.INST [`n` |-> `width_bytes wd`] mem_at) >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >>
   strip_tac >>
@@ -271,7 +272,7 @@ Proof
   mp_tac (Q.SPECL [`wd`, `ms`, `s`, `a`, `s.mem`, `x`] load_body) >> impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
   qexists_tac `ms'` >> asm_rewrite_tac [ntlTheory.set_r_def] >>
   mp_tac (Q.INST [`r` |-> `set_reg s.regs a (load_le s.mem x (width_bytes wd))`] st_keeps) >>
-  impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> simp []
+  impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> simp [] >> fs [arm32_keeps_def]
 QED
 
 (* NStore wd a b imm, likewise. The store writes the instance's memory and nothing else. *)
