@@ -1,7 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, the exits `XGoto`, `XBranch` and `XJump`, and one lemma for every instruction the backend translates
-(`ins_correct`) are proved
+**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, the exits `XGoto`, `XBranch` and `XJump`, one lemma for every instruction the backend translates
+(`ins_correct`), and the block lemma (`block_correct`) are proved
 against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
@@ -126,8 +126,16 @@ the code may write is the instance's memory and the register block (`out`); ever
 The lemma assumes the memory base 8-aligned. `Jal` is translated when the return pc is below 2^31, so that `NLi`'s sign extension
 gives it.
 
-A conditional branch reaches as far as `b`, 32 MB, so unlike on Arm64 no code size changes the shape of a branch. A program whose code
-would be 32 MB or more gets the shared code alone, which hands over every instruction.
+`block_correct` in `hol/tr/arm32/arm32BlockScript.sml` is backend B's block lemma. The block at pc i charges a path of up to 255
+instructions at once (the charge's immediate is 8 bits), i and then the target of every exit with only one, and ends with a hand-over
+per instruction: the refund of the fuel from that instruction on, the pc into r0 (`mov` and three `orr`), and `b` to the shared
+code's call of `step`. A `jr` within the code goes to the shared table with its pc in r0. From the block of the state's pc, the
+machine reaches the code of another pc after at least one step, or a hand-over, for any choice of path lengths. The first version
+has no compare-and-branch fusion and no likely targets for `jr`.
+
+A conditional branch reaches as far as `b`, 32 MB either way, so unlike on Arm64 no code size changes the shape of a branch. The
+proofs place every position below 2^22 words (16 MB), where any branch reaches any other; a program whose code would be larger gets
+the shared code alone, which hands over every instruction.
 
 ## Calling convention and the hand-over
 

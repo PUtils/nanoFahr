@@ -112,7 +112,7 @@ Theorem goto_correct:
   arm32_st cx p s ms /\ ms.REG RName_PC = at base h /\ h < 4194304 /\ t < 4194304 /\
   code_at ms.MEM (ms.REG RName_PC) (goto_code h t) ==>
   ?ms'. NRC arm32_next 1 ms ms' /\ arm32_st cx p s ms' /\ ms'.MEM = ms.MEM /\ fuel_of ms' = fuel_of ms /\
-        ms'.REG RName_PC = at base t
+        ms'.REG RName_0usr = ms.REG RName_0usr /\ ms'.REG RName_PC = at base t
 Proof
   rewrite_tac [goto_code_def, br_at_def, code_at_def] >> strip_tac >> `arm32_ok ms` by fs [arm32_st_def] >>
   `at base h + (sw2sw (rel24 h t) : word32) << 2 + 8w = at base t` by rel_by 0 `t` >>
