@@ -61,15 +61,34 @@ every conformant Vulkan driver that accepts the module:
 MSL and WGSL use the integer code for every float operation. HLSL relies on Direct3D's rules instead: the three operations rounded to
 nearest even, subnormals flushed (kept out by the same ranges), and `precise` against fusing.
 
-**NVIDIA on Kaggle: not possible.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04)
-and CUDA, but not its user-space graphics driver: no `nvidia_icd.json`, `libnvidia-glcore` or `libnvidia-glvkspirv`. The only
-Vulkan device there is llvmpipe, on the CPU.
+**NVIDIA on Kaggle.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04) and CUDA,
+but not its user-space graphics driver. `test/kaggle_nvidia.py` takes that driver from NVIDIA's installer of the same version,
+extracted and not installed, points the Vulkan loader at it alone, and runs `vendor_linux.sh` on the T4. The device promises
+`shaderRoundingModeRTEFloat32` and `spirv-val` refuses nothing. Everything is equal except one of the Python port's 1000 integer
+kernels, every time it runs:
+
+| Set | On the T4 |
+|---|---|
+| The float operations, the Python port's and HOL's | Equal |
+| Random kernels with floats, the Python port's (200) and HOL's (60) | Equal |
+| Integer kernels, HOL's (300) | Equal |
+| Integer kernels, the Python port's (1000, seed 7) | 1 differs (kernel 663); with seed 11, equal |
+| fahrdraw, raster and tiled, 40 scenes each and the full scene | Equal; 1.0 ms and 0.23 ms per dispatch |
+
+**NVIDIA's signed remainder.** That kernel's only signed operation is a remainder, 1 by -1, and the T4 gives 1. A test of every
+integer operation and atomic, on 3228 pairs each, finds OpSRem alone wrong: 1462 pairs differ, for example 3 by -2 gives 3, not 1.
+The other 26, OpSDiv, the arithmetic shift, the signed comparisons and the signed atomics among them, are equal, and lavapipe and
+MoltenVK are equal on all 27. The module is right: its integers are all of the type with signedness 0, which the SPIR-V
+specification allows as "signless", and OpSRem reads its operands as signed whatever their type. NVIDIA's compiler appears to take
+the signedness from the type. A backend that is correct on the T4 computes the remainder another way, as `a - (a / b) * b` with
+OpSDiv as the HLSL backend does, or with operands of a signed type.
 
 **What each vendor needs.** `test/vendor_bundle.sh` packs the SPIR-V that HOL printed and the tests on this Mac, and
 `test/vendor_linux.sh` runs all of it on an x86-64 Linux machine with the vendor's Vulkan driver: `spirv-val`, the Python port's
 kernels, the HOL-printed kernels and fahrdraw's two, each compared with the definition, with the device's float promises first. The
 bundle carries FahrGPU's interpreter as x64 assembly from CakeML, for fahrdraw's check. On Kaggle's llvmpipe the whole run is equal,
-with `spirv-val` refusing nothing. None of the rows below has run; the prices are not read here and change.
+with `spirv-val` refusing nothing. Of the rows below, only the D3D12 one on WARP has run; the prices are not read here and change.
+NVIDIA's T4 has run on Kaggle instead ([above](#other-vendors)).
 
 | Vendor | Machine | Driver | Run |
 |---|---|---|---|
@@ -206,7 +225,7 @@ and why, is published with the reports, so anyone can see what a device will use
 ## Not used
 
 - **Cloud GPU hosts** (AWS, Google Cloud, Azure): they need a remote machine to set up and pay for, which is not available here.
-- **Free notebook GPUs** (Colab, Kaggle): they are meant for Python and CUDA. Kaggle's have no Vulkan driver for their GPU
+- **Colab:** its free T4 would need a Google account's notebook driven by hand. Kaggle's T4 is used instead
   ([above](#other-vendors)).
 - **Emulating vendors:** there is no faithful emulator of any vendor's GPU. Mesa can run its real compilers for AMD, Intel, Qualcomm
   and Arm without the hardware (`drm-shim`), on Linux. That catches a kernel a vendor's compiler crashes on or refuses, but not a
@@ -220,6 +239,7 @@ CI and the WebGPU page together cover our own code everywhere and real GPUs thro
 |---|---|---|
 | **This Mac** | Every backend but D3D | Apple, through Metal, Vulkan on MoltenVK, and WebGPU |
 | **CI** | Vulkan, D3D12 and D3D11, on software GPUs | None |
+| **Kaggle** | The Vulkan backend | NVIDIA, a Tesla T4, with NVIDIA's own driver |
 | **Phones** | The Vulkan and OpenGL ES backends | Qualcomm and Arm |
 | **The WebGPU page** | The WebGPU backend | Every vendor, but only through the browser's own shader compiler, Tint in Chrome and Naga in Firefox, and the API the browser picks: D3D12 on Windows, Metal on Apple, Vulkan on Linux and Android |
 | **Emulators** | The interpreter and `present` on each port | Nothing to cover: these platforms have no GPU |
@@ -232,12 +252,13 @@ not carry over to Vulkan or D3D12 there.
 
 | Gap | Covered by |
 |---|---|
+| Native Vulkan on NVIDIA | Kaggle's T4, one GPU and one driver version |
 | Native Vulkan, D3D12 and D3D11 on real NVIDIA, AMD and Intel GPUs | Only the self-test and audit mode, on users' devices, under [the rule above](#which-backend-a-device-may-use) |
 | The speed of the native backends on those vendors, and so what exactness costs there | Nothing, until reports arrive |
 | A driver update that brings a new bug | The self-test after each update, and audit mode |
 | OpenGL ES on phones once Firebase Test Lab closes on 2027-09-30 | Its successor, if free, and otherwise the field |
 
-So the first data on NVIDIA, AMD and Intel native backends comes from real users. That is safe: until it does, those devices run
+So beyond Kaggle's T4, the first data on NVIDIA, AMD and Intel native backends comes from real users. That is safe: until it does, those devices run
 WebGPU or the interpreter, a failure falls back, and a program at the proved or display level never rests on a GPU's answer. It is
 not fast: what those native backends would gain is unmeasured until then.
 
