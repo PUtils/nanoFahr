@@ -82,6 +82,7 @@ End
 Datatype:
   tins = TLslI word3 word3 word5        (* lsls rd, rm, #imm *)
        | TAsrI word3 word3 word5        (* asrs rd, rm, #imm; imm 0 means 32 *)
+       | TLsrI word3 word3 word5        (* lsrs rd, rm, #imm; imm 0 means 32 *)
        | TAdds word3 word3 word3        (* adds rd, rn, rm *)
        | TSubs word3 word3 word3        (* subs rd, rn, rm *)
        | TMovI word3 word8              (* movs rd, #imm *)
@@ -109,6 +110,7 @@ End
 Definition tenc_def:
   tenc (TLslI d m i) = (0x0000w || w2w i << 6 || w2w m << 3 || w2w d) : word16 /\
   tenc (TAsrI d m i) = (0x1000w || w2w i << 6 || w2w m << 3 || w2w d) /\
+  tenc (TLsrI d m i) = (0x0800w || w2w i << 6 || w2w m << 3 || w2w d) /\
   tenc (TAdds d n m) = (0x1800w || w2w m << 6 || w2w n << 3 || w2w d) /\
   tenc (TSubs d n m) = (0x1A00w || w2w m << 6 || w2w n << 3 || w2w d) /\
   tenc (TMovI d i) = (0x2000w || w2w d << 8 || w2w i) /\
@@ -159,6 +161,7 @@ Definition tsem_def:
     case i of
     | TLslI d m n => tshift ts d (r m << w2n n)
     | TAsrI d m n => tshift ts d (if n = 0w then r m >> 32 else r m >> w2n n)
+    | TLsrI d m n => tshift ts d (if n = 0w then r m >>> 32 else r m >>> w2n n)
     | TAdds d n m => tadd ts d (r n) (r m) F
     | TSubs d n m => tadd ts d (r n) (~r m) T
     | TMovI d n => tset ts d (w2w n)
@@ -299,6 +302,7 @@ fun step_lemma mn itm =
 
 val s_lsli = step_lemma "LSLS (imm)" ``TLslI d m n``;
 val s_asri = step_lemma "ASRS (imm)" ``TAsrI d m n``;
+val s_lsri = step_lemma "LSRS (imm)" ``TLsrI d m n``;
 val s_adds = step_lemma "ADDS" ``TAdds d n m``;
 val s_subs = step_lemma "SUBS" ``TSubs d n m``;
 val s_movi = step_lemma "MOVS" ``TMovI d n``;
@@ -327,7 +331,7 @@ Theorem tstep_correct:
 Proof
   Cases_on `i` >>
   MAP_FIRST MATCH_ACCEPT_TAC
-    [s_lsli, s_asri, s_adds, s_subs, s_movi, s_cmpi, s_ands, s_eors, s_lsls, s_lsrs, s_asrs, s_adcs, s_sbcs, s_rsbs, s_cmp,
+    [s_lsli, s_asri, s_lsri, s_adds, s_subs, s_movi, s_cmpi, s_ands, s_eors, s_lsls, s_lsrs, s_asrs, s_adcs, s_sbcs, s_rsbs, s_cmp,
      s_orrs, s_muls, s_mvns, s_str, s_ldr, s_strb, s_ldrb, s_sxth, s_sxtb]
 QED
 

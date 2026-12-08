@@ -168,16 +168,30 @@ Definition sra_ops_def:
              TAsrs 1w 2w]
 End
 
+(* The low 64 bits of x * y. muls gives the low 32 bits of a product, and ARMv6-M has no long multiply, so xl * yl is made from the
+   16-bit halves: x1 = xl >>> 16, x0 = xl's low 16 bits, and the same for y. The high word adds yl * xh + xl * yh, y1 * x1, the
+   middle sum y0 * x1 + x0 * y1 (with its carry) shifted by 16, and the carry out of the low word. *)
+Definition mul_ops_def:
+  mul_ops = [TMuls 1w 2w; TMuls 3w 0w; TAdds 1w 1w 3w;
+             TLsrI 4w 0w 16w; TLsrI 5w 2w 16w;
+             TLslI 3w 4w 0w; TMuls 3w 5w; TAdds 1w 1w 3w;
+             TLslI 0w 0w 16w; TLsrI 0w 0w 16w; TLslI 2w 2w 16w; TLsrI 2w 2w 16w;
+             TMuls 4w 2w; TMuls 5w 0w; TMuls 0w 2w;
+             TAdds 4w 4w 5w; TMovI 5w 0w; TAdcs 5w 5w; TLslI 5w 5w 16w; TAdds 1w 1w 5w;
+             TLslI 2w 4w 16w; TLsrI 4w 4w 16w; TAdds 0w 0w 2w; TAdcs 1w 4w]
+End
+
 Definition mov_tcode_def:
   mov_tcode a b = ld2 b 0w 1w ++ st2 a
 End
 
-(* NAlu f a b c. The multiplications and the checked operations come later. *)
+(* NAlu f a b c. Mulhu and the checked operations come later. *)
 Definition alu_tcode_def:
   alu_tcode f a b c =
     case f of
     | Add => SOME (bin a b c [TAdds 0w 0w 2w; TAdcs 1w 3w])
     | Sub => SOME (bin a b c [TSubs 0w 0w 2w; TSbcs 1w 3w])
+    | Mul => SOME (bin a b c mul_ops)
     | And => SOME (bin a b c [TAnds 0w 2w; TAnds 1w 3w])
     | Or => SOME (bin a b c [TOrrs 0w 2w; TOrrs 1w 3w])
     | Xor => SOME (bin a b c [TEors 0w 2w; TEors 1w 3w])
