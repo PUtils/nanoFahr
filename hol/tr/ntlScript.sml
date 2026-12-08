@@ -20,6 +20,7 @@ Datatype:
       | NMov num num
       | NExt ext num num
       | NAlu alu num num num
+      | NSel num num num num                (* dest, condition, then, else: dest := if cond <> 0 then then else else *)
       | NZero num num                      (* register, pc: DivZero at pc if the register is 0 *)
       | NDivu num num num
       | NRemu num num num
@@ -69,6 +70,7 @@ Definition nop_eval_def:
     | NMov a b => (INL (set_r s a (r b)), w)
     | NExt f a b => (INL (set_r s a (ext_eval f (r b))), w)
     | NAlu f a b c => (INL (set_r s a (alu_eval f (r b) (r c))), w)
+    | NSel a b c d => (INL (set_r s a (if r b <> 0w then r c else r d)), w)
     | NZero c pc => if r c = 0w then (INR (stop s pc (Trapped DivZero)), w) else (INL s, w)
     | NDivu a b c => (INL (set_r s a (r b // r c)), w)
     | NRemu a b c => (INL (set_r s a (word_mod (r b) (r c))), w)
@@ -148,6 +150,7 @@ Definition tr_instr_def:
     | Mov a b => ([NMov a b], XGoto (i + 1) i)
     | Ext f a b => ([NExt f a b], XGoto (i + 1) i)
     | Alu f a b c => ([NAlu f a b c], XGoto (i + 1) i)
+    | Sel a b c d => ([NSel a b c d], XGoto (i + 1) i)
     | Divu a b c => ([NZero c i; NDivu a b c], XGoto (i + 1) i)
     | Remu a b c => ([NZero c i; NRemu a b c], XGoto (i + 1) i)
     | Divs a b c => ([NZero c i; NDivs a b c], XGoto (i + 1) i)

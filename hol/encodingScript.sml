@@ -13,7 +13,8 @@ Definition encode_def:
   encode (Halt a) = (1n, a, 0n, 0n, 0w:word32) /\ encode (Li a imm) = (2, a, 0, 0, imm) /\ encode (Mov a b) = (3, a, b, 0, 0w) /\
   encode (Ext Sext8 a b) = (4, a, b, 0, 0w) /\ encode (Ext Sext16 a b) = (5, a, b, 0, 0w) /\
   encode (Ext Sext32 a b) = (6, a, b, 0, 0w) /\ encode (Ext Zext32 a b) = (7, a, b, 0, 0w) /\
-  encode (Alu f a b c) = (alu_opcode f, a, b, c, 0w) /\ encode (Divu a b c) = (26, a, b, c, 0w) /\
+  encode (Alu f a b c) = (alu_opcode f, a, b, c, 0w) /\ encode (Sel a b c d) = (40, a, b, c, n2w d) /\
+  encode (Divu a b c) = (26, a, b, c, 0w) /\
   encode (Remu a b c) = (27, a, b, c, 0w) /\ encode (Divs a b c) = (30, a, b, c, 0w) /\ encode (Rems a b c) = (31, a, b, c, 0w) /\
   encode (FBin FAdd a b c) = (96, a, b, c, 0w) /\ encode (FBin FSub a b c) = (97, a, b, c, 0w) /\
   encode (FBin FMul a b c) = (98, a, b, c, 0w) /\ encode (FBin FDiv a b c) = (99, a, b, c, 0w) /\
@@ -37,7 +38,9 @@ Definition instr_wf_def:
   instr_wf (Mov a b) = (is_reg a /\ is_reg b) /\ instr_wf (Ext _ a b) = (is_reg a /\ is_reg b) /\
   instr_wf (FUn _ a b) = (is_reg a /\ is_reg b) /\ instr_wf (Load _ a b _) = (is_reg a /\ is_reg b) /\
   instr_wf (Store _ a b _) = (is_reg a /\ is_reg b) /\
-  instr_wf (Alu _ a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\ instr_wf (Divu a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
+  instr_wf (Alu _ a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
+  instr_wf (Sel a b c d) = (is_reg a /\ is_reg b /\ is_reg c /\ is_reg d) /\
+  instr_wf (Divu a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
   instr_wf (Remu a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\ instr_wf (Divs a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
   instr_wf (Rems a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\ instr_wf (FBin _ a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
   instr_wf (FCmp _ a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
@@ -63,7 +66,7 @@ End
 (* Each opcode below 109 by itself, as separate theorems: one simplification of all of them at once takes minutes. *)
 val each = List.tabulate (109, fn k =>
   prove (``dec_ok ^(numSyntax.term_of_int k) a b c imm``,
-         simp[dec_ok_def, decode_def, alu_of_opcode_def] >> rw[encode_def, instr_wf_def, alu_opcode_def, w2n_32]));
+         simp[dec_ok_def, decode_def, alu_of_opcode_def] >> rw[encode_def, instr_wf_def, alu_opcode_def, w2n_32, is_reg_def]));
 
 Theorem decode_small[local]:
   !op. op < 109 ==> dec_ok op a b c imm
@@ -84,12 +87,19 @@ Proof
   strip_tac >> `dec_ok op a b c imm` by (Cases_on `op < 109` >> simp[decode_small, decode_large]) >> gvs[dec_ok_def]
 QED
 
+(* The else register of a sel rides in the immediate; being a register it is below 16, so it survives the round trip. *)
+Theorem w2n_n2w_reg[local]:
+  d < 16 ==> w2n (n2w d : word32) = d
+Proof
+  rpt strip_tac >> `d < 4294967296` by decide_tac >> simp[]
+QED
+
 (* Every well-formed instruction decodes from its encoding. *)
 Theorem decode_encode:
   instr_wf i /\ encode i = (op, a, b, c, imm) ==> decode op a b c imm = SOME i
 Proof
   Cases_on `i` >> TRY (Cases_on `e`) >> TRY (Cases_on `f`) >> TRY (Cases_on `a'`) >> TRY (Cases_on `w`) >>
-  rw[encode_def, instr_wf_def] >> simp[decode_def, alu_of_opcode_def, alu_opcode_def] >>
+  rw[encode_def, instr_wf_def, is_reg_def] >> simp[decode_def, alu_of_opcode_def, alu_opcode_def, is_reg_def, w2n_n2w_reg] >>
   TRY (Cases_on `a'` >> simp[alu_opcode_def, alu_of_opcode_def] >> NO_TAC)
 QED
 
