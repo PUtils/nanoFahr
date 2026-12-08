@@ -1,0 +1,31 @@
+#!/bin/sh
+# Builds backend B's x86-64 code for bench/a64's programs, as hol/tr/x64/emit evaluates it in the logic, and checks it against the
+# VM (nf_run_slow) at every fuel from 0 to 59. On Apple Silicon the x86-64 build runs under Rosetta 2. From the repository root, after
+# Holmake in hol/tr/x64/emit (through hol-one where that is the rule):
+#   CAKE=path/to/cake bench/run_x64.sh [COV]
+set -e
+: "${CAKE:?set CAKE to the directory holding cake}"
+COV=${1:-32}
+B=build/bench/x64
+mkdir -p $B
+case "$(uname -m)" in
+  x86_64) RUN= ;;
+  arm64) RUN="arch -x86_64"; arch -x86_64 /usr/bin/true || { echo "FAIL: this arm64 machine cannot run x86-64 code (Rosetta)"; exit 1; } ;;
+  *) echo "FAIL: no way to run x86-64 code on $(uname -m)"; exit 1 ;;
+esac
+cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
+"$CAKE/cake" --pancake --target=x64 --main_return=true < $B/api.pnk > $B/api.S
+T="mem div jrbad jrmid end loop host"
+for t in $T; do build/nfas bench/a64/$t.nfahr -o $B/$t.nfb; done
+R=$(pwd)
+(cd hol/tr/x64/emit && ./emit.sh "$COV" "$R/$B" $(for t in $T; do echo "$R/$B/$t.nfb"; done)) > $B/emit.log
+for t in $T; do
+  { echo '#if defined(__APPLE__)'; echo "#define NAME _x64_t_$t"; echo '#else'; echo "#define NAME x64_t_$t"; echo '#endif'
+    echo '  .text'; echo '  .globl NAME'; echo '  .p2align 4'; echo 'NAME:'
+    od -An -v -tu1 $B/$t.bin | awk '{ if (NF) { printf "  .byte"; for (i = 1; i <= NF; i++) printf "%s%s", (i > 1 ? "," : " "), $i; printf "\n" } }'
+  } > $B/x64_$t.S
+done
+cc -arch x86_64 -O2 -std=c11 -Ihol/vm/rt -Itools -o $B/check_x64 bench/x64/check.c hol/vm/rt/nf_vm.c tools/nf_file.c $B/api.S \
+  $(for t in $T; do echo $B/x64_$t.S; done)
+$RUN $B/check_x64 $B

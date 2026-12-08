@@ -1,0 +1,74 @@
+(* Backend B on x86-64 (docs/design/translator.md): the bytes of the function for a program, to be written out and run.
+
+   x64_bytes_eval is x64_bytes with the places of the blocks computed once (locs), so that evaluating it for a program costs about two
+   passes over its blocks; emit/x64EmitLib.sml evaluates it for a .nfb file. x64_vloc is a choice of places for the VM's registers, the
+   first ten in the ten registers of the pool and the other six in slots, and x64_vloc_ok says x64_run_correct holds for it. *)
+Theory x64Emit
+Ancestors
+  list rich_list machine x64Step x64Ops x64Block x64Run
+Libs
+  wordsLib
+
+Definition x64_vloc_def:
+  x64_vloc j = if j < 10 then LReg (EL j pool) else LSlot j
+End
+
+Triviality below16:
+  !P. (!j. j < 16 ==> P j) <=> EVERY P (COUNT_LIST 16)
+Proof
+  simp [EVERY_MEM, MEM_COUNT_LIST]
+QED
+
+Triviality below16_2:
+  !Q. (!i j. i < 16 /\ j < 16 /\ Q i j ==> i = j) <=>
+      EVERY (\i. EVERY (\j. Q i j ==> i = j) (COUNT_LIST 16)) (COUNT_LIST 16)
+Proof
+  simp [EVERY_MEM, MEM_COUNT_LIST] >> metis_tac []
+QED
+
+Theorem x64_vloc_ok:
+  vloc_ok x64_vloc
+Proof
+  rewrite_tac [vloc_ok_def, BETA_RULE (ISPEC ``\j. loc_ok (x64_vloc j)`` below16),
+               BETA_RULE (ISPEC ``\i j. x64_vloc i = x64_vloc j`` below16_2)] >> EVAL_TAC
+QED
+
+Definition locs_def:
+  locs (a : num) [] = [a] /\ locs a (x :: xs) = a :: locs (a + x) xs
+End
+
+Theorem locs_len:
+  !xs a. LENGTH (locs a xs) = LENGTH xs + 1
+Proof
+  Induct >> simp [locs_def]
+QED
+
+Theorem locs_el:
+  !xs a i. i <= LENGTH xs ==> EL i (locs a xs) = a + SUM (TAKE i xs)
+Proof
+  Induct >> simp [locs_def] >> rpt strip_tac >> Cases_on `i` >> simp [locs_def]
+QED
+
+Definition locf_def:
+  locf vloc cov p l i = if i < LENGTH l then EL i l else bloc vloc cov p i
+End
+
+Theorem locf_bloc:
+  locf vloc cov p (locs (b_pos vloc p.code_len) (GENLIST (blen vloc cov p) p.code_len)) = bloc vloc cov p
+Proof
+  simp [FUN_EQ_THM, locf_def, locs_len] >> rpt strip_tac >> rw [] >>
+  `x <= p.code_len` by decide_tac >> simp [locs_el, bloc_def, listTheory.TAKE_GENLIST, arithmeticTheory.MIN_DEF] >>
+  Cases_on `x < p.code_len` >> simp [] >> `x = p.code_len` by decide_tac >> simp []
+QED
+
+Theorem x64_bytes_eval:
+  x64_bytes vloc cov p =
+    let l = locf vloc cov p (locs (b_pos vloc p.code_len) (GENLIST (blen vloc cov p) p.code_len)) in
+      if l p.code_len < 2 ** 31 then
+        shared vloc p p.code_len l ++ FLAT (GENLIST (\i. block vloc l cov p (l i) i) p.code_len)
+      else shared vloc p 0 (K 0)
+Proof
+  rewrite_tac [locf_bloc, LET_THM] >> BETA_TAC >>
+  `blk_bytes vloc cov p = \i. block vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i` by simp [FUN_EQ_THM, blk_bytes_def] >>
+  asm_rewrite_tac [x64_bytes_def, fits_def] >> simp []
+QED
