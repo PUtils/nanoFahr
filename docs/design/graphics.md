@@ -505,7 +505,7 @@ vendor. At the display level they keep wrong pixels rare. They are never what a 
 | WARP, Microsoft's software D3D12, on a Windows machine or a free GitHub Actions Windows runner | The D3D12 backend's code path | Free for public repositories |
 | A public WebGPU test page, opened in any browser | Whatever GPU the visitor has, phones included: Qualcomm and Arm through Chrome on Android, NVIDIA, AMD and Intel on desktops | Free; results are reported only if the visitor agrees |
 | Firebase Test Lab's free tier | A few real Android phones a day, so Qualcomm's and Arm's GPUs | Free within its daily quota |
-| Free notebook GPUs, Google Colab and Kaggle | An NVIDIA card, if a Vulkan driver is available there, which is not certain | Free within their quotas |
+| Free notebook GPUs, Google Colab and Kaggle | An NVIDIA card. Kaggle's T4 runs Vulkan with NVIDIA's driver taken from its installer (gpu-testing.md) | Free within their quotas |
 
 The software GPUs test our code, not any vendor's. The WebGPU page and Firebase reach real other vendors without a host to run. Until
 one of them runs on an NVIDIA or AMD card, how often those fall back, and so how fast FahrGPU really is on them, stays unmeasured.
