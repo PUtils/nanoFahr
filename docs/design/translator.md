@@ -569,6 +569,24 @@ M1 Pro under Rosetta 2 all seven agree at every fuel, 2026-12-08. Evaluating the
 encoder's definitions `e_*` and `Zsize_width` have to be in the compset, or evaluation leaves them unreduced and the terms grow
 without bound.
 
+The script also emits the four workloads. Under Rosetta 2 they leave the VM's state, but their times say more about Rosetta than
+about the code, so they are timed on x86-64 itself: `bench/x64/linux.sh DIR` builds the files `run_x64.sh` writes with the
+machine's C compiler, runs the check above, and runs `bench/x64/bench_x64.c`, which is `bench_a64.c` for this code: each run checked
+against `nf_run`'s whole final state, and again at ten amounts of fuel too small to finish. `bench/x64/kaggle/` runs it on a Kaggle
+CPU machine through `hol-remote`. On an Intel Xeon at 2.20 GHz (4 cores, gcc 13.3), 2026-12-08, with `x64_vloc` for every program
+and `cov` 32, all seven programs and all four workloads agree with the VM. Seconds, best of 5:
+
+| Workload | `vm_fast` | x86-64 | Native C | Times `vm_fast` | Times C |
+|---|---|---|---|---|---|
+| sieve | 1.544 | 0.149 | 0.037 | 10.3 | 4.0 |
+| matmul | 1.950 | 0.119 | 0.021 | 16.4 | 5.6 |
+| fib | 2.286 | 0.202 | 0.020 | 11.3 | 10.1 |
+| hash | 1.366 | 0.105 | 0.060 | 13.0 | 1.8 |
+
+Against C it is slower than Arm64's code, as the fixed choice of places predicts: `x64_vloc` puts VM registers 10 to 15 in slots,
+and fib's hot registers are r10 to r15, so its every operation goes through memory. Choosing the places per program, as `nftr`
+is to, and the shorter forms above are what is left.
+
 ## Where it runs
 
 Ahead of time: no writable and executable memory at run time, which some platforms forbid.
