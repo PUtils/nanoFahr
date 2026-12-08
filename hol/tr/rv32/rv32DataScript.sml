@@ -85,7 +85,7 @@ Proof
   first_x_assum (qspec_then `j` mp_tac) >> gvs []
 QED
 
-Theorem code_in_tl[local]:
+Theorem code_in_tl:
   code_in R a (SUC n) ==> code_in R (a + 4w) n /\ R a /\ R (a + 1w) /\ R (a + 2w) /\ R (a + 3w)
 Proof
   rewrite_tac [code_in_def] >> rpt strip_tac
@@ -101,7 +101,7 @@ Proof
   >> first_x_assum (qspec_then `0` mp_tac) >> simp []
 QED
 
-Theorem code_at_agree[local]:
+Theorem code_at_agree:
   !is a. code_at m a is /\ code_in R a (LENGTH is) /\ (!b. R b ==> m' b = m b) ==> code_at m' a is
 Proof
   Induct >> simp [code_at_def] >> rpt gen_tac >> strip_tac >> drule code_in_tl >> strip_tac >>
@@ -491,7 +491,7 @@ End
 
 (* What L3 needs of k and of the block: word-aligned, and no offset the code uses takes an address across 2^31. *)
 Definition blk_ok_def:
-  blk_ok t <=> naturally_aligned (rx t A0) 4 /\ nov (rx t A0) 32w /\ naturally_aligned (blk t) 4 /\ !k. k < 64 ==> nov (blk t) (n2w k)
+  blk_ok t <=> naturally_aligned (rx t A0) 4 /\ nov (rx t A0) 32w /\ naturally_aligned (blk t) 4 /\ !k. k < 128 ==> nov (blk t) (n2w k)
 End
 
 (* VM register 8 + j to and from a pair: the block's address into S1, then a word for each half. *)
@@ -504,16 +504,16 @@ Definition spill_st_code_def:
 End
 
 Theorem off_sw[local]:
-  j < 8 ==> sw2sw (n2w (8 * j) : word12) = (n2w (8 * j) : word32) /\ sw2sw (n2w (8 * j + 4) : word12) = (n2w (8 * j + 4) : word32)
+  j < 16 ==> sw2sw (n2w (8 * j) : word12) = (n2w (8 * j) : word32) /\ sw2sw (n2w (8 * j + 4) : word12) = (n2w (8 * j + 4) : word32)
 Proof
-  strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7` by DECIDE_TAC >> gvs [] >> EVAL_TAC
+  strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7 \/ j = 8 \/ j = 9 \/ j = 10 \/ j = 11 \/ j = 12 \/ j = 13 \/ j = 14 \/ j = 15` by DECIDE_TAC >> gvs [] >> EVAL_TAC
 QED
 
 Theorem al8[local]:
-  !a : word32 j. naturally_aligned a 4 /\ j < 8 ==>
+  !a : word32 j. naturally_aligned a 4 /\ j < 16 ==>
     naturally_aligned (a + 32w) 4 /\ naturally_aligned (a + n2w (8 * j)) 4 /\ naturally_aligned (a + n2w (8 * j + 4)) 4
 Proof
-  rpt gen_tac >> strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7` by DECIDE_TAC >> gvs [] >>
+  rpt gen_tac >> strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7 \/ j = 8 \/ j = 9 \/ j = 10 \/ j = 11 \/ j = 12 \/ j = 13 \/ j = 14 \/ j = 15` by DECIDE_TAC >> gvs [] >>
   pop_assum mp_tac >> rewrite_tac [al_bits] >> BBLAST_TAC
 QED
 
@@ -522,11 +522,11 @@ val sp_pre =
   `naturally_aligned (rx t A0 + 32w) 4` by metis_tac [al8] >>
   `naturally_aligned (blk t + n2w (8 * j)) 4 /\ naturally_aligned (blk t + n2w (8 * j + 4)) 4` by metis_tac [al8] >>
   `nov (blk t) (n2w (8 * j)) /\ nov (blk t) (n2w (8 * j + 4))` by (conj_tac >> first_x_assum irule >> DECIDE_TAC) >>
-  qpat_x_assum `!k. k < 64 ==> _` kall_tac >>
+  qpat_x_assum `!k. k < 128 ==> _` kall_tac >>
   fs [blk_def, rx_def, pr_ok_def] >> qabbrev_tac `b = rd_mem t.mem (t.x 10w + 32w) 4`;
 
 Theorem spill_ld_correct:
-  j < 8 /\ blk_ok t /\ A0 IN C /\ pr_ok d /\ FST d <> A0 /\ SND d <> A0 ==>
+  j < 16 /\ blk_ok t /\ A0 IN C /\ pr_ok d /\ FST d <> A0 /\ SND d <> A0 ==>
   ?t'. lseq R C (spill_ld_code d j) t = SOME t' /\
        rx t' (FST d) = rd_mem t.mem (blk t + n2w (8 * j)) 4 /\ rx t' (SND d) = rd_mem t.mem (blk t + n2w (8 * j + 4)) 4 /\
        kept t t' d
@@ -537,7 +537,7 @@ QED
 
 (* The block's bytes for the slot must be outside R, where the code is. *)
 Theorem spill_st_correct:
-  j < 8 /\ blk_ok t /\ A0 IN C /\ pr_ok d /\
+  j < 16 /\ blk_ok t /\ A0 IN C /\ pr_ok d /\
   (!k. k < 4 ==> ~R (blk t + n2w k + n2w (8 * j)) /\ ~R (blk t + n2w k + n2w (8 * j + 4))) ==>
   ?t'. lseq R C (spill_st_code d j) t = SOME t' /\
        t'.mem = wr_mem (wr_mem t.mem (blk t + n2w (8 * j)) 4 (rx t (FST d))) (blk t + n2w (8 * j + 4)) 4 (rx t (SND d)) /\
@@ -593,7 +593,7 @@ End
 Theorem nov_j[local]:
   !a : word32 j. j < 8 /\ (a <+ n2w (2147483648 - j) \/ 0x80000000w <=+ a /\ a <+ n2w (4294967296 - j)) ==> nov a (n2w j)
 Proof
-  rpt gen_tac >> strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7` by DECIDE_TAC >>
+  rpt gen_tac >> strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7 \/ j = 8 \/ j = 9 \/ j = 10 \/ j = 11 \/ j = 12 \/ j = 13 \/ j = 14 \/ j = 15` by DECIDE_TAC >>
   gvs [] >> rewrite_tac [nov_def] >> rpt (pop_assum mp_tac) >> BBLAST_TAC
 QED
 

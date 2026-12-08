@@ -108,15 +108,15 @@ A spilled operand is first loaded with two `lw` into its operand pair, and a spi
 addresses are `k`'s register block, which is word-aligned.
 
 **Addresses.** `exec` forms `r b + sw2sw imm` in 64 bits and checks `ea + n <= mem_size`. Here that is the 64-bit `add` above,
-with the immediate as a pair, then `bnez` on the high half to the trap, then a check of `lo + n` against `mem_size` in a3. The access
+with the immediate as a pair, then a branch on the high half to the trap, then `lo` against `mem_size - n`, from a3. The access
 is at `a1 + lo`. NTL allows any alignment, while RV32 cores may trap on a misaligned access, and the specification says nothing about
 one (`NONE`). So an access of 2, 4 or 8 bytes tests its alignment: an aligned one is `lh`/`lw`, and the rest are bytes put together.
 For 8 bytes, that is two `lw`.
 
 **Fuel.** NTL's fuel is a number below 2^64, and here it is a pair: the low word in a2, the high word in the control block. A block's
-charge c is `sltiu S1, a2, c; bnez S1, slow; addi a2, a2, -c`. The slow path borrows 2^32 from the high word, if it is not 0, and
-returns to the charge. Otherwise it runs the block's instructions one at a time (below) and stops out of fuel exactly where `step`
-does.
+charge c is `sltiu S1, a2, c` and, when a2 covers it, `addi a2, a2, -c`. When it does not and the high word is not 0, the code
+borrows 2^32 from the high word first. When the pair does not cover c, the code goes to the block's slow path, which runs the block's
+instructions one at a time (below) and stops out of fuel exactly where `step` does.
 
 ## Calling convention
 
@@ -202,10 +202,17 @@ In `hol/tr/rv32/`, B's layers:
    for each width, against `load_le` and `mem_write`. The address is the base's low half plus the offset plus a1, made canonical by
    `srai`; 8 bytes are two words, the second at offset 4, which the memory's place below or above 2^31 keeps from crossing it. An
    access at any other address is bytes: `load_ub_correct` and `store_ub_correct`, against the same `load_le` and `mem_write`.
-   And the spills: `spill_ld_correct` and `spill_st_correct` move VM register 8 + j between a pair and the register block, whose
-   address is the word at k + 32 (`blk`). Constants need nothing more: `NLi`'s immediate is a word32, which `li_code` covers.
-5. Then, as in B: Check (charge, bounds, zero test, exits), Ins, Block, Emit, Run, and
-   `nftr/` for the program that writes the code.
+   And the spills: `spill_ld_correct` and `spill_st_correct` move VM register j between a pair and its slot in the register
+   block, whose address is the word at k + 32 (`blk`). Constants need nothing more: `NLi`'s immediate is a word32, which `li_code`
+   covers.
+5. `rv32CheckScript.sml`: the code that can leave a block. A test that leaves branches over a `jal` (`skip_jal`), since a branch
+   reaches only 4 KiB. Code with internal branches runs by `xrun`, which fetches each instruction by its address and checks L3's side
+   conditions; `xrun_crun` makes the run `rv32_cstep` steps. The pc's side conditions come from `side`: code and targets on one
+   side of 2^31. `charge_correct` is the fuel pair: `sltiu` on a2, a borrow of 2^32 from the high word at k + 12 when a2 is short,
+   and the exit when the pair does not cover the charge. `bounds_correct` takes the address as a pair: it leaves when the high word
+   is not 0, or when the low word is above a3 less the width. `zero_correct`, `goto_correct` and `branch_correct` are the zero test
+   and the exits on a pair.
+6. Then, as in B: Ins, Block, Emit, Run, and `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or
