@@ -206,11 +206,37 @@ Definition mulhu_ops_def:
     [TAdds 0w 0w 5w; TMovFromR12 1w; TAdcs 1w 3w]
 End
 
+(* The checked addition, branch-free: x + y, unless x or y is the undefined word (2^63) or the sum overflows, which give 2^63.
+   r12 holds whether x or y is 2^63 (each by the test of Eq: rsbs sets the carry when a word is 0) while the sum is made; the
+   overflow is bit 31 of (xh ^ rh) && (yh ^ rh); with m = -(either), the result is r && ~m, with m's bit 31 in the high word. *)
+Definition cadd_ops_def:
+  cadd_ops = [TMovI 4w 1w; TLslI 4w 4w 31w;
+              TLslI 5w 1w 0w; TEors 5w 4w; TOrrs 5w 0w; TRsbs 5w 5w; TMovI 5w 0w; TAdcs 5w 5w; TMovToR12 5w;
+              TLslI 5w 3w 0w; TEors 5w 4w; TOrrs 5w 2w; TRsbs 5w 5w; TMovI 5w 0w; TAdcs 5w 5w;
+              TMovFromR12 4w; TOrrs 5w 4w; TMovToR12 5w;
+              TLslI 4w 1w 0w; TAdds 0w 0w 2w; TAdcs 1w 3w;
+              TEors 4w 1w; TEors 3w 1w; TAnds 4w 3w; TLsrI 4w 4w 31w;
+              TMovFromR12 5w; TOrrs 4w 5w; TRsbs 4w 4w;
+              TMvns 5w 4w; TAnds 0w 5w; TAnds 1w 5w; TLslI 4w 4w 31w; TOrrs 1w 4w]
+End
+
+(* The checked subtraction: the same, with x - y and the overflow bit 31 of (xh ^ yh) && (xh ^ rh). *)
+Definition csub_ops_def:
+  csub_ops = [TMovI 4w 1w; TLslI 4w 4w 31w;
+              TLslI 5w 1w 0w; TEors 5w 4w; TOrrs 5w 0w; TRsbs 5w 5w; TMovI 5w 0w; TAdcs 5w 5w; TMovToR12 5w;
+              TLslI 5w 3w 0w; TEors 5w 4w; TOrrs 5w 2w; TRsbs 5w 5w; TMovI 5w 0w; TAdcs 5w 5w;
+              TMovFromR12 4w; TOrrs 5w 4w; TMovToR12 5w;
+              TLslI 4w 1w 0w; TSubs 0w 0w 2w; TSbcs 1w 3w;
+              TEors 3w 4w; TEors 4w 1w; TAnds 4w 3w; TLsrI 4w 4w 31w;
+              TMovFromR12 5w; TOrrs 4w 5w; TRsbs 4w 4w;
+              TMvns 5w 4w; TAnds 0w 5w; TAnds 1w 5w; TLslI 4w 4w 31w; TOrrs 1w 4w]
+End
+
 Definition mov_tcode_def:
   mov_tcode a b = ld2 b 0w 1w ++ st2 a
 End
 
-(* NAlu f a b c. The checked operations come later. *)
+(* NAlu f a b c. Cmul comes later. *)
 Definition alu_tcode_def:
   alu_tcode f a b c =
     case f of
@@ -227,6 +253,8 @@ Definition alu_tcode_def:
     | Shl => SOME (bin a b c shl_ops)
     | Shr => SOME (bin a b c shr_ops)
     | Sra => SOME (bin a b c sra_ops)
+    | Cadd => SOME (bin a b c cadd_ops)
+    | Csub => SOME (bin a b c csub_ops)
     | _ => NONE
 End
 
