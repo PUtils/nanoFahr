@@ -23,8 +23,8 @@ illegal, and so are shifts by 32 or more. It is still a 64-bit machine, though:
 - A load, a store or a `jalr` adds 64-bit registers to form its address, and memory is indexed by 64-bit addresses.
 - The pc does not wrap at 2^32.
 
-The model's step and program-logic libraries are written for RV64. `riscv_progLib` fixes `ArchBase = 2`, and `riscv_stepLib` has no
-32-bit theorems for `lbu` and `lhu`. So the step theorems here are derived again, with `ArchBase = 0`.
+The model's program-logic library is written for RV64: `riscv_progLib` fixes `ArchBase = 2`. `riscv_stepLib` derives step theorems
+for any `ArchBase`, so the step theorems here are its own, with `ArchBase = 0`.
 
 **Canonical form.** A 64-bit value is canonical when it is the sign extension of its low 32 bits. The relation between an RV32 state
 and a model state (`rv32_rel`) asks:
@@ -39,10 +39,11 @@ A register only has to be canonical where the model reads its upper bits: as an 
 - `srai rd, rs, 0` makes a register canonical, and `srli rd, rs, 0` zero-extends it (for `remu`). On an RV32 core both are moves,
   so they cost an instruction and change nothing. On the model they set the upper bits. Divisions are rare and slow, and the move
   goes only before them.
-- The board's RAM, at 0x80000000, has canonical addresses 0xFFFFFFFF80000000 and up. The memory base comes from `lui` or a load,
-  and both sign-extend, so it is canonical.
-- Base plus offset stays canonical when the sum does not cross 2^31, and it does not when both ends of the access lie in RAM. The
-  bounds check has shown that before the access.
+- The board's RAM, at 0x80000000, has canonical addresses 0xFFFFFFFF80000000 and up. An access address is formed in a scratch
+  register, which `srai t, t, 0` makes canonical right before the access: one instruction per access, and no argument about where
+  the base came from.
+- Base plus offset stays canonical when the sum does not cross 2^31 (`nov`), and it does not when both ends of the access lie in
+  RAM. The bounds check has shown that before the access.
 - The pc moves in steps of 4 inside the code, which lies in RAM, so it stays canonical.
 - `jalr` jumps only to targets formed the same way: the table base plus an entry.
 
@@ -186,10 +187,12 @@ state with `nfrun`'s at every fuel, as `bench/run_a64.sh` does for B.
 In `hol/tr/rv32/`, B's layers:
 
 1. `rv32SpecScript.sml`: RV32IM as above. `rv32_enc`, `rv32_exec`, `rv32_step`.
-2. `rv32L3Script.sml`: `rv32_rel`, one theorem per instruction, `rv32_l3_*`, and `rv32_l3_seq`, which carries a straight-line
-   run of them to L3. The step theorems come from `riscv_stepLib` with `ArchBase = 0`. So far it covers what the integer
-   operations emit: the register and immediate arithmetic, logic and compares, the shifts by a register and by a constant, `mul`,
-   `mulhu` and `lui`. Loads, stores, branches and jumps come with memory, and `lbu` and `lhu` are derived then.
+2. `rv32L3Script.sml`: `rv32_rel`, and one theorem per instruction, `rv32_l3_*`, for every instruction `rv32Spec` has but
+   `auipc`: the register and immediate arithmetic, logic and compares, the shifts, `mul`, `mulhu`, `lui`, the five loads, the three
+   stores, the six branches, `jal` and `jalr`. Each also says every register but rd keeps all 64 bits, and that a load or `srai`
+   leaves rd canonical. `rv32_relc` adds a set of registers known to be canonical; `l3_ok` is the side condition of a step (a
+   canonical base, an address or target that does not cross 2^31), and `rv32_l3_run` carries any run of steps that meet it,
+   `rv32_cstep`, to L3, the set updated at each step.
 3. `rv32OpsScript.sml`: the pair relation, `rv32_seq` for straight-line code, and one lemma per operation on any pairs that satisfy
    the aliasing rule: the code ends with the pair holding `alu_eval f` of the pairs' values, with the scratch registers changed and
    nothing else.
