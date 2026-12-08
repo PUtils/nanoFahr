@@ -440,16 +440,25 @@ Open, for choosing. Fahr-family syntax and semantics are the user's call; the la
    which inputs are encrypted.
 6. **Whether nanoFahr gains a `select` instruction.** Oblivious code today is mask arithmetic, a multiply or `and`s; a `sel rA, rB,
    rC, rD` would be one encrypted select (5 ms at 64 bits on GPU) and one cheap instruction elsewhere. It changes the ISA.
-7. **Whether the host batches bootstraps, and whether the lowering plans for it from the start.** A programmable bootstrap dominates
-   every op, and two kinds of batching share one: *multi-value PBS* evaluates several lookup tables on the same input at once, so a
-   step of the universal machine computes many opcode results from one blind-rotate instead of one bootstrap each; and *packing*
-   puts independent values in the slots of one ciphertext for a single op over all of them. Both are already stage-8 speed items
-   ([lookup fusion, multi-value PBS](#the-speed-target-and-the-bootstrapper-loop)); the measured 64-bit multiply at 1772 PBS
-   ([hol/fhe/host/](../../hol/fhe/host/RESULTS.md)) is the kind of cliff they attack. Neither touches correctness or obliviousness —
-   the proofs (`lower_correct`, `lower_oblivious`) are over the plaintext circuit, and fusing bootstraps computes the same circuit —
-   but each adds noise the stage-5 plan must carry, and each helps only where operations are independent or share an input, never
-   along a dependent chain. The decision is whether the host interface and the obliviousness theorem account for batching from the
-   first, so the lazy host (decision 4) can fuse freely, or whether it is bolted on after the scalar host works.
+7. **Whether to batch bootstraps and vectorize the arithmetic, and whether the lowering plans for it from the start.** A
+   programmable bootstrap dominates every op; three levers spread or share that cost, and they differ in what they help — latency
+   (a single secret runs faster) or throughput (many items for the price of one):
+   - **VM-level SIMD over the math (latency).** A bootstrap is overwhelmingly polynomial and NTT arithmetic, the most vectorizable
+     code there is. nanoFahr's own SIMD instructions ([simd-and-threads.md](simd-and-threads.md)) applied there cut the per-op
+     work by about the lane width — a constant, call it 4–16× — and this helps *even a single scalar secret*, because it speeds the
+     math, not the item count. That is the right property for a lone licence check, which has nothing to batch.
+   - **Multi-value PBS (latency).** One blind-rotate, several lookup tables on the same input, so a step of the universal machine
+     computes many opcode results per bootstrap. Also helps a single secret.
+   - **Packing (throughput).** Thousands of plaintext slots in one ciphertext, one op over all of them — the field's biggest lever,
+     ~1000×, but it shortens nothing: it does N items' work at once, so the per-item cost is `work/N` only when there are N items
+     wanting the same op (many entities, a vectorized loop). For one lone check it does nothing.
+
+   The last two are already stage-8 speed items ([lookup fusion, multi-value PBS](#the-speed-target-and-the-bootstrapper-loop)); the
+   measured 64-bit multiply at 1772 PBS ([hol/fhe/host/](../../hol/fhe/host/RESULTS.md)) is the cliff they attack. None touches
+   correctness or obliviousness — the proofs (`lower_correct`, `lower_oblivious`) are over the plaintext circuit, and sharing or
+   vectorizing the work computes the same circuit — but each adds noise the stage-5 plan must carry. The decision is whether the
+   host interface and the obliviousness theorem account for all three from the first, so the lazy host (decision 4) can use them
+   freely, or whether they are bolted on after the scalar host works.
 
 ## Not established
 
