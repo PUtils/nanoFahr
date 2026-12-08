@@ -1,7 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
 **Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, the exits `XGoto`, `XBranch` and `XJump`, one lemma for every instruction the backend translates
-(`ins_correct`), and the block lemma (`block_correct`) are proved
+(`ins_correct`), the block lemma (`block_correct`) and the run theorem for the whole function (`arm32_run_correct`) are proved
 against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
@@ -144,14 +144,26 @@ arrives in r0 and `step` in r1. It runs on the control block `nf_vm.c` lays out,
 k, fuel at k + 8, status at k + 16, and the register block, the memory and the memory size at k + 32, k + 40 and k + 48 (low words, on
 a 32-bit host).
 
-- **Entry**: `push {r4-r11, lr}`, then k and `step` onto the stack, keeping sp 8-byte aligned as AAPCS asks at a call. Load r4, r5,
-  the fuel into r6:r7, and the four limits from the memory size; then go to the block for the pc through the table.
-- **Hand-over**: store r6:r7 at k + 8 and the pc at k, then `ldr r0, k; mov r1, #0; ldr r12, step; blx r12`. The step
+- **Entry**: 48 bytes of stack, k and `step` at sp and sp + 4, and r4 to r8, r10, r11 and lr above them, so sp stays 8-byte aligned as
+  AAPCS asks at a call; r9 is never touched. Then the status test, and the reload: r4, r5, the fuel into r6:r7, and the four limits
+  from the memory size; then the dispatch, which goes to the block for the pc through the table, or to the hand-over when the pc is
+  not below the code's length.
+- **Hand-over**: the pc from r0 into k (high word 0), r6:r7 into k + 8, then `mov r0, r12; mov r1, #0; ldr r12, [sp, #4]; blx r12`.
+  A pc the dispatch could not place is already at k and only the fuel is stored. The step
   `nf_vm.c` passes is `nf_pk_step(uint64_t k)` cast to that type; on a 32-bit host its argument takes r0 and r1, so r1 is cleared and
   the call is right for either signature. `blx` with a register switches to Thumb when `step`'s address has bit 0 set, so `step` may be
   compiled either way, and returns to ARM through `bx lr`. On return, reload the fuel and the limits, and if the status at k + 16 is
   `Running` (0), go to the block for the pc at k through the table.
-- **Exit**: when the status is not `Running`, `pop {r4-r11, pc}`, which returns to ARM or Thumb callers alike.
+- **Exit**: when the status is not `Running`, the caller's registers back from the stack, sp up by 48, and `bx lr`, which returns to
+  ARM or Thumb callers alike.
+
+`arm32_run_correct` in `hol/tr/arm32/arm32RunScript.sml` is backend B's run theorem. A call of `arm32_words cov p`, with a control
+block at k that holds any machine state, returns with the control block holding the state the machine stops in after its fuel, the
+world that run leaves, and the caller's pc, sp, r9 and r4 to r8, r10, r11 back. It holds for any program, fuel and choice of path
+lengths, and assumes `vm_call_ok`, `lay_ok` (alignment and no overlap between the control block, the register block, the memory, the
+48 bytes of stack and the code) and `inv_ok`. The code is 53 words of shared code, the 9-word dispatch, the table, then the blocks.
+A program whose last instruction runs off the end of its code hands that instruction over, and the machine traps `BadPc` on it
+(`last_falls_off`, `falls_off_step`).
 
 The proof's assumption about the call is backend B's `vm_call_ok`, in AAPCS's terms: a call of the address on the stack, with r0 the
 control block holding a running state, returns with it holding the state that one `step` leaves, and the world that step leaves; it
