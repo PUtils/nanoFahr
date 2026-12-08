@@ -213,10 +213,17 @@ val IDX_CONV = DEPTH_CONV (fn t => if is_idx t then BBLAST_CONV t else NO_CONV t
 fun front tm = CONV_RULE (RAND_CONV (PURE_REWRITE_CONV [xf_def, df_def] THENC QCONV (SIMP_CONV std_ss [])))
   (SIMP_CONV (srw_ss ()) [enc_def] ``enc ^tm``);
 
+(* bc's BI field is five bits in the word, of which the model keeps two. *)
+Theorem bi_bits[local]:
+  !b : word2. n2w (bits2num [b ' 0; b ' 1; F; F; F]) = b
+Proof
+  gen_tac >> Cases_on `b ' 0` >> Cases_on `b ' 1` >> simp [bits2num_def] >> rpt (pop_assum mp_tac) >> BBLAST_TAC
+QED
+
 fun walk (asl, w) =
   (CONV_TAC (LAND_CONV (ev asl)) >>
    simp_tac (srw_ss ()) [b2w_def, combinTheory.APPLY_UPDATE_THM] >> PURE_REWRITE_TAC (map GSYM field_bits) >>
-   simp_tac (srw_ss ()) [bits2num_w2bits]) (asl, w)
+   simp_tac (srw_ss ()) [bits2num_w2bits, bi_bits]) (asl, w)
   handle Split b => (ASM_CASES_TAC b >> walk) (asl, w);
 
 fun dec_thm tm = let
@@ -230,7 +237,8 @@ fun dec_thm tm = let
 val dec_tms = [``Padd d a b``, ``Paddi d a k``, ``Paddis d a k``, ``Pand_ a s b``, ``Pandc a s b``, ``Pandi_ a s k``,
   ``Peqv a s b``, ``Pextsb a s``, ``Pextsh a s``, ``Pmullw d a b``, ``Pnor a s b``, ``Por a s b``, ``Pori a s k``,
   ``Pslw a s b``, ``Psraw a s b``, ``Psrawi a s n``, ``Psrw a s b``, ``Psubfc d a b``, ``Psubfic d a k``, ``Pxor a s b``,
-  ``Pxori a s k``];
+  ``Pxori a s k``, ``Plwz d k a``, ``Pstw s k a``, ``Plbz d k a``, ``Pstb s k a``, ``Pb li``, ``Pbc bo bi bd``, ``Pblr``, ``Pbctr``,
+  ``Pbctrl``, ``Pmflr d``, ``Pmtlr s``, ``Pmtctr s``, ``Pcmpwi a k``, ``Pcmplw a b``, ``Pcmplwi a k``];
 
 val dec_ok_thms = save_thm ("dec_ok_thms",
   LIST_CONJ (map (GEN_ALL o REWRITE_RULE [GSYM dec_ok_def] o dec_thm) dec_tms));

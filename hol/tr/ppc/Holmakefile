@@ -1,2 +1,2 @@
-INCLUDES = model $(HOLDIR)/examples/machine-code/instruction-set-models/common
+INCLUDES = ../.. .. $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point model $(HOLDIR)/examples/machine-code/instruction-set-models/common
 OPTIONS = QUIT_ON_FAILURE

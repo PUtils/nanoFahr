@@ -157,3 +157,197 @@ Proof
   simp [run_alu_def, alu_upd_def, run_alu_pc, combinTheory.APPLY_UPDATE_THM, combinTheory.UPDATE_EQ,
     arithmeticTheory.MULT_SUC, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]
 QED
+
+(* ---- Every instruction, from its semantics ----
+
+   step_exec: PPC_NEXT runs an instruction the decoder gives back, from its encoding at an aligned pc, as the model's semantics says.
+   The lemmas after it say what that semantics does for each instruction the shared code and the blocks use besides the alu ones. *)
+
+Theorem step_exec:
+  dec_ok i /\ r PPC_PC && 3w = 0w /\ word_at m (r PPC_PC) (enc i) /\
+  ppc_exec_instr iiid_dummy i (r, st, m) = SOME ((), s') ==> PPC_NEXT (r, st, m) = SOME s'
+Proof
+  rw [word_at_def, dec_ok_def] >>
+  mp_tac (Q.INST [`xs` |-> `w2bits (enc i)`, `s` |-> `(r, st, m)`, `tt` |-> `()`] PPC_NEXT_THM) >> simp [] >>
+  disch_then (qspecl_then [`(31 >< 24) (enc i)`, `(23 >< 16) (enc i)`, `(15 >< 8) (enc i)`, `(7 >< 0) (enc i)`] mp_tac) >>
+  simp [w2bits_bytes, PREAD_R_def, PREAD_M_def, wordsTheory.WORD_ADD_0]
+QED
+
+(* The four bytes of w written at a, big-endian, the order stw writes them in. *)
+Definition put_word_def:
+  put_word (m : word32 -> word8 option) a (w : word32) =
+    (a + 3w =+ SOME ((7 >< 0) w)) ((a + 2w =+ SOME ((15 >< 8) w)) ((a + 1w =+ SOME ((23 >< 16) w)) ((a =+ SOME ((31 >< 24) w)) m)))
+End
+
+Definition mapped_def:
+  mapped (m : word32 -> word8 option) a <=> IS_SOME (m a) /\ IS_SOME (m (a + 1w)) /\ IS_SOME (m (a + 2w)) /\ IS_SOME (m (a + 3w))
+End
+
+(* CR0 after a compare: LT, GT and EQ known, SO not. *)
+Definition cmp_st_def:
+  cmp_st lt gt eq (st : ppc_bit -> bool option) =
+    (PPC_CR0 3w =+ NONE) ((PPC_CR0 2w =+ SOME eq) ((PPC_CR0 1w =+ SOME gt) ((PPC_CR0 0w =+ SOME lt) st)))
+End
+
+(* The address a load or store with base field a and offset k reads. *)
+Definition ea_def:
+  ea g (a : word5) (k : word16) = rz g a + sw2sw k
+End
+
+val ss2 = ss @ [write_mem_seq_def, read_mem_seq_def, PREAD_M_def, PWRITE_M_def, PREAD_S_def, reg_load_def, load_word_def,
+  read_mem_aux_def, assertT_def, reg_store_def, ppc_write_mem_aux_def, bit_listTheory.address_aligned_def,
+  ppc_branch_condition_def, bit_listTheory.word2bytes_def, wordsTheory.WORD_ADD_0];
+
+val ex = simp (ppc_exec_instr_def :: rz_def :: ea_def :: cmp_st_def :: ss2);
+
+Theorem exec_b:
+  ppc_exec_instr ii (Pb li) (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_PC + sw2sw li * 4w) r, st, m))
+Proof
+  ex
+QED
+
+Theorem exec_cmpwi:
+  ppc_exec_instr ii (Pcmpwi a k) (r, st, m) =
+  SOME ((), ((PPC_PC =+ r PPC_PC + 4w) r, cmp_st (r (PPC_IR a) < sw2sw k) (sw2sw k < r (PPC_IR a)) (r (PPC_IR a) = sw2sw k) st, m))
+Proof
+  ex
+QED
+
+Theorem exec_cmplwi:
+  ppc_exec_instr ii (Pcmplwi a k) (r, st, m) =
+  SOME ((), ((PPC_PC =+ r PPC_PC + 4w) r, cmp_st (r (PPC_IR a) <+ w2w k) (w2w k <+ r (PPC_IR a)) (r (PPC_IR a) = w2w k) st, m))
+Proof
+  ex
+QED
+
+Theorem exec_cmplw:
+  ppc_exec_instr ii (Pcmplw a b) (r, st, m) =
+  SOME ((), ((PPC_PC =+ r PPC_PC + 4w) r,
+             cmp_st (r (PPC_IR a) <+ r (PPC_IR b)) (r (PPC_IR b) <+ r (PPC_IR a)) (r (PPC_IR a) = r (PPC_IR b)) st, m))
+Proof
+  ex
+QED
+
+Theorem exec_mtctr:
+  ppc_exec_instr ii (Pmtctr s) (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_PC + 4w) ((PPC_CTR =+ r (PPC_IR s)) r), st, m))
+Proof
+  ex
+QED
+
+Theorem exec_mtlr:
+  ppc_exec_instr ii (Pmtlr s) (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_PC + 4w) ((PPC_LR =+ r (PPC_IR s)) r), st, m))
+Proof
+  ex
+QED
+
+Theorem exec_mflr:
+  ppc_exec_instr ii (Pmflr d) (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_PC + 4w) ((PPC_IR d =+ r PPC_LR) r), st, m))
+Proof
+  ex
+QED
+
+Theorem exec_bctr:
+  ppc_exec_instr ii Pbctr (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_CTR) r, st, m))
+Proof
+  ex
+QED
+
+Theorem exec_bctrl:
+  ppc_exec_instr ii Pbctrl (r, st, m) = SOME ((), ((PPC_LR =+ r PPC_PC + 4w) ((PPC_PC =+ r PPC_CTR) r), st, m))
+Proof
+  ex
+QED
+
+Theorem exec_blr:
+  ppc_exec_instr ii Pblr (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_LR) r, st, m))
+Proof
+  ex
+QED
+
+Theorem exec_bc:
+  st (PPC_CR0 bi) = SOME b ==>
+  ppc_exec_instr ii (Pbc bo bi bd) (r, st, m) =
+  SOME ((), ((PPC_PC =+ if ppc_branch_condition bo b then r PPC_PC + sw2sw bd * 4w else r PPC_PC + 4w) r, st, m))
+Proof
+  rw [] >> simp (ppc_exec_instr_def :: PREAD_S_def :: ss) >> rw [] >> simp ss >> simp [FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM]
+QED
+
+Theorem exec_lwz:
+  word_at m (ea r a k) v /\ ea r a k && 3w = 0w ==>
+  ppc_exec_instr ii (Plwz d k a) (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_PC + 4w) ((PPC_IR d =+ v) r), st, m))
+Proof
+  Cases_on `a = 0w` >> fs [word_at_def, ea_def, rz_def] >> strip_tac >> simp (ppc_exec_instr_def :: ss2) >>
+  simp [bit_listTheory.bytes2word_def, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw [] >> BBLAST_TAC
+QED
+
+Theorem exec_lbz:
+  m (ea r a k) = SOME b ==>
+  ppc_exec_instr ii (Plbz d k a) (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_PC + 4w) ((PPC_IR d =+ w2w b) r), st, m))
+Proof
+  Cases_on `a = 0w` >> fs [ea_def, rz_def] >> strip_tac >> simp (ppc_exec_instr_def :: ss2) >>
+  simp [bit_listTheory.bytes2word_def, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM]
+QED
+
+(* ---- Stores ---- *)
+
+Theorem assert_T[local]:
+  assertT T f = f
+Proof
+  simp ([FUN_EQ_THM, assertT_def] @ ss)
+QED
+
+Theorem w2b4[local]:
+  word2bytes 4 (x : word32) = [(7 >< 0) x; (15 >< 8) x; (23 >< 16) x; (31 >< 24) x]
+Proof
+  rewrite_tac [Once bit_listTheory.word2bytes_def] >> simp [] >> rewrite_tac [Once bit_listTheory.word2bytes_def] >> simp [] >>
+  rewrite_tac [Once bit_listTheory.word2bytes_def] >> simp [] >> rewrite_tac [Once bit_listTheory.word2bytes_def] >> simp [] >>
+  rewrite_tac [Once bit_listTheory.word2bytes_def] >> simp [] >> BBLAST_TAC
+QED
+
+Theorem w2b1[local]:
+  word2bytes 1 (x : word32) = [(7 >< 0) x]
+Proof
+  rewrite_tac [Once bit_listTheory.word2bytes_def] >> simp [] >> rewrite_tac [Once bit_listTheory.word2bytes_def] >> simp []
+QED
+
+Theorem write4[local]:
+  IS_SOME (m a) /\ IS_SOME (m (a + 1w)) /\ IS_SOME (m (a + 2w)) /\ IS_SOME (m (a + 3w : word32)) ==>
+  ppc_write_mem_aux ii a [x0; x1; x2; x3] (r, st, m) =
+  SOME ((), (r, st, (a + 3w =+ SOME x3) ((a + 2w =+ SOME x2) ((a + 1w =+ SOME x1) ((a =+ SOME x0) m)))))
+Proof
+  rw [optionTheory.IS_SOME_EXISTS] >>
+  `a <> a + 1w /\ a <> a + 2w /\ a <> a + 3w /\ a + 1w <> a + 2w /\ a + 1w <> a + 3w /\ a + 2w <> a + 3w` by BBLAST_TAC >>
+  simp ([ppc_write_mem_aux_def, write_mem_seq_def, PREAD_M_def, PWRITE_M_def, wordsTheory.WORD_ADD_ASSOC] @ ss)
+QED
+
+Theorem write1[local]:
+  IS_SOME (m a) ==> ppc_write_mem_aux ii a [x0] (r, st, m) = SOME ((), (r, st, (a =+ SOME x0) m))
+Proof
+  rw [optionTheory.IS_SOME_EXISTS] >> simp ([ppc_write_mem_aux_def, write_mem_seq_def, PREAD_M_def, PWRITE_M_def] @ ss)
+QED
+
+val ss_ea = filter (fn th => not (exists (fn d => aconv (concl th) (concl d))
+  [effective_address_def, gpr_or_zero_def, const_low_s_def])) ss;
+
+Theorem exec_stw:
+  mapped m (ea r a k) /\ ea r a k && 3w = 0w ==>
+  ppc_exec_instr ii (Pstw s k a) (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_PC + 4w) r, st, put_word m (ea r a k) (r (PPC_IR s))))
+Proof
+  rw [mapped_def] >> qabbrev_tac `x = ea r a k` >>
+  `effective_address (gpr_or_zero ii a) (const_low_s k) (r, st, m) = SOME (x, (r, st, m))` by
+    (unabbrev_all_tac >> rw (ea_def :: rz_def :: ss)) >>
+  PURE_REWRITE_TAC [ppc_exec_instr_def, OK_nextinstr_def, reg_store_def] >>
+  simp ([bit_listTheory.address_aligned_def, assert_T, w2b4, write4] @ ss_ea) >> simp [put_word_def]
+QED
+
+Theorem exec_stb:
+  IS_SOME (m (ea r a k)) ==>
+  ppc_exec_instr ii (Pstb s k a) (r, st, m) =
+  SOME ((), ((PPC_PC =+ r PPC_PC + 4w) r, st, (ea r a k =+ SOME ((7 >< 0) (r (PPC_IR s)))) m))
+Proof
+  rw [] >> qabbrev_tac `x = ea r a k` >>
+  `effective_address (gpr_or_zero ii a) (const_low_s k) (r, st, m) = SOME (x, (r, st, m))` by
+    (unabbrev_all_tac >> rw (ea_def :: rz_def :: ss)) >>
+  PURE_REWRITE_TAC [ppc_exec_instr_def, OK_nextinstr_def, reg_store_def] >>
+  simp ([bit_listTheory.address_aligned_def, assert_T, w2b1, write1] @ ss_ea)
+QED
