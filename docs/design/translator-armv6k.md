@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, and loads and stores are proved
+**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, and the exits `XGoto`, `XBranch` and `XJump` are proved
 against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
@@ -108,11 +108,14 @@ piece and, when n ≥ 32 (`subs r3, r2, #32` leaves N clear), replaces it with `
   instruction is fetched from memory the store has just written. `load_correct` and `store_correct` in
   `hol/tr/arm32/arm32MemScript.sml` take the state relation to the one NTL's `NLoad` and `NStore` leave, for every width; a store
   writes the instance's bytes and leaves the rest of memory alone.
-- **`XGoto`** is `b`, or nothing when the target comes next. **`XBranch r`** is `ldr` of both halves, `orrs r0, r0, r1`, `bne` and
+- **`XGoto`** is `b`, or nothing when the target comes next. **`XBranch r`** is `ldrd` of both halves, `orrs r0, r0, r1`, `bne` and
   `b`; right after a compare that set r, a conditional branch on the compare's flags.
-- **`XJump r`** (`jr`): the target's two words, `cmp r1, #0; cmpeq r0, code_len; bhs` the hand-over, then `add pc, pc, r0, lsl #2`
-  into a table of `b` instructions, one per pc. Reading pc in ARM mode gives the instruction's address plus 8, so one word of padding
-  sits between the `add` and the table. The table needs no relocation, so the code is position-independent.
+- **`XJump r`** (`jr`): the target's two words, `code_len` into r12 a byte at a time (`mov` and three `orr`), `cmp r1, #0;
+  cmpeq r0, r12; bhs` the hand-over, then `add r12, pc, r0, lsl #2; bx r12` into a table of `b` instructions, one per pc. Reading
+  pc in ARM mode gives the instruction's address plus 8, and `bx` comes between, so the table starts right after the `bx` with no
+  padding. The L3 step library does not step `add pc, ...`, hence `bx`; the table's addresses are word
+  aligned, so `bx` stays in ARM mode. The table needs no relocation, so the code is position-independent. `goto_correct`,
+  `branch_correct` and `jump_correct` are in `hol/tr/arm32/arm32ExitScript.sml`.
 - **`XHalt`, `XTrap`**: handed over.
 
 A conditional branch reaches as far as `b`, 32 MB, so unlike on Arm64 no code size changes the shape of a branch. A program whose code

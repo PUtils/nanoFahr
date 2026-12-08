@@ -293,6 +293,21 @@ val _ = step_lemma "step_tst12_7" [true] ``(^al, Data (TestCompareImmediate (0w,
 val step_bne_t = step_lemma "step_bne_t" [false, true] ``(1w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
 val step_bne_f = step_lemma "step_bne_f" [true, false] ``(1w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
 
+(* ---- Exits ---- *)
+
+(* XBranch: orrs r0, r0, r1 sets Z when the register is 0. *)
+val _ = dp "step_orrs0_1" 12 true 0 0 1;
+(* XJump: code_len into r12, cmp r1, #0; cmpeq r0, r12; then add r12, pc, r0, lsl #2 and bx r12 into the table. *)
+val _ = step_lemma "step_mov12_b" [true] ``(^al, Data (Move (F, F, 12w, w2w (b : word8))))``;
+val _ = step_lemma "step_orr12_b8" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 12w, 12w, 0xC00w || w2w (b : word8))))``;
+val _ = step_lemma "step_orr12_b16" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 12w, 12w, 0x800w || w2w (b : word8))))``;
+val _ = step_lemma "step_orr12_b24" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 12w, 12w, 0x400w || w2w (b : word8))))``;
+val _ = step_lemma "step_cmp1_0" [true] ``(^al, Data (TestCompareImmediate (2w, 1w, 0w)))``;
+val _ = step_lemma "step_cmpeq0_12_t" [false, true] ``(0w : word4, Data (TestCompareRegister (2w, 0w, 12w, SRType_LSL, 0)))``;
+val _ = step_lemma "step_cmpeq0_12_f" [true, false] ``(0w : word4, Data (TestCompareRegister (2w, 0w, 12w, SRType_LSL, 0)))``;
+val _ = step_lemma "step_add12pc" [true] ``(^al, Data (Register (4w, F, 12w, 15w, 0w, SRType_LSL, 2)))``;
+val _ = step_lemma "step_bx12" [true] ``(^al, Branch (BranchExchange 12w))``;
+
 (* ---- The register block: a pair of words at r4 plus an 8-bit immediate ---- *)
 
 fun ldrd t = ``(^al, Load (LoadDual (T, T, F, ^(w4 t), ^(w4 (t + 1)), 4w, immediate_form2 (w2w (imm : word8)))))``;
@@ -404,6 +419,21 @@ val step_cmpeq12_8 = merge_cmpeq 8 "RName_8usr";
 val step_cmpeq12_10 = merge_cmpeq 10 "RName_10usr";
 val step_cmpeq12_11 = merge_cmpeq 11 "RName_11usr";
 val step_cmpeq12_14 = merge_cmpeq 14 "RName_LRusr";
+
+Theorem step_cmpeq0_12:
+  !ms. arm32_ok ms /\ word_at ms.MEM (ms.REG RName_PC) (enc (0w, Data (TestCompareRegister (2w, 0w, 12w, SRType_LSL, 0)))) ==>
+  NextStateARM ms = SOME (ms with <| CPSR := (if ms.CPSR.Z then
+      ms.CPSR with <| C := CARRY_OUT (ms.REG RName_0usr) (~ms.REG RName_12usr) T;
+                      N := word_bit 31 (ms.REG RName_0usr + -1w * ms.REG RName_12usr);
+                      V := OVERFLOW (ms.REG RName_0usr) (~ms.REG RName_12usr) T;
+                      Z := (ms.REG RName_0usr + -1w * ms.REG RName_12usr = 0w) |> else ms.CPSR);
+    CurrentCondition := 0w; Encoding := Encoding_ARM; REG := ms.REG⦇RName_PC ↦ ms.REG RName_PC + 4w⦈; undefined := F |>)
+Proof
+  rpt strip_tac >> Cases_on `ms.CPSR.Z`
+  >- (drule_all (DB.fetch "-" "step_cmpeq0_12_t") >> rw [])
+  >> drule_all (DB.fetch "-" "step_cmpeq0_12_f") >> rw [] >>
+  rw [armTheory.arm_state_component_equality, armTheory.PSR_component_equality]
+QED
 
 Theorem step_cmpeq13:
   !ms. arm32_ok ms /\ word_at ms.MEM (ms.REG RName_PC) (enc (0w, Data (TestCompareRegister (2w, 1w, 3w, SRType_LSL, 0)))) ==>
