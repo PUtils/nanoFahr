@@ -3,8 +3,9 @@
 **Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, the exits `XGoto`, `XBranch` and `XJump`, one lemma for every instruction the backend translates
 (`ins_correct`), the block lemma (`block_correct`), the run theorem for the whole function (`arm32_run_correct`) and its words as plain numbers
 (`arm32_nums_thm`) are proved against HOL4's L3 model of ARM,
-configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
-below. The decisions at the end are open.**
+configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). `nftr-arm32`, a CakeML program, writes that
+code for a `.nfb` file (`nftr_thm`, `nftr_semantics`), and the code runs as the VM does on an emulated ARM1176 and Cortex-A15
+(`bench/run_arm32.sh`). The rest of the backend is planned below. The decisions at the end are open.**
 
 Backend B ([translator.md](translator.md)) takes NTL straight to Arm64 and proves the code against the L3 ARMv8 model. This page is the
 same backend for 32-bit ARM, so that the processors OpenDoctrines ships on all get translated code with a proof. The one in view is the
@@ -168,6 +169,26 @@ A program whose last instruction runs off the end of its code hands that instruc
 `arm32_nums_thm` in `hol/tr/arm32/arm32EmitScript.sml` gives the same words as numbers: `arm32_words cov p = MAP n2w (arm32_nums cov
 p)`, where `arm32_nums` builds each instruction's encoding with plain arithmetic, so it evaluates without the model's encoder. Each
 piece of code has its number function and a lemma that the numbers are the model's encodings.
+
+**The program that writes the code.** `nftr-arm32 NAME < program.nfb > name.S` writes one ARM-mode function, as backend B's `nftr`
+does: the bytecode, its length, its modules and the mark `nftr-a32`, then the function's words. It is in `hol/tr/arm32/nftr/`:
+
+- `arm32NftrScript.sml` chooses the blocks (where they start and how far they run, as backend B chooses them), lays them out, reads
+  the file and writes the text. `f_nums_thm`: its numbers, computed from the decoded instructions and a vector of block starts, are
+  `arm32_nums`. `nftr_thm`: when it writes code, the file's bytecode comes first, and the words after the label are `arm32_words
+  cov p` for the program the machine's `parse` loads from the file, for some `cov`.
+- `arm32NftrProgScript.sml` is the program. `nftr_semantics`: run on a file, it writes what the HOL function says.
+- `compiled/` compiles it to Arm64 in the logic with CakeML's compiler, so it runs on the machine that builds the code
+  (`arm32NftrCompiledScript.sml` joins the two theorems, as backend B's `nftrCompiled` does).
+
+**Running it.** `bench/run_arm32.sh` writes the code for the seven programs of `bench/a64/` with `nftr-arm32` and runs each in Unicorn
+(QEMU's CPU), as an ARM1176 (ARMv6K) and as a Cortex-A15 (ARMv7-A), in user mode, from the program's start with every fuel from 0 to
+59. `vm_step` is the VM's own: where the code calls the step's address, the harness copies the control block, the register block and
+the memory to a native instance, runs `nf_step` on it, copies them back, and overwrites r0 to r3 and r12 as a call may. The whole
+final state (pc, fuel, status, halt value, registers, memory and the host's calls) is compared with `nf_run_slow`, and the code must
+return with sp, r9, r4 to r8, r10 and r11 as they were. All agree. A run is not a proof: the check is that the emitted bytes, the
+emulator and the theorem's assumptions about the call fit together. A real 32-bit `vm_step` does not exist yet: `vm.pnk` is
+written for 64-bit words, so CakeML's 32-bit ARM target cannot compile it as it is.
 
 The proof's assumption about the call is backend B's `vm_call_ok`, in AAPCS's terms: a call of the address on the stack, with r0 the
 control block holding a running state, returns with it holding the state that one `step` leaves, and the world that step leaves; it
