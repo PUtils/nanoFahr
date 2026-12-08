@@ -139,7 +139,7 @@ Proof
   rw [alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC
 QED
 
-Theorem aligned_lits[local]:
+Theorem aligned_lits:
   aligned 2 (4w : word32) /\ aligned 2 (8w : word32) /\ aligned 2 (12w : word32) /\ aligned 2 (16w : word32) /\
   aligned 2 (20w : word32) /\ aligned 2 (24w : word32) /\ aligned 2 (28w : word32) /\ aligned 2 (32w : word32) /\
   aligned 2 (36w : word32) /\ aligned 2 (40w : word32) /\ aligned 2 (44w : word32) /\ aligned 2 (48w : word32)

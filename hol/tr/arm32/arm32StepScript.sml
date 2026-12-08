@@ -44,11 +44,28 @@ Proof
   conj_tac >> BBLAST_TAC
 QED
 
+Theorem align4[local]:
+  !x : word32. Align (x, 4) = (x >>> 2) << 2
+Proof
+  gen_tac >>
+  `(x >>> 2) << 2 = n2w (2 ** 2) * n2w (w2n (x >>> 2))` by rewrite_tac [wordsTheory.WORD_MUL_LSL, wordsTheory.n2w_w2n] >>
+  pop_assum SUBST1_TAC >> rewrite_tac [wordsTheory.word_mul_n2w, wordsTheory.w2n_lsr, armTheory.Align_def] >>
+  rewrite_tac [EVAL ``2n ** 2``]
+QED
+
+(* A branch offset: 24 bits, times 4, always in reach and aligned. *)
+Theorem br_ok[local]:
+  !w : word24. (-33554432w <= ((sw2sw w : word32) << 2) <=> T) /\ (((sw2sw w : word32) << 2) <= 33554428w <=> T) /\
+               (Aligned ((sw2sw w : word32) << 2, 4n) <=> T) /\ ((25 >< 2) ((sw2sw w : word32) << 2) : word24) = w
+Proof
+  gen_tac >> rewrite_tac [armTheory.Aligned_def, align4] >> rpt conj_tac >> BBLAST_TAC
+QED
+
 (* ---- The machinery ---- *)
 
 val enc_rws = [armTheory.encode_def, armTheory.e_data_def, armTheory.e_load_def, armTheory.e_store_def,
                armTheory.e_multiply_def, armTheory.e_media_def, armTheory.EncodeImmShift_def, armTheory.EncodeRegShift_def,
-               armTheory.EncodeAddSubOpc_def, boolTheory.LET_DEF, imm12_ok, imm8_ok];
+               armTheory.EncodeAddSubOpc_def, armTheory.e_branch_def, boolTheory.LET_DEF, imm12_ok, imm8_ok, br_ok];
 val enc_ss = srw_ss() ++ bitstringLib.v2w_n2w_ss ++ wordsLib.WORD_EXTRACT_ss;
 fun enc_conv tm = SIMP_CONV enc_ss enc_rws tm;
 
@@ -88,8 +105,22 @@ Proof
   BBLAST_TAC
 QED
 
+Theorem v2w24[local]:
+  !w : word24. v2w [w ' 23; w ' 22; w ' 21; w ' 20; w ' 19; w ' 18; w ' 17; w ' 16; w ' 15; w ' 14; w ' 13; w ' 12;
+                    w ' 11; w ' 10; w ' 9; w ' 8; w ' 7; w ' 6; w ' 5; w ' 4; w ' 3; w ' 2; w ' 1; w ' 0] = w
+Proof
+  BBLAST_TAC
+QED
+
+Theorem br_clean[local]:
+  !w : word24. ((sw2sw ((w @@ (0w : word2)) : 26 word) : word32) = ((sw2sw w : word32) << 2)) /\ 
+               (aligned 2 ((sw2sw w : word32) << 2) <=> T)
+Proof
+  gen_tac >> conj_tac >- BBLAST_TAC >> simp_tac std_ss [alignmentTheory.aligned_extract] >> BBLAST_TAC
+QED
+
 val clean_ss = srw_ss() ++ bitstringLib.v2w_n2w_ss;
-val clean_rws = [R_user, wordsTheory.SHIFT_ZERO, wordsTheory.WORD_ADD_0, combinTheory.UPDATE_EQ, v2w12, v2w8, v2w8b];
+val clean_rws = [R_user, wordsTheory.SHIFT_ZERO, wordsTheory.WORD_ADD_0, combinTheory.UPDATE_EQ, v2w12, v2w8, v2w8b, v2w24, br_clean];
 
 (* The model's theorem for instruction bits v, condition case x, under ev, with the state ms and user mode. *)
 fun model_thm ev x v =
@@ -213,6 +244,18 @@ val _ = step_lemma "step_orr0_b8" [true] ``(^al, Data (ArithLogicImmediate (12w,
 val _ = step_lemma "step_orr0_b16" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0x800w || w2w (b : word8))))``;
 val _ = step_lemma "step_orr0_b24" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 0w, 0w, 0x400w || w2w (b : word8))))``;
 
+(* ---- The fuel in r6:r7, and branches ---- *)
+
+val _ = step_lemma "step_subs6" [true] ``(^al, Data (ArithLogicImmediate (2w, T, 6w, 6w, w2w (i : word8))))``;
+val _ = step_lemma "step_sbcs7_0" [true] ``(^al, Data (ArithLogicImmediate (6w, T, 7w, 7w, 0w)))``;
+val _ = step_lemma "step_adds6" [true] ``(^al, Data (ArithLogicImmediate (4w, T, 6w, 6w, w2w (i : word8))))``;
+val _ = step_lemma "step_adc7_0" [true] ``(^al, Data (ArithLogicImmediate (5w, F, 7w, 7w, 0w)))``;
+val _ = step_lemma "step_b" [true] ``(^al, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
+val step_bcc_t = step_lemma "step_bcc_t" [false, true] ``(3w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
+val step_bcc_f = step_lemma "step_bcc_f" [true, false] ``(3w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
+val step_bcs_t = step_lemma "step_bcs_t" [false, true] ``(2w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
+val step_bcs_f = step_lemma "step_bcs_f" [true, false] ``(2w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
+
 (* ---- The register block: a pair of words at r4 plus an 8-bit immediate ---- *)
 
 fun ldrd t = ``(^al, Load (LoadDual (T, T, F, ^(w4 t), ^(w4 (t + 1)), 4w, immediate_form2 (w2w (imm : word8)))))``;
@@ -267,6 +310,29 @@ Proof
   >- (drule_all step_movpl_f >> rw [] >>
       rw [armTheory.arm_state_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw [])
   >> drule_all step_movpl_t >> rw []
+QED
+
+(* A conditional branch: taken on carry clear (cc) or set (cs). *)
+Theorem step_bcc:
+  !ms. arm32_ok ms /\ word_at ms.MEM (ms.REG RName_PC) (enc (3w, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))) ==>
+  NextStateARM ms = SOME (ms with <| CurrentCondition := 3w; Encoding := Encoding_ARM;
+    REG := ms.REG⦇RName_PC ↦ if ms.CPSR.C then ms.REG RName_PC + 4w else ms.REG RName_PC + (sw2sw w : word32) << 2 + 8w⦈;
+    undefined := F |>)
+Proof
+  rpt strip_tac >> Cases_on `ms.CPSR.C`
+  >- (drule_all step_bcc_f >> rw [])
+  >> drule_all step_bcc_t >> rw []
+QED
+
+Theorem step_bcs:
+  !ms. arm32_ok ms /\ word_at ms.MEM (ms.REG RName_PC) (enc (2w, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))) ==>
+  NextStateARM ms = SOME (ms with <| CurrentCondition := 2w; Encoding := Encoding_ARM;
+    REG := ms.REG⦇RName_PC ↦ if ms.CPSR.C then ms.REG RName_PC + (sw2sw w : word32) << 2 + 8w else ms.REG RName_PC + 4w⦈;
+    undefined := F |>)
+Proof
+  rpt strip_tac >> Cases_on `ms.CPSR.C`
+  >- (drule_all step_bcs_t >> rw [])
+  >> drule_all step_bcs_f >> rw []
 QED
 
 Theorem step_cmpeq13:

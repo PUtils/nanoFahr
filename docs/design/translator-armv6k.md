@@ -1,6 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations are proved against HOL4's L3 model of ARM,
+**Status: started. The integer operations, moves, extensions and constants, the whole state relation and the fuel charge are proved
+against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
 
@@ -92,8 +93,9 @@ piece and, when n ≥ 32 (`subs r3, r2, #32` leaves N clear), replaces it with `
 
 ## Fuel, checks and exits
 
-- **Charge** of a block, cost c: `subs r6, r6, #c; sbcs r7, r7, #0; blo` the block's refund and hand-over. A cost that is not an
-  ARM immediate goes through r12.
+- **Charge** of a block, cost c: `subs r6, r6, #c; sbcs r7, r7, #0; blo` the block's refund and hand-over; the refund is
+  `adds r6, r6, #c; adc r7, r7, #0`. Both are proved for c < 256 (`charge_correct`, `charge_done`, `refund_correct` in
+  `hol/tr/arm32/arm32CheckScript.sml`, with the whole state relation `arm32_rel`); a larger cost goes through r12.
 - **Check** of `b + imm`, n bytes: the address into r12 (low) and r3 (high), with `adds` and `adc` of the offset's two words, then
   `cmp r3, #0; cmpeq r12, lim_n; bhs` the hand-over at this pc. When the high word is not 0, `cmp` leaves the carry set and `cmpeq` does
   not run, so the branch is taken.
