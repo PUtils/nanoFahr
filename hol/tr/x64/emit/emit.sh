@@ -4,4 +4,4 @@
 HOL=${HOL:-$(dirname "$(command -v Holmake)")/hol}
 C=$1; D=$2; shift 2
 { echo 'val _ = load "x64EmitLib";'
-  for f in "$@"; do n=$(basename "$f" .nfb); echo "val _ = x64EmitLib.emit $C (\"$f\", \"$D/$n.bin\");"; done; } | "$HOL" --noconfig --holstate="$(dirname "$HOL")/../examples/l3-machine-code/x64/step/x64-heap"
+  for f in "$@"; do n=$(basename "$f" .nfb); echo "val _ = x64EmitLib.emit $C (\"$f\", \"$D/$n.bin\");"; done; } | "$HOL" --maxheap 4000M --noconfig --holstate="$(dirname "$HOL")/../examples/l3-machine-code/x64/step/x64-heap"

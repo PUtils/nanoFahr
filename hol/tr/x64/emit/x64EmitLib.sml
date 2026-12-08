@@ -6,7 +6,8 @@ open HolKernel boolLib bossLib wordsLib fileTheory x64EmitTheory;
 
 val lims = ``<| max_code := 2 ** 64 ; max_mem := 2 ** 64 ; max_io := 2 ** 64 ; max_caps := 2 ** 64 ; allow_modules := 1w |> : limits``;
 
-val () = computeLib.add_funs [x64Theory.encode_def, x64Theory.rex_prefix_def, x64Theory.not_byte_def, x64Theory.is_rax_def];
+val () = computeLib.add_funs [x64Theory.encode_def, x64Theory.rex_prefix_def, x64Theory.not_byte_def, x64Theory.is_rax_def, x64Theory.Zsize_width_def];
+val () = computeLib.add_funs (map #2 (List.filter (fn (n, _) => String.isPrefix "e_" n) (DB.definitions "x64")));
 
 fun bytes_thm cov ints =
   let
@@ -18,6 +19,10 @@ fun bytes_thm cov ints =
     val k = numSyntax.term_of_int cov
     val th = INST [``vloc : num -> loc`` |-> ``x64_vloc``, ``cov : num -> num`` |-> ``K ^k : num -> num``,
                    ``p : prog`` |-> ``loaded_prog ^fb ^im``] x64_bytes_eval
+    (* The places of the blocks are evaluated once, before the rest, so that each use of them is a lookup in a list. *)
+    val ltm = find_term (fn t => is_comb t andalso (case strip_comb t of (c, [_, _]) => is_const c andalso fst (dest_const c) = "locs" | _ => false))
+                        (rhs (concl th))
+    val th = PURE_ONCE_REWRITE_RULE [EVAL ltm] th
     val ith = CONV_RULE (RAND_CONV EVAL) th
     val _ = listSyntax.is_list (rhs (concl ith)) andalso null (hyp ith) orelse raise Fail "x64EmitLib: no bytes"
   in (pth, ith) end;

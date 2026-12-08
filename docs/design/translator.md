@@ -514,13 +514,13 @@ operation in place when a is b and a register, and an operand straight from memo
 **Calling convention.** macOS and Linux both use the System V AMD64 convention: the function is
 `void NAME(nf_state *k, void (*step)(nf_state *))`, with k in rdi and `step` in rsi; rbx, rbp, r12 to r15 and rsp are the caller's
 and come back as they were; the stack is 16-byte aligned at every call. On entry the function pushes the six callee-saved registers,
-makes its frame (the six slots, k, `step` and the limits) so that rsp is 16-byte aligned, loads the VM's registers and the fuel,
-computes the limits, and goes through the `jr` table to the block for the pc. Windows x64 passes its arguments in rcx and rdx and
+makes its frame of 184 bytes (sixteen slots, k at 128, `step` at 136, the four limits at 144 to 168, and 8 bytes of padding) so
+that rsp is 16-byte aligned at the call, and goes to the status check, as after a hand-over. Windows x64 passes its arguments in rcx and rdx and
 also keeps rsi and rdi, so it needs its own entry and exit, later.
 
 **Hand-over.** As on Arm64: the hand-over for an instruction gives back the fuel from that instruction on, writes the VM's registers
 from their registers and slots to the register block (k + 32 points to it), the pc and the fuel to k and k + 8, puts k in rdi and
-calls `step` through its slot, `call [rsp + d]`. `nf_pk_step` keeps rbx, rbp and r12 to r15, but may change any VM register, so on
+calls `step` from its slot, `mov rax, [rsp + 136]; call rax`. `nf_pk_step` keeps rbx, rbp and r12 to r15, but may change any VM register, so on
 return the code reloads them all, and the fuel, from the block; if the status at k + 16 is not 0 (`Running`) it returns, and
 otherwise it goes on through the `jr` table at the new pc. The assumption about the call is `vm_call_ok`'s, for this convention: called
 with rdi the control block holding a running state and rsp aligned, it returns with the control block holding the state one `step`
@@ -534,7 +534,7 @@ as they are, with x86-64's state relation for Arm64's. Each layer below them is 
 and the operation lemmas), Data and Check (loads, stores, the charge and the bounds check), Ins, Block, Mem and Run. Block and Run
 count positions in bytes, since an instruction is 1 to 15 of them, and Emit writes bytes.
 
-**The proof, first two layers.** In `hol/tr/x64/`, proved, with no oracles:
+**The proof.** In `hol/tr/x64/`, proved, with no oracles:
 
 1. `x64StepScript.sml`: what each instruction the integer operations use does, as the model has it, for every place `vloc` may
    choose: placed at rip by the model's `encode`, `NextStateX64` takes it to a named state. `mov` between rax, rcx or rdx and a
@@ -545,6 +545,29 @@ count positions in bytes, since an instruction is 1 to 15 of them, and Emit writ
    operation, `NAlu` but the checked `cadd`, `csub` and `cmul`, `NMov`, `NLi` and `NExt`, its code and the lemma that the code, run
    from a state holding the VM state, ends holding the state `nop_eval` gives: `alu_code_correct`, `mov_code_correct`,
    `li_code_correct` and `ext_code_correct`.
+3. `x64CheckScript.sml`: the charge and the refund of fuel, the bounds check against the limits in the frame, loads and stores of
+   each width, and the branches.
+4. `x64InsScript.sml`: `ins_correct`, one lemma for every translated instruction.
+5. `x64BlockScript.sml`: `block_correct`, a block run from its pc to the code for another pc, after at least one step of `run`, or
+   to the hand-over.
+6. `x64MemScript.sml`: the shared code's instructions: loads and stores in the frame and the control block at any 32-bit
+   displacement, `push`, `pop`, `lea` of rsp, `call rax`, `ret`, `jmp rax`, and the `lea`s of the `jr` table.
+7. `x64RunScript.sml`: the shared code (entry, limits, status, reload, the table's jump, the hand-over and the exit), its layout,
+   and `x64_run_correct`: a call of `x64_bytes vloc cov p`, by the System V convention, on a control block that holds any machine
+   state, returns with it holding the state `run` stops in after `SUC fuel` steps, the world `run` leaves, rip the return address,
+   rsp above it, and rbx, rbp and r12 to r15 as they were. It is for any program, fuel, choice of blocks (`cov`) and of places
+   (`vloc` with `vloc_ok`); the one assumption is `vm_call_ok`. A program whose blocks would put a branch beyond ±2 GB gets the
+   shared code alone, which runs every instruction by `step`.
+8. `x64EmitScript.sml`: `x64_bytes_eval`, `x64_bytes` with the places of the blocks computed once, and `x64_vloc`, the first ten VM
+   registers in the pool and the other six in slots, with `x64_vloc_ok`. `emit/x64EmitLib.sml` evaluates `x64_bytes x64_vloc (K cov)`
+   for a `.nfb` file in the logic and writes the bytes, so the bytes run are the right side of a theorem about `x64_bytes`.
+
+`CAKE=path/to/cake bench/run_x64.sh [COV]` emits the code for the seven programs in `bench/a64/` (`mem`, `div`, `jrbad`, `jrmid`,
+`end`, `loop` and `host`) with `cov` 32, links it with the VM built for x86-64 and the `nf_pk_step` CakeML compiles for x86-64, and
+compares each against `nf_run_slow` at every fuel from 0 to 59 (`bench/x64/check.c`): status, pc, fuel, registers and memory. On an
+M1 Pro under Rosetta 2 all seven agree at every fuel, 2026-12-08. Evaluating the bytes takes about a minute a program; the
+encoder's definitions `e_*` and `Zsize_width` have to be in the compset, or evaluation leaves them unreduced and the terms grow
+without bound.
 
 ## Where it runs
 
