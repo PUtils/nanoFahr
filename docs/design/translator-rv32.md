@@ -196,7 +196,12 @@ In `hol/tr/rv32/`, B's layers:
 3. `rv32OpsScript.sml`: the pair relation, `rv32_seq` for straight-line code, and one lemma per operation on any pairs that satisfy
    the aliasing rule: the code ends with the pair holding `alu_eval f` of the pairs' values, with the scratch registers changed and
    nothing else.
-4. Then, as in B: Data (constants, moves, spills, accesses), Check (charge, bounds, zero test, exits), Ins, Block, Emit, Run, and
+4. `rv32DataScript.sml`: `lseq`, a straight-line run with L3's side conditions checked at each step, and `lseq_run`, which makes it
+   steps of `rv32_cstep` over code in a region that no store writes; the operations' code meets the side conditions anywhere
+   (`lseq_simple`). Then the instance's memory from a1 (`rv32_mem`), and the aligned accesses: `load_correct` and `store_correct`
+   for each width, against `load_le` and `mem_write`. The address is the base's low half plus the offset plus a1, made canonical by
+   `srai`; 8 bytes are two words, the second at offset 4, which the memory's place below or above 2^31 keeps from crossing it.
+5. Then, as in B: the rest of Data (constants, spills, the unaligned path), Check (charge, bounds, zero test, exits), Ins, Block, Emit, Run, and
    `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
