@@ -212,7 +212,13 @@ In `hol/tr/rv32/`, B's layers:
    and the exit when the pair does not cover the charge. `bounds_correct` takes the address as a pair: it leaves when the high word
    is not 0, or when the low word is above a3 less the width. `zero_correct`, `goto_correct` and `branch_correct` are the zero test
    and the exits on a pair.
-6. Then, as in B: Ins, Block, Emit, Run, and `nftr/` for the program that writes the code.
+6. `rv32InsScript.sml`: where the VM's state lives (`vrel`): VM registers 0 to 7 in the pairs `vp j`, 8 to 15 in their slots of
+   the register block, the instance's memory at a1, its size in a3, the fuel pair, and the control block, the register block, the
+   instance's memory and the code apart. An operation reads a spilled source into t3, t4 or t5, t6 first, and builds a spilled
+   result in t3, t4, then stores it (`alu_ins`, `un_ins`, `li_ins`). `alu_ins_correct`, `mov_ins_correct`, `ext_ins_correct` and
+   `li_ins_correct`: from a state in `vrel`, the code ends in `vrel` with the register set as `nop_eval` sets it. Still to come
+   here: the checked loads and stores, `NSetReg`, and the exits.
+7. Then, as in B: Block, Emit, Run, and `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or
