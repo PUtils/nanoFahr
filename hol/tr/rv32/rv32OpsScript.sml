@@ -1,0 +1,563 @@
+(* Backend RV32 (docs/design/translator-rv32.md): NTL's 64-bit integer operations on pairs of 32-bit registers, and one lemma per
+   operation, against rv32Spec.
+
+   A VM value v lives in a pair (l, h): l holds its low 32 bits and h its high 32. Two pairs are the same pair or share no register,
+   so the only aliasing an operation meets is a destination equal to a source, and each sequence reads a source before it writes the
+   half that could alias it. The scratch registers are ra, t0, t1 and t2 (x1, x5, x6, x7); no pair uses them or x0.
+
+   Each lemma: the code, run from a state whose source pairs hold a and b, ends with the destination pair holding what alu_eval (or
+   ext_eval, or Li's sign extension) gives, every other register but the scratch ones as it was, the memory as it was, and the pc after
+   the code. *)
+Theory rv32Ops
+Ancestors
+  machine rv32Spec
+Libs
+  wordsLib blastLib
+
+(* ---- Straight-line code ---- *)
+
+Definition code_at_def:
+  code_at m a [] = T /\
+  code_at m a (i :: is) = (word_at m a (rv32_enc i) /\ code_at m (a + 4w) is)
+End
+
+Definition rv32_seq_def:
+  rv32_seq [] t = SOME t /\
+  rv32_seq (i :: is) t = case rv32_exec i t of NONE => NONE | SOME t' => rv32_seq is t'
+End
+
+(* An instruction that goes on to the next and writes no memory. *)
+Definition plain_def:
+  plain (Op _ _ _ _) = T /\ plain (OpImm _ _ _ _) = T /\ plain (Shift _ _ _ _) = T /\ plain (Lui _ _) = T /\
+  plain (Auipc _ _) = T /\ plain (Load _ _ _ _) = T /\
+  plain (Jal _ _) = F /\ plain (Jalr _ _ _) = F /\ plain (Branch _ _ _ _) = F /\ plain (Store _ _ _ _) = F
+End
+
+Theorem exec_plain:
+  plain i /\ rv32_exec i t = SOME t' ==> t'.pc = t.pc + 4w /\ t'.mem = t.mem
+Proof
+  Cases_on `i` >> rw [plain_def, rv32_exec_def, wx_def] >> gvs [wx_def]
+QED
+
+Theorem seq_run:
+  !is t t'.
+    EVERY plain is /\ code_at t.mem t.pc is /\ rv32_seq is t = SOME t' ==>
+    NRC rv32_step (LENGTH is) t t' /\ t'.pc = t.pc + n2w (4 * LENGTH is) /\ t'.mem = t.mem
+Proof
+  Induct >- simp [rv32_seq_def] >>
+  rpt gen_tac >> simp [rv32_seq_def, code_at_def] >> strip_tac >>
+  Cases_on `rv32_exec h t` >> fs [] >>
+  drule_all exec_plain >> strip_tac >>
+  first_x_assum (qspecl_then [`x`, `t'`] mp_tac) >> impl_tac >- gvs [] >> strip_tac >>
+  rpt conj_tac
+  >- (simp [arithmeticTheory.NRC] >> qexists_tac `x` >> simp [rv32_step_def] >> metis_tac [])
+  >- (simp [arithmeticTheory.MULT_SUC, GSYM wordsTheory.word_add_n2w] >> simp [])
+  >> simp []
+QED
+
+Theorem rv32_seq_append:
+  !xs t. rv32_seq (xs ++ ys) t = case rv32_seq xs t of NONE => NONE | SOME t' => rv32_seq ys t'
+Proof
+  Induct >> rw [rv32_seq_def] >> Cases_on `rv32_exec h t` >> simp []
+QED
+
+(* ---- Pairs ---- *)
+
+Definition scratch_def:
+  scratch (r : word5) <=> r = 1w \/ r = 5w \/ r = 6w \/ r = 7w
+End
+
+Definition holds_def:
+  holds t (l, h) (v : word64) <=> rx t l = (31 >< 0) v /\ rx t h = (63 >< 32) v
+End
+
+Definition pr_ok_def:
+  pr_ok ((l : word5), (h : word5)) <=>
+    l <> 0w /\ h <> 0w /\ l <> h /\ l <> 1w /\ l <> 5w /\ l <> 6w /\ l <> 7w /\ h <> 1w /\ h <> 5w /\ h <> 6w /\ h <> 7w
+End
+
+Definition apart_def:
+  apart ((l1 : word5), (h1 : word5)) (l2, h2) <=>
+    (l1 = l2 /\ h1 = h2) \/ (l1 <> l2 /\ l1 <> h2 /\ h1 <> l2 /\ h1 <> h2)
+End
+
+(* What a lemma leaves alone. *)
+Definition kept_def:
+  kept t t' (l, h) <=> t'.mem = t.mem /\ !r. r <> l /\ r <> h /\ ~scratch r ==> rx t' r = rx t r
+End
+
+(* The scratch registers by name. *)
+Overload S1 = ``1w : word5``
+Overload S2 = ``5w : word5``
+Overload S3 = ``6w : word5``
+Overload S4 = ``7w : word5``
+
+Definition mv_def:
+  mv d s = OpImm ADDI d s 0w
+End
+
+(* ---- The sequences ---- *)
+
+Definition add_code_def:
+  add_code (dl, dh) (al, ah) (bl, bh) =
+    [Op ADD S2 al bl; Op SLTU S1 S2 bl; Op ADD dh ah bh; Op ADD dh dh S1; mv dl S2]
+End
+
+Definition sub_code_def:
+  sub_code (dl, dh) (al, ah) (bl, bh) = [Op SLTU S1 al bl; Op SUB dl al bl; Op SUB dh ah bh; Op SUB dh dh S1]
+End
+
+Definition logic_code_def:
+  logic_code f (dl, dh) (al, ah) (bl, bh) = [Op f dl al bl; Op f dh ah bh]
+End
+
+Definition mul_code_def:
+  mul_code (dl, dh) (al, ah) (bl, bh) =
+    [Op MUL S1 al bh; Op MUL S2 ah bl; Op ADD S1 S1 S2; Op MULHU S2 al bl; Op ADD S1 S1 S2; Op MUL dl al bl; mv dh S1]
+End
+
+(* S4 := all ones when bit 5 of the shift is set, else 0. *)
+Definition mask5_code_def:
+  mask5_code bl = [Shift SLLI S4 bl 26w; Shift SRAI S4 S4 31w]
+End
+
+(* x := m ? y : x is x ?? ((x ?? y) && m), through S3. *)
+Definition shl_code_def:
+  shl_code (dl, dh) (al, ah) (bl, bh : word5) =
+    [Op SLL S1 al bl; Op SLL S2 ah bl; Shift SRLI S3 al 1w; OpImm XORI S4 bl 0xFFFw; Op SRL S3 S3 S4; Op OR S2 S2 S3] ++
+    mask5_code bl ++
+    [Op XOR S3 S2 S1; Op AND S3 S3 S4; Op XOR dh S2 S3; Op AND S3 S1 S4; Op XOR dl S1 S3]
+End
+
+Definition shr_code_def:
+  shr_code (dl, dh) (al, ah) (bl, bh : word5) =
+    [Op SRL S1 ah bl; Op SRL S2 al bl; Shift SLLI S3 ah 1w; OpImm XORI S4 bl 0xFFFw; Op SLL S3 S3 S4; Op OR S2 S2 S3] ++
+    mask5_code bl ++
+    [Op XOR S3 S2 S1; Op AND S3 S3 S4; Op XOR dl S2 S3; Op AND S3 S1 S4; Op XOR dh S1 S3]
+End
+
+Definition sra_code_def:
+  sra_code (dl, dh) (al, ah) (bl, bh : word5) =
+    [Op SRA S1 ah bl; Op SRL S2 al bl; Shift SLLI S3 ah 1w; OpImm XORI S4 bl 0xFFFw; Op SLL S3 S3 S4; Op OR S2 S2 S3] ++
+    mask5_code bl ++
+    [Op XOR S3 S2 S1; Op AND S3 S3 S4; Op XOR dl S2 S3;
+     Shift SRAI S3 ah 31w; Op XOR S3 S3 S1; Op AND S3 S3 S4; Op XOR dh S1 S3]
+End
+
+Definition cmp_code_def:
+  cmp_code f (dl, dh) (al, ah) (bl, bh) =
+    [Op f S1 ah bh; Op SLTU S2 al bl; Op XOR S3 ah bh; OpImm SLTIU S3 S3 1w; Op AND S2 S2 S3; Op OR dl S1 S2; mv dh 0w]
+End
+
+Definition eq_code_def:
+  eq_code (dl, dh) (al, ah) (bl, bh) =
+    [Op XOR S1 ah bh; Op XOR S2 al bl; Op OR S1 S1 S2; OpImm SLTIU dl S1 1w; mv dh 0w]
+End
+
+Definition mov_code_def:
+  mov_code (dl, dh) (bl, bh) = [mv dl bl; mv dh bh]
+End
+
+Definition ext_code_def:
+  ext_code Sext8 (dl, dh) (bl, bh : word5) = [Shift SLLI dl bl 24w; Shift SRAI dl dl 24w; Shift SRAI dh dl 31w] /\
+  ext_code Sext16 (dl, dh) (bl, bh) = [Shift SLLI dl bl 16w; Shift SRAI dl dl 16w; Shift SRAI dh dl 31w] /\
+  ext_code Sext32 (dl, dh) (bl, bh) = [mv dl bl; Shift SRAI dh dl 31w] /\
+  ext_code Zext32 (dl, dh) (bl, bh) = [mv dl bl; mv dh 0w]
+End
+
+(* lui then addi: the addi's immediate is sign-extended, so the upper part makes up for it. *)
+Definition li_code_def:
+  li_code (dl, dh) (imm : word32) =
+    [Lui dl ((31 >< 12) (imm - sw2sw ((11 >< 0) imm : word12))); OpImm ADDI dl dl ((11 >< 0) imm); Shift SRAI dh dl 31w]
+End
+
+(* ---- The 64-bit facts each sequence rests on ---- *)
+
+Theorem shamt_and[local]:
+  !b : word32. shamt b = w2n (b && 31w)
+Proof
+  gen_tac >>
+  `b && 31w = n2w (w2n b MOD 32) : word32`
+    by (`b && 31w = n2w (w2n b) && n2w (2 ** 5 - 1) : word32` by simp [] >> pop_assum SUBST1_TAC >>
+        rewrite_tac [wordsTheory.WORD_AND_EXP_SUB1] >> simp []) >>
+  `w2n b MOD 32 < 32` by simp [] >>
+  asm_rewrite_tac [shamt_def, wordsTheory.w2n_n2w] >> simp []
+QED
+
+Theorem mod64_and[local]:
+  !b : word64. w2n b MOD 64 = w2n (b && 63w)
+Proof
+  gen_tac >>
+  `b && 63w = n2w (w2n b MOD 64) : word64`
+    by (`b && 63w = n2w (w2n b) && n2w (2 ** 6 - 1) : word64` by simp [] >> pop_assum SUBST1_TAC >>
+        rewrite_tac [wordsTheory.WORD_AND_EXP_SUB1] >> simp []) >>
+  `w2n b MOD 64 < 64` by simp [] >>
+  asm_rewrite_tac [shamt_def, wordsTheory.w2n_n2w] >> simp []
+QED
+
+Theorem sh5[local]:
+  !w : word5. w2n w = w2n (w2w w : word32)
+Proof
+  simp [wordsTheory.w2n_w2w]
+QED
+
+val bv_rw = [shamt_and, mod64_and, GSYM wordsTheory.word_lsl_bv_def, GSYM wordsTheory.word_lsr_bv_def,
+             GSYM wordsTheory.word_asr_bv_def];
+
+(* ---- Multiplication, through the naturals ---- *)
+
+Theorem lo_n2w[local]:
+  !n. (31 >< 0) (n2w n : word64) : word32 = n2w n
+Proof
+  rw [wordsTheory.word_extract_n2w, bitTheory.BITS_THM, wordsTheory.n2w_11]
+QED
+
+Theorem hi_n2w[local]:
+  !n. (63 >< 32) (n2w n : word64) : word32 = n2w (n DIV 2 ** 32)
+Proof
+  rw [wordsTheory.word_extract_n2w, bitTheory.BITS_THM, wordsTheory.n2w_11]
+QED
+
+Theorem half_split[local]:
+  !a : word64. w2n a = w2n ((63 >< 32) a : word32) * 2 ** 32 + w2n ((31 >< 0) a : word32)
+Proof
+  Cases >> rewrite_tac [lo_n2w, hi_n2w, wordsTheory.w2n_n2w] >> fs [] >>
+  `n DIV 4294967296 < 4294967296` by fs [arithmeticTheory.DIV_LT_X] >>
+  asm_simp_tac std_ss [arithmeticTheory.LESS_MOD] >>
+  qspec_then `n` strip_assume_tac (MATCH_MP arithmeticTheory.DIVISION (DECIDE ``0 < 4294967296n``)) >> decide_tac
+QED
+
+Theorem poly[local]:
+  !h1 l1 h2 l2 k : num. (h1 * k + l1) * (h2 * k + l2) = (h1 * h2 * k + l1 * h2 + h1 * l2) * k + l1 * l2
+Proof
+  rpt gen_tac >> rewrite_tac [arithmeticTheory.LEFT_ADD_DISTRIB, arithmeticTheory.RIGHT_ADD_DISTRIB] >>
+  simp_tac bool_ss [AC arithmeticTheory.MULT_ASSOC arithmeticTheory.MULT_COMM] >>
+  simp_tac bool_ss [AC arithmeticTheory.ADD_ASSOC arithmeticTheory.ADD_COMM]
+QED
+
+Theorem two32[local]:
+  n2w (2 ** 32) = 0w : word32
+Proof
+  EVAL_TAC
+QED
+
+(* The carry out of a 32-bit sum, through the naturals: the bit-blaster does not finish on a 64-bit sum against its halves. *)
+Theorem carry32[local]:
+  !x y : word32. n2w ((w2n x + w2n y) DIV 2 ** 32) : word32 = if x + y <+ y then 1w else 0w
+Proof
+  Cases >> Cases >> fs [wordsTheory.WORD_LO, wordsTheory.word_add_n2w, wordsTheory.w2n_n2w, arithmeticTheory.LESS_MOD] >>
+  Cases_on `n + n' < 4294967296`
+  >- simp [arithmeticTheory.LESS_DIV_EQ_ZERO, arithmeticTheory.LESS_MOD] >>
+  `(n + n') DIV 4294967296 = 1` by (irule arithmeticTheory.DIV_UNIQUE >> qexists_tac `n + n' - 4294967296` >> decide_tac) >>
+  `(n + n') MOD 4294967296 = n + n' - 4294967296` by (irule arithmeticTheory.MOD_UNIQUE >> qexists_tac `1` >> decide_tac) >>
+  `n + n' - 4294967296 < n'` by decide_tac >>
+  asm_simp_tac std_ss []
+QED
+
+Theorem add_fact[local]:
+  !a b : word64.
+    (31 >< 0) (a + b) : word32 = (31 >< 0) a + (31 >< 0) b /\
+    (63 >< 32) (a + b) : word32 =
+      (63 >< 32) a + (63 >< 32) b + (if (31 >< 0) a + (31 >< 0) b <+ ((31 >< 0) b : word32) then 1w else 0w)
+Proof
+  rpt gen_tac >>
+  qabbrev_tac `al = (31 >< 0) a : word32` >> qabbrev_tac `ah = (63 >< 32) a : word32` >>
+  qabbrev_tac `bl = (31 >< 0) b : word32` >> qabbrev_tac `bh = (63 >< 32) b : word32` >>
+  `w2n a = w2n ah * 2 ** 32 + w2n al /\ w2n b = w2n bh * 2 ** 32 + w2n bl`
+    by (unabbrev_all_tac >> rewrite_tac [half_split]) >>
+  `w2n a + w2n b = (w2n ah + w2n bh) * 2 ** 32 + (w2n al + w2n bl)`
+    by (asm_rewrite_tac [] >> simp [arithmeticTheory.RIGHT_ADD_DISTRIB]) >>
+  `a + b = n2w (w2n a + w2n b)` by rewrite_tac [wordsTheory.word_add_def] >>
+  pop_assum SUBST1_TAC >> qpat_x_assum `w2n a + w2n b = _` SUBST1_TAC >> rewrite_tac [lo_n2w, hi_n2w] >>
+  `(0:num) < 2 ** 32` by simp [] >>
+  rewrite_tac [MATCH_MP arithmeticTheory.ADD_DIV_ADD_DIV (ASSUME ``(0:num) < 2 ** 32``)] >>
+  rewrite_tac [GSYM wordsTheory.word_add_n2w, GSYM wordsTheory.word_mul_n2w, wordsTheory.n2w_w2n, two32,
+               wordsTheory.WORD_MULT_CLAUSES, wordsTheory.WORD_ADD_0, carry32]
+QED
+
+Theorem sub_fact[local]:
+  !a b : word64.
+    (31 >< 0) (a - b) : word32 = (31 >< 0) a - (31 >< 0) b /\
+    (63 >< 32) (a - b) : word32 =
+      (63 >< 32) a - (63 >< 32) b - (if ((31 >< 0) a : word32) <+ (31 >< 0) b then 1w else 0w)
+Proof
+  rpt gen_tac >> qspecl_then [`a - b`, `b`] mp_tac add_fact >> rewrite_tac [wordsTheory.WORD_SUB_ADD] >> strip_tac >>
+  asm_rewrite_tac [wordsTheory.WORD_ADD_SUB] >> simp []
+QED
+
+Theorem mul_fact[local]:
+  !a b : word64.
+    let al = (31 >< 0) a : word32 ; ah = (63 >< 32) a : word32 ; bl = (31 >< 0) b : word32 ; bh = (63 >< 32) b : word32 in
+    (31 >< 0) (a * b) : word32 = al * bl /\
+    (63 >< 32) (a * b) : word32 = al * bh + ah * bl + n2w ((w2n al * w2n bl) DIV 2 ** 32)
+Proof
+  rpt gen_tac >> simp_tac std_ss [LET_THM] >>
+  qabbrev_tac `al = (31 >< 0) a : word32` >> qabbrev_tac `ah = (63 >< 32) a : word32` >>
+  qabbrev_tac `bl = (31 >< 0) b : word32` >> qabbrev_tac `bh = (63 >< 32) b : word32` >>
+  `w2n a = w2n ah * 2 ** 32 + w2n al /\ w2n b = w2n bh * 2 ** 32 + w2n bl`
+    by (unabbrev_all_tac >> rewrite_tac [half_split]) >>
+  `a * b = n2w (w2n a * w2n b)` by rewrite_tac [wordsTheory.word_mul_def] >>
+  pop_assum SUBST1_TAC >> asm_rewrite_tac [lo_n2w, hi_n2w, poly] >>
+  `(0:num) < 2 ** 32` by simp [] >>
+  rewrite_tac [MATCH_MP arithmeticTheory.ADD_DIV_ADD_DIV (ASSUME ``(0:num) < 2 ** 32``)] >>
+  rewrite_tac [GSYM wordsTheory.word_add_n2w, GSYM wordsTheory.word_mul_n2w, wordsTheory.n2w_w2n, two32,
+               wordsTheory.WORD_MULT_CLAUSES, wordsTheory.WORD_ADD_0] >>
+  simp [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM]
+QED
+
+Theorem mul_fold[local]:
+  !a b : word64.
+    (31 >< 0) (a * b) : word32 = (31 >< 0) a * (31 >< 0) b /\
+    (63 >< 32) (a * b) : word32 =
+      (31 >< 0) a * (63 >< 32) b + (63 >< 32) a * (31 >< 0) b + rop_eval MULHU ((31 >< 0) a) ((31 >< 0) b)
+Proof
+  rewrite_tac [SIMP_RULE std_ss [LET_THM] mul_fact, rop_eval_def, EVAL ``2n ** 32``]
+QED
+
+Theorem logic_fact[local]:
+  !a b : word64.
+    (31 >< 0) (a && b) : word32 = (31 >< 0) a && (31 >< 0) b /\ (63 >< 32) (a && b) : word32 = (63 >< 32) a && (63 >< 32) b /\
+    (31 >< 0) (a || b) : word32 = (31 >< 0) a || (31 >< 0) b /\ (63 >< 32) (a || b) : word32 = (63 >< 32) a || (63 >< 32) b /\
+    (31 >< 0) (a ?? b) : word32 = (31 >< 0) a ?? (31 >< 0) b /\ (63 >< 32) (a ?? b) : word32 = (63 >< 32) a ?? (63 >< 32) b
+Proof
+  BBLAST_TAC
+QED
+
+(* The comparisons on the halves, as booleans: the bit-blaster does not see through a word chosen by an if. *)
+Theorem cmp_bool[local]:
+  !a b : word64.
+    (a <+ b <=> ((63 >< 32) a : word32) <+ (63 >< 32) b \/
+                ((31 >< 0) a : word32) <+ (31 >< 0) b /\ (63 >< 32) a ?? ((63 >< 32) b : word32) <+ 1w) /\
+    (a < b <=> ((63 >< 32) a : word32) < (63 >< 32) b \/
+               ((31 >< 0) a : word32) <+ (31 >< 0) b /\ (63 >< 32) a ?? ((63 >< 32) b : word32) <+ 1w) /\
+    (a = b <=> ((63 >< 32) a ?? (63 >< 32) b) || ((31 >< 0) a ?? ((31 >< 0) b : word32)) <+ 1w)
+Proof
+  BBLAST_TAC
+QED
+
+Theorem b2w_or[local]:
+  !p q r. (if p \/ q /\ r then 1w else 0w : word64) =
+          w2w ((if p then 1w else 0w : word32) || ((if q then 1w else 0w) && (if r then 1w else 0w)))
+Proof
+  Cases >> Cases >> Cases >> EVAL_TAC
+QED
+
+Theorem b2w_one[local]:
+  !p. (if p then 1w else 0w : word64) = w2w (if p then 1w else 0w : word32)
+Proof
+  Cases >> EVAL_TAC
+QED
+
+Theorem cmp_fact[local]:
+  !a b : word64.
+    (if a <+ b then 1w else 0w : word64) =
+      w2w ((if ((63 >< 32) a : word32) <+ (63 >< 32) b then 1w else 0w : word32) ||
+           ((if ((31 >< 0) a : word32) <+ (31 >< 0) b then 1w else 0w) &&
+            (if (63 >< 32) a ?? ((63 >< 32) b : word32) <+ 1w then 1w else 0w))) /\
+    (if a < b then 1w else 0w : word64) =
+      w2w ((if ((63 >< 32) a : word32) < (63 >< 32) b then 1w else 0w : word32) ||
+           ((if ((31 >< 0) a : word32) <+ (31 >< 0) b then 1w else 0w) &&
+            (if (63 >< 32) a ?? ((63 >< 32) b : word32) <+ 1w then 1w else 0w))) /\
+    (if a = b then 1w else 0w : word64) =
+      w2w (if ((63 >< 32) a ?? (63 >< 32) b) || ((31 >< 0) a ?? ((31 >< 0) b : word32)) <+ 1w then 1w else 0w : word32)
+Proof
+  rpt gen_tac >> qspecl_then [`a`, `b`] strip_assume_tac cmp_bool >> asm_rewrite_tac [] >>
+  rpt conj_tac >- rewrite_tac [b2w_or] >- rewrite_tac [b2w_or] >> rewrite_tac [b2w_one]
+QED
+
+Theorem pair_w2w[local]:
+  !x : word32. (31 >< 0) (w2w x : word64) = x /\ (63 >< 32) (w2w x : word64) = 0w : word32
+Proof
+  BBLAST_TAC
+QED
+
+(* The shifts: the halves shifted by b mod 32, the bits crossing over shifted by 1 and then by ~b (31 - b mod 32), and the halves
+   chosen by bit 5 of b. *)
+Theorem shl_fact[local]:
+  !a : word64 b : word32.
+    let s = b && 31w ; m = (b << 26) >> 31 ;
+        l2 = (31 >< 0) a <<~ s ; h2 = ((63 >< 32) a <<~ s) || ((((31 >< 0) a : word32) >>> 1) >>>~ (~b && 31w)) in
+    (31 >< 0) (a <<~ (w2w b && 63w)) : word32 = l2 ?? (l2 && m) /\
+    (63 >< 32) (a <<~ (w2w b && 63w)) : word32 = h2 ?? ((h2 ?? l2) && m)
+Proof
+  simp_tac std_ss [LET_THM] >> BBLAST_TAC
+QED
+
+Theorem shr_fact[local]:
+  !a : word64 b : word32.
+    let s = b && 31w ; m = (b << 26) >> 31 ;
+        h2 = (63 >< 32) a >>>~ s ; l2 = ((31 >< 0) a >>>~ s) || ((((63 >< 32) a : word32) << 1) <<~ (~b && 31w)) in
+    (31 >< 0) (a >>>~ (w2w b && 63w)) : word32 = l2 ?? ((l2 ?? h2) && m) /\
+    (63 >< 32) (a >>>~ (w2w b && 63w)) : word32 = h2 ?? (h2 && m)
+Proof
+  simp_tac std_ss [LET_THM] >> BBLAST_TAC
+QED
+
+Theorem sra_fact[local]:
+  !a : word64 b : word32.
+    let s = b && 31w ; m = (b << 26) >> 31 ;
+        h2 = (63 >< 32) a >>~ s ; l2 = ((31 >< 0) a >>>~ s) || ((((63 >< 32) a : word32) << 1) <<~ (~b && 31w)) in
+    (31 >< 0) (a >>~ (w2w b && 63w)) : word32 = l2 ?? ((l2 ?? h2) && m) /\
+    (63 >< 32) (a >>~ (w2w b && 63w)) : word32 = h2 ?? ((((63 >< 32) a >> 31) ?? h2) && m)
+Proof
+  simp_tac std_ss [LET_THM] >> BBLAST_TAC
+QED
+
+(* The low 6 bits of a 64-bit value are those of its low half. *)
+Theorem low6[local]:
+  !b : word64. b && 63w = w2w ((31 >< 0) b : word32) && 63w
+Proof
+  BBLAST_TAC
+QED
+
+(* The simplifier joins a shift by 1 and a shift by a register into one shift by a sum, which the bit-blaster does not take; these
+   split it again. *)
+Theorem lsr_split[local]:
+  !x : word32 w : word32. x >>> (w2n w + 1) = (x >>> 1) >>>~ w
+Proof
+  simp [wordsTheory.word_lsr_bv_def, wordsTheory.LSR_ADD]
+QED
+
+Theorem lsl_split[local]:
+  !x : word32 w : word32. x << (w2n w + 1) = (x << 1) <<~ w
+Proof
+  simp [wordsTheory.word_lsl_bv_def, wordsTheory.LSL_ADD]
+QED
+
+(* ---- Running a sequence ---- *)
+
+(* MULHU stays folded: unfolded, the simplifier does not finish on the square of a register. *)
+val rop_rw = filter (fn th => not (can (find_term (same_const ``MULHU``)) (concl th))) (BODY_CONJUNCTS rop_eval_def);
+
+val seq_rw = [rv32_seq_def, rv32_exec_def, wx_def, rx_def, rv32_seq_append, mv_def, mask5_code_def] @ rop_rw @ [iop_eval_def,
+              shop_eval_def, combinTheory.APPLY_UPDATE_THM, holds_def, kept_def, scratch_def];
+
+(* The pair facts in the form the simplifier uses: registers named, distinct, and apart. *)
+fun pairs_tac (g as (asl, _)) =
+  (fs [pr_ok_def, apart_def] >> rpt (qpat_x_assum `_ \/ _` strip_assume_tac) >> gvs []) g;
+
+(* The sources' halves as the registers that hold them, so that a fact about the 64-bit value meets the registers the code read. *)
+fun op_tac facts =
+  rpt strip_tac >> pairs_tac >> fs [holds_def, rx_def] >>
+  rpt (qpat_x_assum `t.x _ = _` (assume_tac o SYM)) >>
+  simp (seq_rw @ facts) >> rw [] >> gvs [] >> rw [] >> gvs [];
+
+(* The bit-blaster with the cases the simplifier split on: every assumption that does not mention the state, moved into the goal. *)
+fun asm_blast g =
+  (rpt (first_x_assum (fn th => if free_in ``t : rv32`` (concl th) then NO_TAC else mp_tac th)) >> BBLAST_TAC) g;
+
+(* ---- The lemmas ---- *)
+
+Theorem add_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (add_code d a b) t = SOME t' /\ holds t' d (alu_eval Add x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> simp [add_code_def, alu_eval_def, add_fact] >> op_tac [add_fact]
+QED
+
+Theorem sub_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (sub_code d a b) t = SOME t' /\ holds t' d (alu_eval Sub x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> simp [sub_code_def, alu_eval_def, sub_fact] >> op_tac [sub_fact, SIMP_RULE (srw_ss()) [] sub_fact]
+QED
+
+Definition logic_op_def:
+  logic_op And = SOME AND /\ logic_op Or = SOME OR /\ logic_op Xor = SOME XOR /\ logic_op _ = NONE
+End
+
+Theorem logic_correct:
+  logic_op f = SOME g /\
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (logic_code g d a b) t = SOME t' /\ holds t' d (alu_eval f x y) /\ kept t t' d
+Proof
+  Cases_on `f` >> simp [logic_op_def] >> strip_tac >> gvs [] >>
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> simp [logic_code_def, alu_eval_def, logic_fact] >> op_tac [logic_fact]
+QED
+
+Theorem mul_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (mul_code d a b) t = SOME t' /\ holds t' d (alu_eval Mul x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >>
+  simp [mul_code_def, alu_eval_def, mul_fold] >> op_tac [mul_fold] >>
+  simp [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM]
+QED
+
+Theorem cmp_correct:
+  (f = Ltu /\ g = SLTU \/ f = Slt /\ g = SLT) /\
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (cmp_code g d a b) t = SOME t' /\ holds t' d (alu_eval f x y) /\ kept t t' d
+Proof
+  strip_tac >> gvs [] >>
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >>
+  simp [cmp_code_def, alu_eval_def, cmp_fact, pair_w2w] >> op_tac [cmp_fact, pair_w2w]
+QED
+
+Theorem eq_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (eq_code d a b) t = SOME t' /\ holds t' d (alu_eval Eq x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >>
+  simp [eq_code_def, alu_eval_def, cmp_fact, pair_w2w] >> op_tac [cmp_fact, pair_w2w]
+QED
+
+Theorem shl_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (shl_code d a b) t = SOME t' /\ holds t' d (alu_eval Shl x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >>
+  simp ([shl_code_def, alu_eval_def] @ bv_rw) >> once_rewrite_tac [low6] >>
+  simp [SIMP_RULE std_ss [LET_THM] shl_fact] >> op_tac [] >> simp (sh5 :: bv_rw) >> rewrite_tac [lsr_split, lsl_split] >> rpt (qpat_x_assum `(_ >< _) _ = (_ >< _) _` mp_tac) >> BBLAST_TAC
+QED
+
+Theorem shr_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (shr_code d a b) t = SOME t' /\ holds t' d (alu_eval Shr x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >>
+  simp ([shr_code_def, alu_eval_def] @ bv_rw) >> once_rewrite_tac [low6] >>
+  simp [SIMP_RULE std_ss [LET_THM] shr_fact] >> op_tac [] >> simp (sh5 :: bv_rw) >> rewrite_tac [lsr_split, lsl_split] >> rpt (qpat_x_assum `(_ >< _) _ = (_ >< _) _` mp_tac) >> BBLAST_TAC
+QED
+
+Theorem sra_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (sra_code d a b) t = SOME t' /\ holds t' d (alu_eval Sra x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >>
+  simp ([sra_code_def, alu_eval_def] @ bv_rw) >> once_rewrite_tac [low6] >>
+  simp [SIMP_RULE std_ss [LET_THM] sra_fact] >> op_tac [] >> simp (sh5 :: bv_rw) >> rewrite_tac [lsr_split, lsl_split] >> rpt (qpat_x_assum `(_ >< _) _ = (_ >< _) _` mp_tac) >> BBLAST_TAC
+QED
+
+Theorem mov_correct:
+  pr_ok d /\ pr_ok b /\ apart d b /\ holds t b y ==>
+  ?t'. rv32_seq (mov_code d b) t = SOME t' /\ holds t' d y /\ kept t t' d
+Proof
+  PairCases_on `b` >> PairCases_on `d` >> simp [mov_code_def] >> op_tac []
+QED
+
+Theorem ext_correct:
+  pr_ok d /\ pr_ok b /\ apart d b /\ holds t b y ==>
+  ?t'. rv32_seq (ext_code f d b) t = SOME t' /\ holds t' d (ext_eval f y) /\ kept t t' d
+Proof
+  PairCases_on `b` >> PairCases_on `d` >> Cases_on `f` >> simp [ext_code_def, ext_eval_def] >> op_tac [] >> asm_blast
+QED
+
+Theorem li_correct:
+  pr_ok d ==>
+  ?t'. rv32_seq (li_code d imm) t = SOME t' /\ holds t' d (sw2sw imm) /\ kept t t' d
+Proof
+  PairCases_on `d` >> simp [li_code_def] >> op_tac [] >> asm_blast
+QED
+
+(* Every sequence above is plain, so it runs as steps of the machine. *)
+Theorem codes_plain:
+  EVERY plain (add_code d a b) /\ EVERY plain (sub_code d a b) /\ EVERY plain (logic_code g d a b) /\
+  EVERY plain (mul_code d a b) /\ EVERY plain (cmp_code g d a b) /\ EVERY plain (eq_code d a b) /\
+  EVERY plain (shl_code d a b) /\ EVERY plain (shr_code d a b) /\ EVERY plain (sra_code d a b) /\
+  EVERY plain (mov_code d b) /\ EVERY plain (ext_code f d b) /\ EVERY plain (li_code d imm)
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> Cases_on `f` >>
+  simp [add_code_def, sub_code_def, logic_code_def, mul_code_def, cmp_code_def, eq_code_def, shl_code_def, shr_code_def,
+        sra_code_def, mov_code_def, ext_code_def, li_code_def, mask5_code_def, mv_def, plain_def]
+QED

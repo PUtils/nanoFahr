@@ -1,0 +1,2 @@
+INCLUDES = ../.. .. $(HOLDIR)/examples/l3-machine-code/riscv/step $(HOLDIR)/examples/l3-machine-code/riscv/model $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point
+HOLHEAP = $(HOLDIR)/examples/l3-machine-code/riscv/step/riscv-heap

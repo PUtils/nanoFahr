@@ -1,0 +1,201 @@
+# Backend RV32: NTL to 32-bit RISC-V directly
+
+A third backend for the translator in [translator.md](translator.md). It takes NTL's blocks to RV32IM machine code, for the
+32-bit RISC-V core of OpenDoctrines' FreeRTOS build (`freertos/`, `BOARD=riscv32-virt`: RV32IMAC, `-mabi=ilp32`, QEMU's `virt`
+machine, RAM at 0x80000000). CakeML targets only 64-bit RISC-V, so backend A cannot reach this core, and it needs its own backend.
+
+It follows backend B (`hol/tr/a64`) layer for layer: the lowering is a HOL function to instructions, there is one lemma per lowering,
+then a block lemma and a run theorem. It differs from B in two ways. NTL's registers are 64 bits wide and the core's are 32, so each
+VM register is a pair of machine registers. And no interpreter runs on the board to hand over to (below). NTL itself does not change.
+
+## The machine it is proved against
+
+**Model.** The theorem is against HOL4's L3 RISC-V model (`examples/l3-machine-code/riscv` in the pinned HOL), the same model
+CakeML's riscv target is proved against. With `mcpuid.ArchBase = 0` (`in32BitMode`) it decodes RV32: the RV64-only instructions are
+illegal, and so are shifts by 32 or more. It is still a 64-bit machine, though:
+
+- Registers, the pc and addresses stay 64 bits wide, and results are not cut to 32 bits.
+- On the low 32 bits it agrees with RV32 for these, whatever the upper bits hold:
+  - `add`, `sub`, `addi`, `and`, `or`, `xor`, `andi`, `ori`, `xori`, `sll`, `slli`, `mul`, `lui`;
+  - the compares, the branches, `srl`, `sra`, `srli`, `srai`, `mulh`, `mulhu`, `mulhsu` and `divu`;
+  - the loads, and what a store writes.
+- `div`, `rem` and `remu` divide whole 64-bit registers, and test all 64 bits for zero.
+- A load, a store or a `jalr` adds 64-bit registers to form its address, and memory is indexed by 64-bit addresses.
+- The pc does not wrap at 2^32.
+
+The model's step and program-logic libraries are written for RV64. `riscv_progLib` fixes `ArchBase = 2`, and `riscv_stepLib` has no
+32-bit theorems for `lbu` and `lhu`. So the step theorems here are derived again, with `ArchBase = 0`.
+
+**Canonical form.** A 64-bit value is canonical when it is the sign extension of its low 32 bits. The relation between an RV32 state
+and a model state (`rv32_rel`) asks:
+
+- the model's pc is the canonical form of the RV32 pc;
+- RV32 address a is the model's byte at the canonical form of a;
+- each register holds its RV32 value in its low 32 bits.
+
+A register only has to be canonical where the model reads its upper bits: as an address, or as an operand of `div`, `rem` or
+`remu`. The backend arranges that as follows:
+
+- `srai rd, rs, 0` makes a register canonical, and `srli rd, rs, 0` zero-extends it (for `remu`). On an RV32 core both are moves,
+  so they cost an instruction and change nothing. On the model they set the upper bits. Divisions are rare and slow, and the move
+  goes only before them.
+- The board's RAM, at 0x80000000, has canonical addresses 0xFFFFFFFF80000000 and up. The memory base comes from `lui` or a load,
+  and both sign-extend, so it is canonical.
+- Base plus offset stays canonical when the sum does not cross 2^31, and it does not when both ends of the access lie in RAM. The
+  bounds check has shown that before the access.
+- The pc moves in steps of 4 inside the code, which lies in RAM, so it stays canonical.
+- `jalr` jumps only to targets formed the same way: the table base plus an entry.
+
+**The trusted part.** RV32 itself is written out in `rv32SpecScript.sml`, from the unprivileged specification (version 20191213,
+chapters 2 and 7). It covers only the instructions the backend emits: the state, the encoding and `rv32_exec`, under 300 lines.
+`rv32L3Script.sml` proves, instruction by instruction, that on a state in `rv32_rel`, L3's `NextRISCV` in 32-bit mode and
+`rv32_exec` agree: the result is again in `rv32_rel`, and canonical where it must be. The backend's own lemmas are about
+`rv32_exec`, and the run theorem is carried to L3 through these. What is trusted is therefore L3, as for every other backend, and
+the short specification that L3 is checked against. No argument outside HOL is needed.
+
+`rv32_exec` gives `NONE` for a transfer to an address that is not a multiple of 4, and for a load or store that is not naturally
+aligned. The specification lets an execution environment trap on either, and the backend emits neither. Compressed instructions are
+never emitted, so an RV32IMAC core runs the code as an RV32IM core would.
+
+## Registers
+
+The function is called from C under the ILP32 calling convention. x0 is zero, sp the stack, and gp and tp belong to the C runtime
+and are never touched. That leaves 28 registers:
+
+| What | RV32 | Why there |
+|---|---|---|
+| r0 to r5, each as (low, high) | s0, s1, s2 to s11 (x8, x9, x18 to x27) | callee-saved: they survive a call to the host shim |
+| r6, r7 | a4 to a7 (x14 to x17) | caller-saved: written to the register block before any call anyway |
+| r8 to r15 | the register block in memory | there are not 32 registers for 16 pairs |
+| control block k | a0 (x10) | the argument |
+| memory base | a1 (x11) | |
+| fuel, low 32 bits | a2 (x12) | the high 32 bits stay in the control block |
+| memory size | a3 (x13) | the bounds check compares with it |
+| operand pairs for r8 to r15 | t3, t4 and t5, t6 (x28 to x31) | a spilled operand is loaded here and a spilled result is built here |
+| scratch | ra, t0, t1, t2 (x1, x5 to x7) | never live across an operation; ra is saved on entry |
+
+r0 to r7 are the eight resident registers to begin with, since a host call reads r1 to r5 and writes r0 and r1. A later step can
+choose the eight per program, by how often each is used. The lowering takes any pairs, and the choice is a parameter of the
+theorem, as B's block bounds are.
+
+## 64-bit values in 32-bit registers
+
+A VM value v lives as `lo = (31 >< 0) v` and `hi = (63 >< 32) v`. In the register block, register j is the 8 bytes at
+`regs + 8j`, little-endian, so `lo` is at `+8j` and `hi` at `+8j+4`, and the block is laid out as vm.pnk lays it out.
+
+Each operation is a fixed sequence on pairs. Two VM registers are either the same pair or disjoint pairs, so the only aliasing is a
+destination equal to a source, and every sequence below reads a source before it writes the destination half that could alias it.
+S1 to S4 are the scratch registers.
+
+| NTL | RV32 | Instructions |
+|---|---|---|
+| `add` | `add S2, al, bl; sltu S1, S2, bl; add dh, ah, bh; add dh, dh, S1; mv dl, S2` | 5 |
+| `sub` | `sltu S1, al, bl; sub dl, al, bl; sub dh, ah, bh; sub dh, dh, S1` | 4 |
+| `and`, `or`, `xor` | the operation on each half | 2 |
+| `mul` | `mul S1, al, bh; mul S2, ah, bl; add S1, S1, S2; mulhu S2, al, bl; add S1, S1, S2; mul dl, al, bl; mv dh, S1` | 7 |
+| `shl`, `shr`, `sra` | both halves shifted by `b mod 32`, the bits crossing between halves by `srli 1` then a shift by `~b`, which is 31 − b mod 32 and avoids a shift by 32; then a mask from bit 5 of b (`slli 26; srai 31`) picks the halves for a shift of 32 or more without a branch | 14 |
+| `ltu`, `slt` | `sltu` / `slt` of the high halves, `sltu` of the low halves, equality of the high halves, combined; `dh` := 0 | 7 |
+| `eq` | `xor` each half, `or`, `seqz`; `dh` := 0 | 5 |
+| `mulhu` | the four 32 × 32 products with their carries | about 20 |
+| `cadd`, `csub`, `cmul` | the operation, then the overflow and `undefined_word` tests on the pairs | later |
+| `NLi` | `lui` and `addi` for the low half; `srai dh, dl, 31` | 2 or 3 |
+| `NMov` | two `mv` | 2 |
+| `NExt` | `slli` and `srai` by 24 or 16 for `sext8` and `sext16`, `mv` for `sext32`, then `srai dh, dl, 31`; `mv` and `dh` := 0 for `zext32` | 2 or 3 |
+| `NDivu`, `NRemu`, `NDivs`, `NRems` | `divu` / `remu` when both high halves are 0 (canonicalised first); otherwise a shift-and-subtract loop of 64 rounds; for the signed ones, magnitudes and the sign fixed after | later |
+
+A spilled operand is first loaded with two `lw` into its operand pair, and a spilled destination is stored with two `sw`. Their
+addresses are `k`'s register block, which is word-aligned.
+
+**Addresses.** `exec` forms `r b + sw2sw imm` in 64 bits and checks `ea + n <= mem_size`. Here that is the 64-bit `add` above,
+with the immediate as a pair, then `bnez` on the high half to the trap, then a check of `lo + n` against `mem_size` in a3. The access
+is at `a1 + lo`. NTL allows any alignment, while RV32 cores may trap on a misaligned access, and the specification says nothing about
+one (`NONE`). So an access of 2, 4 or 8 bytes tests its alignment: an aligned one is `lh`/`lw`, and the rest are bytes put together.
+For 8 bytes, that is two `lw`.
+
+**Fuel.** NTL's fuel is a number below 2^64, and here it is a pair: the low word in a2, the high word in the control block. A block's
+charge c is `sltiu S1, a2, c; bnez S1, slow; addi a2, a2, -c`. The slow path borrows 2^32 from the high word, if it is not 0, and
+returns to the charge. Otherwise it runs the block's instructions one at a time (below) and stops out of fuel exactly where `step`
+does.
+
+## Calling convention
+
+`nftr-rv32` writes one function per program:
+
+```c
+void NAME(nf_state *k);
+```
+
+It is called from C on the board, with k in a0. The function:
+
+- saves ra and s0 to s11 in a 64-byte frame, which keeps the 16-byte stack alignment ILP32 asks for;
+- loads the pairs, the memory base and size, and the fuel's low word from the control block;
+- runs;
+- writes all of them back and returns.
+
+The control block keeps vm.pnk's layout, so the same C header describes it on both. Every field is an 8-byte little-endian slot:
+
+| Field | Offset |
+|---|---|
+| pc | k + 0 |
+| fuel | k + 8 |
+| status | k + 16 |
+| halt value | k + 24 |
+| register block | k + 32 |
+| memory | k + 40 |
+| memory size | k + 48 |
+
+On ILP32 a pointer is the low word of its slot, and the high word is 0.
+
+A host call is a call to a C shim, `nf_host32(k, cap)` with k in a0 and the capability in a1. The resident registers are first
+written to the register block, where the shim finds r1 to r5. After the call, r0 (and r1 for `hostio`) are loaded again. s0 to s11
+survive the call, and r6, r7, k and the fuel are reloaded from the block. Everything a host is refused for (the capability, the
+bounds, `io_cap`) is checked in the code before the call, in `exec`'s order. In the proof the call is one step outside the model,
+whose effect is `host.h_word` or `host.h_bytes`, as CakeML's `targetSem` treats a call to the FFI.
+
+## No interpreter on the board, so no `nf_pk_step`
+
+Backends A and B hand anything unusual to `nf_pk_step`, vm.pnk's proved `vm_step`, compiled by CakeML. That cannot be done here:
+
+- vm.pnk is Pancake over 64-bit words, and CakeML has no RV32 target.
+- OpenDoctrines' FreeRTOS build runs no VM today.
+
+So on this board the translated code is the whole VM, and every case B hands over is handled natively:
+
+| Case | B | RV32 |
+|---|---|---|
+| a block the fuel does not cover | hand over at its first pc | that pc's single-instruction block, charged 1 instruction at a time |
+| `jr` to a pc that starts no block | hand over, then the table | every pc has a block: the table has an entry of its own for each, and the code grows by the single-instruction blocks |
+| `halt`, `trap`, `DivZero`, `MemFault`, `BadPc`, `Illegal` | hand over | write the status, the pc and the registers to the control block and return |
+| the last instruction falling through | hand over | its block traps `BadPc` on itself |
+| host calls | hand over | the shim above |
+| `cadd`, `csub`, `cmul` | hand over | native, with the tests in the table above |
+| floats | hand over | not translated: a program with a float instruction is refused for RV32, until floats have a route |
+
+The run theorem therefore has no hand-over hypothesis like B's `vm_call_ok`, only the host shim's. For floats, the routes are:
+
+- (a) `float.pnk`'s software floats compiled for RV32. That needs a CakeML RV32 target, or Pancake's floats lowered to NTL.
+- (b) A software float library lowered through this backend, proved against `floatOps`.
+
+Neither is part of the first milestones.
+
+The same function runs on the host too, under QEMU user mode (`qemu-riscv32`), with a small C driver. The tests compare its final
+state with `nfrun`'s at every fuel, as `bench/run_a64.sh` does for B.
+
+## The proof
+
+In `hol/tr/rv32/`, B's layers:
+
+1. `rv32SpecScript.sml`: RV32IM as above. `rv32_enc`, `rv32_exec`, `rv32_step`.
+2. `rv32L3Script.sml`: `rv32_rel`, one theorem per instruction, `rv32_l3_*`, and `rv32_l3_seq`, which carries a straight-line
+   run of them to L3. The step theorems come from `riscv_stepLib` with `ArchBase = 0`. So far it covers what the integer
+   operations emit: the register and immediate arithmetic, logic and compares, the shifts by a register and by a constant, `mul`,
+   `mulhu` and `lui`. Loads, stores, branches and jumps come with memory, and `lbu` and `lhu` are derived then.
+3. `rv32OpsScript.sml`: the pair relation, `rv32_seq` for straight-line code, and one lemma per operation on any pairs that satisfy
+   the aliasing rule: the code ends with the pair holding `alu_eval f` of the pairs' values, with the scratch registers changed and
+   nothing else.
+4. Then, as in B: Data (constants, moves, spills, accesses), Check (charge, bounds, zero test, exits), Ins, Block, Emit, Run, and
+   `nftr/` for the program that writes the code.
+
+**First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
+proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or
+oracles. `mulhu`, the checked operations and the divisions come next, then memory.
