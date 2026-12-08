@@ -55,6 +55,7 @@ Definition wl_nop_def:
     | NExt f a b => (~sec a ==> ~sec b)
     | NFUn f a b => (~sec a ==> ~sec b)
     | NAlu f a b c => (~sec a ==> ~sec b /\ ~sec c)
+    | NSel a b c d => (~sec a ==> ~sec b /\ ~sec c /\ ~sec d)
     | NDivu a b c => (~sec a ==> ~sec b /\ ~sec c)
     | NRemu a b c => (~sec a ==> ~sec b /\ ~sec c)
     | NDivs a b c => (~sec a ==> ~sec b /\ ~sec c)
