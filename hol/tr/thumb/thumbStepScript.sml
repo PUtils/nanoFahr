@@ -2,9 +2,9 @@
    that says HOL4's L3 model of ARMv6-M (examples/l3-machine-code/m0) agrees.
 
    tins is the instructions, with their low-register fields; tenc is their 16-bit encoding, as the ARMv6-M manual gives it. tsem is
-   what one does to a small abstract state, tstate: the eight low registers, the memory, the carry flag and the pc. The carry is
+   what one does to a small abstract state, tstate: the eight low registers, r12 (scratch), the memory, the carry flag and the pc. The carry is
    tracked only after an instruction that sets it by an addition (c_ok); the code reads it only then. tstep_correct: from a state
-   tabs relates to ts, NextStateM0 runs the instruction at the pc to a state that tabs relates to tsem i ts, with the high
+   tabs relates to ts, NextStateM0 runs the instruction at the pc to a state that tabs relates to tsem i ts, with the other high
    registers, the stack pointers and the link register as they were. m0_stepLib gives the step theorems, from each instruction's
    bits with its register fields left as variables. *)
 Theory thumbStep
@@ -63,18 +63,18 @@ Definition thumb_ok_def:
     ms.exception = NoException /\ ~ms.AIRCR.ENDIANNESS /\ ~ms.CONTROL.SPSEL /\ aligned 1 (ms.REG RName_PC)
 End
 
-(* Every register but the low ones and the pc is as it was. *)
+(* Every register but the low ones, r12 and the pc is as it was. *)
 Definition tkeep_def:
-  tkeep (ms : m0_state) ms' <=> !r. (!i. r <> lr i) /\ r <> RName_PC ==> ms'.REG r = ms.REG r
+  tkeep (ms : m0_state) ms' <=> !r. (!i. r <> lr i) /\ r <> RName_12 /\ r <> RName_PC ==> ms'.REG r = ms.REG r
 End
 
 Datatype:
-  tstate = <| r : word3 -> word32 ; mem : word32 -> word8 ; c : bool ; c_ok : bool ; pc : word32 |>
+  tstate = <| r : word3 -> word32 ; r12 : word32 ; mem : word32 -> word8 ; c : bool ; c_ok : bool ; pc : word32 |>
 End
 
 Definition tabs_def:
   tabs (ms : m0_state) ts <=>
-    (!i. ms.REG (lr i) = ts.r i) /\ ms.MEM = ts.mem /\ ms.REG RName_PC = ts.pc /\ (ts.c_ok ==> ms.PSR.C = ts.c)
+    (!i. ms.REG (lr i) = ts.r i) /\ ms.REG RName_12 = ts.r12 /\ ms.MEM = ts.mem /\ ms.REG RName_PC = ts.pc /\ (ts.c_ok ==> ms.PSR.C = ts.c)
 End
 
 (* ---- The instructions ---- *)
@@ -105,6 +105,8 @@ Datatype:
        | TLdrb word3 word3 word5
        | TSxth word3 word3              (* sxth rd, rm *)
        | TSxtb word3 word3
+       | TMovToR12 word3                (* mov r12, rm *)
+       | TMovFromR12 word3              (* mov rd, r12 *)
 End
 
 Definition tenc_def:
@@ -132,7 +134,9 @@ Definition tenc_def:
   tenc (TStrb t n i) = (0x7000w || w2w i << 6 || w2w n << 3 || w2w t) /\
   tenc (TLdrb t n i) = (0x7800w || w2w i << 6 || w2w n << 3 || w2w t) /\
   tenc (TSxth d m) = (0xB200w || w2w m << 3 || w2w d) /\
-  tenc (TSxtb d m) = (0xB240w || w2w m << 3 || w2w d)
+  tenc (TSxtb d m) = (0xB240w || w2w m << 3 || w2w d) /\
+  tenc (TMovToR12 m) = (0x4684w || w2w m << 3) /\
+  tenc (TMovFromR12 d) = (0x4660w || w2w d)
 End
 
 (* ---- What each does ---- *)
@@ -184,6 +188,8 @@ Definition tsem_def:
     | TLdrb t n v => tset ts t (w2w (ts.mem (r n + w2w v)))
     | TSxth d m => tset ts d (sw2sw ((15 >< 0) (r m) : word16))
     | TSxtb d m => tset ts d (sw2sw ((7 >< 0) (r m) : word8))
+    | TMovToR12 m => ts with <| r12 := r m ; pc := ts.pc + 2w |>
+    | TMovFromR12 d => tset ts d ts.r12
 End
 
 (* What an instruction asks: a word access on a word, and the carry known when it is read. *)
@@ -262,7 +268,13 @@ Proof
   BBLAST_TAC
 QED
 
-val v2w_rws = [v2w_7, v2w_3, v2w_3b, v2w_5, v2w_8, GSYM lr_def];
+Theorem r12_name[local]:
+  !b (d : word3). R_name b 12w = RName_12 /\ v2w [T; T; F; F] : word4 = 12w /\ (w2w d : word4 = 13w <=> F)
+Proof
+  rw [R_name_def] >> TRY EVAL_TAC >> BBLAST_TAC
+QED
+
+val v2w_rws = [r12_name, v2w_7, v2w_3, v2w_3b, v2w_5, v2w_8, GSYM lr_def];
 val fin_rws = v2w_rws @ [wordsTheory.FST_ADD_WITH_CARRY, wordsTheory.ADD_WITH_CARRY_SUB, LET_THM, tsem_def, tset_def, tadd_def, tcmp_def, tshift_def, combinTheory.APPLY_UPDATE_THM, lr_not, lr_11,
                          mword_def, write_word_def];
 
@@ -325,6 +337,8 @@ val s_strb = step_lemma "STRB (imm)" ``TStrb t n v``;
 val s_ldrb = step_lemma "LDRB (imm)" ``TLdrb t n v``;
 val s_sxth = step_lemma "SXTH" ``TSxth d m``;
 val s_sxtb = step_lemma "SXTB" ``TSxtb d m``;
+val s_movtor12 = step_lemma "MOV" ``TMovToR12 m``;
+val s_movfromr12 = step_lemma "MOV" ``TMovFromR12 d``;
 
 Theorem tstep_correct:
   thumb_ok ms /\ tabs ms ts /\ half_at ts.mem ts.pc (tenc i) /\ tok i ts ==> tpost ms (tsem i ts)
@@ -332,7 +346,7 @@ Proof
   Cases_on `i` >>
   MAP_FIRST MATCH_ACCEPT_TAC
     [s_lsli, s_asri, s_lsri, s_adds, s_subs, s_movi, s_cmpi, s_ands, s_eors, s_lsls, s_lsrs, s_asrs, s_adcs, s_sbcs, s_rsbs, s_cmp,
-     s_orrs, s_muls, s_mvns, s_str, s_ldr, s_strb, s_ldrb, s_sxth, s_sxtb]
+     s_orrs, s_muls, s_mvns, s_str, s_ldr, s_strb, s_ldrb, s_sxth, s_sxtb, s_movtor12, s_movfromr12]
 QED
 
 (* ---- Straight-line code ---- *)

@@ -1,7 +1,7 @@
 # Backend T: NTL to Thumb, for microcontrollers
 
 **Status: proposed; the first step is proved.** `mov`, the extensions and the integer `NAlu` operations other than
-`mulhu` and the checked ones are proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`). Nothing is built yet. The
+the checked ones are proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`). Nothing is built yet. The
 decisions at the end are open.
 
 Backend B ([translator.md](translator.md)) takes NTL straight to Arm64 and is proved against the L3 ARMv8 model. Backend T does
@@ -95,7 +95,7 @@ uint32_t nf_thumb_run(nf_thumb_block *k);   /* returns NF_EXIT_STOP or NF_EXIT_H
 size. On entry the code saves r4 to r11 and lr, loads r6 to r11 from `k`, and goes to the block for `k->pc` through the jump table.
 On exit it stores the fuel and pc back, sets the status for a stop, restores the saved registers and returns.
 
-The helpers that are too long to inline at each use (`mulhu`, the divisions) are proved Thumb functions
+The helpers that are too long to inline at each use (the divisions, and later `mulhu`) are proved Thumb functions
 shared by the whole program. They take x in r0:r1 and y in r2:r3 and return in r0:r1, AAPCS's convention for 64-bit values, and
 use only r0 to r5 and r12. They are never C functions: the run theorem is about Thumb code alone.
 
@@ -115,7 +115,7 @@ Each NTL operation has a fixed lowering, as in backend B. Every one starts with 
 | `shl`, `shr` | four register shifts and two `orrs`, with no branch: a Thumb shift by 32 to 255 gives 0, so the shift by n − 32 or 32 − n that does not apply comes out 0 by itself |
 | `sra` | one compare with 32 and a branch, as an arithmetic shift by 32 or more gives the sign, not 0 |
 | `mul` | three `muls` and a 32×32→64 product by 16-bit halves (ARMv6-M has no `umull`), inline: 24 instructions |
-| `mulhu` | a helper |
+| `mulhu` | inline for now: four 32×32→64 products (22 instructions each, operands reloaded from r7), partial sums kept in r5 and r12; 112 instructions. A shared helper would save the space |
 | `NExt` | `sxtb`, `sxth`, then `asrs r1, r0, #31`; `movs r1, #0` for `zext32` |
 | `NCheck`, `NLoad`, `NStore` | bounds check against r10, then byte by byte (`ldrb`/`strb`): ARMv6-M faults on an unaligned `ldr` or `ldrh`, and a VM address can be any address |
 | `NZero`, divisions | the zero test inline, the division a helper (shift and subtract, 64 rounds) |
@@ -136,7 +136,8 @@ Code size, in bytes, against the 8 bytes an instruction takes in `.nfb`:
 | `ltu`, `slt`, `eq` | 22 to 28 |
 | `shl`, `shr`, `sra` | 30 to 40 |
 | `mul` | 24, and the register-file loads and stores |
-| `mulhu`, divisions | 10 at each use, and the helper once (about 60 to 150 each) |
+| `mulhu` | 112, plus the stores (inline; as a helper, 10 at each use) |
+| divisions | 10 at each use, and the helper once (about 60 to 150 each) |
 | load, store | 14 to 20 at each use, through a helper per width |
 | a block's fuel charge | 4, or 12 when the low word borrows |
 | `jr` table | 2 per pc |
@@ -172,12 +173,12 @@ state:
 | `a64Emit`, `a64Run` | `thumbEmit`, `thumbRun` | the bytes, and the run theorem |
 | `nftr/` | `nftr/` | the program that writes the code out, proved |
 
-The first step, proved, is the integer operations: `mov`, the extensions and the `NAlu` operations other than `mulhu` and the
-checked ones. `thumbLower` holds the register file and the code; `thumbArith`, `thumbCmp`, `thumbShift` and `thumbMul` prove each
+The first step, proved, is the integer operations: `mov`, the extensions and the `NAlu` operations other than the checked
+ones. `thumbLower` holds the register file and the code; `thumbArith`, `thumbCmp`, `thumbShift` and `thumbMul` prove each
 operation on `tsem`'s abstract state; `thumbAlu` gathers them. `alu_thumb_correct` takes the `NAlu` ones to the model (`mov` and
 the extensions are proved on the abstract state, and `truns_correct` takes them there the same way): from a state where the
 register file at r7 holds the VM's registers, the code runs, one `NextStateM0` step per instruction, to a state where the register
-file holds `set_r s a (alu_eval f (s.regs b) (s.regs c))`, the pc is after the code, r6, r7, r8 to r12, the stack pointers and the
+file holds `set_r s a (alu_eval f (s.regs b) (s.regs c))`, the pc is after the code, r6, r7, r8 to r11, the stack pointers and the
 link register are as they were, and no byte of memory outside the register file has changed. The step theorems come from
 `m0_stepLib`, with no oracle and no cheat.
 

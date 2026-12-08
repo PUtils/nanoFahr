@@ -9,7 +9,7 @@ val awc_rws = [awc_fst, awc_carry, pairTheory.FST, pairTheory.SND];
 
 val run_rws = [truns_def, trun_def, tsem_def, tset_def, tadd_def, tcmp_def, tshift_def, tok_def, combinTheory.APPLY_UPDATE_THM,
                LET_THM, ld2_def, st2_def, listTheory.APPEND,
-               listTheory.LENGTH, bin_def, ltu_ops_def, shl_ops_def, shr_ops_def, sra_ops_def, mul_ops_def, mov_tcode_def, code_at_def,
+               listTheory.LENGTH, bin_def, ltu_ops_def, shl_ops_def, shr_ops_def, sra_ops_def, mul_ops_def, umull_ops_def, mulhu_ops_def, mov_tcode_def, code_at_def,
                addr_norm, wordsTheory.word_add_n2w, reg_off, half_write, op_post_def, op_pre_def];
 
 (* BBLAST_TAC is quick on a goal without if-then-else on words, so each condition is split on first.
@@ -32,7 +32,7 @@ fun RUN_CONV c tm =
                    else if same_const f ``truns`` then TRUNS_CONV c tm else NO_CONV tm
   | _ => NO_CONV tm;
 val code_rws = [op_post_def, bin_def, ld2_def, st2_def, listTheory.APPEND, mov_tcode_def, ltu_ops_def, shl_ops_def, shr_ops_def,
-                sra_ops_def, mul_ops_def];
+                sra_ops_def, mul_ops_def, umull_ops_def, mulhu_ops_def];
 fun run_tac (asl, w) =
   CONV_TAC (ONCE_DEPTH_CONV (RUN_CONV (SIMP_CONV run_ss (wordsTheory.n2w_11 :: run_rws @ map ASSUME asl)))) (asl, w);
 
@@ -50,7 +50,7 @@ fun op_tac_v vtac regs =
      aligned 2 (ts.r 7w + n2w (8 * ^t)) /\ aligned 2 (ts.r 7w + n2w (8 * ^t + 4))`
       by (rpt conj_tac >> TRY (full_simp_tac std_ss [thumb_regs_def] >> NO_TAC) >> metis_tac [reg_aligned])) regs >>
   full_simp_tac std_ss [code_at_def, bin_def, listTheory.APPEND, ld2_def, st2_def, mov_tcode_def, ltu_ops_def, shl_ops_def,
-                        shr_ops_def, sra_ops_def, mul_ops_def, addr_norm, wordsTheory.word_add_n2w] >>
+                        shr_ops_def, sra_ops_def, mul_ops_def, umull_ops_def, mulhu_ops_def, addr_norm, wordsTheory.word_add_n2w] >>
   rewrite_tac code_rws >> run_tac >>
   full_simp_tac run_ss (wordsTheory.n2w_11 :: run_rws) >>
   rpt conj_tac >>

@@ -181,17 +181,43 @@ Definition mul_ops_def:
              TLslI 2w 4w 16w; TLsrI 4w 4w 16w; TAdds 0w 0w 2w; TAdcs 1w 4w]
 End
 
+(* The 64-bit product of r0 and r2, low word in r0, high word in r3, from the four products of their 16-bit halves; r1, r2 and r4
+   are scratch, and r5, r6, r7 and r12 are left alone. *)
+Definition umull_ops_def:
+  umull_ops = [TLsrI 3w 0w 16w; TLsrI 4w 2w 16w; TLslI 1w 0w 16w; TLsrI 1w 1w 16w; TLslI 0w 2w 16w; TLsrI 0w 0w 16w;
+               TLslI 2w 1w 0w; TMuls 2w 4w; TMuls 1w 0w; TMuls 0w 3w; TMuls 3w 4w;
+               TAdds 0w 0w 2w; TMovI 4w 0w; TAdcs 4w 4w; TLslI 4w 4w 16w; TAdds 3w 3w 4w;
+               TLsrI 4w 0w 16w; TAdds 3w 3w 4w; TLslI 0w 0w 16w; TAdds 0w 0w 1w; TMovI 4w 0w; TAdcs 3w 4w]
+End
+
+(* The high 64 bits of x * y (registers b and c), from the four 64-bit products of their 32-bit halves, each loaded from the register
+   file when it is needed: xl * yl, of which only the high word C counts; xl * yh = Ah:Al; xh * yl = Bh:Bl; xh * yh = Dh:Dl. The
+   result is D + Ah + Bh + the carries out of C + Al + Bl. r5 and r12 hold what is kept across a product: C; then C + Al and
+   T = Ah + its carry (which does not overflow: Ah is at most 2^32 - 2); then T + Bh + the carry of C + Al + Bl, low word and
+   carry. *)
+Definition mulhu_ops_def:
+  mulhu_ops b c =
+    [TLdr 0w 7w (n2w (2 * b)); TLdr 2w 7w (n2w (2 * c))] ++ umull_ops ++ [TLslI 5w 3w 0w] ++
+    [TLdr 0w 7w (n2w (2 * b)); TLdr 2w 7w (n2w (2 * c + 1))] ++ umull_ops ++
+    [TAdds 0w 0w 5w; TMovI 4w 0w; TAdcs 3w 4w; TMovToR12 0w; TLslI 5w 3w 0w] ++
+    [TLdr 0w 7w (n2w (2 * b + 1)); TLdr 2w 7w (n2w (2 * c))] ++ umull_ops ++
+    [TMovFromR12 1w; TAdds 0w 0w 1w; TAdcs 3w 5w; TMovI 4w 0w; TAdcs 4w 4w; TLslI 5w 3w 0w; TMovToR12 4w] ++
+    [TLdr 0w 7w (n2w (2 * b + 1)); TLdr 2w 7w (n2w (2 * c + 1))] ++ umull_ops ++
+    [TAdds 0w 0w 5w; TMovFromR12 1w; TAdcs 1w 3w]
+End
+
 Definition mov_tcode_def:
   mov_tcode a b = ld2 b 0w 1w ++ st2 a
 End
 
-(* NAlu f a b c. Mulhu and the checked operations come later. *)
+(* NAlu f a b c. The checked operations come later. *)
 Definition alu_tcode_def:
   alu_tcode f a b c =
     case f of
     | Add => SOME (bin a b c [TAdds 0w 0w 2w; TAdcs 1w 3w])
     | Sub => SOME (bin a b c [TSubs 0w 0w 2w; TSbcs 1w 3w])
     | Mul => SOME (bin a b c mul_ops)
+    | Mulhu => SOME (mulhu_ops b c ++ st2 a)
     | And => SOME (bin a b c [TAnds 0w 2w; TAnds 1w 3w])
     | Or => SOME (bin a b c [TOrrs 0w 2w; TOrrs 1w 3w])
     | Xor => SOME (bin a b c [TEors 0w 2w; TEors 1w 3w])
