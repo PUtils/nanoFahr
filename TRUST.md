@@ -114,6 +114,15 @@ proved one and which is recommended.
   ([graphics.md](docs/design/graphics.md#how-much-a-program-trusts-the-gpu)). At the proved level nothing runs on a GPU. At the
   display level a GPU only fills buffers that are shown and never come back to the program. At the compute level a program's
   results rest on the vendor, and its trust report says so. Isolation holds at every level.
+- **Homomorphic execution and its decrypter.** A `crypt {}` protected region lowers its secret operations to an FHE circuit and
+  runs holding ciphertext handles in place of values. That the lowered circuit computes the program, is oblivious, and keeps its
+  noise under the decryption threshold with a bounded run-failure probability is proved in `hol/fhe/`; three things around it are
+  not. The LWE/RLWE parameters are assumed secure — an estimate from the lattice estimator, not a theorem. TFHE-rs is assumed to
+  implement its operations as the host's plaintext model specifies. And the single small decrypter that turns a ciphertext back
+  into plaintext is protected by `reverse{}`'s techniques ([reverse.md](docs/design/reverse.md)) — a key provider, progressive
+  decryption from genuine state, a licence token — which is hardening, not a proof. FHE confines the attack surface to that one
+  component: everything around it holds only ciphertexts, with no key to trace and no plaintext to dump, so the whole is as strong
+  as the decrypter and no stronger.
 
 ## The statements
 
