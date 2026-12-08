@@ -1,6 +1,7 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> Homomorphic execution</h1>
 
-**Status: design, 2026-12-07. The HOL4 circuit language is being started (`hol/fhe/`); nothing else is built. This page says what
+**Status: design, 2026-12-08. The HOL4 circuit language and the range-certificate checker are proved (`hol/fhe/`, stages 1–2),
+and the TFHE-rs costs are measured on one CPU ([hol/fhe/host/](../../hol/fhe/host/RESULTS.md), stage 3). This page says what
 homomorphic execution is for in nanoFahr, compares the schemes with measured numbers, states the honest limits, and gives the
 design and a staged plan. Open points are in [Decisions](#decisions).**
 
@@ -405,14 +406,14 @@ it.
 
 ## Staged plan
 
-Each stage ends in something measured or proved. The heavy, measured work (stage 3) still waits for a go-ahead and a download; the
-HOL4 stages do not.
+Each stage ends in something measured or proved. The heavy, measured work (stage 3) has been run once on an Apple M1 Pro
+([hol/fhe/host/](../../hol/fhe/host/RESULTS.md)); the HOL4 stages do not need a download.
 
 | Stage | What | Ends with |
 |---|---|---|
 | 1 | **(started)** The FHE circuit language and its plaintext semantics in HOL4, `hol/fhe/`: handles with a proved maximum, linear ops, PBS, select; an evaluator; a bound-accounting function proved to over-approximate every value | `circuit_eval` total; `eval_in_bounds` |
 | 2 | The secrecy and range certificate format, and its checker on NTL, for integer operations and public memory; the lowering of one ALU op to a circuit, proved against `exec` | `cert_check_sound`; `lower_alu_correct` for `add`, `sub`, `and`, `or`, `xor` |
-| 3 | A prototype FHE host on TFHE-rs's shortint and integer layers, called from the lowered NTL, on the worked estimate and the four benchmark kernels. Downloads TFHE-rs (a Rust crate and its dependencies): **asked for first** | Measured PBS counts and times on this machine's CPU, ranged against `FheUint64` |
+| 3 | **(measured)** A prototype FHE host on TFHE-rs's shortint and integer layers, on the worked estimate and the four benchmark kernels, with the per-op PBS counts and times on one CPU in [hol/fhe/host/](../../hol/fhe/host/RESULTS.md) | Measured PBS counts and times on this machine's CPU, ranged against `FheUint64` |
 | 4 | The lowering proved in general: lowered NTL under the host's plaintext model equals the original; the obliviousness theorem | `lower_correct`, `lower_oblivious` |
 | 5 | The noise plan: a model in HOL4, the parameter check, the run's failure bound from the loop bounds | `noise_plan_sound` |
 | 6 | The revealing decrypter and its `reverse{}` integration; the "as strong as this component" statement in TRUST.md | A protected region runs and reveals one result end to end |
