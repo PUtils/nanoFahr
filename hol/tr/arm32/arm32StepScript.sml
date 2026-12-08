@@ -256,6 +256,37 @@ val step_bcc_f = step_lemma "step_bcc_f" [true, false] ``(3w : word4, Branch (Br
 val step_bcs_t = step_lemma "step_bcs_t" [false, true] ``(2w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
 val step_bcs_f = step_lemma "step_bcs_f" [true, false] ``(2w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
 
+(* ---- The bounds check: the address b + imm into r12 (low) and r3 (high), then the comparison with a limit ---- *)
+
+val _ = step_lemma "step_mov2_b" [true] ``(^al, Data (Move (F, F, 2w, w2w (b : word8))))``;
+val _ = step_lemma "step_orr2_b8" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 2w, 2w, 0xC00w || w2w (b : word8))))``;
+val _ = step_lemma "step_orr2_b16" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 2w, 2w, 0x800w || w2w (b : word8))))``;
+val _ = step_lemma "step_orr2_b24" [true] ``(^al, Data (ArithLogicImmediate (12w, F, 2w, 2w, 0x400w || w2w (b : word8))))``;
+val _ = step_lemma "step_asr3_2_31" [true] ``(^al, Data (ShiftImmediate (F, F, 3w, 2w, SRType_ASR, 31)))``;
+val _ = dp "step_adds12" 4 true 12 0 2;
+val _ = dp "step_adc3" 5 false 3 1 3;
+val _ = step_lemma "step_cmp3_0" [true] ``(^al, Data (TestCompareImmediate (2w, 3w, 0w)))``;
+fun cmpeq_lim name l =
+  (step_lemma (name ^ "_t") [false, true] ``(0w : word4, Data (TestCompareRegister (2w, 12w, ^(w4 l), SRType_LSL, 0)))``;
+   step_lemma (name ^ "_f") [true, false] ``(0w : word4, Data (TestCompareRegister (2w, 12w, ^(w4 l), SRType_LSL, 0)))``);
+val _ = cmpeq_lim "step_cmpeq12_8" 8;
+val _ = cmpeq_lim "step_cmpeq12_10" 10;
+val _ = cmpeq_lim "step_cmpeq12_11" 11;
+val _ = cmpeq_lim "step_cmpeq12_14" 14;
+
+(* ---- Accesses at r5 + r12 ---- *)
+
+val rf = ``register_form1 (12w, SRType_LSL, 0)``;
+val _ = step_lemma "step_ldrb0" [true] ``(^al, Load (LoadByte (T, T, T, F, 0w, 5w, ^rf)))``;
+val _ = step_lemma "step_ldrh0" [true] ``(^al, Load (LoadHalf (T, T, T, F, 0w, 5w, ^rf)))``;
+val _ = step_lemma "step_ldr0" [true] ``(^al, Load (LoadWord (T, T, F, 0w, 5w, ^rf)))``;
+val _ = step_lemma "step_ldr1" [true] ``(^al, Load (LoadWord (T, T, F, 1w, 5w, ^rf)))``;
+val _ = step_lemma "step_add12_4" [true] ``(^al, Data (ArithLogicImmediate (4w, F, 12w, 12w, 4w)))``;
+val _ = step_lemma "step_strb0" [true] ``(^al, Store (StoreByte (T, T, F, 0w, 5w, ^rf)))``;
+val _ = step_lemma "step_strh0" [true] ``(^al, Store (StoreHalf (T, T, F, 0w, 5w, ^rf)))``;
+val _ = step_lemma "step_str0" [true] ``(^al, Store (StoreWord (T, T, F, 0w, 5w, ^rf)))``;
+val _ = step_lemma "step_str1" [true] ``(^al, Store (StoreWord (T, T, F, 1w, 5w, ^rf)))``;
+
 (* ---- The register block: a pair of words at r4 plus an 8-bit immediate ---- *)
 
 fun ldrd t = ``(^al, Load (LoadDual (T, T, F, ^(w4 t), ^(w4 (t + 1)), 4w, immediate_form2 (w2w (imm : word8)))))``;
@@ -334,6 +365,28 @@ Proof
   >- (drule_all step_bcs_t >> rw [])
   >> drule_all step_bcs_f >> rw []
 QED
+
+(* cmpeq r12, rl, both ways, for each limit register. *)
+fun merge_cmpeq l rn =
+  let val tm = Term [QUOTE ("!ms. arm32_ok ms /\\ word_at ms.MEM (ms.REG RName_PC) (enc (0w, Data (TestCompareRegister (2w, 12w, " ^
+        Int.toString l ^ "w, SRType_LSL, 0)))) ==> NextStateARM ms = SOME (ms with <| CPSR := (if ms.CPSR.Z then " ^
+        "ms.CPSR with <| C := CARRY_OUT (ms.REG RName_12usr) (~ms.REG " ^ rn ^ ") T; " ^
+        "N := word_bit 31 (ms.REG RName_12usr + -1w * ms.REG " ^ rn ^ "); " ^
+        "V := OVERFLOW (ms.REG RName_12usr) (~ms.REG " ^ rn ^ ") T; " ^
+        "Z := (ms.REG RName_12usr + -1w * ms.REG " ^ rn ^ " = 0w) |> else ms.CPSR); " ^
+        "CurrentCondition := 0w; Encoding := Encoding_ARM; REG := (RName_PC =+ ms.REG RName_PC + 4w) ms.REG; undefined := F |>)")]
+      val name = "step_cmpeq12_" ^ Int.toString l
+      val tt = DB.fetch "-" (name ^ "_t") and tf = DB.fetch "-" (name ^ "_f")
+  in save_thm (name, prove (tm,
+       rpt strip_tac >> Cases_on `ms.CPSR.Z`
+       >- (drule_all tt >> rw [])
+       >> drule_all tf >> rw [] >>
+       rw [armTheory.arm_state_component_equality, armTheory.PSR_component_equality]))
+  end;
+val step_cmpeq12_8 = merge_cmpeq 8 "RName_8usr";
+val step_cmpeq12_10 = merge_cmpeq 10 "RName_10usr";
+val step_cmpeq12_11 = merge_cmpeq 11 "RName_11usr";
+val step_cmpeq12_14 = merge_cmpeq 14 "RName_LRusr";
 
 Theorem step_cmpeq13:
   !ms. arm32_ok ms /\ word_at ms.MEM (ms.REG RName_PC) (enc (0w, Data (TestCompareRegister (2w, 1w, 3w, SRType_LSL, 0)))) ==>

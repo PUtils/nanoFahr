@@ -219,3 +219,121 @@ Proof
       asm_simp_tac std_ss [byte_n2w, wordsTheory.WORD_SUB_ADD])
   >> simp [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.word_add_n2w]
 QED
+
+(* ---- The bounds check ---- *)
+
+Definition lim_num_def:
+  lim_num W8 = 8w : word4 /\ lim_num W16 = 10w /\ lim_num W32 = 11w /\ lim_num W64 = 14w
+End
+
+(* NCheck b imm (width_bytes wd): the base register's pair into r0:r1, the offset into r2 and its sign into r3, their sum into
+   r12 (low) and r3 (high); then cmp r3, #0; cmpeq r12, the width's limit; bcs to the hand-over. When the high word is not 0, cmp
+   leaves the carry set and cmpeq does not run, so the branch is taken. *)
+Definition check_code_def:
+  check_code b (imm : word32) wd w =
+    [ldrd0 b;
+     (14w, Data (Move (F, F, 2w, w2w ((7 >< 0) imm : word8))));
+     (14w, Data (ArithLogicImmediate (12w, F, 2w, 2w, 0xC00w || w2w ((15 >< 8) imm : word8))));
+     (14w, Data (ArithLogicImmediate (12w, F, 2w, 2w, 0x800w || w2w ((23 >< 16) imm : word8))));
+     (14w, Data (ArithLogicImmediate (12w, F, 2w, 2w, 0x400w || w2w ((31 >< 24) imm : word8))));
+     (14w, Data (ShiftImmediate (F, F, 3w, 2w, SRType_ASR, 31)));
+     (14w, Data (Register (4w, T, 12w, 0w, 2w, SRType_LSL, 0)));
+     (14w, Data (Register (5w, F, 3w, 1w, 3w, SRType_LSL, 0)));
+     (14w, Data (TestCompareImmediate (2w, 3w, 0w)));
+     (0w, Data (TestCompareRegister (2w, 12w, lim_num wd, SRType_LSL, 0)));
+     (2w, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))]
+End
+
+Theorem lim_check:
+  p.mem_size + 1 < dimword (:32) ==>
+  (w2n (x : word64) + width_bytes wd <= p.mem_size <=>
+   ((63 >< 32) x : word32) = 0w /\ ((31 >< 0) x : word32) <+ n2w (lim p wd))
+Proof
+  strip_tac >> `(((63 >< 32) x : word32) = 0w) <=> x <+ 0x100000000w` by BBLAST_TAC >> pop_assum SUBST1_TAC >>
+  `((31 >< 0) x : word32) = w2w x` by BBLAST_TAC >> pop_assum SUBST1_TAC >>
+  `0 < width_bytes wd` by (Cases_on `wd` >> simp [width_bytes_def]) >>
+  `lim p wd < dimword (:32)` by fs [lim_def] >>
+  Cases_on `x` >> fs [wordsTheory.word_lo_n2w, wordsTheory.w2w_n2w, wordsTheory.w2n_n2w] >>
+  Cases_on `n < 4294967296` >> simp [lim_def] >>
+  `BITS 31 0 n = n` by (simp [bitTheory.BITS_ZERO3] >> simp [arithmeticTheory.LESS_MOD]) >> simp [] >> decide_tac
+QED
+
+Theorem imm_bytes[local]:
+  !imm : word32. (w2w ((31 >< 24) imm : word8) #>> 8 || w2w ((23 >< 16) imm : word8) #>> 16 ||
+                  w2w ((15 >< 8) imm : word8) #>> 24 || w2w ((7 >< 0) imm : word8)) = imm
+Proof
+  BBLAST_TAC
+QED
+
+(* What the carry says after cmp r3, #0; cmpeq r12, L, with r12 and r3 the halves of x + imm. *)
+Theorem check_flag[local]:
+  !(x : word64) (imm : word32) (L : word32).
+    (((63 >< 32) x : word32) + imm >> 31 + (if ((31 >< 0) x : word32) + imm <+ (31 >< 0) x then 1w else 0w) = 0w ==>
+     L <=+ ((31 >< 0) x : word32) + imm) <=>
+    ~(((63 >< 32) (sw2sw imm + x) : word32) = 0w /\ ((31 >< 0) (sw2sw imm + x) : word32) <+ L)
+Proof
+  rpt gen_tac >> Cases_on `((31 >< 0) x : word32) + imm <+ (31 >< 0) x` >> asm_rewrite_tac [] >>
+  pop_assum mp_tac >> BBLAST_TAC
+QED
+
+Theorem cond_not[local]:
+  !c (x : 'a) y. (if ~c then x else y) = (if c then y else x)
+Proof
+  Cases >> rewrite_tac []
+QED
+
+Theorem cond_C[local]:
+  !c (a : PSR) b. (if c then a else b).C = if c then a.C else b.C
+Proof
+  rw []
+QED
+
+Theorem br_al2:
+  !x : word32. aligned 2 x ==> aligned 2 (x + (sw2sw (w : word24) : word32) << 2 + 48w) /\ aligned 2 (x + 44w)
+Proof
+  simp_tac std_ss [alignmentTheory.aligned_extract] >> BBLAST_TAC
+QED
+
+fun bi k th = Q.INST [`b` |-> [QUOTE ("(" ^ Int.toString (k+7) ^ " >< " ^ Int.toString k ^ ") (imm : word32)")]] th;
+
+fun check_goal wd = ``!ms. b < 16 /\ arm32_st cx p s ms /\ code_at ms.MEM (ms.REG RName_PC) (check_code b imm ^wd w) ==>
+  ?ms'. NRC arm32_next 11 ms ms' /\ arm32_st cx p s ms' /\ ms'.MEM = ms.MEM /\ fuel_of ms' = fuel_of ms /\
+        ms'.REG RName_12usr = (31 >< 0) (s.regs b + sw2sw imm) /\
+        ms'.REG RName_PC = if w2n (s.regs b + sw2sw imm) + width_bytes ^wd <= p.mem_size then ms.REG RName_PC + 44w
+                           else ms.REG RName_PC + (sw2sw (w : word24) : word32) << 2 + 48w``;
+
+fun check_tac wd lreg cmpeq =
+  rpt gen_tac >> rewrite_tac [check_code_def, code_at_def, lim_num_def] >> strip_tac >>
+  `arm32_ok ms /\ regs_at ms.MEM (ms.REG RName_4usr) s.regs /\ aligned 2 (ms.REG RName_4usr)` by fs [arm32_st_def] >>
+  map_every step [at (Q.INST [`r` |-> `s.regs`] ldrd0_pair), at (bi 0 step_mov2_b), at (bi 8 step_orr2_b8),
+                  at (bi 16 step_orr2_b16), at (bi 24 step_orr2_b24), at step_asr3_2_31, at step_adds12, at step_adc3,
+                  at step_cmp3_0, at cmpeq, at step_bcs] >>
+  rpt conj_tac >> upd
+  >- (qpat_x_assum `arm32_st _ _ _ _` (fn th => match_mp_tac (MATCH_MP st_frame' th)) >> upd >>
+      fs [arm32_ok_def] >> rw [br_al2, scratch_def])
+  >- (rewrite_tac [fuel_of_def] >> upd)
+  >- (rpt (pop_assum kall_tac) >> BBLAST_TAC)
+  >> simp_tac std_ss [cond_C, armTheory.PSR_accfupds, combinTheory.K_THM] >>
+  rewrite_tac [carry_sub, carry_m1, awc_fst, carry_add, imm_bytes] >>
+  `p.mem_size + 1 < dimword (:32) /\ ms.REG ^lreg = n2w (lim p ^wd)`
+    by (fs [arm32_st_def] >> first_x_assum (qspec_then `^wd` mp_tac) >> simp [lim_reg_def]) >>
+  asm_simp_tac std_ss [lim_check] >>
+  qpat_x_assum `ms.REG ^lreg = _` (fn th => rewrite_tac [GSYM th]) >>
+  rewrite_tac [check_flag, cond_not];
+
+Theorem check8_correct = prove (check_goal ``W8``, check_tac ``W8`` ``RName_8usr`` step_cmpeq12_8);
+Theorem check16_correct = prove (check_goal ``W16``, check_tac ``W16`` ``RName_10usr`` step_cmpeq12_10);
+Theorem check32_correct = prove (check_goal ``W32``, check_tac ``W32`` ``RName_11usr`` step_cmpeq12_11);
+Theorem check64_correct = prove (check_goal ``W64``, check_tac ``W64`` ``RName_LRusr`` step_cmpeq12_14);
+
+(* The bounds check: on to the access when it is in bounds, else to the hand-over. *)
+Theorem check_correct:
+  !wd ms. b < 16 /\ arm32_st cx p s ms /\ code_at ms.MEM (ms.REG RName_PC) (check_code b imm wd w) ==>
+  ?ms'. NRC arm32_next 11 ms ms' /\ arm32_st cx p s ms' /\ ms'.MEM = ms.MEM /\ fuel_of ms' = fuel_of ms /\
+        ms'.REG RName_12usr = (31 >< 0) (s.regs b + sw2sw imm) /\
+        ms'.REG RName_PC = if w2n (s.regs b + sw2sw imm) + width_bytes wd <= p.mem_size then ms.REG RName_PC + 44w
+                           else ms.REG RName_PC + (sw2sw w : word32) << 2 + 48w
+Proof
+  Cases >> rpt strip_tac >>
+  FIRST (map (fn th => drule_all th >> disch_then ACCEPT_TAC) [check8_correct, check16_correct, check32_correct, check64_correct])
+QED

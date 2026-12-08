@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations, moves, extensions and constants, the whole state relation and the fuel charge are proved
+**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge and the bounds check are proved
 against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
@@ -31,10 +31,9 @@ Every instruction the code uses is one the model decodes and runs with its archi
 has" is checked: an instruction ARMv6K lacks gives no step theorem under that setting, so no lemma about it can be proved.
 
 The same code serves ARMv7-A, which runs ARM-mode ARMv6K code unchanged: ARMv7 Linux and Android, RISC OS, the PlayStation Vita. So
-each step lemma is proved for both architecture settings, ARMv6K and ARMv7-A, and the theorem holds on either. Where they differ for
-the instructions used here, the lemma says so: ARMv7 always allows unaligned `ldr`, `ldrh`, `str` and `strh` unless `SCTLR.A` is set,
-where ARMv6 also asks for `SCTLR.U`. The code's runs are checked on the 3DS (ARMv6K) and on an ARMv7-A machine or under `qemu-arm`
-with an ARMv7-A CPU (`-cpu cortex-a15`).
+each step lemma is proved for both architecture settings, ARMv6K and ARMv7-A, and the theorem holds on either. For the instructions
+used here the two settings agree; `ldrh`, `ldr`, `strh` and `str` have steps only at aligned addresses under both (see below).
+The code's runs are checked on the 3DS (ARMv6K) and on an ARMv7-A machine or under `qemu-arm` with an ARMv7-A CPU (`-cpu cortex-a15`).
 
 ## Registers
 
@@ -96,13 +95,15 @@ piece and, when n ≥ 32 (`subs r3, r2, #32` leaves N clear), replaces it with `
 - **Charge** of a block, cost c: `subs r6, r6, #c; sbcs r7, r7, #0; blo` the block's refund and hand-over; the refund is
   `adds r6, r6, #c; adc r7, r7, #0`. Both are proved for c < 256 (`charge_correct`, `charge_done`, `refund_correct` in
   `hol/tr/arm32/arm32CheckScript.sml`, with the whole state relation `arm32_rel`); a larger cost goes through r12.
-- **Check** of `b + imm`, n bytes: the address into r12 (low) and r3 (high), with `adds` and `adc` of the offset's two words, then
-  `cmp r3, #0; cmpeq r12, lim_n; bhs` the hand-over at this pc. When the high word is not 0, `cmp` leaves the carry set and `cmpeq` does
-  not run, so the branch is taken.
-- **Load and store** at `r5 + r12`: `ldrb`, `ldrh`, `ldr` and two `ldr` for 8 bytes; `strb`, `strh`, `str`. A VM access can be at any
-  address. ARMv6 allows unaligned `ldr`, `ldrh`, `str` and `strh` when `SCTLR.U` is set and `SCTLR.A` clear, and the model has both
-  bits, so they are conditions of the theorem, as `SCTLR_EL1.A` is on Arm64. Where a system runs with `U` clear, accesses are made of
-  bytes instead.
+- **Check** of `b + imm`, n bytes: `ldrd` of b, the offset built in r2 (`mov` and three `orr`) with its sign in r3 (`asr #31`), the
+  address into r12 (low) and r3 (high) with `adds` and `adc`, then `cmp r3, #0; cmpeq r12, lim_n; bhs` the hand-over at this pc. When
+  the high word is not 0, `cmp` leaves the carry set and `cmpeq` does not run, so the branch is taken. Proved for all four widths
+  (`check_correct`): the code keeps the state relation, memory and fuel, leaves the address in r12, and branches exactly when
+  `b + imm + n` passes the end of memory.
+- **Load and store** at `r5 + r12`: `ldrb`, `ldrh`, `ldr` and two `ldr` for 8 bytes; `strb`, `strh`, `str`. The model gives
+  `ldrh`, `ldr`, `strh` and `str` a step only at an aligned address, under ARMv6K and ARMv7-A alike, whatever `SCTLR.U` says. So,
+  as proposed, an access of more than one byte first tests the address, `tst r12, #n-1; bne` the hand-over, and the memory base r5 is
+  8-aligned; the hand-over's step serves unaligned accesses. VM code built by the translator from aligned data rarely takes it.
 - **`XGoto`** is `b`, or nothing when the target comes next. **`XBranch r`** is `ldr` of both halves, `orrs r0, r0, r1`, `bne` and
   `b`; right after a compare that set r, a conditional branch on the compare's flags.
 - **`XJump r`** (`jr`): the target's two words, `cmp r1, #0; cmpeq r0, code_len; bhs` the hand-over, then `add pc, pc, r0, lsl #2`
@@ -169,8 +170,8 @@ The layers follow backend B's, in `hol/tr/arm32/`:
 
 ## Open decisions
 
-1. **Unaligned accesses.** Whether the 3DS runs user code with `SCTLR.U` set and `SCTLR.A` clear, as proposed, or the accesses are
-   made of bytes. To be checked on the hardware.
+1. **Unaligned accesses.** Handed over after a `tst` of the address, as proposed above, which needs nothing of `SCTLR`; or accesses
+   made of bytes, which never hand over but cost more on every access.
 2. **The hand-over's step on the 3DS**: CakeML's ARM output, once checked for ARMv6K, or the C runtime's, trusted.
 3. **Division**: handed over, as proposed, or a proved software division in the block.
 4. **Registers across a block**: after the first measurements.
