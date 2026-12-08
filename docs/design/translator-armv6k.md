@@ -1,8 +1,8 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
 **Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, loads and stores, the exits `XGoto`, `XBranch` and `XJump`, one lemma for every instruction the backend translates
-(`ins_correct`), the block lemma (`block_correct`) and the run theorem for the whole function (`arm32_run_correct`) are proved
-against HOL4's L3 model of ARM,
+(`ins_correct`), the block lemma (`block_correct`), the run theorem for the whole function (`arm32_run_correct`) and its words as plain numbers
+(`arm32_nums_thm`) are proved against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
 
@@ -164,6 +164,10 @@ lengths, and assumes `vm_call_ok`, `lay_ok` (alignment and no overlap between th
 48 bytes of stack and the code) and `inv_ok`. The code is 53 words of shared code, the 9-word dispatch, the table, then the blocks.
 A program whose last instruction runs off the end of its code hands that instruction over, and the machine traps `BadPc` on it
 (`last_falls_off`, `falls_off_step`).
+
+`arm32_nums_thm` in `hol/tr/arm32/arm32EmitScript.sml` gives the same words as numbers: `arm32_words cov p = MAP n2w (arm32_nums cov
+p)`, where `arm32_nums` builds each instruction's encoding with plain arithmetic, so it evaluates without the model's encoder. Each
+piece of code has its number function and a lemma that the numbers are the model's encodings.
 
 The proof's assumption about the call is backend B's `vm_call_ok`, in AAPCS's terms: a call of the address on the stack, with r0 the
 control block holding a running state, returns with it holding the state that one `step` leaves, and the world that step leaves; it
