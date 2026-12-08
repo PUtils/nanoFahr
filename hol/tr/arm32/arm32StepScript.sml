@@ -280,12 +280,18 @@ val rf = ``register_form1 (12w, SRType_LSL, 0)``;
 val _ = step_lemma "step_ldrb0" [true] ``(^al, Load (LoadByte (T, T, T, F, 0w, 5w, ^rf)))``;
 val _ = step_lemma "step_ldrh0" [true] ``(^al, Load (LoadHalf (T, T, T, F, 0w, 5w, ^rf)))``;
 val _ = step_lemma "step_ldr0" [true] ``(^al, Load (LoadWord (T, T, F, 0w, 5w, ^rf)))``;
-val _ = step_lemma "step_ldr1" [true] ``(^al, Load (LoadWord (T, T, F, 1w, 5w, ^rf)))``;
-val _ = step_lemma "step_add12_4" [true] ``(^al, Data (ArithLogicImmediate (4w, F, 12w, 12w, 4w)))``;
 val _ = step_lemma "step_strb0" [true] ``(^al, Store (StoreByte (T, T, F, 0w, 5w, ^rf)))``;
 val _ = step_lemma "step_strh0" [true] ``(^al, Store (StoreHalf (T, T, F, 0w, 5w, ^rf)))``;
 val _ = step_lemma "step_str0" [true] ``(^al, Store (StoreWord (T, T, F, 0w, 5w, ^rf)))``;
-val _ = step_lemma "step_str1" [true] ``(^al, Store (StoreWord (T, T, F, 1w, 5w, ^rf)))``;
+val _ = step_lemma "step_ldrd12" [true] ``(^al, Load (LoadDual (T, T, F, 0w, 1w, 5w, register_form2 12w)))``;
+val _ = step_lemma "step_strd12" [true] ``(^al, Store (StoreDual (T, T, F, 0w, 1w, 5w, register_form2 12w)))``;
+
+(* The alignment test before an access of 2, 4 or 8 bytes: tst r12, #n-1, then bne to the hand-over. *)
+val _ = step_lemma "step_tst12_1" [true] ``(^al, Data (TestCompareImmediate (0w, 12w, 1w)))``;
+val _ = step_lemma "step_tst12_3" [true] ``(^al, Data (TestCompareImmediate (0w, 12w, 3w)))``;
+val _ = step_lemma "step_tst12_7" [true] ``(^al, Data (TestCompareImmediate (0w, 12w, 7w)))``;
+val step_bne_t = step_lemma "step_bne_t" [false, true] ``(1w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
+val step_bne_f = step_lemma "step_bne_f" [true, false] ``(1w : word4, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))``;
 
 (* ---- The register block: a pair of words at r4 plus an 8-bit immediate ---- *)
 
@@ -364,6 +370,17 @@ Proof
   rpt strip_tac >> Cases_on `ms.CPSR.C`
   >- (drule_all step_bcs_t >> rw [])
   >> drule_all step_bcs_f >> rw []
+QED
+
+Theorem step_bne:
+  !ms. arm32_ok ms /\ word_at ms.MEM (ms.REG RName_PC) (enc (1w, Branch (BranchTarget ((sw2sw (w : word24) : word32) << 2)))) ==>
+  NextStateARM ms = SOME (ms with <| CurrentCondition := 1w; Encoding := Encoding_ARM;
+    REG := ms.REG⦇RName_PC ↦ if ms.CPSR.Z then ms.REG RName_PC + 4w else ms.REG RName_PC + (sw2sw w : word32) << 2 + 8w⦈;
+    undefined := F |>)
+Proof
+  rpt strip_tac >> Cases_on `ms.CPSR.Z`
+  >- (drule_all step_bne_f >> rw [])
+  >> drule_all step_bne_t >> rw []
 QED
 
 (* cmpeq r12, rl, both ways, for each limit register. *)

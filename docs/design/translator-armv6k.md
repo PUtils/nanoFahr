@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The translator on ARMv6K</h1>
 
-**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge and the bounds check are proved
+**Status: started. The integer operations, moves, extensions and constants, the whole state relation, the fuel charge, the bounds check, the alignment test, and loads and stores are proved
 against HOL4's L3 model of ARM,
 configured as ARMv6K and as ARMv7-A in ARM mode ([`hol/tr/arm32/`](../../hol/tr/arm32/)). The rest of the backend is planned
 below. The decisions at the end are open.**
@@ -100,10 +100,14 @@ piece and, when n ≥ 32 (`subs r3, r2, #32` leaves N clear), replaces it with `
   the high word is not 0, `cmp` leaves the carry set and `cmpeq` does not run, so the branch is taken. Proved for all four widths
   (`check_correct`): the code keeps the state relation, memory and fuel, leaves the address in r12, and branches exactly when
   `b + imm + n` passes the end of memory.
-- **Load and store** at `r5 + r12`: `ldrb`, `ldrh`, `ldr` and two `ldr` for 8 bytes; `strb`, `strh`, `str`. The model gives
-  `ldrh`, `ldr`, `strh` and `str` a step only at an aligned address, under ARMv6K and ARMv7-A alike, whatever `SCTLR.U` says. So,
-  as proposed, an access of more than one byte first tests the address, `tst r12, #n-1; bne` the hand-over, and the memory base r5 is
-  8-aligned; the hand-over's step serves unaligned accesses. VM code built by the translator from aligned data rarely takes it.
+- **Load and store** at `r5 + r12`: `ldrb`, `ldrh`, `ldr` and `ldrd r0, r1, [r5, r12]` into r0:r1, then `strd` into the register
+  block (with `mov r1, #0` for the narrow ones); `strb`, `strh`, `str` and `strd` from the pair `ldrd` took from the block. The model
+  gives `ldrh`, `ldr`, `ldrd`, `strh`, `str` and `strd` a step only at an aligned address, under ARMv6K and ARMv7-A alike, whatever
+  `SCTLR.U` says. So an access of n > 1 bytes first tests the address, `tst r12, #n-1; bne` the hand-over (`align_code`), and the
+  memory base r5 is 8-aligned; the hand-over's step serves unaligned accesses. One instruction does the whole store, so no
+  instruction is fetched from memory the store has just written. `load_correct` and `store_correct` in
+  `hol/tr/arm32/arm32MemScript.sml` take the state relation to the one NTL's `NLoad` and `NStore` leave, for every width; a store
+  writes the instance's bytes and leaves the rest of memory alone.
 - **`XGoto`** is `b`, or nothing when the target comes next. **`XBranch r`** is `ldr` of both halves, `orrs r0, r0, r1`, `bne` and
   `b`; right after a compare that set r, a conditional branch on the compare's flags.
 - **`XJump r`** (`jr`): the target's two words, `cmp r1, #0; cmpeq r0, code_len; bhs` the hand-over, then `add pc, pc, r0, lsl #2`
