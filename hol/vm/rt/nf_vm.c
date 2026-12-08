@@ -127,7 +127,7 @@ nf_instance *nf_new(uint64_t code_len, uint64_t mem_size, const uint32_t *caps, 
     if (!ready || busy) return NULL;
     if (code_len >= (1ULL << 40) || mem_size >= (1ULL << 46) || caps_len >= (1ULL << 40) || io_cap >= (1ULL << 32)) return NULL;
     uint64_t sb = SCRATCH, ob = sb + words(24 + io_cap), tb = ob + words(16 + io_cap), cd = tb + caps_len * 8,
-             mm = cd + code_len * 8, pt = mm + words(mem_size), end = pt + code_len * 16;
+             mm = cd + code_len * 8, pt = mm + words(mem_size), vr = pt + code_len * 16, end = vr + 256;
     nf_instance *inst = malloc(sizeof *inst);
     if (inst == NULL) return NULL;
     uint8_t *b = take(end);
@@ -146,6 +146,7 @@ nf_instance *nf_new(uint64_t code_len, uint64_t mem_size, const uint32_t *caps, 
     put64(k + 96, io_cap);
     put64(k + 104, (uint64_t)(uintptr_t)(b + sb));
     put64(k + 112, (uint64_t)(uintptr_t)(b + ob));
+    put64(k + 120, (uint64_t)(uintptr_t)(b + vr));
     for (uint64_t i = 0; i < caps_len; i++) put64(b + tb + 8 * i, caps[i]);
     inst->block = b;
     inst->k = (uint64_t)(uintptr_t)k;

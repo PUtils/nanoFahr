@@ -42,6 +42,9 @@ fun main() {
       var i = 0;
       while (i <+ 16) { st (@base + 128 + (i << 3)), 0; i = i + 1; }
       var pt = ((buf + total + 7) >>> 3) << 3;
+      st (k + 120), pt + (clen << 4);
+      var vi = 0;
+      while (vi <+ 32) { st (pt + (clen << 4) + (vi << 3)), 0; vi = vi + 1; }
       var 1 zp = vm_prep(k, pt);
       var 1 s = vm_fast(k, pt);
       @report(0, 0, @base, 1024 + total);

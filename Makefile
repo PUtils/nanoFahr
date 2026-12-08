@@ -57,9 +57,9 @@ $(BUILD)/nfrun: hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
 lib: $(BUILD)/libnfvm.a
 
 # The cake binary's own assembly of the same program. The source order matches api_decls
-# (api, vm, float, fast, sys), so these bytes are the cake binary's version of what
+# (api, vm, float, vec, fast, sys), so these bytes are the cake binary's version of what
 # apiCompile produces in the logic; check-pk compares the two. Not a link input to libnfvm.a.
-$(BUILD)/nf_vm_pk.S: hol/vm/api.pnk hol/vm/vm.pnk hol/vm/float.pnk hol/vm/fast.pnk hol/vm/sys.pnk
+$(BUILD)/nf_vm_pk.S: hol/vm/api.pnk hol/vm/vm.pnk hol/vm/float.pnk hol/vm/vec.pnk hol/vm/fast.pnk hol/vm/sys.pnk
 	mkdir -p $(BUILD)
 	cat $^ > $(BUILD)/api_all.pnk
 	"$(CAKE)/cake" --pancake --target=arm8 --main_return=true < $(BUILD)/api_all.pnk > $@

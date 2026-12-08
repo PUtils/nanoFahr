@@ -1,0 +1,237 @@
+// The v128 module, opcodes 128 to 133: one step of each, as machineScript.sml's exec says.
+//
+// Vector register i is the 16 bytes from v + 16 i, v the word at k + 120, little endian. A lane of w bytes is read with
+// load_le, zero-extended, and written with store_le. Lanes are done in order, lane 0 first, each read before it is written, which is
+// vlanes in the machine. Where a lane of the result depends on another lane of an input (shuf and swz), the input is read whole first.
+// imm holds the operation in byte 0, the lane type in byte 1, and a count, lane or selector in byte 2; byte 3 is zero.
+
+// One integer lane, as vint_eval: x and y zero-extended lanes of w bytes, n the shift count.
+fun vint1(1 f, 1 w, 1 n, 1 x, 1 y) {
+  if (f == 0) { return x + y; }
+  if (f == 1) { return x - y; }
+  if (f == 2) { return x * y; }
+  if (f == 3) { return x << n; }
+  if (f == 4) { return x >>> n; }
+  var sx = x;
+  var sy = y;
+  if (w == 1) { var 1 e1 = sext8(x); sx = e1; var 1 e2 = sext8(y); sy = e2; }
+  if (w == 2) { var 1 e3 = sext16(x); sx = e3; var 1 e4 = sext16(y); sy = e4; }
+  if (w == 4) { var 1 e5 = sext32(x); sx = e5; var 1 e6 = sext32(y); sy = e6; }
+  if (f == 5) { return sx >> n; }
+  if (f == 6) { if (x == y) { return 0 - 1; } return 0; }
+  if (f == 7) { if (sx < sy) { return 0 - 1; } return 0; }
+  if (x <+ y) { return 0 - 1; }
+  return 0;
+}
+
+// One float lane, as vflt_eval: through f64 for an f32 lane.
+fun vflt1(1 f, 1 w, 1 x0, 1 y0) {
+  var x = x0;
+  var y = y0;
+  if (w == 4) { var 1 s1 = stof(x0); x = s1; var 1 s2 = stof(y0); y = s2; }
+  var v = 0;
+  if (f == 0) { var 1 r0 = fadd(x, y); v = r0; }
+  if (f == 1) { var 1 r1 = fadd(x, y ^ (1 << 63)); v = r1; }
+  if (f == 2) { var 1 r2 = fmul(x, y); v = r2; }
+  if (f == 3) { var 1 r3 = fdiv(x, y); v = r3; }
+  if (f == 4) { var 1 r4 = fsqrt(x); v = r4; }
+  if (f >=+ 5) {
+    var 1 c = fcmp(95 + f, x, y);
+    if (c == 0) { return 0; }
+    return 0 - 1;
+  }
+  if (w == 4) { var 1 t = ftos(v); return t; }
+  return v;
+}
+
+// One 8-byte lane of the bits family, as vbit_eval: d is the destination's lane, the mask of select.
+fun vbit1(1 f, 1 d, 1 x, 1 y) {
+  if (f == 0) { return x & y; }
+  if (f == 1) { return x | y; }
+  if (f == 2) { return x ^ y; }
+  if (f == 3) { return x & (y ^ (0 - 1)); }
+  return (x & d) | (y & (d ^ (0 - 1)));
+}
+
+// The lanes of va from the lanes of vb and vc, lane by lane: kind 0 integer, 1 float, 2 bits.
+fun vlanes(1 kind, 1 va, 1 vb, 1 vc, 1 f, 1 w, 1 n) {
+  var i = 0;
+  while (i <+ 16) {
+    var 1 x = load_le(vb + i, w);
+    var 1 y = load_le(vc + i, w);
+    if (kind == 0) {
+      var 1 z0 = vint1(f, w, n, x, y);
+      var 1 u0 = store_le(va + i, w, z0);
+    }
+    if (kind == 1) {
+      var 1 z1 = vflt1(f, w, x, y);
+      var 1 u1 = store_le(va + i, w, z1);
+    }
+    if (kind == 2) {
+      var 1 d = load_le(va + i, w);
+      var 1 z2 = vbit1(f, d, x, y);
+      var 1 u2 = store_le(va + i, w, z2);
+    }
+    i = i + w;
+  }
+  return 0;
+}
+
+// Every lane of va := x.
+fun vsplat(1 va, 1 w, 1 x) {
+  var i = 0;
+  while (i <+ 16) {
+    var 1 u = store_le(va + i, w, x);
+    i = i + w;
+  }
+  return 0;
+}
+
+// Byte j of the 16 bytes lo, hi: j below 16.
+fun vbyte(1 lo, 1 hi, 1 j) {
+  if (j <+ 8) { return (lo >>> (j << 3)) & 255; }
+  return (hi >>> ((j - 8) << 3)) & 255;
+}
+
+// Byte i of va := byte vc[i] of vb, or 0 if that is 16 or more. vb is read whole first, and vc[i] before byte i of va is written.
+fun vswz(1 va, 1 vb, 1 vc) {
+  var 1 lo = load_le(vb, 8);
+  var 1 hi = load_le(vb + 8, 8);
+  var i = 0;
+  while (i <+ 16) {
+    var j = ld8 (vc + i);
+    var x = 0;
+    if (j <+ 16) { var 1 y = vbyte(lo, hi, j); x = y; }
+    st8 (va + i), x;
+    i = i + 1;
+  }
+  return 0;
+}
+
+// 32-bit lane k of va := lane (sel >> 2k) & 3 of vb, vb read whole first.
+fun vshuf(1 va, 1 vb, 1 sel) {
+  var 1 x0 = load_le(vb, 4);
+  var 1 x1 = load_le(vb + 4, 4);
+  var 1 x2 = load_le(vb + 8, 4);
+  var 1 x3 = load_le(vb + 12, 4);
+  var k = 0;
+  while (k <+ 4) {
+    var j = (sel >>> (k << 1)) & 3;
+    var x = x3;
+    if (j == 0) { x = x0; }
+    if (j == 1) { x = x1; }
+    if (j == 2) { x = x2; }
+    var 1 u = store_le(va + (k << 2), 4, x);
+    k = k + 1;
+  }
+  return 0;
+}
+
+// The instruction at the pc, with opcode op from 128 to 133 and the v128 module on.
+fun vop(1 k, 1 op, 1 a, 1 b, 1 cc, 1 imm) {
+  var pc = lds 1 k;
+  var vr = lds 1 (k + 120);
+  var f0 = imm & 255;
+  var f1 = (imm >>> 8) & 255;
+  var f2 = (imm >>> 16) & 255;
+  var f3 = imm >>> 24;
+  // vload and vstore: imm is the offset, as for load64 and store64.
+  if (op >=+ 132) {
+    if ((a >=+ 16) || (b >=+ 16) || (cc != 0)) { st (k + 16), 3; return 0; }
+    var 1 base = reg(k, b);
+    var 1 off = sext32(imm);
+    var ea = base + off;
+    var msz = lds 1 (k + 48);
+    var 1 ok = fits(ea, 16, msz);
+    if (ok == 0) { st (k + 16), 4; return 0; }
+    var m = lds 1 (k + 40);
+    var va = vr + (a << 4);
+    if (op == 132) {
+      var 1 lo = load_le(m + ea, 8);
+      var 1 u1 = store_le(va, 8, lo);
+      var 1 hi = load_le((m + ea) + 8, 8);
+      var 1 u2 = store_le(va + 8, 8, hi);
+      var 1 z1 = goto(k, pc + 1);
+      return 0;
+    }
+    var 1 slo = load_le(va, 8);
+    var 1 shi = load_le(va + 8, 8);
+    var 1 u3 = store_le(m + ea, 8, slo);
+    var 1 u4 = store_le((m + ea) + 8, 8, shi);
+    var 1 z2 = goto(k, pc + 1);
+    return 0;
+  }
+  if (f3 != 0) { st (k + 16), 3; return 0; }
+  var va = vr + (a << 4);
+  var vb = vr + (b << 4);
+  var vc = vr + (cc << 4);
+  if (op == 128) {
+    if ((f0 >=+ 9) || (f1 >=+ 4)) { st (k + 16), 3; return 0; }
+    var w = 1 << f1;
+    var ok = 0;
+    if ((f0 >=+ 3) && (f0 <=+ 5)) {
+      if ((a <+ 16) && (b <+ 16) && (cc == 0) && (f2 <+ (w << 3))) { ok = 1; }
+    } else {
+      if ((a <+ 16) && (b <+ 16) && (cc <+ 16) && (f2 == 0)) {
+        if (f0 == 2) { if ((f1 == 1) || (f1 == 2)) { ok = 1; } } else { ok = 1; }
+      }
+    }
+    if (ok == 0) { st (k + 16), 3; return 0; }
+    var 1 z3 = vlanes(0, va, vb, vc, f0, w, f2);
+    var 1 z4 = goto(k, pc + 1);
+    return 0;
+  }
+  if (op == 129) {
+    if ((f0 >=+ 8) || (f1 >=+ 2) || (f2 != 0) || (a >=+ 16) || (b >=+ 16)) { st (k + 16), 3; return 0; }
+    if (f0 == 4) { if (cc != 0) { st (k + 16), 3; return 0; } }
+    if (f0 != 4) { if (cc >=+ 16) { st (k + 16), 3; return 0; } }
+    var 1 z5 = vlanes(1, va, vb, vc, f0, 4 << f1, 0);
+    var 1 z6 = goto(k, pc + 1);
+    return 0;
+  }
+  if (op == 130) {
+    if ((f0 >=+ 5) || (f1 != 0) || (f2 != 0) || (a >=+ 16) || (b >=+ 16) || (cc >=+ 16)) { st (k + 16), 3; return 0; }
+    var 1 z7 = vlanes(2, va, vb, vc, f0, 8, 0);
+    var 1 z8 = goto(k, pc + 1);
+    return 0;
+  }
+  // op is 131.
+  if ((f0 >=+ 6) || (f1 >=+ 4) || (a >=+ 16) || (b >=+ 16)) { st (k + 16), 3; return 0; }
+  var w = 1 << f1;
+  if (f0 == 0) {
+    if ((cc != 0) || (f1 != 0) || (f2 != 0)) { st (k + 16), 3; return 0; }
+    var 1 z9 = vlanes(2, va, vb, vb, 1, 8, 0);
+    var 1 z10 = goto(k, pc + 1);
+    return 0;
+  }
+  if (f0 == 1) {
+    if ((cc != 0) || (f2 != 0)) { st (k + 16), 3; return 0; }
+    var 1 x = reg(k, b);
+    var 1 z11 = vsplat(va, w, x);
+    var 1 z12 = goto(k, pc + 1);
+    return 0;
+  }
+  if (f0 == 2) {
+    if ((cc != 0) || ((f2 << f1) >=+ 16)) { st (k + 16), 3; return 0; }
+    var 1 e = load_le(vb + (f2 << f1), w);
+    var 1 z13 = next(k, a, e);
+    return 0;
+  }
+  if (f0 == 3) {
+    if ((cc != 0) || ((f2 << f1) >=+ 16)) { st (k + 16), 3; return 0; }
+    var 1 y = reg(k, b);
+    var 1 u5 = store_le(va + (f2 << f1), w, y);
+    var 1 z14 = goto(k, pc + 1);
+    return 0;
+  }
+  if (f0 == 4) {
+    if ((cc != 0) || (f1 != 0)) { st (k + 16), 3; return 0; }
+    var 1 z15 = vshuf(va, vb, f2);
+    var 1 z16 = goto(k, pc + 1);
+    return 0;
+  }
+  if ((cc >=+ 16) || (f1 != 0) || (f2 != 0)) { st (k + 16), 3; return 0; }
+  var 1 z17 = vswz(va, vb, vc);
+  var 1 z18 = goto(k, pc + 1);
+  return 0;
+}

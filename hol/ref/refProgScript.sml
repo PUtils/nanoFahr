@@ -159,9 +159,30 @@ Proof
   qpat_x_assum `x quot y = _` (fn th => fs[th]) >> intLib.ARITH_TAC
 QED
 
+(* Powers and COUNT_LIST by recursion the translator takes. *)
+Definition npow_def:
+  npow (b:num) 0 = 1n /\ npow b (SUC k) = b * npow b k
+End
+
+Theorem npow_thm:
+  !k. npow b k = b ** k
+Proof
+  Induct >> simp[npow_def, EXP]
+QED
+
+Definition upto_def:
+  upto 0 = [] /\ upto (SUC n) = SNOC n (upto n)
+End
+
+Theorem upto_thm:
+  !n. upto n = COUNT_LIST n
+Proof
+  Induct >> simp[upto_def, rich_listTheory.COUNT_LIST_SNOC]
+QED
+
 val word_rw = [shl_thm |> GSYM, shr_thm |> GSYM, sar_thm |> GSYM, mul_thm, div_thm, mod_thm, lt_thm, sext32_thm, ext_thm,
                bit0_thm, combinTheory.UPDATE_def, EVAL ``INT_MINw : word64``, EVAL ``INT_MAXw : word64``, machineTheory.undefined_word_def,
-               EVAL ``(2:int) ** 63``, pow2_thm];
+               EVAL ``(2:int) ** 63``, pow2_thm, GSYM npow_thm, GSYM upto_thm];
 
 (* exec with quot and rem replaced: they are only reached with a non-zero divisor, where they are equal. *)
 val exec_body = machineTheory.exec_def |> SPEC_ALL |> concl |> rhs;
@@ -196,11 +217,38 @@ val r = register_type ``:width``;
 val r = register_type ``:fbin``;
 val r = register_type ``:fcmp``;
 val r = register_type ``:fun1``;
+val r = register_type ``:lane``;
+val r = register_type ``:viop``;
+val r = register_type ``:flane``;
+val r = register_type ``:vfop``;
+val r = register_type ``:vbop``;
+val r = register_type ``:vmop``;
 val r = register_type ``:instr``;
 val r = register_type ``:floatops``;
 val r = register_type ``:'w hosts``;
 val r = translate (machineTheory.alu_of_opcode_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.is_reg_def |> REWRITE_RULE word_rw);
+val r = translate npow_def;
+val r = translate upto_def;
+val r = translate (machineTheory.lane_of_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.lane_code_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.lane_bytes_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.lanes_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.viop_of_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.viop_code_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.flane_of_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.flane_code_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vfop_of_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vfop_code_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vbop_of_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vbop_code_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vmop_of_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vmop_code_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vint_ok_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vflt_ok_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vmov_ok_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.imm_byte_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vdecode_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.decode_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.module_on_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.imm_of_bytes_def |> REWRITE_RULE word_rw);
@@ -229,6 +277,17 @@ val r = translate (machineTheory.f_key_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.fcmp_eval_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.f_to_long_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.fun1_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vget_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vset_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vlanes_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.lane_signed_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.mask_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vint_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.flane_lane_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vflt64_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vflt_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vbit_eval_def |> REWRITE_RULE word_rw);
+val r = translate (machineTheory.vresult_def |> REWRITE_RULE word_rw);
 val r = translate (machineTheory.step_cost_def |> REWRITE_RULE word_rw);
 
 (* ---- Every translator precondition is proved, so the translated machine's correctness theorem holds unconditionally ---- *)
@@ -257,6 +316,24 @@ val _ = prove_side "f_to_long" `!x. f_to_long_side x <=> T` (rw[side "f_to_long"
 val _ = prove_side "fun1_eval" `!fo f x. fun1_eval_side fo f x <=> T` (rw[side "fun1_eval"] >> simp (known ()));
 val _ = prove_side "fcmp_eval" `!f x y. fcmp_eval_side f x y <=> T` (rw[side "fcmp_eval"] >> simp (known ()));
 val _ = prove_side "alu_eval" `!f x y. alu_eval_side f x y <=> T` (rw[side "alu_eval", pow2_nonzero] >> simp (known ()));
+
+(* The v128 module divides only by lane widths and powers of 4 and 256. *)
+Theorem npow_nonzero[local]:
+  !b k. 0 < b ==> npow b k <> 0
+Proof
+  rw[npow_thm]
+QED
+
+val v_rw = [npow_nonzero, lanes_def, lane_bytes_def];
+fun vside name q = prove_side name q (rw[side name] >> rpt (TRY (Cases_on `ln`)) >> simp (v_rw @ known ()));
+val _ = vside "lanes" `!ln. lanes_side ln <=> T`;
+val _ = vside "imm_byte" `!imm k. imm_byte_side imm k <=> T`;
+val _ = vside "vint_ok" `!f ln a b c n. vint_ok_side f ln a b c n <=> T`;
+val _ = vside "vmov_ok" `!f ln a b c n. vmov_ok_side f ln a b c n <=> T`;
+val _ = vside "vdecode" `!op a b c imm. vdecode_side op a b c imm <=> T`;
+val _ = vside "decode" `!op a b c imm. decode_side op a b c imm <=> T`;
+val _ = vside "vlanes" `!ln f v. vlanes_side ln f v <=> T`;
+val _ = vside "vresult" `!fo r v i. vresult_side fo r v i <=> T`;
 
 (* quot and rem need a non-zero divisor, and divs and rems only reach them past the test for one. *)
 Theorem iquot_side_nonzero[local]:
@@ -359,7 +436,7 @@ Definition make_prog_def:
 End
 
 Definition init_state_def:
-  init_state fuel = <| regs := (\r. 0w) ; mem := (\x. 0w) ; pc := 0 ; fuel := fuel ; stat := Running |>
+  init_state fuel = <| regs := (\r. 0w) ; vregs := (\r j. 0w) ; mem := (\x. 0w) ; pc := 0 ; fuel := fuel ; stat := Running |>
 End
 
 (* regs and mem are closures that grow with every write, so reads slow down with the length of a run. These replace them with vectors

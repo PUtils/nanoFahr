@@ -25,11 +25,14 @@ Datatype: prog =
      mem_size : num ;          (* in bytes *)
      granted : num -> bool ;
      io_cap : num ;            (* the most bytes hostio copies either way *)
-     modules : word64 |>       (* the optional modules this program may use, one bit each *)
+     modules : word64 |>       (* the optional modules this program may use, one bit each: 1 f64, 2 q64, 4 v128 *)
 End
 
+(* vregs i j is byte j of vector register i, for i and j below 16, little-endian like memory. Only the v128 module reads or
+   writes them. *)
 Datatype: state =
   <| regs : num -> word64 ;
+     vregs : num -> num -> word8 ;
      mem : num -> word8 ;
      pc : num ;
      fuel : num ;
@@ -56,6 +59,25 @@ End
 Datatype: fun1 = FSqrt | IToF | FToI | FToS | SToF
 End
 
+(* The v128 module. A lane type names how a 16-byte vector divides into lanes; a lane is read zero-extended into a word. *)
+Datatype: lane = L8 | L16 | L32 | L64
+End
+
+Datatype: viop = VAdd | VSub | VMul | VShl | VShr | VSra | VEq | VLts | VLtu
+End
+
+Datatype: flane = F32 | F64
+End
+
+Datatype: vfop = VFAdd | VFSub | VFMul | VFDiv | VFSqrt | VFLt | VFLe | VFEq
+End
+
+Datatype: vbop = VAnd | VOr | VXor | VAndn | VSel
+End
+
+Datatype: vmop = VCopy | VSplat | VExtract | VInsert | VShuf | VSwz
+End
+
 Datatype:
   instr = Halt num
         | Li num word32
@@ -78,6 +100,138 @@ Datatype:
         | Jr num
         | Host num
         | HostIo num
+        | VInt viop lane num num num num    (* operation, lanes, a, b, c, and a shift count *)
+        | VFlt vfop flane num num num
+        | VBit vbop num num num
+        | VMov vmop lane num num num num    (* operation, lanes, a, b, c, and a lane or shuffle selector *)
+        | VLoad num num word32
+        | VStore num num word32
+End
+
+Definition is_reg_def:
+  is_reg (r:num) <=> r < 16
+End
+
+(* The codes the v128 module's imm holds: the operation in byte 0, the lane type in byte 1, a count, lane or selector in byte 2. *)
+Definition lane_of_def:
+  lane_of (n:num) = if n = 0 then SOME L8 else if n = 1 then SOME L16 else if n = 2 then SOME L32 else if n = 3 then SOME L64
+                    else NONE
+End
+
+Definition lane_code_def:
+  lane_code L8 = 0n /\ lane_code L16 = 1 /\ lane_code L32 = 2 /\ lane_code L64 = 3
+End
+
+Definition lane_bytes_def:
+  lane_bytes L8 = 1n /\ lane_bytes L16 = 2 /\ lane_bytes L32 = 4 /\ lane_bytes L64 = 8
+End
+
+Definition lanes_def:
+  lanes ln = 16 DIV lane_bytes ln
+End
+
+Definition viop_of_def:
+  viop_of (n:num) =
+    if n = 0 then SOME VAdd else if n = 1 then SOME VSub else if n = 2 then SOME VMul else if n = 3 then SOME VShl
+    else if n = 4 then SOME VShr else if n = 5 then SOME VSra else if n = 6 then SOME VEq else if n = 7 then SOME VLts
+    else if n = 8 then SOME VLtu else NONE
+End
+
+Definition viop_code_def:
+  viop_code VAdd = 0n /\ viop_code VSub = 1 /\ viop_code VMul = 2 /\ viop_code VShl = 3 /\ viop_code VShr = 4 /\
+  viop_code VSra = 5 /\ viop_code VEq = 6 /\ viop_code VLts = 7 /\ viop_code VLtu = 8
+End
+
+Definition flane_of_def:
+  flane_of (n:num) = if n = 0 then SOME F32 else if n = 1 then SOME F64 else NONE
+End
+
+Definition flane_code_def:
+  flane_code F32 = 0n /\ flane_code F64 = 1
+End
+
+Definition vfop_of_def:
+  vfop_of (n:num) =
+    if n = 0 then SOME VFAdd else if n = 1 then SOME VFSub else if n = 2 then SOME VFMul else if n = 3 then SOME VFDiv
+    else if n = 4 then SOME VFSqrt else if n = 5 then SOME VFLt else if n = 6 then SOME VFLe else if n = 7 then SOME VFEq
+    else NONE
+End
+
+Definition vfop_code_def:
+  vfop_code VFAdd = 0n /\ vfop_code VFSub = 1 /\ vfop_code VFMul = 2 /\ vfop_code VFDiv = 3 /\ vfop_code VFSqrt = 4 /\
+  vfop_code VFLt = 5 /\ vfop_code VFLe = 6 /\ vfop_code VFEq = 7
+End
+
+Definition vbop_of_def:
+  vbop_of (n:num) =
+    if n = 0 then SOME VAnd else if n = 1 then SOME VOr else if n = 2 then SOME VXor else if n = 3 then SOME VAndn
+    else if n = 4 then SOME VSel else NONE
+End
+
+Definition vbop_code_def:
+  vbop_code VAnd = 0n /\ vbop_code VOr = 1 /\ vbop_code VXor = 2 /\ vbop_code VAndn = 3 /\ vbop_code VSel = 4
+End
+
+Definition vmop_of_def:
+  vmop_of (n:num) =
+    if n = 0 then SOME VCopy else if n = 1 then SOME VSplat else if n = 2 then SOME VExtract else if n = 3 then SOME VInsert
+    else if n = 4 then SOME VShuf else if n = 5 then SOME VSwz else NONE
+End
+
+Definition vmop_code_def:
+  vmop_code VCopy = 0n /\ vmop_code VSplat = 1 /\ vmop_code VExtract = 2 /\ vmop_code VInsert = 3 /\ vmop_code VShuf = 4 /\
+  vmop_code VSwz = 5
+End
+
+(* Which operands each operation uses. Every field an operation does not use must be zero, so each instruction has one encoding. *)
+Definition vint_ok_def:
+  vint_ok f ln a b c n <=>
+    if f = VShl \/ f = VShr \/ f = VSra then is_reg a /\ is_reg b /\ c = 0 /\ n < 8 * lane_bytes ln
+    else is_reg a /\ is_reg b /\ is_reg c /\ n = 0 /\ (f = VMul ==> ln = L16 \/ ln = L32)
+End
+
+Definition vflt_ok_def:
+  vflt_ok f a b c <=> is_reg a /\ is_reg b /\ (if f = VFSqrt then c = 0 else is_reg c)
+End
+
+Definition vmov_ok_def:
+  vmov_ok f ln a b c n <=>
+    is_reg a /\ is_reg b /\
+    case f of
+    | VCopy => c = 0 /\ ln = L8 /\ n = 0
+    | VSplat => c = 0 /\ n = 0
+    | VExtract => c = 0 /\ n < lanes ln
+    | VInsert => c = 0 /\ n < lanes ln
+    | VShuf => c = 0 /\ ln = L8 /\ n < 256
+    | VSwz => is_reg c /\ ln = L8 /\ n = 0
+End
+
+(* Byte k of imm, for k from 0. *)
+Definition imm_byte_def:
+  imm_byte (imm:word32) (k:num) = (w2n imm DIV 256 ** k) MOD 256
+End
+
+Definition vdecode_def:
+  vdecode (op:num) (a:num) (b:num) (c:num) (imm:word32) =
+    let f0 = imm_byte imm 0 ; f1 = imm_byte imm 1 ; f2 = imm_byte imm 2 in
+    if imm_byte imm 3 <> 0 then NONE
+    else if op = 128 then
+      (case (viop_of f0, lane_of f1) of
+       | (SOME f, SOME ln) => if vint_ok f ln a b c f2 then SOME (VInt f ln a b c f2) else NONE
+       | _ => NONE)
+    else if op = 129 then
+      (case (vfop_of f0, flane_of f1) of
+       | (SOME f, SOME fl) => if f2 = 0 /\ vflt_ok f a b c then SOME (VFlt f fl a b c) else NONE
+       | _ => NONE)
+    else if op = 130 then
+      (case vbop_of f0 of
+       | SOME f => if f1 = 0 /\ f2 = 0 /\ is_reg a /\ is_reg b /\ is_reg c then SOME (VBit f a b c) else NONE
+       | NONE => NONE)
+    else if op = 131 then
+      (case (vmop_of f0, lane_of f1) of
+       | (SOME f, SOME ln) => if vmov_ok f ln a b c f2 then SOME (VMov f ln a b c f2) else NONE
+       | _ => NONE)
+    else NONE
 End
 
 Definition alu_opcode_def:
@@ -94,10 +248,6 @@ Definition alu_of_opcode_def:
     else if n = 24 then SOME Ltu else if n = 25 then SOME Eq else if n = 28 then SOME Slt else if n = 29 then SOME Sra
     else if n = 80 then SOME Mulhu else if n = 81 then SOME Cadd else if n = 82 then SOME Csub else if n = 83 then SOME Cmul
     else NONE
-End
-
-Definition is_reg_def:
-  is_reg (r:num) <=> r < 16
 End
 
 (* Every instruction has exactly one encoding: fields an instruction does not use must be zero, and opcode 0 is illegal, so zeroed code
@@ -145,15 +295,20 @@ Definition decode_def:
     else if op = 51 then (if is_reg a /\ b = 0 /\ c = 0 /\ imm = 0w then SOME (Jr a) else NONE)
     else if op = 64 then (if a = 0 /\ b = 0 /\ c = 0 then SOME (Host (w2n imm)) else NONE)
     else if op = 65 then (if a = 0 /\ b = 0 /\ c = 0 then SOME (HostIo (w2n imm)) else NONE)
+    else if op = 132 then (if r2 then SOME (VLoad a b imm) else NONE)
+    else if op = 133 then (if r2 then SOME (VStore a b imm) else NONE)
+    else if 128 <= op then vdecode op a b c imm
     else case alu_of_opcode op of
          | SOME f => if r3z then SOME (Alu f a b c) else NONE
          | NONE => NONE
 End
 
-(* Opcode 96 and up belong to the f64 module, bit 0. A program without it has no float instruction at all: those bytes decode to
-   nothing, so they trap Illegal like any other unknown opcode. *)
+(* Opcodes 96 to 127 belong to the f64 module, bit 0, and 128 and up to the v128 module, bit 2. Vector floats, opcode 129, need
+   both, so float code is reachable only with f64. A program without a module has none of its instructions at all: those bytes
+   decode to nothing, so they trap Illegal like any other unknown opcode. *)
 Definition module_on_def:
-  module_on (ms:word64) (op:num) <=> op < 96 \/ word_bit 0 ms
+  module_on (ms:word64) (op:num) <=>
+    op < 96 \/ (op < 128 /\ word_bit 0 ms) \/ (128 <= op /\ word_bit 2 ms /\ (op = 129 ==> word_bit 0 ms))
 End
 
 (* Little-endian: b4 is the low byte. *)
@@ -190,7 +345,9 @@ Definition encode_op_def:
   encode_op (Store W64 _ _ _) = 35 /\ encode_op (Load W16 _ _ _) = 36 /\ encode_op (Load W32 _ _ _) = 37 /\
   encode_op (Store W16 _ _ _) = 38 /\ encode_op (Store W32 _ _ _) = 39 /\ encode_op (Jmp _) = 48 /\
   encode_op (Bnz _ _) = 49 /\ encode_op (Jal _ _) = 50 /\ encode_op (Jr _) = 51 /\ encode_op (Host _) = 64 /\
-  encode_op (HostIo _) = 65
+  encode_op (HostIo _) = 65 /\ encode_op (VInt _ _ _ _ _ _) = 128 /\ encode_op (VFlt _ _ _ _ _) = 129 /\
+  encode_op (VBit _ _ _ _) = 130 /\ encode_op (VMov _ _ _ _ _ _) = 131 /\ encode_op (VLoad _ _ _) = 132 /\
+  encode_op (VStore _ _ _) = 133
 End
 
 Definition cost_def:
@@ -339,6 +496,88 @@ Definition fun1_eval_def:
   fun1_eval fo FToS x = fo.f_to_single x /\ fun1_eval fo SToF x = fo.f_of_single x
 End
 
+(* ---- The v128 module ---- *)
+
+(* Lane k of a vector, zero-extended, and the vector with lane k replaced by the low bytes of x. *)
+Definition vget_def:
+  vget ln (v:num -> word8) (k:num) = load_le v (lane_bytes ln * k) (lane_bytes ln)
+End
+
+Definition vset_def:
+  vset ln (v:num -> word8) (k:num) (x:word64) = mem_write v (lane_bytes ln * k) (lane_bytes ln) x
+End
+
+(* v with each lane k replaced by f k, lane 0 first. *)
+Definition vlanes_def:
+  vlanes ln (f:num -> word64) (v:num -> word8) = FOLDL (\acc k. vset ln acc k (f k)) v (COUNT_LIST (lanes ln))
+End
+
+(* A lane read as two's complement. *)
+Definition lane_signed_def:
+  lane_signed L8 x = ext_eval Sext8 x /\ lane_signed L16 x = ext_eval Sext16 x /\ lane_signed L32 x = ext_eval Sext32 x /\
+  lane_signed L64 (x:word64) = x
+End
+
+(* A comparison answers all ones or all zeros in the lane. *)
+Definition mask_def:
+  mask (b:bool) : word64 = if b then 0xFFFFFFFFFFFFFFFFw else 0w
+End
+
+(* One integer lane: x and y zero-extended, n the shift count. Only the lane's low bytes are kept. *)
+Definition vint_eval_def:
+  vint_eval VAdd ln n x y = x + y /\
+  vint_eval VSub ln n x y = x - y /\
+  vint_eval VMul ln n x y = x * y /\
+  vint_eval VShl ln n x y = x << n /\
+  vint_eval VShr ln n x y = x >>> n /\
+  vint_eval VSra ln n x y = lane_signed ln x >> n /\
+  vint_eval VEq ln n x y = mask (x = y) /\
+  vint_eval VLts ln n x y = mask (lane_signed ln x < lane_signed ln y) /\
+  vint_eval VLtu ln n (x:word64) y = mask (x <+ y)
+End
+
+Definition flane_lane_def:
+  flane_lane F32 = L32 /\ flane_lane F64 = L64
+End
+
+(* One float lane, under the scalar rules. An f32 lane is computed through f64, as stof, the operation and ftos would. *)
+Definition vflt64_def:
+  vflt64 fo VFAdd x y = fo.f_add x y /\ vflt64 fo VFSub x y = fo.f_sub x y /\ vflt64 fo VFMul x y = fo.f_mul x y /\
+  vflt64 fo VFDiv x y = fo.f_div x y /\ vflt64 fo VFSqrt x y = fo.f_sqrt x /\
+  vflt64 fo VFLt x y = mask (fcmp_eval FLt x y = 1w) /\ vflt64 fo VFLe x y = mask (fcmp_eval FLe x y = 1w) /\
+  vflt64 fo VFEq x y = mask (fcmp_eval FEq x y = 1w)
+End
+
+Definition vflt_eval_def:
+  vflt_eval fo f F64 x y = vflt64 fo f x y /\
+  vflt_eval fo f F32 x y =
+    let r = vflt64 fo f (fo.f_of_single x) (fo.f_of_single y) in
+    if f = VFLt \/ f = VFLe \/ f = VFEq then r else fo.f_to_single r
+End
+
+Definition vbit_eval_def:
+  vbit_eval VAnd (d:word64) x y = x && y /\ vbit_eval VOr d x y = x || y /\ vbit_eval VXor d x y = x ?? y /\
+  vbit_eval VAndn d x y = x && ~y /\ vbit_eval VSel d x y = (x && d) || (y && ~d)
+End
+
+(* The new value of vector register a, for the instructions that write one. b and c are read before a is written, so a may be
+   either. *)
+Definition vresult_def:
+  vresult fo (r:num -> word64) (v:num -> num -> word8) i =
+    case i of
+    | VInt f ln a b c n => vlanes ln (\k. vint_eval f ln n (vget ln (v b) k) (vget ln (v c) k)) (v a)
+    | VFlt f fl a b c =>
+        vlanes (flane_lane fl) (\k. vflt_eval fo f fl (vget (flane_lane fl) (v b) k) (vget (flane_lane fl) (v c) k)) (v a)
+    | VBit f a b c => vlanes L64 (\k. vbit_eval f (vget L64 (v a) k) (vget L64 (v b) k) (vget L64 (v c) k)) (v a)
+    | VMov VCopy ln a b c n => vlanes L64 (\k. vget L64 (v b) k) (v a)
+    | VMov VSplat ln a b c n => vlanes ln (\k. r b) (v a)
+    | VMov VInsert ln a b c n => vset ln (v a) n (r b)
+    | VMov VShuf ln a b c n => vlanes L32 (\k. vget L32 (v b) ((n DIV 4 ** k) MOD 4)) (v a)
+    | VMov VSwz ln a b c n =>
+        vlanes L8 (\k. let j = w2n (vget L8 (v c) k) in if j < 16 then vget L8 (v b) j else 0w) (v a)
+    | _ => v 0
+End
+
 (* What the instruction at i costs. With less fuel than this it does not run at all, so the machine stops before an instruction it cannot
    pay for, with nothing changed. A bad pc or an illegal word has no instruction to price, and costs 1. *)
 Definition step_cost_def:
@@ -356,7 +595,8 @@ End
 
 Definition exec_def:
   exec fo host p s (w:'w) i =
-    let r = s.regs ; m = s.mem ; next rd v = goto p (set_reg r rd v) m s (s.pc + 1) in
+    let r = s.regs ; m = s.mem ; next rd v = goto p (set_reg r rd v) m s (s.pc + 1) ;
+        vnext va vv = goto p r m (s with vregs := (va =+ vv) s.vregs) (s.pc + 1) in
     case i of
     | Halt a => (s with stat := Halted (r a), w)
     | Li a imm => (next a (sw2sw imm), w)
@@ -385,6 +625,20 @@ Definition exec_def:
     | Bnz a t => (goto p r m s (if r a = 0w then s.pc + 1 else t), w)
     | Jal a t => (goto p (set_reg r a (n2w (s.pc + 1))) m s t, w)
     | Jr a => (goto p r m s (w2n (r a)), w)
+    | VLoad a b imm =>
+        let ea = w2n (r b + sw2sw imm) in
+        if in_bounds p ea 16 then (vnext a (vlanes L64 (\k. load_le m (ea + 8 * k) 8) (s.vregs a)), w)
+        else (s with stat := Trapped MemFault, w)
+    | VStore a b imm =>
+        let ea = w2n (r b + sw2sw imm) in
+        if in_bounds p ea 16 then
+          (goto p r (mem_write (mem_write m ea 8 (vget L64 (s.vregs a) 0)) (ea + 8) 8 (vget L64 (s.vregs a) 1)) s (s.pc + 1), w)
+        else (s with stat := Trapped MemFault, w)
+    | VInt _ _ a _ _ _ => (vnext a (vresult fo r s.vregs i), w)
+    | VFlt _ _ a _ _ => (vnext a (vresult fo r s.vregs i), w)
+    | VBit _ a _ _ => (vnext a (vresult fo r s.vregs i), w)
+    | VMov f ln a b _ n =>
+        if f = VExtract then (next a (vget ln (s.vregs b) n), w) else (vnext a (vresult fo r s.vregs i), w)
     | Host cap =>
         if p.granted cap then
           let (ret, w') = host.h_word cap (r 1) (r 2) w in

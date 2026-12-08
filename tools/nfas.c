@@ -514,6 +514,151 @@ static void instruction(const op_info *info, char *rest)
     }
 }
 
+/* ---- The v128 module ---- */
+
+static int parse_vreg(const char *s, uint8_t *out)
+{
+    int neg;
+    uint64_t v;
+    if (s[0] != 'v' || !parse_number(s + 1, &neg, &v) || neg || v > 15 || s[1] == '-') {
+        fail("expected a vector register v0 to v15, got", s);
+        return 0;
+    }
+    *out = (uint8_t)v;
+    return 1;
+}
+
+/* A small constant: a shift count, a lane or a shuffle selector, below limit. */
+static int parse_small(const char *s, uint32_t limit, uint32_t *out)
+{
+    if (!parse_unsigned_imm(s, out)) {
+        return 0;
+    }
+    if (*out >= limit) {
+        fail("out of range for this instruction:", s);
+        return 0;
+    }
+    return 1;
+}
+
+static const char *const INT_LANES[] = {"i8x16", "i16x8", "i32x4", "i64x2"};
+static const char *const FLT_LANES[] = {"f32x4", "f64x2"};
+static const char *const INT_V[] = {"vadd", "vsub", "vmul", "vshl", "vshr", "vsra", "veq", "vlts", "vltu"};
+static const char *const FLT_V[] = {"vadd", "vsub", "vmul", "vdiv", "vsqrt", "vlt", "vle", "veq"};
+static const char *const BIT_V[] = {"vand", "vor", "vxor", "vandn", "vsel"};
+
+static int find(const char *const *names, int n, const char *s)
+{
+    int i;
+    for (i = 0; i < n; i = i + 1) {
+        if (strcmp(names[i], s) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* An instruction of the v128 module, or 0 if name is not one. The lane type is a suffix after a dot; imm holds the operation in
+   byte 0, the lane type in byte 1, and a count, lane or selector in byte 2. */
+static int vector_instruction(const char *name, char *rest)
+{
+    char base[32];
+    const char *dot = strchr(name, '.');
+    const char *suffix = dot ? dot + 1 : "";
+    char *arg[4];
+    uint8_t a = 0, b = 0, c = 0;
+    uint32_t n = 0, imm = 0;
+    int op = 0, f0 = 0, f1 = 0, ok = 1, args, k, e0 = errors;
+    size_t len = dot ? (size_t)(dot - name) : strlen(name);
+    if (len >= sizeof base) {
+        return 0;
+    }
+    memcpy(base, name, len);
+    base[len] = 0;
+    if (base[0] != 'v' && strcmp(base, "splat") != 0 && strcmp(base, "extract") != 0 && strcmp(base, "insert") != 0 &&
+        strcmp(base, "shuf") != 0 && strcmp(base, "swz") != 0) {
+        return 0;
+    }
+    args = split_operands(rest, arg, 4);
+    if (section != SEC_CODE) {
+        fail("instruction outside .code:", name);
+        return 1;
+    }
+    if ((k = find(INT_LANES, 4, suffix)) >= 0 && (f0 = find(INT_V, 9, base)) >= 0) {
+        int shift = f0 >= 3 && f0 <= 5;
+        op = 128;
+        f1 = k;
+        if (f0 == 2 && k != 1 && k != 2) {
+            fail("vmul has only the lane types i16x8 and i32x4:", name);
+            return 1;
+        }
+        if (args != 3) {
+            fail("wrong number of operands for", name);
+            return 1;
+        }
+        ok = parse_vreg(arg[0], &a) && parse_vreg(arg[1], &b) &&
+             (shift ? parse_small(arg[2], 8u << k, &n) : parse_vreg(arg[2], &c));
+    } else if ((k = find(FLT_LANES, 2, suffix)) >= 0 && (f0 = find(FLT_V, 8, base)) >= 0) {
+        op = 129;
+        f1 = k;
+        if (args != (f0 == 4 ? 2 : 3)) {
+            fail("wrong number of operands for", name);
+            return 1;
+        }
+        ok = parse_vreg(arg[0], &a) && parse_vreg(arg[1], &b) && (f0 == 4 || parse_vreg(arg[2], &c));
+    } else if (dot == NULL && (f0 = find(BIT_V, 5, base)) >= 0) {
+        op = 130;
+        if (args != 3) {
+            fail("wrong number of operands for", name);
+            return 1;
+        }
+        ok = parse_vreg(arg[0], &a) && parse_vreg(arg[1], &b) && parse_vreg(arg[2], &c);
+    } else if (dot == NULL && strcmp(base, "vmov") == 0) {
+        op = 131;
+        ok = args == 2 && parse_vreg(arg[0], &a) && parse_vreg(arg[1], &b);
+    } else if ((k = find(INT_LANES, 4, suffix)) >= 0 && strcmp(base, "splat") == 0) {
+        op = 131; f0 = 1; f1 = k;
+        ok = args == 2 && parse_vreg(arg[0], &a) && parse_reg(arg[1], &b);
+    } else if ((k = find(INT_LANES, 4, suffix)) >= 0 && strcmp(base, "extract") == 0) {
+        op = 131; f0 = 2; f1 = k;
+        ok = args == 3 && parse_reg(arg[0], &a) && parse_vreg(arg[1], &b) && parse_small(arg[2], 16u >> k, &n);
+    } else if ((k = find(INT_LANES, 4, suffix)) >= 0 && strcmp(base, "insert") == 0) {
+        op = 131; f0 = 3; f1 = k;
+        ok = args == 3 && parse_vreg(arg[0], &a) && parse_reg(arg[1], &b) && parse_small(arg[2], 16u >> k, &n);
+    } else if (dot == NULL && strcmp(base, "shuf") == 0) {
+        op = 131; f0 = 4;
+        ok = args == 3 && parse_vreg(arg[0], &a) && parse_vreg(arg[1], &b) && parse_small(arg[2], 256, &n);
+    } else if (dot == NULL && strcmp(base, "swz") == 0) {
+        op = 131; f0 = 5;
+        ok = args == 3 && parse_vreg(arg[0], &a) && parse_vreg(arg[1], &b) && parse_vreg(arg[2], &c);
+    } else if (dot == NULL && (strcmp(base, "vload") == 0 || strcmp(base, "vstore") == 0)) {
+        op = base[1] == 'l' ? 132 : 133;
+        ok = args == 3 && parse_vreg(arg[0], &a) && parse_reg(arg[1], &b) && parse_signed_imm(arg[2], &imm);
+        if (ok) {
+            needs_modules = needs_modules | 4;
+            emit(op, a, b, 0, imm);
+        }
+        if (!ok && errors == e0) {
+            fail("wrong operands for", name);
+        }
+        return 1;
+    } else {
+        return 0;
+    }
+    if (!ok) {
+        if (errors == e0) {
+            fail("wrong operands for", name);
+        }
+        return 1;
+    }
+    needs_modules = needs_modules | 4;           /* the v128 module */
+    if (op == 129) {
+        needs_modules = needs_modules | 1;       /* vector floats need f64 as well */
+    }
+    emit(op, a, b, c, (uint32_t)f0 | ((uint32_t)f1 << 8) | (n << 16));
+    return 1;
+}
+
 static void ascii(char *s)
 {
     size_t n;
@@ -794,6 +939,9 @@ static void statement(char *s)
         if (strcmp(OPS[i].name, start) == 0) {
             info = &OPS[i];
         }
+    }
+    if (info == NULL && vector_instruction(start, s)) {
+        return;
     }
     if (info == NULL) {
         fail("unknown instruction", start);

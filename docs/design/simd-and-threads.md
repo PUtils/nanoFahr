@@ -60,6 +60,66 @@ maximum, which hardware does not agree on. f32 lanes can be specified through f6
 translator can use the hardware's f32 instructions then rests on double rounding being harmless, which was tested
 for scalars, and would need a theorem.
 
+### Choices left open, with recommendations
+
+The shape above is fixed. These details are not, and each has a recommendation.
+
+**1. Opcodes and the module bit.** Six opcodes in a fresh block, in a new module `v128`, 4 in the header's module word (1 is `f64`, 2 `q64`):
+
+| Opcode | Family | Operands |
+|---|---|---|
+| 128 `vint` | Integer | `vA := vB op vC` |
+| 129 `vflt` | Float | `vA := vB op vC`, square root takes `vB` only |
+| 130 `vbit` | Bits | `vA := vB op vC` |
+| 131 `vmov` | Moving between registers | See 4 |
+| 132 `vload` | Load 16 bytes | `vA :=` memory at `rB + imm` |
+| 133 `vstore` | Store 16 bytes | memory at `rB + imm := vA` |
+
+Load and store take their own opcodes because they need `imm` for the offset, as scalar loads do. Recommended over
+putting them in `vmov` with no offset, which costs an `add` in every array loop. Option: 112 and up, after `q64`.
+
+**2. The `imm` layout.** Byte 0 the operation, byte 1 the lane type, byte 2 a lane index, shift count or shuffle
+selector, byte 3 zero. Any value not listed, and any nonzero byte an operation does not use, traps `Illegal`, so every
+instruction keeps one encoding. Lane types: 0 i8x16, 1 i16x8, 2 i32x4, 3 i64x2; for floats 0 f32x4, 1 f64x2.
+
+| Family | Operations, byte 0 |
+|---|---|
+| `vint` | 0 add, 1 sub, 2 mul (i16x8 and i32x4 only), 3 shl, 4 shr, 5 sra (count in byte 2, below the lane width), 6 eq, 7 lt signed, 8 lt unsigned |
+| `vflt` | 0 add, 1 sub, 2 mul, 3 div, 4 sqrt, 5 lt, 6 le, 7 eq |
+| `vbit` | 0 and, 1 or, 2 xor, 3 andn (`vB` and not `vC`), 4 select: `vA := (vB and vA) or (vC and not vA)` |
+
+Comparisons give all ones or all zeros per lane. Float lanes follow the scalar rules: one canonical NaN, comparisons
+false on a NaN, f32 lanes computed through f64. **Recommended:** constant shift counts. Hardware takes them cheaply
+everywhere, and a count in a register differs between NEON, SSE2 and WebAssembly once it reaches the lane width.
+`andn` is not in the list above but is one instruction on all three targets and saves one per select built by hand.
+
+**3. Select.** The mask is the destination, as NEON's `BSL` does, because there are only three register fields.
+Option: the mask in `vC` and the destination overwriting `vB`, which reads worse in assembly.
+
+**4. `vmov`.** Byte 0 the operation, byte 1 the lane type, byte 2 the lane:
+
+| Operation | Meaning |
+|---|---|
+| 0 `vmov vA, vB` | Copy |
+| 1 `splat vA, rB` | Every lane of `vA :=` the low bits of `rB` |
+| 2 `extract rA, vB, lane` | `rA :=` the lane, **zero-extended**. A float lane is its bits, so an f32 lane lands as a scalar f32 does |
+| 3 `insert vA, rB, lane` | That lane of `vA :=` the low bits of `rB`, the other lanes kept |
+| 4 `shuf vA, vB, sel` | 32-bit lanes: lane i of `vA :=` lane `(sel >> 2i) & 3` of `vB`, as SSE2's `pshufd` |
+| 5 `swz vA, vB, vC` | Byte i of `vA :=` byte `vC[i]` of `vB`, or 0 if that is 16 or more, as NEON's `TBL` and WebAssembly's swizzle |
+
+Signed extraction is `extract` then `sext8`, `sext16` or `sext32`. **Recommended:** these two shuffles. A general
+two-source byte shuffle needs 80 bits of selector, more than `imm` has. `swz` is one instruction on NEON and WebAssembly
+and a short sequence on x86-64, where SSE2 has no byte shuffle.
+
+**5. Assembler syntax.** Vector registers are `v0` to `v15`, and the lane type is a suffix: `vadd.i32x4 v1, v2, v3`,
+`vsqrt.f64x2 v1, v2`, `vand v1, v2, v3`, `vsel v1, v2, v3`, `vshl.i16x8 v1, v2, 3`, `vload v1, r2, 16`,
+`splat.i8x16 v1, r2`, `extract.i32x4 r1, v2, 3`, `insert.i64x2 v1, r2, 1`, `shuf v1, v2, 0x1B`, `swz v1, v2, v3`. A
+vector instruction declares the module, as a float one does.
+
+**6. Fuel.** Each costs 1, as every instruction does until [the cost table](instructions.md#fuel-costs) has values.
+
+**7. Starting state.** The vector registers start at zero, are not in the file, and are not seen by hosts.
+
 ## Threads
 
 ### What makes shared memory hard

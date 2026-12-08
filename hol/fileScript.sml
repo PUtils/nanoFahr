@@ -138,7 +138,7 @@ Definition loaded_prog_def:
 End
 
 Definition loaded_state_def:
-  loaded_state f i fuel = <| regs := (\r. 0w) ; mem := load_mem f i ; pc := 0 ; fuel := fuel ; stat := Running |>
+  loaded_state f i fuel = <| regs := (\r. 0w) ; vregs := (\r j. 0w) ; mem := load_mem f i ; pc := 0 ; fuel := fuel ; stat := Running |>
 End
 
 (* The inverse of parse. *)
