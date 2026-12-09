@@ -1,0 +1,6 @@
+# Times backend B's x86-64 code on a Kaggle CPU machine: copy api.S, x64_*.S and the .nfb files from build/bench/x64 (after
+# bench/run_x64.sh) to bench/x64/gen, which is not committed, then from the repository root:
+#   proof-tools/remote/hol-remote run --repo . "bench/x64/kaggle timing.txt"
+# The results are in the run's log.
+timing.txt:
+	cd ../../.. && sh bench/x64/linux.sh bench/x64/gen 5 > bench/x64/kaggle/timing.txt 2>&1; cat bench/x64/kaggle/timing.txt
