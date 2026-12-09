@@ -11,8 +11,10 @@ Without --code the Python ports print instead (lower.py with msl.py or spirv.py)
 Test code only.
 --floats mixes float operations into the random kernels' expressions, checked against numpy's binary32. --ops runs instead one kernel
 for each float operation, over every pair of checkops.py's edge values and --count random pairs.
+--suite FILE with --code writes the kernels, their inputs and the expected outputs as JSON, for test/webgpu.
 Usage: check_gpu.py --target metal|wgsl|hlsl|spirv [--count N] [--seed S] [--floats | --ops] (--hol FILE --code DIR | --run 'runner command' [--code DIR])"""
 import argparse
+import json
 import os
 import random
 import subprocess
@@ -115,11 +117,17 @@ def fits(t):
     return t['gs'] > 0 and len(set(t['handles'])) == len(t['handles'])
 
 
-def job(path, t, reps=1, target='metal'):
+def inputs(t, target):
+    """The bound buffers and the info words a dispatch of t reads."""
     bound = [t['bufs'][h] for h in t['handles']]
-    nh = len(bound)
     k = max([0] + [s for s in kbounds(t['body'])]) + 1
     info = ([t['gs'], t['ngroups']] if target in ('wgsl', 'hlsl') else []) + [len(b) for b in bound] + [check.bound(check.Env(None, None, t['bounds'], 0, 0, 0), i) for i in range(k)]
+    return bound, info
+
+
+def job(path, t, reps=1, target='metal'):
+    bound, info = inputs(t, target)
+    nh = len(bound)
     words = ['%s %d %d %d %d' % (path, t['gs'], t['ngroups'], nh, reps)]
     for b in bound + [info]:
         words.append(' '.join([str(len(b))] + ['%x' % w for w in b]))
@@ -162,6 +170,7 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--floats', action='store_true')
     ap.add_argument('--ops', action='store_true')
+    ap.add_argument('--suite', help='with --code, write the kernels, inputs and expected outputs as JSON for the WebGPU page')
     a = ap.parse_args()
     r = random.Random(a.seed)
     tmp = tempfile.mkdtemp()
@@ -183,6 +192,14 @@ def main():
         tests.append((t, want, path))
     if a.hol:
         open(a.hol, 'w').write(holgen.script(a.target, [(p, t) for t, _, p in tests]))
+        return 0
+    if a.suite:
+        cases = []
+        for t, want, p in tests:
+            bound, info = inputs(t, a.target)
+            cases.append(dict(code=open(p).read(), gs=t['gs'], ngroups=t['ngroups'], bufs=bound, info=info,
+                              want=[want[h] for h in t['handles']]))
+        json.dump(cases, open(a.suite, 'w'), separators=(',', ':'))
         return 0
     lines = [job(p, t, target=a.target) for t, _, p in tests]
     out = subprocess.run(a.run.split(), input='\n'.join(lines) + '\n', capture_output=True, text=True)

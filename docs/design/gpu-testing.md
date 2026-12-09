@@ -26,6 +26,7 @@ code throughout.
 | SPIR-V | MoltenVK, Vulkan on Metal | Equal | Equal | Equal |
 | MSL | Metal | Equal | Equal | Equal |
 | WGSL | wgpu on Metal | Equal | Equal | Equal |
+| WGSL | The WebGPU page in Chrome, on Metal | Equal | Equal | Not run |
 | HLSL | glslang to SPIR-V, then KosmicKrisp | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Equal, with debug names stripped |
@@ -200,6 +201,15 @@ Reports from the page and from audit mode build the deny list: which backend not
 **What it needs:** a host for the page and a place to collect the reports. GitHub Pages works, and is free once the repository is public. Then share
 the link with anyone willing to open it, and later make reporting part of programs that use FahrGPU, off unless the user agrees.
 
+**The page.** `hol/gpu/backend/test/webgpu` holds it: `index.html` and `run.js`, and the suite, three files `check_gpu.py --suite`
+writes from the WGSL that HOL printed (the 300 integer kernels with seed 7, the 14 float operations' kernels on every edge pair and
+3,000 random ones, and the 60 kernels with floats). Each holds the kernels, their inputs and the words due. The page runs every
+kernel on the browser's own device, compares every word, and counts the kernels that differ and those the browser refuses. It
+sends nothing: at the end it shows a report, the counts with the first differences, the browser's name and version, and the GPU
+adapter's vendor, architecture and description, which the visitor may copy and send. Served from this Mac (`python3 -m http.server`
+in that folder), Chrome on Apple's GPU gives every word due, and a word changed on purpose in the suite shows as a difference.
+It still needs a public host and a place for the reports.
+
 ### 5. Platforms without a GPU, in emulators
 
 MS-DOS, Plan 9, TempleOS and most embedded systems run FahrGPU's interpreter and present to a framebuffer. They have no GPU, so
@@ -277,8 +287,10 @@ not fast: what those native backends would gain is unmeasured until then.
 ## Order
 
 1. With the first backend: the suite, the oracle comparison, the probes, and this Mac's four backends.
-2. CI on every change, on lavapipe, SwiftShader and WARP, free once the repository is public.
-3. The WebGPU test page and its reports.
+2. CI on every change, on lavapipe, SwiftShader and WARP, free once the repository is public. `.github/workflows/gpu-lavapipe.yml`
+   runs the Python port's SPIR-V kernels on lavapipe on every change to `hol/gpu`; SwiftShader is not yet in it, and WARP is still
+   started by hand.
+3. The WebGPU test page and its reports. The page is in `test/webgpu`; the host and the reports are not.
 4. The self-test and audit mode in the host, and the rule for which backend a device may use, with native backends off until reports
    arrive.
 5. Phone runs, on Vulkan and OpenGL ES, while Firebase Test Lab lasts, or its successor if it is free.
