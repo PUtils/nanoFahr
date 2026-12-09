@@ -1,8 +1,8 @@
 """The IR encoded as a SPIR-V 1.3 module: the shape the HOL encoder will have. Test code only.
 
 Logical addressing, the GLSL450 memory model, capability Shader only. Every value is a 32-bit unsigned integer; the signed operations
-are SPIR-V's own (OpSDiv, OpSRem, OpShiftRightArithmetic, OpSLessThan, OpAtomicSMin, ...), which read the bits as two's complement
-whatever the type's signedness. Buffer b is a StorageBuffer block at set 0 binding b; one more, `info`, holds the buffers' lengths
+are SPIR-V's own (OpSDiv, OpShiftRightArithmetic, OpSLessThan, OpAtomicSMin, ...), which read the bits as two's complement
+whatever the type's signedness. The signed remainder is a - (a / b) * b, not OpSRem, which NVIDIA's compiler gets wrong. Buffer b is a StorageBuffer block at set 0 binding b; one more, `info`, holds the buffers' lengths
 and then the bounds, as for MSL. The workgroup size is specialization constant 0, the WorkgroupSize built-in. Workgroup memory has no
 initializer, so it is undefined at entry, and the module zeroes it and waits at a barrier first. Registers and counters are Function
 variables initialized to 0. A comparison gives a bool, turned to 0 or 1 by OpSelect; an if tests its word against 0."""
@@ -152,6 +152,8 @@ def module(lk, nh):
             m.ins(m.dec, DECORATE, r, 42)              # NoContraction
             floats.append(r)
             return m.op(124, u, r)
+        if e[1] == 'LRemS':                            # a - (a / b) * b: NVIDIA's OpSRem is wrong on %uint operands
+            return m.op(BIN['LSub'], u, x, m.op(BIN['LMul'], u, m.op(BIN['LDivS'], u, x, y), y))
         if e[1] in BIN: return m.op(BIN[e[1]], u, x, y)
         return word(m.op(CMP[e[1]], b, x, y))
 

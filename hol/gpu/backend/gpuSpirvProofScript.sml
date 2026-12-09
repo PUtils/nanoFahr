@@ -80,6 +80,88 @@ Proof
   Cases_on `op` >> simp[spv_cmp_def, lbin_def, scmpv_def] >> rw[] >> simp[scmpv_def]
 QED
 
+Theorem mod_div[local]:
+  w2n (b:'a word) <> 0 ==> word_mod a b = a - word_div a b * b
+Proof
+  strip_tac >> `0 < w2n b` by decide_tac >> REWRITE_TAC [word_mod_def, word_div_def] >>
+  qabbrev_tac `A = w2n a` >> qabbrev_tac `B = w2n b` >>
+  `A DIV B * B + A MOD B = A` by metis_tac[DIVISION] >>
+  `A DIV B * B <= A /\ A MOD B = A - A DIV B * B` by decide_tac >>
+  `n2w (A DIV B) * b = n2w (A DIV B * B)` by metis_tac[word_mul_n2w, n2w_w2n] >>
+  `a = n2w A` by simp[Abbr `A`] >>
+  `n2w (A - A DIV B * B) = n2w A - n2w (A DIV B * B) :'a word` by metis_tac[n2w_sub] >>
+  metis_tac[]
+QED
+
+Theorem neg_sub_mul[local]:
+  !a b d:'a word. -(-a - d * -b) = a - d * b /\ -(-a - d * b) = a - -d * b /\ a - d * -b = a - -d * b
+Proof
+  rpt gen_tac >> rpt conj_tac >| [
+    REWRITE_TAC [GSYM WORD_NEG_RMUL, WORD_SUB_RNEG, WORD_NEG_SUB] >> REWRITE_TAC [WORD_SUB_LNEG, WORD_NEG_NEG] >>
+    SRW_TAC [WORD_ARITH_ss] [],
+    REWRITE_TAC [GSYM WORD_NEG_LMUL, WORD_SUB_RNEG, WORD_NEG_SUB] >> SRW_TAC [WORD_ARITH_ss] [],
+    REWRITE_TAC [GSYM WORD_NEG_LMUL, GSYM WORD_NEG_RMUL]]
+QED
+
+Theorem rem_quot[local]:
+  (y:word32) <> 0w ==> word_rem x y = x - word_quot x y * y
+Proof
+  strip_tac >> `w2n y <> 0 /\ w2n (-y) <> 0` by (fs[w2n_eq_0] >> simp[WORD_NEG_EQ_0]) >>
+  imp_res_tac mod_div >> REWRITE_TAC [word_rem_def, word_quot_def] >>
+  Cases_on `word_msb x` >> Cases_on `word_msb y` >> ASM_REWRITE_TAC [neg_sub_mul, WORD_NEG_NEG]
+QED
+
+(* sdef_run with the next thread stated by an equation, for a chain of instructions. *)
+Theorem sdef_step[local]:
+  !sm env th i R d v th'. ~th.sub /\ th.sat = i :: R /\ sinstr_step sm env th i R = ALocal (sdef d v (th with sat := R)) /\
+  th' = th with <| sat := R ; sids := (d =+ SOME v) th.sids |> ==> mloc (sstep sm env) th th'
+Proof
+  rw[] >> irule sdef_run >> simp[]
+QED
+
+(* The signed remainder's three instructions: OpSDiv, OpIMul, OpISub. *)
+Theorem srem_run[local]:
+  ~th.sub /\ th.sat = [SBin n SSDiv a b; SBin (n + 1) SIMul (SId n) b; SBin (n + 2) SISub a (SId (n + 1))] ++ R /\
+  sword env th a = SOME x /\ sword env th b = SOME y /\ (!i. a = SId i ==> i < n) /\ (!i. b = SId i ==> i < n) ==>
+  case lbin LRemS x y of
+    SOME z => ?ids. mloc (sstep sm env) th (th with <| sat := R ; sids := ids |>) /\
+                    (!j. j < n \/ n + 3 <= j ==> ids j = th.sids j) /\
+                    sword env (th with <| sat := R ; sids := ids |>) (SId (n + 2)) = SOME z
+  | NONE => ?th'. mloc (sstep sm env) th th' /\ th'.sub
+Proof
+  strip_tac >> simp[lbin_def] >> IF_CASES_TAC >> simp[]
+  >- (irule mloc_bad >> qexists_tac `sbad th` >> simp[sbad_def] >> gvs[sstep_def, sinstr_step_def, sbad_def, sbinv_def]) >>
+  `sbinv SSDiv x y = SOME (word_quot x y)` by fs[sbinv_def] >>
+  qabbrev_tac `q = word_quot x y` >>
+  qabbrev_tac `I1 = (n =+ SOME (VW q)) th.sids` >>
+  qabbrev_tac `I2 = (n + 1 =+ SOME (VW (q * y))) I1` >>
+  qabbrev_tac `I3 = (n + 2 =+ SOME (VW (x - q * y))) I2` >>
+  qabbrev_tac `S2 = SBin (n + 2) SISub a (SId (n + 1)) :: R` >>
+  qabbrev_tac `S1 = SBin (n + 1) SIMul (SId n) b :: S2` >>
+  `!s. sword env (th with <| sat := s ; sids := I1 |>) b = SOME y`
+    by (simp[Abbr `I1`] >> Cases_on `b` >> fs[sword_def, sarg_def, APPLY_UPDATE_THM]) >>
+  `!s. sword env (th with <| sat := s ; sids := I1 |>) (SId n) = SOME q`
+    by simp[Abbr `I1`, sword_def, sarg_def, APPLY_UPDATE_THM] >>
+  `!s. sword env (th with <| sat := s ; sids := I2 |>) (SId (n + 1)) = SOME (q * y)`
+    by simp[Abbr `I2`, sword_def, sarg_def, APPLY_UPDATE_THM] >>
+  `!s. sword env (th with <| sat := s ; sids := I2 |>) a = SOME x`
+    by (simp[Abbr `I2`, Abbr `I1`] >> Cases_on `a` >> fs[sword_def, sarg_def, APPLY_UPDATE_THM]) >>
+  `mloc (sstep sm env) th (th with <| sat := S1 ; sids := I1 |>)`
+    by (MATCH_MP_TAC (Q.SPECL [`sm`, `env`, `th`, `SBin n SSDiv a b`, `S1`, `n`, `VW q`] sdef_step) >>
+        fs[Abbr `I1`, Abbr `S1`, Abbr `S2`, sinstr_step_def, sdef_def]) >>
+  `mloc (sstep sm env) (th with <| sat := S1 ; sids := I1 |>) (th with <| sat := S2 ; sids := I2 |>)`
+    by (MATCH_MP_TAC (Q.SPECL [`sm`, `env`, `th with <| sat := S1 ; sids := I1 |>`, `SBin (n + 1) SIMul (SId n) b`, `S2`, `n + 1`, `VW (q * y)`] sdef_step) >>
+        simp[Abbr `I2`, Abbr `S1`, sinstr_step_def, sdef_def, sbinv_def]) >>
+  `mloc (sstep sm env) (th with <| sat := S2 ; sids := I2 |>) (th with <| sat := R ; sids := I3 |>)`
+    by (MATCH_MP_TAC (Q.SPECL [`sm`, `env`, `th with <| sat := S2 ; sids := I2 |>`, `SBin (n + 2) SISub a (SId (n + 1))`, `R`, `n + 2`, `VW (x - q * y)`] sdef_step) >>
+        simp[Abbr `I3`, Abbr `S2`, sinstr_step_def, sdef_def, sbinv_def]) >>
+  qexists_tac `I3` >> rpt conj_tac
+  >- metis_tac[RTC_TRANS]
+  >- (rw[Abbr `I3`, Abbr `I2`, Abbr `I1`, APPLY_UPDATE_THM])
+  >> `y <> 0w` by fs[] >> `word_rem x y = x - q * y` by (qunabbrev_tac `q` >> metis_tac[rem_quot]) >>
+  simp[Abbr `I3`, sword_def, sarg_def, APPLY_UPDATE_THM]
+QED
+
 Theorem sword_ids:
   (!i. a = SId i ==> ids' i = ids i) ==>
   sword env (th with <| sat := s1 ; sids := ids' |>) a = sword env (th with <| sat := s2 ; sids := ids |>) a
@@ -143,8 +225,10 @@ Proof
   >- (
   qpat_x_assum `spv_e _ _ _ = _` mp_tac >> simp[spv_e_def] >> rpt (pairarg_tac >> simp[]) >> strip_tac >> gvs[eok_def] >>
   qabbrev_tac `tl = if IS_SOME (spv_cmp l1) then [SCmp n2 (THE (spv_cmp l1)) a' b; SSel (n2 + 1) (SId n2) (SConst 1w) (SConst 0w)]
+                    else if l1 = LRemS then
+                      [SBin n2 SSDiv a' b; SBin (n2 + 1) SIMul (SId n2) b; SBin (n2 + 2) SISub a' (SId (n2 + 1))]
                     else [SBin n2 (spv_bin l1) a' b]` >>
-  `is = is1 ++ is2 ++ tl` by (Cases_on `spv_cmp l1` >> gvs[Abbr `tl`]) >>
+  `is = is1 ++ is2 ++ tl` by (Cases_on `spv_cmp l1` >> Cases_on `l1 = LRemS` >> gvs[Abbr `tl`]) >>
   qpat_x_assum `!n is a n1 th R. spv_e _ _ e = _ /\ _ ==> _` (qspecl_then [`n`, `is1`, `a'`, `n1'`, `th`, `is2 ++ tl ++ R`] mp_tac) >>
   simp[] >> simp[leval_def] >> Cases_on `leval ienv c e` >> simp[] >> strip_tac >>
   qabbrev_tac `th1 = th with <| sat := is2 ++ tl ++ R ; sids := ids |>` >>
@@ -159,7 +243,20 @@ Proof
   `mloc (sstep sm (senv_of ienv sm.sbufs)) th th2` by (simp[Abbr `th2`] >> metis_tac[RTC_TRANS]) >>
   `n <= n1' /\ n1' <= n2` by (imp_res_tac spv_e_ids >> simp[]) >>
   Cases_on `spv_cmp l1` >> gvs[Abbr `tl`]
-  >- ((* plain *)
+  >- (Cases_on `l1 = LRemS` >> gvs[]
+  >- ((* the signed remainder *)
+      `(!i. a' = SId i ==> i < n2) /\ (!i. b = SId i ==> i < n2)` by (imp_res_tac spv_e_ids >> rw[] >> res_tac >> simp[]) >>
+      `sword (senv_of ienv sm.sbufs) th2 a' = SOME x /\ sword (senv_of ienv sm.sbufs) th2 b = SOME x'` by simp[Abbr `th2`] >>
+      mp_tac (Q.INST [`env` |-> `senv_of ienv sm.sbufs`, `n` |-> `n2`, `a` |-> `a'`, `th` |-> `th2`, `y` |-> `x'`] srem_run) >>
+      impl_tac >- simp[Abbr `th2`] >>
+      Cases_on `lbin LRemS x x'` >> simp[]
+      >- (strip_tac >> qexists_tac `th'` >> metis_tac[RTC_TRANS]) >>
+      strip_tac >> qexists_tac `ids''` >>
+      `th2 with <|sat := R; sids := ids''|> = th with <|sat := R; sids := ids''|>` by simp[Abbr `th2`] >>
+      rpt conj_tac
+      >- metis_tac[RTC_TRANS]
+      >- (rw[] >> `ids'' i = th2.sids i` by simp[] >> simp[Abbr `th2`])
+      >> fs[]) >>
       Cases_on `lbin l1 x x'` >> simp[]
       >- (qexists_tac `sbad th2` >> simp[sbad_def] >> irule RTC_TRANS >> qexists_tac `th2` >> simp[] >>
           `sbinv (spv_bin l1) x x' = NONE` by (imp_res_tac spv_bin_ok >> fs[]) >>

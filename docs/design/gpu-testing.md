@@ -64,24 +64,24 @@ nearest even, subnormals flushed (kept out by the same ranges), and `precise` ag
 **NVIDIA on Kaggle.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04) and CUDA,
 but not its user-space graphics driver. `test/kaggle_nvidia.py` takes that driver from NVIDIA's installer of the same version,
 extracted and not installed, points the Vulkan loader at it alone, and runs `vendor_linux.sh` on the T4. The device promises
-`shaderRoundingModeRTEFloat32` and `spirv-val` refuses nothing. Everything is equal except one of the Python port's 1000 integer
-kernels, every time it runs:
+`shaderRoundingModeRTEFloat32` and `spirv-val` refuses nothing. Everything is equal:
 
 | Set | On the T4 |
 |---|---|
 | The float operations, the Python port's and HOL's | Equal |
 | Random kernels with floats, the Python port's (200) and HOL's (60) | Equal |
-| Integer kernels, HOL's (300) | Equal |
-| Integer kernels, the Python port's (1000, seed 7) | 1 differs (kernel 663); with seed 11, equal |
-| fahrdraw, raster and tiled, 40 scenes each and the full scene | Equal; 1.0 ms and 0.23 ms per dispatch |
+| Integer kernels, HOL's (300) and the Python port's (1000, seed 7) | Equal |
+| Every integer operation and atomic, on 3228 pairs each | Equal |
+| fahrdraw, raster and tiled, 40 scenes each and the full scene | Equal; 0.78 ms and 0.24 ms per dispatch |
 
-**NVIDIA's signed remainder.** That kernel's only signed operation is a remainder, 1 by -1, and the T4 gives 1. A test of every
-integer operation and atomic, on 3228 pairs each, finds OpSRem alone wrong: 1462 pairs differ, for example 3 by -2 gives 3, not 1.
-The other 26, OpSDiv, the arithmetic shift, the signed comparisons and the signed atomics among them, are equal, and lavapipe and
-MoltenVK are equal on all 27. The module is right: its integers are all of the type with signedness 0, which the SPIR-V
-specification allows as "signless", and OpSRem reads its operands as signed whatever their type. NVIDIA's compiler appears to take
-the signedness from the type. A backend that is correct on the T4 computes the remainder another way, as `a - (a / b) * b` with
-OpSDiv as the HLSL backend does, or with operands of a signed type.
+**NVIDIA's signed remainder.** Before the change below, one of the Python port's 1000 kernels differed on every run. Its only
+signed operation was a remainder, 1 by -1, and the T4 gave 1. A test of every integer operation and atomic, on 3228 pairs each,
+found OpSRem alone wrong: 1462 pairs differed, for example 3 by -2 gave 3, not 1. The other 26, OpSDiv, the arithmetic shift, the
+signed comparisons and the signed atomics among them, were equal, and lavapipe and MoltenVK were equal on all 27. The module was
+right: its integers are all of the type with signedness 0, which the SPIR-V specification allows as "signless", and OpSRem reads
+its operands as signed whatever their type. NVIDIA's compiler (580) appears to take the signedness from the type. The backend
+therefore never emits OpSRem: it computes the remainder as `a - (a / b) * b` with OpSDiv, OpIMul and OpISub, as the HLSL backend
+does, and `gpuSpirvProof` proves the three instructions equal to FahrGPU's remainder. The table above is the T4 with that backend.
 
 **What each vendor needs.** `test/vendor_bundle.sh` packs the SPIR-V that HOL printed and the tests on this Mac, and
 `test/vendor_linux.sh` runs all of it on an x86-64 Linux machine with the vendor's Vulkan driver: `spirv-val`, the Python port's

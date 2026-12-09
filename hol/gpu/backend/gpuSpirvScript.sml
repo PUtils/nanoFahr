@@ -249,7 +249,9 @@ End
 
 (* ---- From the IR ----
 
-   spv_e: an expression's instructions, appended to the current block, and the operand that holds its value; fresh ids from n.
+   spv_e: an expression's instructions, appended to the current block, and the operand that holds its value; fresh ids from n. A
+   signed remainder is a - (a / b) * b, by OpSDiv, OpIMul and OpISub, not OpSRem: NVIDIA's compiler (580) computes OpSRem of
+   %uint operands wrongly when one is negative (docs/design/gpu-testing.md).
    spv_s: a statement, given the current block's label and instructions so far: the finished blocks, then the open block. A loop is
    a header (only its OpLoopMerge and a branch), a test block, the body, a continue block that steps the counter. The workgroup
    array, when there is one, is zeroed first by the same loop shape over a counter variable of its own, then a barrier. *)
@@ -282,7 +284,11 @@ Definition spv_e_def:
      let (is2, b, n2) = spv_e nh n1 e2 in
      case spv_cmp op of
        SOME c => (is1 ++ is2 ++ [SCmp n2 c a b; SSel (n2 + 1) (SId n2) (SConst 1w) (SConst 0w)], SId (n2 + 1), n2 + 2)
-     | NONE => (is1 ++ is2 ++ [SBin n2 (spv_bin op) a b], SId n2, n2 + 1)) /\
+     | NONE =>
+         if op = LRemS then
+           (is1 ++ is2 ++ [SBin n2 SSDiv a b; SBin (n2 + 1) SIMul (SId n2) b; SBin (n2 + 2) SISub a (SId (n2 + 1))], SId (n2 + 2),
+            n2 + 3)
+         else (is1 ++ is2 ++ [SBin n2 (spv_bin op) a b], SId n2, n2 + 1)) /\
   spv_e nh n (LSel c e1 e2) =
     (let (is0, x, n0) = spv_e nh n c in
      let (is1, a, n1) = spv_e nh n0 e1 in
