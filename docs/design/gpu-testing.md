@@ -49,7 +49,7 @@ the HLSL rows above rest on the drivers rounding to nearest even by default, whi
   `(c - x) << 30` and `(c - x) & 1`. The cause is KosmicKrisp's translation to MSL (`MESA_KK_DEBUG=msl` shows it): Mesa's
   optimizer rewrites the expression as `(-x << 31) + 0x80000000`, and KosmicKrisp gives the negation, and from it the shift and
   the addition, MSL's signed `int`. Signed overflow is undefined in MSL, so Metal may take the addition never to overflow and
-  return 0x80000000 in every lane. Mesa issue 17026 reports the same mistyping of the negation, with a fix not yet merged. It
+  return 0x80000000 in every lane. Reported as Mesa issue 17212; issue 17026 reports the same mistyping of the negation, with a fix not yet merged. It
   reaches no user: the host uses only the Metal backend on macOS (graphics.md), and the MSL printer does addition, subtraction,
   multiplication and shifts left in `uint`, reading a value as `int` only for `>>`, `/`, `%` and comparisons, which do not
   overflow (division of INT_MIN by -1 is excluded before it). So the backend is left as it is, and KosmicKrisp stays a test driver.
