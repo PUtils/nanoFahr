@@ -88,8 +88,13 @@ Definition at_def:
   at (base : word32) (h : num) = base + n2w (4 * h)
 End
 
+(* The offset, as a name: the simplifier would otherwise rewrite the subtraction into a form at_b does not match. *)
+Definition rel24_def:
+  rel24 (h : num) (t : num) : word24 = n2w t - n2w h
+End
+
 Definition b_to_def:
-  b_to (h : num) (t : num) = Pb (n2w t - n2w h)
+  b_to (h : num) (t : num) = Pb (rel24 h t)
 End
 
 Definition bc_to_def:
@@ -313,9 +318,9 @@ QED
 
 (* b: 2^23 instructions either way, so anywhere in code under 32 MB. *)
 Theorem at_b:
-  h < 2 ** 23 /\ t < 2 ** 23 ==> at base h + sw2sw (n2w t - n2w h : word24) * 4w = at base t
+  h < 2 ** 23 /\ t < 2 ** 23 ==> at base h + sw2sw (rel24 h t) * 4w = at base t
 Proof
-  strip_tac >>
+  strip_tac >> rewrite_tac [rel24_def] >>
   `!(x : word32) (y : word32). x <+ 0x800000w /\ y <+ 0x800000w ==> sw2sw (w2w x - w2w y : word24) * 4w = 4w * x - 4w * y`
     by (rpt strip_tac >> FULL_BBLAST_TAC) >>
   pop_assum (qspecl_then [`n2w t`, `n2w h`] mp_tac) >> impl_tac >- fs [wordsTheory.WORD_LO] >>
