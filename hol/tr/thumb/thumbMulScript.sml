@@ -430,3 +430,50 @@ Proof
   irule final_regs >> conj_tac >- asm_simp_tac std_ss [] >> qexists_tac `ts` >>
   asm_simp_tac run_ss [wordsTheory.n2w_11, combinTheory.APPLY_UPDATE_THM] >> irule write2_cong >> mulhu_vtac
 QED
+
+(* ---- Blocks, for the operations that use these products (thumbCmul) ---- *)
+
+(* mulhu_ops by itself: the high word of x * y in r0:r1, and nothing written. *)
+Theorem mulhu_block:
+  b < 16 /\ c < 16 /\ thumb_regs s ts /\ aligned 2 (ts.r 7w) /\ code_at ts.mem ts.pc (mulhu_ops b c) ==>
+  ((trun (mulhu_ops b c) ts).r 0w = (31 >< 0) (alu_eval Mulhu (s.regs b) (s.regs c)) /\
+   (trun (mulhu_ops b c) ts).r 1w = (63 >< 32) (alu_eval Mulhu (s.regs b) (s.regs c))) /\
+  truns (mulhu_ops b c) ts /\ (trun (mulhu_ops b c) ts).r 6w = ts.r 6w /\ (trun (mulhu_ops b c) ts).r 7w = ts.r 7w /\
+  (trun (mulhu_ops b c) ts).mem = ts.mem /\ (trun (mulhu_ops b c) ts).pc = ts.pc + 224w
+Proof
+  strip_tac >>
+  MAP_EVERY (fn t =>
+    `mword ts.mem (ts.r 7w + n2w (8 * ^t)) = (31 >< 0) (s.regs ^t) /\
+     mword ts.mem (ts.r 7w + n2w (8 * ^t + 4)) = (63 >< 32) (s.regs ^t) /\
+     aligned 2 (ts.r 7w + n2w (8 * ^t)) /\ aligned 2 (ts.r 7w + n2w (8 * ^t + 4))`
+      by (rpt conj_tac >> TRY (full_simp_tac std_ss [thumb_regs_def] >> NO_TAC) >> metis_tac [reg_aligned]))
+    [``b : num``, ``c : num``] >>
+  qpat_x_assum `code_at _ _ _` (strip_assume_tac o
+    SIMP_RULE std_ss [code_at_def, listTheory.APPEND, umull_ops_def, mulhu_ops_def, addr_norm, wordsTheory.word_add_n2w]) >>
+  rewrite_tac [mulhu_ops_def, GSYM listTheory.APPEND_ASSOC, listTheory.APPEND] >> run2_tac >>
+  full_simp_tac run_ss (wordsTheory.n2w_11 :: run_rws) >> mulhu_vtac
+QED
+
+(* ld2 b 0w 1w ++ ld2 c 2w 3w ++ mul_ops by itself: x * y in r0:r1, r12 and memory as they were. *)
+Theorem mul_block:
+  b < 16 /\ c < 16 /\ thumb_regs s ts /\ aligned 2 (ts.r 7w) /\ code_at ts.mem ts.pc (mulc_ops b c) ==>
+  ((trun (mulc_ops b c) ts).r 0w = (31 >< 0) (s.regs b * s.regs c) /\
+   (trun (mulc_ops b c) ts).r 1w = (63 >< 32) (s.regs b * s.regs c)) /\
+  truns (mulc_ops b c) ts /\ (trun (mulc_ops b c) ts).r 6w = ts.r 6w /\ (trun (mulc_ops b c) ts).r 7w = ts.r 7w /\
+  (trun (mulc_ops b c) ts).r12 = ts.r12 /\
+  (trun (mulc_ops b c) ts).mem = ts.mem /\ (trun (mulc_ops b c) ts).pc = ts.pc + 56w
+Proof
+  strip_tac >>
+  MAP_EVERY (fn t =>
+    `mword ts.mem (ts.r 7w + n2w (8 * ^t)) = (31 >< 0) (s.regs ^t) /\
+     mword ts.mem (ts.r 7w + n2w (8 * ^t + 4)) = (63 >< 32) (s.regs ^t) /\
+     aligned 2 (ts.r 7w + n2w (8 * ^t)) /\ aligned 2 (ts.r 7w + n2w (8 * ^t + 4))`
+      by (rpt conj_tac >> TRY (full_simp_tac std_ss [thumb_regs_def] >> NO_TAC) >> metis_tac [reg_aligned]))
+    [``b : num``, ``c : num``] >>
+  qpat_x_assum `code_at _ _ _` (strip_assume_tac o
+    SIMP_RULE std_ss [code_at_def, listTheory.APPEND, mulc_ops_def, ld2_def, mul_ops_def, addr_norm, wordsTheory.word_add_n2w]) >>
+  rewrite_tac [mulc_ops_def, ld2_def, mul_ops_def, listTheory.APPEND] >> run_tac >>
+  full_simp_tac run_ss (wordsTheory.n2w_11 :: run_rws) >>
+  rewrite_tac [mul_split] >> simp awc_rws >> gen_muls >> rpt gen_tac >>
+  rewrite_tac [sum_lo, sum_hi] >> rpt (IF_CASES_TAC >> pop_assum mp_tac) >> simp_tac (srw_ss () ++ WORD_ss) []
+QED

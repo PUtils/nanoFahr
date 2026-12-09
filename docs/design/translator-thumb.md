@@ -1,7 +1,6 @@
 # Backend T: NTL to Thumb, for microcontrollers
 
-**Status: proposed; the first step is proved.** `mov`, the extensions and the integer `NAlu` operations other than
-`cmul` are proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`). Nothing is built yet. The
+**Status: proposed; the first step is proved.** `mov`, the extensions and every integer `NAlu` operation are proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`). Nothing is built yet. The
 decisions at the end are open.
 
 Backend B ([translator.md](translator.md)) takes NTL straight to Arm64 and is proved against the L3 ARMv8 model. Backend T does
@@ -117,6 +116,7 @@ Each NTL operation has a fixed lowering, as in backend B. Every one starts with 
 | `mul` | three `muls` and a 32×32→64 product by 16-bit halves (ARMv6-M has no `umull`), inline: 24 instructions |
 | `mulhu` | inline for now: four 32×32→64 products (22 instructions each, operands reloaded from r7), partial sums kept in r5 and r12; 112 instructions. A shared helper would save the space |
 | `cadd`, `csub` | branch-free, 33 instructions: the sum, whether x or y is 2^63 (the test of `eq`, kept in r12) and the overflow bit, then a mask from them that gives 2^63 |
+| `cmul` | branch-free, inline, 200 instructions: `mulhu`, then the high half corrected for signed operands (minus y when x < 0, minus x when y < 0); whether it is the sign extension of the low product goes to r12, then `mul`, then a mask that gives 2^63 on overflow or when x or y is 2^63 |
 | `NExt` | `sxtb`, `sxth`, then `asrs r1, r0, #31`; `movs r1, #0` for `zext32` |
 | `NCheck`, `NLoad`, `NStore` | bounds check against r10, then byte by byte (`ldrb`/`strb`): ARMv6-M faults on an unaligned `ldr` or `ldrh`, and a VM address can be any address |
 | `NZero`, divisions | the zero test inline, the division a helper (shift and subtract, 64 rounds) |
@@ -136,8 +136,9 @@ Code size, in bytes, against the 8 bytes an instruction takes in `.nfb`:
 | `add`, `sub`, `and`, `or`, `xor` | 16 |
 | `ltu`, `slt`, `eq` | 22 to 28 |
 | `shl`, `shr`, `sra` | 30 to 40 |
-| `mul` | 24, and the register-file loads and stores |
-| `mulhu` | 112, plus the stores (inline; as a helper, 10 at each use) |
+| `mul` | 48, and the register-file loads and stores |
+| `mulhu` | 224, plus the stores (inline; as a helper, 10 at each use) |
+| `cmul` | 400 (inline; as a helper, 10 at each use) |
 | divisions | 10 at each use, and the helper once (about 60 to 150 each) |
 | load, store | 14 to 20 at each use, through a helper per width |
 | a block's fuel charge | 4, or 12 when the low word borrows |
@@ -168,15 +169,15 @@ state:
 | Backend B | Backend T | Contents |
 |---|---|---|
 | `a64Step` | `thumbStep` | one lemma per Thumb instruction the backend uses, from `m0_stepLib` |
-| `a64Lower` | `thumbLower`, `thumbArith`, `thumbCmp`, `thumbShift`, `thumbMul`, `thumbChecked`, `thumbAlu` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
+| `a64Lower` | `thumbLower`, `thumbArith`, `thumbCmp`, `thumbShift`, `thumbMul`, `thumbChecked`, `thumbCmul`, `thumbAlu` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
 | `a64Data`, `a64Check`, `a64Ops` | `thumbData`, `thumbCheck`, `thumbOps` | constants, memory, checks, divisions, `jr` |
 | `a64Ins`, `a64Block` | `thumbIns`, `thumbBlock` | one lemma for every operation; blocks |
 | `a64Emit`, `a64Run` | `thumbEmit`, `thumbRun` | the bytes, and the run theorem |
 | `nftr/` | `nftr/` | the program that writes the code out, proved |
 
-The first step, proved, is the integer operations: `mov`, the extensions and the `NAlu` operations other than `cmul`.
-`thumbLower` holds the register file and the code; `thumbArith`, `thumbCmp`, `thumbShift`, `thumbMul` and `thumbChecked` prove each
-operation on `tsem`'s abstract state; `thumbAlu` gathers them. `alu_thumb_correct` takes the `NAlu` ones to the model (`mov` and
+The first step, proved, is the integer operations: `mov`, the extensions and every `NAlu` operation.
+`thumbLower` holds the register file and the code; `thumbArith`, `thumbCmp`, `thumbShift`, `thumbMul`, `thumbChecked` and
+`thumbCmul` prove each operation on `tsem`'s abstract state; `thumbAlu` gathers them. `alu_thumb_correct` takes the `NAlu` ones to the model (`mov` and
 the extensions are proved on the abstract state, and `truns_correct` takes them there the same way): from a state where the
 register file at r7 holds the VM's registers, the code runs, one `NextStateM0` step per instruction, to a state where the register
 file holds `set_r s a (alu_eval f (s.regs b) (s.regs c))`, the pc is after the code, r6, r7, r8 to r11, the stack pointers and the

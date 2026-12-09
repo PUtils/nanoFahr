@@ -1,7 +1,7 @@
 (* Backend T: every integer NAlu operation, on tsem's abstract state and on the model. *)
 Theory thumbAlu
 Ancestors
-  machine ntl thumbStep thumbLower thumbArith thumbCmp thumbShift thumbMul thumbChecked
+  machine ntl thumbStep thumbLower thumbArith thumbCmp thumbShift thumbMul thumbChecked thumbCmul
 Libs
   wordsLib blastLib thumbLowerLib
 
@@ -12,7 +12,7 @@ Proof
   Cases_on `f` >> simp_tac (std_ss ++ simpLib.type_ssfrag ``:alu``) [alu_tcode_def] >> rpt strip_tac >> rpt BasicProvers.VAR_EQ_TAC >>
   FIRST (map (fn th => irule th >> asm_rewrite_tac [] >> NO_TAC)
     [add_correct, sub_correct, mul_correct, mulhu_correct, and_correct, or_correct, xor_correct, ltu_correct, slt_correct, eq_correct, shl_correct,
-     shr_correct, sra_correct, cadd_correct, csub_correct])
+     shr_correct, sra_correct, cadd_correct, csub_correct, cmul_correct])
 QED
 
 

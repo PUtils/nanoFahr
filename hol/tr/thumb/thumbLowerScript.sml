@@ -23,9 +23,9 @@ Definition code_at_def:
   code_at m a (i :: is) = (half_at m a (tenc i) /\ code_at m (a + 2w) is)
 End
 
-(* The register file, 128 bytes at rf, and an operation's code, at most 256 bytes at pc, have no byte in common. *)
+(* The register file, 128 bytes at rf, and an operation's code, at most 512 bytes at pc, have no byte in common. *)
 Definition apart_def:
-  apart (rf : word32) (pc : word32) <=> !x y. x < 128 /\ y < 256 ==> rf + n2w x <> pc + n2w y
+  apart (rf : word32) (pc : word32) <=> !x y. x < 128 /\ y < 512 ==> rf + n2w x <> pc + n2w y
 End
 
 (* ---- Words in memory ---- *)
@@ -73,7 +73,7 @@ QED
 
 (* A write to the register file leaves the code where it was. *)
 Theorem half_write:
-  apart rf pc /\ x + 4 <= 128 /\ y + 2 <= 256 ==>
+  apart rf pc /\ x + 4 <= 128 /\ y + 2 <= 512 ==>
   (half_at (write_word m (rf + n2w x) v) (pc + n2w y) h <=> half_at m (pc + n2w y) h)
 Proof
   strip_tac >>
@@ -232,11 +232,42 @@ Definition csub_ops_def:
               TMvns 5w 4w; TAnds 0w 5w; TAnds 1w 5w; TLslI 4w 4w 31w; TOrrs 1w 4w]
 End
 
+(* NAlu Cmul, the checked product, as vm/arithScript.sml's cmul_spec: with H the unsigned high word (mulhu_ops), the signed one is
+   H2 = H - (y if x < 0) - (x if y < 0), and the product fits unless H2 differs from the sign of the low word x * y. cmul_fix_ops
+   makes H2 from H in r0:r1 and keeps in r12 whether H2 is 0 or -1 (bit 0 clear) and its sign (bit 31); mulc_ops makes x * y in
+   r0:r1; cmul_end_ops tests r12 against it, and x and y against 2^63, and selects. *)
+Definition cmul_fix_ops_def:
+  cmul_fix_ops b c =
+    ld2 c 2w 3w ++ [TLdr 4w 7w (n2w (2 * b + 1)); TAsrI 4w 4w 31w; TAnds 2w 4w; TAnds 3w 4w; TSubs 0w 0w 2w; TSbcs 1w 3w] ++
+    ld2 b 2w 3w ++ [TLdr 4w 7w (n2w (2 * c + 1)); TAsrI 4w 4w 31w; TAnds 2w 4w; TAnds 3w 4w; TSubs 0w 0w 2w; TSbcs 1w 3w] ++
+    [TAsrI 2w 1w 31w; TEors 0w 1w; TEors 2w 1w; TOrrs 0w 2w; TRsbs 2w 0w; TOrrs 0w 2w; TLsrI 0w 0w 31w;
+     TLsrI 1w 1w 31w; TLslI 1w 1w 31w; TOrrs 0w 1w; TMovToR12 0w]
+End
+
+Definition mulc_ops_def:
+  mulc_ops b c = ld2 b 0w 1w ++ ld2 c 2w 3w ++ mul_ops
+End
+
+Definition cmul_end_ops_def:
+  cmul_end_ops b c =
+    [TMovFromR12 2w; TEors 2w 1w; TLsrI 2w 2w 31w; TMovFromR12 3w; TLslI 3w 3w 31w; TLsrI 3w 3w 31w; TOrrs 2w 3w;
+     TMovI 4w 1w; TLslI 4w 4w 31w;
+     TLdr 3w 7w (n2w (2 * b + 1)); TEors 3w 4w; TLdr 5w 7w (n2w (2 * b)); TOrrs 3w 5w; TRsbs 5w 3w; TMovI 5w 0w; TAdcs 5w 5w;
+     TOrrs 2w 5w;
+     TLdr 3w 7w (n2w (2 * c + 1)); TEors 3w 4w; TLdr 5w 7w (n2w (2 * c)); TOrrs 3w 5w; TRsbs 5w 3w; TMovI 5w 0w; TAdcs 5w 5w;
+     TOrrs 2w 5w;
+     TRsbs 2w 2w; TMvns 3w 2w; TAnds 0w 3w; TAnds 1w 3w; TLslI 2w 2w 31w; TOrrs 1w 2w]
+End
+
+Definition cmul_ops_def:
+  cmul_ops a b c = mulhu_ops b c ++ (cmul_fix_ops b c ++ (mulc_ops b c ++ (cmul_end_ops b c ++ st2 a)))
+End
+
 Definition mov_tcode_def:
   mov_tcode a b = ld2 b 0w 1w ++ st2 a
 End
 
-(* NAlu f a b c. Cmul comes later. *)
+(* NAlu f a b c. *)
 Definition alu_tcode_def:
   alu_tcode f a b c =
     case f of
@@ -255,7 +286,7 @@ Definition alu_tcode_def:
     | Sra => SOME (bin a b c sra_ops)
     | Cadd => SOME (bin a b c cadd_ops)
     | Csub => SOME (bin a b c csub_ops)
-    | _ => NONE
+    | Cmul => SOME (cmul_ops a b c)
 End
 
 (* ---- The lemmas ---- *)
@@ -336,4 +367,18 @@ Theorem write2_cong:
   v0 = v0' /\ v1 = v1' ==> write_word (write_word m a0 v0) a1 v1 = write_word (write_word m a0 v0') a1 v1'
 Proof
   rw []
+QED
+
+Theorem code_at_append:
+  !l1 l2 m a. code_at m a (l1 ++ l2) <=> code_at m a l1 /\ code_at m (a + n2w (2 * LENGTH l1)) l2
+Proof
+  Induct >> rw [code_at_def, addr_norm, arithmeticTheory.ADD1, arithmeticTheory.LEFT_ADD_DISTRIB] >>
+  simp_tac std_ss [arithmeticTheory.ADD_COMM, CONJ_ASSOC]
+QED
+
+(* The register file is read through r7 and memory alone. *)
+Theorem thumb_regs_cong:
+  (t' : tstate).mem = t.mem /\ t'.r 7w = t.r 7w ==> (thumb_regs s t' <=> thumb_regs s t)
+Proof
+  rw [thumb_regs_def]
 QED
