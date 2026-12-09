@@ -252,6 +252,15 @@ Proof
   step_all [cmp_flags_def]
 QED
 
+(* cmovne rax, l: l when zf is clear, rax as it was when it is set. *)
+Theorem step_cmovne:
+  loc_ok l /\ x64_ok ms /\ ms.EFLAGS Z_ZF = SOME z /\ bytes_at ms.MEM ms.RIP (encode (Zmov (Z_NE, Z64, Zr_rm (RAX, loc_rm l)))) ==>
+  NextStateX64 ms = SOME (ms with <| REG := (RAX =+ (if z then ms.REG RAX else loc_val ms l)) ms.REG ;
+                                     RIP := ms.RIP + n2w (LENGTH (encode (Zmov (Z_NE, Z64, Zr_rm (RAX, loc_rm l))))) |>)
+Proof
+  step_tac_all
+QED
+
 (* ---- On rax alone ---- *)
 
 (* A count in cl is taken modulo 64. *)
@@ -343,6 +352,21 @@ Proof
   rpt strip_tac >> one_tac
 QED
 
+(* The flags test x, x sets, as the model sets them. *)
+Definition test_flags_def:
+  test_flags (f : Zeflags -> bool option) (x : word64) =
+    (Z_AF =+ NONE) ((Z_ZF =+ SOME (x = 0w)) ((Z_SF =+ SOME (x ' 63))
+      ((Z_PF =+ SOME (ByteParity ((7 >< 0) x))) ((Z_OF =+ SOME F) ((Z_CF =+ SOME F) f)))))
+End
+
+(* test rax, rax: zf says whether rax is 0. *)
+Theorem step_test_flags:
+  x64_ok ms /\ bytes_at ms.MEM ms.RIP (encode (Zbinop (Ztest, Z64, Zrm_r (Zr RAX, RAX)))) ==>
+  NextStateX64 ms = SOME (ms with <| EFLAGS := test_flags ms.EFLAGS (ms.REG RAX) ; RIP := ms.RIP + 3w |>)
+Proof
+  rpt strip_tac >> one_tac_with [test_flags_def]
+QED
+
 Theorem step_mov32:
   x64_ok ms /\ bytes_at ms.MEM ms.RIP (encode (Zmov (Z_ALWAYS, Z32, Zr_rm (RAX, Zr RAX)))) ==>
   NextStateX64 ms = SOME (ms with <| REG := (RAX =+ w2w (w2w (ms.REG RAX) : word32)) ms.REG ; RIP := ms.RIP + 2w |>)
@@ -358,7 +382,8 @@ Theorem enc_lens:
   LENGTH (encode (Zset (Z_B, F, Zr RAX))) = 3 /\ LENGTH (encode (Zset (Z_E, F, Zr RAX))) = 3 /\
   LENGTH (encode (Zset (Z_L, F, Zr RAX))) = 3 /\ LENGTH (encode (Zmovzx (Z8 F, Zr_rm (RAX, Zr RAX), Z32))) = 3 /\
   LENGTH (encode (Zmovsx (Z8 F, Zr_rm (RAX, Zr RAX), Z64))) = 4 /\ LENGTH (encode (Zmovsx (Z16, Zr_rm (RAX, Zr RAX), Z64))) = 4 /\
-  LENGTH (encode (Zmovsx (Z32, Zr_rm (RAX, Zr RAX), Z64))) = 3 /\ LENGTH (encode (Zmov (Z_ALWAYS, Z32, Zr_rm (RAX, Zr RAX)))) = 2
+  LENGTH (encode (Zmovsx (Z32, Zr_rm (RAX, Zr RAX), Z64))) = 3 /\ LENGTH (encode (Zmov (Z_ALWAYS, Z32, Zr_rm (RAX, Zr RAX)))) = 2 /\
+  LENGTH (encode (Zbinop (Ztest, Z64, Zrm_r (Zr RAX, RAX)))) = 3
 Proof
   CONV_TAC ENC_CONV >> simp []
 QED
