@@ -1009,16 +1009,16 @@ Definition ins_code_def:
 End
 
 Definition ins_post_def:
-  ins_post fo host R vp p s w ops C t e hc <=>
+  ins_post fo host R vp p s w ops i C t e hc <=>
     ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
       ((?s1. nops_eval fo host p ops s (w : 'w) = (INL s1, w) /\ vrel vp R p s1 (C', t') /\ t'.pc = e) \/
-       (vrel vp R p s (C', t') /\ t'.pc = hc))
+       (nops_eval fo host p ops s w = (INR (stop s i (Trapped MemFault)), w) /\ vrel vp R p s (C', t') /\ t'.pc = hc))
 End
 
 Theorem straight_post[local]:
   lseq R C is t = SOME t' /\ EVERY flows is /\ code_at t.mem t.pc is /\ code_in R t.pc (LENGTH is) /\ zone t.pc (4 * LENGTH is) /\
   vrel vp R p s1 (FOLDL l3_upd C is, t') /\ nops_eval fo host p ops s w = (INL s1, w) ==>
-  ins_post fo host R vp p s w ops C t (t.pc + n2w (4 * LENGTH is)) hc
+  ins_post fo host R vp p s w ops i C t (t.pc + n2w (4 * LENGTH is)) hc
 Proof
   strip_tac >> `pc_ok t.pc (LENGTH is)` by (irule zone_pc_ok >> simp []) >>
   `crun (C, t) (FOLDL l3_upd C is, t') /\ t'.pc = t.pc + n2w (4 * LENGTH is) /\ !a. R a ==> t'.mem a = t.mem a` by
@@ -1058,7 +1058,7 @@ Theorem load_post[local]:
   vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Load wd a b iv)) /\
   code_in R t.pc (LENGTH (ins_code vp g i (Load wd a b iv))) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i (Load wd a b iv)) <= g /\
   g < 2 ** 18 ==>
-  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] C t
+  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] i C t
     (t.pc + n2w (4 * LENGTH (ins_code vp g i (Load wd a b iv)))) (t.pc + n2w (4 * g))
 Proof
   simp_tac (srw_ss()) [ins_code_def, LET_THM] >> strip_tac >>
@@ -1080,7 +1080,7 @@ Theorem store_post[local]:
   vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Store wd a b iv)) /\
   code_in R t.pc (LENGTH (ins_code vp g i (Store wd a b iv))) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i (Store wd a b iv)) <= g /\
   g < 2 ** 18 ==>
-  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NStore wd a b iv] C t
+  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NStore wd a b iv] i C t
     (t.pc + n2w (4 * LENGTH (ins_code vp g i (Store wd a b iv)))) (t.pc + n2w (4 * g))
 Proof
   simp_tac (srw_ss()) [ins_code_def, LET_THM] >> strip_tac >>
@@ -1101,13 +1101,13 @@ QED
 Theorem lseq_post[local]:
   !is s1. (?t'. lseq R C is t = SOME t' /\ vrel vp R p s1 (FOLDL l3_upd C is, t')) /\ EVERY flows is /\ code_at t.mem t.pc is /\
   code_in R t.pc (LENGTH is) /\ zone t.pc (4 * LENGTH is) /\ nops_eval fo host p ops s w = (INL s1, w) ==>
-  ins_post fo host R vp p s w ops C t (t.pc + n2w (4 * LENGTH is)) hc
+  ins_post fo host R vp p s w ops i C t (t.pc + n2w (4 * LENGTH is)) hc
 Proof
   rpt strip_tac >> irule straight_post >> asm_rewrite_tac [] >> qexistsl_tac [`s1`, `t'`] >> asm_rewrite_tac []
 QED
 
 Theorem nil_post[local]:
-  vrel vp R p s (C, t) /\ is = [] ==> ins_post fo host R vp p s w [] C t (t.pc + n2w (4 * LENGTH is)) hc
+  vrel vp R p s (C, t) /\ is = [] ==> ins_post fo host R vp p s w [] i C t (t.pc + n2w (4 * LENGTH is)) hc
 Proof
   rw [ins_post_def, nops_eval_def] >> qexistsl_tac [`C`, `t`] >> simp []
 QED
@@ -1133,7 +1133,7 @@ QED
 Theorem ins_correct:
   ok_ins n i ins /\ vrel vp R p s (C, t) /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i ins) /\
   code_in R t.pc (LENGTH (ins_code vp g i ins)) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i ins) <= g /\ g < 2 ** 18 ==>
-  ins_post fo host R vp p s w (FST (tr_instr i ins)) C t (t.pc + n2w (4 * LENGTH (ins_code vp g i ins))) (t.pc + n2w (4 * g))
+  ins_post fo host R vp p s w (FST (tr_instr i ins)) i C t (t.pc + n2w (4 * LENGTH (ins_code vp g i ins))) (t.pc + n2w (4 * g))
 Proof
   strip_tac >> `zone t.pc (4 * LENGTH (ins_code vp g i ins))` by (irule zone_mono >> qexists_tac `4 * g` >> simp []) >>
   `vp_ok vp` by fs [vrel_def] >>
