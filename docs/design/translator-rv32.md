@@ -226,9 +226,23 @@ In `hol/tr/rv32/`, B's layers:
    charge in `vrel` with the fuel less the cost; without, at the jal's target with the state as it was. `ins_correct` puts them
    together as B does: for every instruction `ok_ins` takes, with its hand-over g instructions on (`jd` gives the jal offsets,
    g < 2^18), the run either ends after the code with the state `nops_eval` gives, or at the hand-over with the state as it was.
-   `ok_ins` takes what B takes less the divisions, mulhu and the checked cadd, csub and cmul, which are handed over. Loads and
-   stores need a memory of at least 8 bytes, so that the bounds check's subtraction cannot wrap.
-7. Then, as in B: Block, Emit, Run, and `nftr/` for the program that writes the code.
+   `ok_ins` takes what B takes less the divisions, mulhu and the checked cadd, csub and cmul: until they have code, a program with
+   one of them is refused for RV32. The hand-over is where the block's stop code for that instruction starts. Loads and stores
+   need a memory of at least 8 bytes, so that the bounds check's subtraction cannot wrap.
+7. `rv32BlockScript.sml`: a block for each pc, of one instruction. Every instruction costs 1, so the block's charge is exact:
+   a pc the fuel does not cover is `OutOfFuel` there, as `nstep` has it, and no smaller block is needed. Block i is the charge,
+   `ins_code`, the exit, then the block's stop code. A stop (`stop_code`) puts the status's code (`stat_code`, as vm.pnk's) in
+   s1 and the pc in s2, the halt value in t3, t4 for `halt`, and jumps to the shared code that leaves. The exits:
+   - `XGoto t`: a jal to block t when t is inside the code, else the `BadPc` stop;
+   - `XBranch`: the zero test on the pair, then a goto on each side;
+   - `XJump`: through a table of one word per pc, each the distance from the table to that pc's block. The table's address comes
+     from a `jal` that links (there is no `auipc` in `rv32Spec`), so the code does not depend on where it is loaded. A value with
+     a high word, or a low word at or above the code's length, is the `BadPc` stop;
+   - `XHalt` and `XTrap`: their stops.
+   The code, the table and the shared code lie on one side of 2^31 and within a `jal`'s reach, 1 MiB. `block_correct`: from
+   `vrel` at block s.pc, the run reaches block s'.pc in `vrel` for s', running, or the shared code in `vrel` for s' with s1, s2
+   (and t3, t4) holding its stop, where s' is `nstep`'s.
+8. Then, as in B: Emit, Run, and `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or
