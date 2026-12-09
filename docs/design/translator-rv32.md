@@ -216,8 +216,13 @@ In `hol/tr/rv32/`, B's layers:
    the register block, the instance's memory at a1, its size in a3, the fuel pair, and the control block, the register block, the
    instance's memory and the code apart. An operation reads a spilled source into t3, t4 or t5, t6 first, and builds a spilled
    result in t3, t4, then stores it (`alu_ins`, `un_ins`, `li_ins`). `alu_ins_correct`, `mov_ins_correct`, `ext_ins_correct` and
-   `li_ins_correct`: from a state in `vrel`, the code ends in `vrel` with the register set as `nop_eval` sets it. Still to come
-   here: the checked loads and stores, `NSetReg`, and the exits.
+   `li_ins_correct`: from a state in `vrel`, the code ends in `vrel` with the register set as `nop_eval` sets it;
+   `setreg_ins_correct` is Jal's `NSetReg`. A load or a store builds its address in t5, t6 (`acc_pre`), checks it with
+   `bounds_code`, whose two exits both go to the instruction's hand-over, and then goes a byte at a time.
+   `load_ins_correct` and `store_ins_correct` are stated over runs of the machine (`crun`), for code in a `zone` (aligned, on one
+   side of 2^31, clear of 0x7FFFFFFC): in bounds, the run ends after the code in `vrel` for the state `nop_eval` gives; out of
+   bounds, it ends at the hand-over in `vrel` for the state as it was. The store runs as if everything outside the instance's
+   memory were code, so its frame comes from `lseq_out`. Still to come here: the charge and the exits in `vrel` terms.
 7. Then, as in B: Block, Emit, Run, and `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations

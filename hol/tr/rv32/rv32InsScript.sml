@@ -464,3 +464,416 @@ Proof
   impl_tac >- (unabbrev_all_tac >> simp []) >> strip_tac >> qexists_tac `t''` >>
   unabbrev_all_tac >> simp [li_ins_def, lseq_append, rich_listTheory.FOLDL_APPEND]
 QED
+
+Theorem add_4n[local]:
+  (a : word32) + n2w (4 * m) + n2w k = a + n2w (4 * m + k)
+Proof
+  simp [GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]
+QED
+
+Theorem code_at_append:
+  !xs a. code_at m a (xs ++ ys) <=> code_at m a xs /\ code_at m (a + n2w (4 * LENGTH xs)) ys
+Proof
+  Induct >> simp [code_at_def] >> rpt gen_tac >>
+  `a + n2w (4 * LENGTH xs) + 4w = a + n2w (4 * SUC (LENGTH xs))` by
+    (simp [arithmeticTheory.MULT_SUC, GSYM wordsTheory.word_add_n2w] >> metis_tac [wordsTheory.WORD_ADD_ASSOC, wordsTheory.WORD_ADD_COMM]) >>
+  asm_rewrite_tac [CONJ_ASSOC]
+QED
+
+Theorem code_in_append:
+  code_in R a (m + n) ==> code_in R a m /\ code_in R (a + n2w (4 * m)) n
+Proof
+  rw [code_in_def, add_4n]
+QED
+
+(* ---- Checked loads and stores ---- *)
+
+(* zone a n: the code from a over n bytes is word-aligned at a, on one side of 2^31 with a, and never at 0x7FFFFFFC, where L3's pc
+   would leave 32 bits. *)
+Definition zone_def:
+  zone (a : word32) n <=> (1 >< 0) a = (0w : word2) /\ !i. i <= n ==> side a (a + n2w i) /\ a + n2w i <> 0x7FFFFFFCw
+End
+
+Theorem al_4n[local]:
+  (1 >< 0) (a : word32) = (0w : word2) ==> (1 >< 0) (a + n2w (4 * q)) = (0w : word2)
+Proof
+  strip_tac >> `n2w (4 * q) = 4w * (n2w q : word32)` by simp [wordsTheory.word_mul_n2w] >> pop_assum SUBST1_TAC >>
+  pop_assum mp_tac >> BBLAST_TAC
+QED
+
+Theorem zone_sub:
+  zone a n /\ 4 * q + m <= n ==> zone (a + n2w (4 * q)) m
+Proof
+  rw [zone_def, add_4n, al_4n] >>
+  first_assum (qspec_then `4 * q + i` mp_tac) >> first_x_assum (qspec_then `4 * q` mp_tac) >> simp [side_def]
+QED
+
+Theorem zone_pc_ok:
+  zone a (4 * n) ==> pc_ok a n
+Proof
+  rw [zone_def, pc_ok_def] >> first_x_assum (qspec_then `4 * j` mp_tac) >> simp []
+QED
+
+Theorem zone_side:
+  zone a n /\ side a c /\ i <= n ==> side (a + n2w i) c
+Proof
+  rw [zone_def] >> first_x_assum (qspec_then `i` mp_tac) >> fs [side_def]
+QED
+
+(* An access's address, in t5, t6: the base, from its pair or its slot, plus the offset. *)
+Definition acc_pre_def:
+  acc_pre vp b ofs = ld vp (30w : word5, 31w : word5) b ++ ea_code (30w, 31w) (opr vp (30w, 31w) b) ofs
+End
+
+Theorem ea_simple[local]:
+  FST d <> 0w /\ SND d <> 0w /\ FST d <> A0 /\ SND d <> A0 ==>
+  EVERY simple (ea_code d b ofs) /\ EVERY (\i. wreg i <> A0) (ea_code d b ofs) /\ EVERY flows (ea_code d b ofs)
+Proof
+  PairCases_on `d` >> PairCases_on `b` >> simp [ea_code_def, li_code_def, add_code_def, mv_def, simple_def, wreg_def, flows_def, plain_def]
+QED
+
+Theorem ld_flows[local]:
+  EVERY flows (ld vp q j)
+Proof
+  rw [ld_def, ub_flows]
+QED
+
+Theorem apart_hi[local]:
+  vp_ok vp /\ b < 16 ==> apart (30w, 31w) (opr vp (30w, 31w) b)
+Proof
+  rw [opr_def, apart_def] >> `~fixed (FST (vp b)) /\ ~fixed (SND (vp b))` by fs [vp_ok_def] >>
+  Cases_on `vp b` >> fs [fixed_def, apart_def]
+QED
+
+Theorem acc_pre_correct:
+  vrel vp R p s (C, t) /\ b < 16 ==>
+  ?t1. lseq R C (acc_pre vp b ofs) t = SOME t1 /\ holds t1 (30w, 31w) (s.regs b + sw2sw ofs) /\ t1.mem = t.mem /\
+       vrel vp R p s (FOLDL l3_upd C (acc_pre vp b ofs), t1) /\ EVERY flows (acc_pre vp b ofs) /\
+       !r. r <> 30w /\ r <> 31w /\ ~scratch r ==> rx t1 r = rx t r
+Proof
+  strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
+  mp_tac (Q.INST [`j` |-> `b`, `q` |-> `(30w, 31w)`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >> strip_tac >>
+  `pr_ok (opr vp (30w, 31w) b)` by metis_tac [opr_ok] >>
+  `apart (30w, 31w) (opr vp (30w, 31w) b)` by metis_tac [apart_hi] >>
+  mp_tac (INST [mk_var ("d", ``:word5 # word5``) |-> ``(30w : word5, 31w : word5)``, mk_var ("b", ``:word5 # word5``) |-> ``opr vp (30w : word5, 31w : word5) b``,
+                mk_var ("t", ``:rv32``) |-> ``t1 : rv32``, mk_var ("x", ``:word64``) |-> ``(s : state).regs b``, mk_var ("imm", ``:word32``) |-> ``ofs : word32``] ea_correct) >>
+  impl_tac >- simp [pr_ok_def] >> strip_tac >>
+  `EVERY simple (ea_code (30w, 31w) (opr vp (30w, 31w) b) ofs) /\ EVERY (\i. wreg i <> A0) (ea_code (30w, 31w) (opr vp (30w, 31w) b) ofs) /\
+   EVERY flows (ea_code (30w, 31w) (opr vp (30w, 31w) b) ofs)` by (irule ea_simple >> simp []) >>
+  `same_vm t t'` by fs [same_vm_def, kept_def] >>
+  `A0 IN FOLDL l3_upd C (acc_pre vp b ofs)` by (irule a0_upd >> simp [acc_pre_def]) >>
+  qexists_tac `t'` >> rpt conj_tac
+  >- simp [acc_pre_def, lseq_append, lseq_simple]
+  >- simp []
+  >- fs [same_vm_def]
+  >- (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C`, `t`] >> simp [])
+  >- simp [acc_pre_def, ld_flows]
+  >> rpt strip_tac >> fs [kept_def]
+QED
+
+Theorem zone_mono:
+  zone a n /\ m <= n ==> zone a m
+Proof
+  rw [zone_def]
+QED
+
+Theorem opr_a1[local]:
+  vp_ok vp /\ j < 16 ==> FST (opr vp (28w, 29w) j) <> A1 /\ SND (opr vp (28w, 29w) j) <> A1
+Proof
+  rw [opr_def] >> `~fixed (FST (vp j)) /\ ~fixed (SND (vp j))` by fs [vp_ok_def] >> fs [fixed_def] >> metis_tac []
+QED
+
+Theorem ub_a0[local]:
+  FST d <> A0 /\ SND d <> A0 ==>
+  EVERY (\i. wreg i <> A0) (load_ub_code wd d bl off) /\ EVERY (\i. wreg i <> A0) (store_ub_code wd d bl off)
+Proof
+  PairCases_on `d` >> Cases_on `wd` >>
+  simp [load_ub_code_def, store_ub_code_def, load_code_def, store_code_def, addr_code_def, li32_code_def, ld2_code_def, ld4_code_def,
+        ldb_def, st2_code_def, st4_code_def, stb_def, mv_def, wreg_def]
+QED
+
+Theorem st_a0[local]:
+  EVERY (\i. wreg i <> A0) (st vp a) /\ EVERY flows (st vp a)
+Proof
+  rw [st_def, spill_st_code_def, wreg_def, flows_def, plain_def]
+QED
+
+(* NCheck then NLoad: the address, the bounds check, whose two exits go to hc, the load a byte at a time, the result's write-back. *)
+Definition load_ins_def:
+  load_ins vp wd a b imm d1 d2 =
+    acc_pre vp b imm ++ bounds_code 31w 30w (width_bytes wd) d1 d2 ++ load_ub_code wd (opr vp (28w, 29w) a) 30w 0w ++ st vp a
+End
+
+Theorem wb_pos[local]:
+  0 < width_bytes wd /\ width_bytes wd <= 8
+Proof
+  Cases_on `wd` >> simp [width_bytes_def]
+QED
+
+Theorem vrel_mem:
+  vrel vp R p s (C, t) /\ A0 IN C' /\ rv32_mem p.mem_size m t' /\
+  (!x. ~in_rng (rx t A1) p.mem_size x ==> t'.mem x = t.mem x) /\ (!r. ~scratch r ==> rx t' r = rx t r) ==>
+  vrel vp R p (s with mem := m) (C', t')
+Proof
+  strip_tac >> qpat_x_assum `vrel _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
+  `rx t' A0 = rx t A0 /\ rx t' A1 = rx t A1 /\ rx t' A2 = rx t A2 /\ rx t' A3 = rx t A3` by
+     (rpt conj_tac >> first_x_assum irule >> simp [scratch_def]) >>
+  `!c. c + 4 <= 56 ==> rd_mem t'.mem (rx t A0 + n2w c) 4 = rd_mem t.mem (rx t A0 + n2w c) 4` by
+     (rpt strip_tac >> irule rd_mem_frame >> rpt strip_tac >> first_x_assum irule >>
+      `in_rng (rx t A0) 56 (rx t A0 + n2w c + n2w k)` by (irule cb_byte >> simp []) >> metis_tac []) >>
+  `blk t' = blk t` by (rewrite_tac [blk_def] >> qpat_assum `rx t' A0 = _` (fn th => rewrite_tac [th]) >> qpat_assum `!c. _` (qspec_then `32` mp_tac) >> simp_tac (srw_ss()) []) >>
+  `rd_mem t'.mem (rx t A0 + 12w) 4 = rd_mem t.mem (rx t A0 + 12w) 4` by (qpat_assum `!c. _` (qspec_then `12` mp_tac) >> simp_tac (srw_ss()) []) >>
+  `blk_ok t'` by fs [blk_ok_def] >>
+  `!j i. j < 16 /\ i < 8 ==> t'.mem (blk t + n2w (8 * j + i)) = t.mem (blk t + n2w (8 * j + i))` by
+     (rpt strip_tac >> first_x_assum irule >> `in_rng (blk t) 128 (blk t + n2w (8 * j + i))` by (irule slot_in >> simp []) >> metis_tac []) >>
+  rewrite_tac [vrel_def] >> asm_rewrite_tac [] >> rpt conj_tac
+  >- (rpt strip_tac >> `pr_ok (vp j)` by fs [vp_ok_def] >>
+      qpat_x_assum `!j. j < 8 ==> holds _ _ _` (qspec_then `j` mp_tac) >> Cases_on `vp j` >> simp [holds_def] >> strip_tac >>
+      `rx t' q = rx t q /\ rx t' r = rx t r` by (conj_tac >> qpat_x_assum `!r. ~scratch r ==> _` irule >> fs [scratch_def, pr_ok_def]) >>
+      simp [])
+  >- (rpt gen_tac >> strip_tac >> qpat_x_assum `!j. 8 <= j /\ _ ==> _` (qspec_then `j` mp_tac) >> simp [] >> strip_tac >>
+      `rd_mem t'.mem (blk t + n2w (8 * j)) 4 = rd_mem t.mem (blk t + n2w (8 * j)) 4 /\
+       rd_mem t'.mem (blk t + n2w (8 * j + 4)) 4 = rd_mem t.mem (blk t + n2w (8 * j + 4)) 4` by
+        (conj_tac >> irule rd_mem_frame >> rpt strip_tac >> rewrite_tac [add_n2w_assoc]
+         >- (qpat_x_assum `!j i. _` (qspecl_then [`j`, `k`] mp_tac) >> simp [])
+         >> qpat_x_assum `!j i. _` (qspecl_then [`j`, `4 + k`] mp_tac) >> simp []) >>
+      fs [])
+  >> simp []
+QED
+
+Theorem pos5[local]:
+  (a : word32) + n2w (4 * m) + n2w (4 * 5) = a + n2w (4 * (m + 5)) /\ a + n2w (4 * m) + 20w = a + n2w (4 * (m + 5))
+Proof
+  simp [arithmeticTheory.LEFT_ADD_DISTRIB, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]
+QED
+
+Theorem load_ins_correct:
+  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\
+  code_at t.mem t.pc (load_ins vp wd a b ofs d1 d2) /\ code_in R t.pc (LENGTH (load_ins vp wd a b ofs d1 d2)) /\
+  zone t.pc (4 * LENGTH (load_ins vp wd a b ofs d1 d2)) /\ side t.pc hc /\ (1 >< 0) hc = (0w : word2) /\
+  jal_tgt (t.pc + n2w (4 * LENGTH (acc_pre vp b ofs)) + 4w) d1 = hc /\
+  jal_tgt (t.pc + n2w (4 * LENGTH (acc_pre vp b ofs)) + 16w) d2 = hc ==>
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
+    if in_bounds p (ea s b ofs) (width_bytes wd) then
+      vrel vp R p (set_r s a (load_le s.mem (ea s b ofs) (width_bytes wd))) (C', t') /\
+      t'.pc = t.pc + n2w (4 * LENGTH (load_ins vp wd a b ofs d1 d2))
+    else vrel vp R p s (C', t') /\ t'.pc = hc
+Proof
+  rewrite_tac [load_ins_def, GSYM listTheory.APPEND_ASSOC] >> strip_tac >>
+  `vp_ok vp /\ A0 IN C /\ p.mem_size < 2 ** 31` by fs [vrel_def] >>
+  mp_tac acc_pre_correct >> asm_rewrite_tac [] >> disch_then (qx_choose_then `t1` strip_assume_tac) >>
+  qabbrev_tac `P = acc_pre vp b ofs` >> qabbrev_tac `Bc = bounds_code 31w 30w (width_bytes wd) d1 d2` >>
+  qabbrev_tac `D = opr vp (28w, 29w) a` >> qabbrev_tac `Lc = load_ub_code wd D 30w 0w ++ st vp a` >>
+  `LENGTH Bc = 5` by simp [Abbr `Bc`, bounds_code_def, skip_jal_def] >>
+  `code_at t.mem t.pc P /\ code_at t.mem (t.pc + n2w (4 * LENGTH P)) Bc /\ code_at t.mem (t.pc + n2w (4 * (LENGTH P + 5))) Lc` by
+    (qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [code_at_append, listTheory.LENGTH_APPEND, pos5]) >>
+  `code_in R t.pc (LENGTH P) /\ code_in R (t.pc + n2w (4 * LENGTH P)) 5 /\ code_in R (t.pc + n2w (4 * (LENGTH P + 5))) (LENGTH Lc)` by
+    (qpat_x_assum `code_in _ _ _` mp_tac >> asm_rewrite_tac [listTheory.LENGTH_APPEND] >> strip_tac >>
+     drule code_in_append >> strip_tac >> drule code_in_append >> asm_rewrite_tac [pos5]) >>
+  qpat_x_assum `zone _ _` mp_tac >> asm_rewrite_tac [listTheory.LENGTH_APPEND] >> strip_tac >>
+  `zone t.pc (4 * LENGTH P) /\ zone (t.pc + n2w (4 * LENGTH P)) (4 * (5 + LENGTH Lc)) /\ zone (t.pc + n2w (4 * (LENGTH P + 5))) (4 * LENGTH Lc)` by
+    (rpt conj_tac >- (irule zone_mono >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp [])
+     >- (irule zone_sub >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp [])
+     >> irule zone_sub >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp []) >>
+  `side (t.pc + n2w (4 * LENGTH P)) hc` by (irule zone_side >> asm_rewrite_tac [] >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp []) >>
+  `pc_ok t.pc (LENGTH P)` by (irule zone_pc_ok >> asm_rewrite_tac []) >>
+  `crun (C, t) (FOLDL l3_upd C P, t1) /\ t1.pc = t.pc + n2w (4 * LENGTH P) /\ !a. R a ==> t1.mem a = t.mem a` by
+    (irule lseq_crun >> asm_rewrite_tac []) >>
+  `vp_ok vp /\ A0 IN FOLDL l3_upd C P /\ rx t1 A3 = n2w p.mem_size /\ rv32_mem p.mem_size s.mem t1` by fs [vrel_def] >>
+  mp_tac (Q.INST [`n` |-> `width_bytes wd`, `msz` |-> `p.mem_size`, `lo` |-> `30w`, `hi` |-> `31w`, `t` |-> `t1`,
+                  `C` |-> `FOLDL l3_upd C P`] bounds_correct) >>
+  impl_tac
+  >- (strip_assume_tac wb_pos >> `p.mem_size < 2 ** 32` by (qpat_x_assum `p.mem_size < _` mp_tac >> simp []) >> qpat_assum `zone (t.pc + n2w (4 * LENGTH P)) _` (strip_assume_tac o REWRITE_RULE [zone_def]) >>
+  qpat_assum `t1.pc = _` (fn th => rewrite_tac [th]) >> asm_rewrite_tac [] >> rpt conj_tac >> TRY (simp [] >> NO_TAC) >>
+  rpt strip_tac >> first_x_assum (qspec_then `i` mp_tac) >> simp [])
+  >> disch_then (qx_choosel_then [`k`, `C2`, `t2`] strip_assume_tac) >>
+  qpat_x_assum `xrun _ _ _ _ _ _ = _` mp_tac >>
+  qpat_assum `Abbrev (Bc = _)` (fn th => rewrite_tac [GSYM (REWRITE_RULE [markerTheory.Abbrev_def] th)]) >> strip_tac >>
+  `code_at t1.mem t1.pc Bc /\ code_in R t1.pc (LENGTH Bc)` by asm_rewrite_tac [] >>
+  `crun (FOLDL l3_upd C P, t1) (C2, t2) /\ (!x. R x ==> t2.mem x = t1.mem x)` by metis_tac [xrun_crun] >>
+  `crun (C, t) (C2, t2)` by metis_tac [relationTheory.RTC_RTC] >>
+  qabbrev_tac `X = s.regs b + sw2sw ofs` >>
+  `rx t1 30w = (31 >< 0) X /\ rx t1 31w = (63 >< 32) X` by fs [holds_def] >>
+  `w2n (rx t1 30w) + 2 ** 32 * w2n (rx t1 31w) = w2n X` by (asm_rewrite_tac [] >> mp_tac (Q.SPEC `X` half_split) >> simp []) >>
+  `in_bounds p (ea s b ofs) (width_bytes wd) <=> w2n X + width_bytes wd <= p.mem_size` by simp [in_bounds_def, ea_def, Abbr `X`] >>
+  `A0 IN C2` by (first_x_assum irule >> simp []) >>
+  `vrel vp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`FOLDL l3_upd C P`, `t1`] >>
+                               asm_rewrite_tac [same_vm_def] >> rw [] >> fs [scratch_def]) >>
+  reverse (Cases_on `in_bounds p (ea s b ofs) (width_bytes wd)`) >> asm_rewrite_tac []
+  >- (qexistsl_tac [`C2`, `t2`] >> asm_rewrite_tac [] >> fs [] >> rw [])
+  >> `w2n X + width_bytes wd <= p.mem_size` by metis_tac [] >>
+  `t2.pc = t.pc + n2w (4 * (LENGTH P + 5))` by
+    (qpat_x_assum `t2.pc = _` mp_tac >> qpat_assum `w2n _ + _ = w2n X` (fn th => rewrite_tac [th]) >>
+     asm_rewrite_tac [pos5]) >>
+  `rx t2 30w = (31 >< 0) X /\ t2.mem = t.mem` by (qpat_assum `!r. r <> 1w ==> _` (qspec_then `30w` mp_tac) >> asm_rewrite_tac [] >> simp []) >>
+  `rv32_mem p.mem_size s.mem t2` by fs [vrel_def] >>
+  qunabbrev_tac `D` >> qunabbrev_tac `Lc` >>
+  mp_tac (Q.INST [`j` |-> `a`, `q` |-> `(28w : word5, 29w : word5)`] opr_ok) >> asm_rewrite_tac [] >> strip_tac >>
+  mp_tac (Q.INST [`j` |-> `a`] opr_a1) >> asm_rewrite_tac [] >> strip_tac >>
+  mp_tac (Q.INST [`d` |-> `opr vp (28w : word5, 29w : word5) a`, `bl` |-> `30w : word5`, `t` |-> `t2`, `x` |-> `X`, `m` |-> `s.mem`,
+                  `n` |-> `p.mem_size`, `off` |-> `0w : word32`, `C` |-> `C2`] load_ub_correct) >>
+  impl_tac >- (asm_rewrite_tac [] >> simp [scratch_def]) >> disch_then (qx_choose_then `t3` strip_assume_tac) >>
+  `A0 IN FOLDL l3_upd C2 (load_ub_code wd (opr vp (28w, 29w) a) 30w 0w)` by (irule a0_upd >> simp [ub_a0]) >>
+  mp_tac (Q.INST [`C` |-> `C2`, `t` |-> `t2`, `t'` |-> `t3`, `C'` |-> `FOLDL l3_upd C2 (load_ub_code wd (opr vp (28w, 29w) a) 30w 0w)`,
+                  `v` |-> `load_le s.mem (w2n ((X : word64) + sw2sw (0w : word32))) (width_bytes wd)`]
+            wb_correct) >> asm_rewrite_tac [] >> disch_then (qx_choose_then `t4` strip_assume_tac) >>
+  qabbrev_tac `Lc = load_ub_code wd (opr vp (28w, 29w) a) 30w 0w ++ st vp a` >>
+  `lseq R C2 Lc t2 = SOME t4` by simp [Abbr `Lc`, lseq_append] >>
+  `EVERY flows Lc` by simp [Abbr `Lc`, ub_flows, st_a0] >>
+  `pc_ok t2.pc (LENGTH Lc)` by (asm_rewrite_tac [] >> irule zone_pc_ok >> asm_rewrite_tac []) >>
+  `crun (C2, t2) (FOLDL l3_upd C2 Lc, t4) /\ t4.pc = t2.pc + n2w (4 * LENGTH Lc) /\ !x. R x ==> t4.mem x = t2.mem x` by
+    (irule lseq_crun >> asm_rewrite_tac []) >>
+  qexistsl_tac [`FOLDL l3_upd C2 Lc`, `t4`] >> rpt conj_tac
+  >- metis_tac [relationTheory.RTC_RTC]
+  >- simp []
+  >- (`ea s b ofs = w2n (X + sw2sw 0w)` by simp [ea_def, Abbr `X`] >> fs [Abbr `Lc`, rich_listTheory.FOLDL_APPEND])
+  >> asm_rewrite_tac [] >> simp [GSYM wordsTheory.word_add_n2w, arithmeticTheory.LEFT_ADD_DISTRIB, wordsTheory.WORD_ADD_ASSOC]
+QED
+
+Theorem st_pre_correct:
+  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 ==>
+  ?t1. lseq R C (ld vp (28w, 29w) a ++ acc_pre vp b ofs) t = SOME t1 /\ holds t1 (30w, 31w) (s.regs b + sw2sw ofs) /\
+       holds t1 (opr vp (28w, 29w) a) (s.regs a) /\ t1.mem = t.mem /\
+       vrel vp R p s (FOLDL l3_upd C (ld vp (28w, 29w) a ++ acc_pre vp b ofs), t1) /\ EVERY flows (ld vp (28w, 29w) a ++ acc_pre vp b ofs)
+Proof
+  strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
+  mp_tac (Q.INST [`j` |-> `a`, `q` |-> `(28w, 29w)`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >>
+  disch_then (qx_choose_then `t0` strip_assume_tac) >>
+  `A0 IN FOLDL l3_upd C (ld vp (28w, 29w) a)` by (irule a0_upd >> simp []) >>
+  `vrel vp R p s (FOLDL l3_upd C (ld vp (28w, 29w) a), t0)` by
+     (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C`, `t`] >> simp []) >>
+  mp_tac (Q.INST [`C` |-> `FOLDL l3_upd C (ld vp (28w, 29w) a)`, `t` |-> `t0`] acc_pre_correct) >> asm_rewrite_tac [] >>
+  disch_then (qx_choose_then `t1` strip_assume_tac) >>
+  mp_tac (Q.INST [`j` |-> `a`, `q` |-> `(28w : word5, 29w : word5)`] opr_ok) >> asm_rewrite_tac [] >> strip_tac >>
+  `dis (opr vp (28w, 29w) a) (30w, 31w)` by metis_tac [opr_dis] >>
+  qexists_tac `t1` >> rpt conj_tac
+  >- simp [lseq_append]
+  >- simp []
+  >- (mp_tac (Q.INST [`t` |-> `t0`, `t'` |-> `t1`, `d` |-> `opr vp (28w : word5, 29w : word5) a`, `e` |-> `(30w : word5, 31w : word5)`,
+                      `x` |-> `(s : state).regs a`] holds_keep) >> simp [])
+  >- fs [same_vm_def]
+  >- fs [rich_listTheory.FOLDL_APPEND]
+  >> simp [ld_flows]
+QED
+
+(* NCheck then NStore: the value into t3, t4 first. The store runs as if everything outside the instance's memory were code, which
+   gives the frame vrel_mem needs. *)
+Definition store_ins_def:
+  store_ins vp wd a b ofs d1 d2 =
+    (ld vp (28w : word5, 29w : word5) a ++ acc_pre vp b ofs) ++
+    (bounds_code 31w 30w (width_bytes wd) d1 d2 ++ store_ub_code wd (opr vp (28w, 29w) a) 30w 0w)
+End
+
+Theorem store_ins_correct:
+  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\
+  code_at t.mem t.pc (store_ins vp wd a b ofs d1 d2) /\ code_in R t.pc (LENGTH (store_ins vp wd a b ofs d1 d2)) /\
+  zone t.pc (4 * LENGTH (store_ins vp wd a b ofs d1 d2)) /\ side t.pc hc /\ (1 >< 0) hc = (0w : word2) /\
+  jal_tgt (t.pc + n2w (4 * LENGTH (ld vp (28w, 29w) a ++ acc_pre vp b ofs)) + 4w) d1 = hc /\
+  jal_tgt (t.pc + n2w (4 * LENGTH (ld vp (28w, 29w) a ++ acc_pre vp b ofs)) + 16w) d2 = hc ==>
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
+    if in_bounds p (ea s b ofs) (width_bytes wd) then
+      vrel vp R p (s with mem := mem_write s.mem (ea s b ofs) (width_bytes wd) (s.regs a)) (C', t') /\
+      t'.pc = t.pc + n2w (4 * LENGTH (store_ins vp wd a b ofs d1 d2))
+    else vrel vp R p s (C', t') /\ t'.pc = hc
+Proof
+  rewrite_tac [store_ins_def] >> strip_tac >>
+  `vp_ok vp /\ A0 IN C /\ p.mem_size < 2 ** 31` by fs [vrel_def] >>
+  mp_tac st_pre_correct >> asm_rewrite_tac [] >> disch_then (qx_choose_then `t1` strip_assume_tac) >>
+  qabbrev_tac `P = ld vp (28w, 29w) a ++ acc_pre vp b ofs` >> qabbrev_tac `Bc = bounds_code 31w 30w (width_bytes wd) d1 d2` >>
+  qabbrev_tac `D = opr vp (28w, 29w) a` >> qabbrev_tac `Lc = store_ub_code wd D 30w 0w` >>
+  `LENGTH Bc = 5` by simp [Abbr `Bc`, bounds_code_def, skip_jal_def] >>
+  `code_at t.mem t.pc P /\ code_at t.mem (t.pc + n2w (4 * LENGTH P)) Bc /\ code_at t.mem (t.pc + n2w (4 * (LENGTH P + 5))) Lc` by
+    (qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [code_at_append, listTheory.LENGTH_APPEND, pos5]) >>
+  `code_in R t.pc (LENGTH P) /\ code_in R (t.pc + n2w (4 * LENGTH P)) 5 /\ code_in R (t.pc + n2w (4 * (LENGTH P + 5))) (LENGTH Lc)` by
+    (qpat_x_assum `code_in _ _ _` mp_tac >> asm_rewrite_tac [listTheory.LENGTH_APPEND] >> strip_tac >>
+     drule code_in_append >> strip_tac >> drule code_in_append >> asm_rewrite_tac [pos5]) >>
+  qpat_x_assum `zone _ _` mp_tac >> asm_rewrite_tac [listTheory.LENGTH_APPEND] >> strip_tac >>
+  `zone t.pc (4 * LENGTH P) /\ zone (t.pc + n2w (4 * LENGTH P)) (4 * (5 + LENGTH Lc)) /\ zone (t.pc + n2w (4 * (LENGTH P + 5))) (4 * LENGTH Lc)` by
+    (rpt conj_tac >- (irule zone_mono >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp [])
+     >- (irule zone_sub >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp [])
+     >> irule zone_sub >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp []) >>
+  `side (t.pc + n2w (4 * LENGTH P)) hc` by (irule zone_side >> asm_rewrite_tac [] >> qexists_tac `4 * (LENGTH P + (5 + LENGTH Lc))` >> simp []) >>
+  `pc_ok t.pc (LENGTH P)` by (irule zone_pc_ok >> asm_rewrite_tac []) >>
+  `crun (C, t) (FOLDL l3_upd C P, t1) /\ t1.pc = t.pc + n2w (4 * LENGTH P) /\ !a. R a ==> t1.mem a = t.mem a` by
+    (irule lseq_crun >> asm_rewrite_tac []) >>
+  `vp_ok vp /\ A0 IN FOLDL l3_upd C P /\ rx t1 A3 = n2w p.mem_size /\ rv32_mem p.mem_size s.mem t1` by fs [vrel_def] >>
+  mp_tac (Q.INST [`n` |-> `width_bytes wd`, `msz` |-> `p.mem_size`, `lo` |-> `30w`, `hi` |-> `31w`, `t` |-> `t1`,
+                  `C` |-> `FOLDL l3_upd C P`] bounds_correct) >>
+  impl_tac
+  >- (strip_assume_tac wb_pos >> `p.mem_size < 2 ** 32` by (qpat_x_assum `p.mem_size < _` mp_tac >> simp []) >> qpat_assum `zone (t.pc + n2w (4 * LENGTH P)) _` (strip_assume_tac o REWRITE_RULE [zone_def]) >>
+  qpat_assum `t1.pc = _` (fn th => rewrite_tac [th]) >> asm_rewrite_tac [] >> rpt conj_tac >> TRY (simp [] >> NO_TAC) >>
+  rpt strip_tac >> first_x_assum (qspec_then `i` mp_tac) >> simp [])
+  >> disch_then (qx_choosel_then [`k`, `C2`, `t2`] strip_assume_tac) >>
+  qpat_x_assum `xrun _ _ _ _ _ _ = _` mp_tac >>
+  qpat_assum `Abbrev (Bc = _)` (fn th => rewrite_tac [GSYM (REWRITE_RULE [markerTheory.Abbrev_def] th)]) >> strip_tac >>
+  `code_at t1.mem t1.pc Bc /\ code_in R t1.pc (LENGTH Bc)` by asm_rewrite_tac [] >>
+  `crun (FOLDL l3_upd C P, t1) (C2, t2) /\ (!x. R x ==> t2.mem x = t1.mem x)` by metis_tac [xrun_crun] >>
+  `crun (C, t) (C2, t2)` by metis_tac [relationTheory.RTC_RTC] >>
+  qabbrev_tac `X = s.regs b + sw2sw ofs` >>
+  `rx t1 30w = (31 >< 0) X /\ rx t1 31w = (63 >< 32) X` by fs [holds_def] >>
+  `w2n (rx t1 30w) + 2 ** 32 * w2n (rx t1 31w) = w2n X` by (asm_rewrite_tac [] >> mp_tac (Q.SPEC `X` half_split) >> simp []) >>
+  `in_bounds p (ea s b ofs) (width_bytes wd) <=> w2n X + width_bytes wd <= p.mem_size` by simp [in_bounds_def, ea_def, Abbr `X`] >>
+  `A0 IN C2` by (first_x_assum irule >> simp []) >>
+  `vrel vp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`FOLDL l3_upd C P`, `t1`] >>
+                               asm_rewrite_tac [same_vm_def] >> rw [] >> fs [scratch_def]) >>
+  reverse (Cases_on `in_bounds p (ea s b ofs) (width_bytes wd)`) >> asm_rewrite_tac []
+  >- (qexistsl_tac [`C2`, `t2`] >> asm_rewrite_tac [] >> fs [] >> rw [])
+  >> `w2n X + width_bytes wd <= p.mem_size` by metis_tac [] >>
+  `t2.pc = t.pc + n2w (4 * (LENGTH P + 5))` by
+    (qpat_x_assum `t2.pc = _` mp_tac >> qpat_assum `w2n _ + _ = w2n X` (fn th => rewrite_tac [th]) >>
+     asm_rewrite_tac [pos5]) >>
+  `rx t2 30w = (31 >< 0) X /\ t2.mem = t.mem` by (qpat_assum `!r. r <> 1w ==> _` (qspec_then `30w` mp_tac) >> asm_rewrite_tac [] >> simp []) >>
+  `rv32_mem p.mem_size s.mem t2` by fs [vrel_def] >>
+  qunabbrev_tac `D` >> qunabbrev_tac `Lc` >>
+  mp_tac (Q.INST [`j` |-> `a`, `q` |-> `(28w : word5, 29w : word5)`] opr_ok) >> asm_rewrite_tac [] >> strip_tac >>
+  `dis (opr vp (28w, 29w) a) (30w, 31w)` by metis_tac [opr_dis] >>
+  `holds t2 (opr vp (28w, 29w) a) (s.regs a)` by
+    (mp_tac (Q.INST [`t` |-> `t1`, `t'` |-> `t2`, `d` |-> `opr vp (28w : word5, 29w : word5) a`, `e` |-> `(30w : word5, 31w : word5)`,
+                     `x` |-> `(s : state).regs a`] holds_keep) >>
+     impl_tac >- (asm_rewrite_tac [] >> rpt strip_tac >> qpat_assum `!r. r <> 1w ==> _` irule >> fs [scratch_def]) >> simp []) >>
+  `p.mem_size <= 2 ** 32` by (qpat_x_assum `p.mem_size < 2 ** 31` mp_tac >> simp []) >>
+  `!kk. kk < p.mem_size ==> ~R (rx t2 A1 + n2w kk) /\ in_rng (rx t2 A1) p.mem_size (rx t2 A1 + n2w kk)` by
+    (rpt gen_tac >> strip_tac >> `in_rng (rx t2 A1) p.mem_size (rx t2 A1 + n2w kk)` by (irule in_rng_add >> simp []) >>
+     qpat_assum `vrel _ _ _ _ (C2, t2)` mp_tac >> rewrite_tac [vrel_def] >> metis_tac []) >>
+  mp_tac (Q.INST [`d` |-> `opr vp (28w : word5, 29w : word5) a`, `bl` |-> `30w : word5`, `t` |-> `t2`, `x` |-> `X`, `m` |-> `s.mem`,
+                  `n` |-> `p.mem_size`, `off` |-> `0w : word32`, `C` |-> `C2`, `v` |-> `(s : state).regs a`,
+                  `R` |-> `\y. R y \/ ~in_rng (rx t2 A1) p.mem_size y`] store_ub_correct) >>
+  impl_tac >- (asm_rewrite_tac [] >> simp [scratch_def]) >> disch_then (qx_choose_then `t3` strip_assume_tac) >>
+  `lseq R C2 (store_ub_code wd (opr vp (28w, 29w) a) 30w 0w) t2 = SOME t3` by
+    (irule lseq_mono >> qexists_tac `\y. R y \/ ~in_rng (rx t2 A1) p.mem_size y` >> simp []) >>
+  `!y. R y \/ ~in_rng (rx t2 A1) p.mem_size y ==> t3.mem y = t2.mem y` by
+    (qpat_x_assum `lseq (\y. _) _ _ _ = _` mp_tac >> disch_then (assume_tac o MATCH_MP lseq_out) >> rpt strip_tac >>
+     first_x_assum irule >> simp []) >>
+  `A0 IN FOLDL l3_upd C2 (store_ub_code wd (opr vp (28w, 29w) a) 30w 0w)` by (irule a0_upd >> simp [ub_a0]) >>
+  mp_tac (Q.INST [`C` |-> `C2`, `t` |-> `t2`, `t'` |-> `t3`, `C'` |-> `FOLDL l3_upd C2 (store_ub_code wd (opr vp (28w, 29w) a) 30w 0w)`,
+                  `m` |-> `mem_write s.mem (w2n ((X : word64) + sw2sw (0w : word32))) (width_bytes wd) ((s : state).regs a)`] vrel_mem) >>
+  impl_tac >- (asm_rewrite_tac [] >> metis_tac []) >> strip_tac >>
+  qabbrev_tac `Lc = store_ub_code wd (opr vp (28w, 29w) a) 30w 0w` >>
+  `EVERY flows Lc` by simp [Abbr `Lc`, ub_flows] >>
+  `pc_ok t2.pc (LENGTH Lc)` by (asm_rewrite_tac [] >> irule zone_pc_ok >> asm_rewrite_tac []) >>
+  `crun (C2, t2) (FOLDL l3_upd C2 Lc, t3) /\ t3.pc = t2.pc + n2w (4 * LENGTH Lc) /\ !x. R x ==> t3.mem x = t2.mem x` by
+    (irule lseq_crun >> asm_rewrite_tac []) >>
+  qexistsl_tac [`FOLDL l3_upd C2 Lc`, `t3`] >> rpt conj_tac
+  >- metis_tac [relationTheory.RTC_RTC]
+  >- simp []
+  >- (`ea s b ofs = w2n (X + sw2sw 0w)` by simp [ea_def, Abbr `X`] >> fs [])
+  >> asm_rewrite_tac [] >> simp [GSYM wordsTheory.word_add_n2w, arithmeticTheory.LEFT_ADD_DISTRIB, wordsTheory.WORD_ADD_ASSOC]
+QED
+
+Theorem sw2sw_small[local]:
+  n < 2 ** 31 ==> sw2sw (n2w n : word32) = n2w n : word64
+Proof
+  strip_tac >> qpat_assum `n < _` (assume_tac o CONV_RULE (RAND_CONV EVAL)) >>
+  `n < 4294967296 /\ n < 18446744073709551616` by decide_tac >>
+  simp [wordsTheory.sw2sw_w2w_add, wordsTheory.word_msb_n2w, bitTheory.NOT_BIT_GT_TWOEXP, wordsTheory.w2w_def, wordsTheory.w2n_n2w,
+        arithmeticTheory.LESS_MOD]
+QED
+
+(* Jal's NSetReg: li of the return pc. *)
+Theorem setreg_ins_correct:
+  vrel vp R p s (C, t) /\ a < 16 /\ n < 2 ** 31 ==>
+  ?t'. lseq R C (li_ins vp a (n2w n)) t = SOME t' /\ vrel vp R p (set_r s a (n2w n)) (FOLDL l3_upd C (li_ins vp a (n2w n)), t')
+Proof
+  strip_tac >> drule_all sw2sw_small >> strip_tac >>
+  mp_tac (INST [mk_var ("iv", ``:word32``) |-> ``n2w n : word32``] li_ins_correct) >> asm_rewrite_tac []
+QED

@@ -158,6 +158,22 @@ Proof
   irule wr_mem_out >> rw [] >> metis_tac []
 QED
 
+(* A straight run leaves R as it was, and a run that keeps out of a larger region keeps out of R. *)
+Theorem lseq_out:
+  !is C t t'. lseq R C is t = SOME t' ==> !a. R a ==> t'.mem a = t.mem a
+Proof
+  Induct >> simp [lseq_def] >> rpt gen_tac >> rw [] >> Cases_on `rv32_exec h t` >> fs [] >> metis_tac [exec_out]
+QED
+
+Theorem lseq_mono:
+  !is C t. (!a. R a ==> R' a) /\ lseq R' C is t = SOME t' ==> lseq R C is t = SOME t'
+Proof
+  Induct >> simp [lseq_def] >> rpt gen_tac >> strip_tac >> qpat_x_assum `_ = SOME _` mp_tac >>
+  Cases_on `l3_ok C h t /\ wr_out R' h t` >> asm_rewrite_tac [] >>
+  `wr_out R h t` by (Cases_on `h` >> fs [wr_out_def] >> metis_tac []) >> asm_rewrite_tac [] >>
+  Cases_on `rv32_exec h t` >> simp [] >> metis_tac []
+QED
+
 (* A run of xrun over code in R is a run of rv32_cstep. *)
 Theorem xrun_crun:
   !k C t C' t'. xrun R base code k C t = SOME (C', t') /\ code_at t.mem base code /\ code_in R base (LENGTH code) ==>
@@ -306,8 +322,7 @@ val ls_nlo = GSYM wordsTheory.WORD_NOT_LOWER;
 Theorem bounds_correct:
   0 < n /\ n <= msz /\ msz < 2 ** 32 /\ n < 2048 /\ lo <> S1 /\ rx t A3 = n2w msz /\
   (!i. i <= 20 ==> side t.pc (t.pc + n2w i)) /\ side t.pc (jal_tgt (t.pc + 4w) d1) /\ side t.pc (jal_tgt (t.pc + 16w) d2) /\
-  (1 >< 0) t.pc = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 4w) d1) = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 16w) d2) = (0w : word2) /\
-  A3 IN C /\ hi IN C /\ lo IN C ==>
+  (1 >< 0) t.pc = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 4w) d1) = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 16w) d2) = (0w : word2) ==>
   ?k C' t'. xrun R t.pc (bounds_code hi lo n d1 d2) k C t = SOME (C', t') /\
             (!r. r IN C /\ r <> S1 /\ r <> 0w ==> r IN C') /\ (!r. r <> S1 ==> rx t' r = rx t r) /\ t'.mem = t.mem /\
             t'.pc = if w2n (rx t lo) + 2 ** 32 * w2n (rx t hi) + n <= msz then t.pc + 20w
@@ -350,7 +365,7 @@ val evz = [xrun_def, fetch_def, zero_code_def, goto_code_def, branch_code_def, s
 
 Theorem zero_correct:
   (!i. i <= 12 ==> side t.pc (t.pc + n2w i)) /\ side t.pc (jal_tgt (t.pc + 8w) d) /\
-  (1 >< 0) t.pc = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 8w) d) = (0w : word2) /\ FST c IN C /\ SND c IN C ==>
+  (1 >< 0) t.pc = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 8w) d) = (0w : word2) ==>
   ?k C' t'. xrun R t.pc (zero_code c d) k C t = SOME (C', t') /\
             (!r. r IN C /\ r <> S1 /\ r <> 0w ==> r IN C') /\ (!r. r <> S1 ==> rx t' r = rx t r) /\ t'.mem = t.mem /\
             t'.pc = if rx t (FST c) = 0w /\ rx t (SND c) = 0w then jal_tgt (t.pc + 8w) d else t.pc + 12w
@@ -378,8 +393,7 @@ QED
 
 Theorem branch_correct:
   (!i. i <= 16 ==> side t.pc (t.pc + n2w i)) /\ side t.pc (jal_tgt (t.pc + 8w) d1) /\ side t.pc (jal_tgt (t.pc + 12w) d2) /\
-  (1 >< 0) t.pc = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 8w) d1) = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 12w) d2) = (0w : word2) /\
-  FST c IN C /\ SND c IN C ==>
+  (1 >< 0) t.pc = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 8w) d1) = (0w : word2) /\ (1 >< 0) (jal_tgt (t.pc + 12w) d2) = (0w : word2) ==>
   ?k C' t'. xrun R t.pc (branch_code c d1 d2) k C t = SOME (C', t') /\
             (!r. r IN C /\ r <> S1 /\ r <> 0w ==> r IN C') /\ (!r. r <> S1 ==> rx t' r = rx t r) /\ t'.mem = t.mem /\
             t'.pc = if rx t (FST c) = 0w /\ rx t (SND c) = 0w then jal_tgt (t.pc + 12w) d2 else jal_tgt (t.pc + 8w) d1

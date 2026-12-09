@@ -218,7 +218,7 @@ Proof
   rw [wordsTheory.word_extract_n2w, bitTheory.BITS_THM, wordsTheory.n2w_11]
 QED
 
-Theorem half_split[local]:
+Theorem half_split:
   !a : word64. w2n a = w2n ((63 >< 32) a : word32) * 2 ** 32 + w2n ((31 >< 0) a : word32)
 Proof
   Cases >> rewrite_tac [lo_n2w, hi_n2w, wordsTheory.w2n_n2w] >> fs [] >>
@@ -550,14 +550,26 @@ Proof
   PairCases_on `d` >> simp [li_code_def] >> op_tac [] >> asm_blast
 QED
 
+(* A memory access's address: the base pair plus the offset, sign-extended, the offset built in the scratch pair S3, S4. *)
+Definition ea_code_def:
+  ea_code d b (imm : word32) = li_code (S3, S4) imm ++ add_code d b (S3, S4)
+End
+
+Theorem ea_correct:
+  pr_ok d /\ pr_ok b /\ apart d b /\ holds t b x ==>
+  ?t'. rv32_seq (ea_code d b imm) t = SOME t' /\ holds t' d (x + sw2sw imm) /\ kept t t' d
+Proof
+  PairCases_on `b` >> PairCases_on `d` >> simp [ea_code_def, li_code_def, add_code_def, add_fact] >> op_tac [add_fact] >> asm_blast
+QED
+
 (* Every sequence above is plain, so it runs as steps of the machine. *)
 Theorem codes_plain:
   EVERY plain (add_code d a b) /\ EVERY plain (sub_code d a b) /\ EVERY plain (logic_code g d a b) /\
   EVERY plain (mul_code d a b) /\ EVERY plain (cmp_code g d a b) /\ EVERY plain (eq_code d a b) /\
   EVERY plain (shl_code d a b) /\ EVERY plain (shr_code d a b) /\ EVERY plain (sra_code d a b) /\
-  EVERY plain (mov_code d b) /\ EVERY plain (ext_code f d b) /\ EVERY plain (li_code d imm)
+  EVERY plain (mov_code d b) /\ EVERY plain (ext_code f d b) /\ EVERY plain (li_code d imm) /\ EVERY plain (ea_code d b imm)
 Proof
   PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> Cases_on `f` >>
   simp [add_code_def, sub_code_def, logic_code_def, mul_code_def, cmp_code_def, eq_code_def, shl_code_def, shr_code_def,
-        sra_code_def, mov_code_def, ext_code_def, li_code_def, mask5_code_def, mv_def, plain_def]
+        sra_code_def, mov_code_def, ext_code_def, li_code_def, ea_code_def, add_code_def, mask5_code_def, mv_def, plain_def]
 QED
