@@ -222,7 +222,12 @@ In `hol/tr/rv32/`, B's layers:
    `load_ins_correct` and `store_ins_correct` are stated over runs of the machine (`crun`), for code in a `zone` (aligned, on one
    side of 2^31, clear of 0x7FFFFFFC): in bounds, the run ends after the code in `vrel` for the state `nop_eval` gives; out of
    bounds, it ends at the hand-over in `vrel` for the state as it was. The store runs as if everything outside the instance's
-   memory were code, so its frame comes from `lseq_out`. Still to come here: the charge and the exits in `vrel` terms.
+   memory were code, so its frame comes from `lseq_out`. `charge_ins_correct` is `NCharge`: with fuel, the run ends after the
+   charge in `vrel` with the fuel less the cost; without, at the jal's target with the state as it was. `ins_correct` puts them
+   together as B does: for every instruction `ok_ins` takes, with its hand-over g instructions on (`jd` gives the jal offsets,
+   g < 2^18), the run either ends after the code with the state `nops_eval` gives, or at the hand-over with the state as it was.
+   `ok_ins` takes what B takes less the divisions, mulhu and the checked cadd, csub and cmul, which are handed over. Loads and
+   stores need a memory of at least 8 bytes, so that the bounds check's subtraction cannot wrap.
 7. Then, as in B: Block, Emit, Run, and `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations

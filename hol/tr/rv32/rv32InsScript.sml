@@ -877,3 +877,286 @@ Proof
   strip_tac >> drule_all sw2sw_small >> strip_tac >>
   mp_tac (INST [mk_var ("iv", ``:word32``) |-> ``n2w n : word32``] li_ins_correct) >> asm_rewrite_tac []
 QED
+
+
+(* ---- The charge ---- *)
+
+(* The charge leaves vrel to hold with the fuel it leaves: it changes only s1, s2, a2 and the fuel word in the control block. *)
+Theorem vrel_fuel:
+  vrel vp R p s (C, t) /\ A0 IN C' /\ (!r. r <> S1 /\ r <> S2 /\ r <> A2 ==> rx t' r = rx t r) /\
+  (!x. (!j. j < 4 ==> x <> rx t A0 + 12w + n2w j) ==> t'.mem x = t.mem x) /\
+  w2n (rx t' A2) + 2 ** 32 * w2n (rd_mem t'.mem (rx t A0 + 12w) 4) = f ==>
+  vrel vp R p (s with fuel := f) (C', t')
+Proof
+  strip_tac >> qpat_x_assum `vrel _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
+  `rx t' A0 = rx t A0 /\ rx t' A1 = rx t A1 /\ rx t' A3 = rx t A3` by (rpt conj_tac >> first_x_assum irule >> simp []) >>
+  `!x. ~in_rng (rx t A0) 56 x ==> t'.mem x = t.mem x` by
+     (rpt strip_tac >> qpat_x_assum `!x. (!j. _) ==> _` irule >> rpt strip_tac >>
+      `in_rng (rx t A0) 56 (rx t A0 + 12w + n2w j)` by (irule cb_byte >> simp []) >> metis_tac []) >>
+  `!k. k < 4 ==> t'.mem (rx t A0 + 32w + n2w k) = t.mem (rx t A0 + 32w + n2w k)` by
+     (rpt strip_tac >> qpat_x_assum `!x. (!j. _) ==> _` irule >> rpt strip_tac >>
+      `32 + k < 4294967296 /\ 12 + j < 4294967296` by simp [] >>
+      fs [add_n2w_assoc, wordsTheory.WORD_EQ_ADD_LCANCEL, wordsTheory.n2w_11]) >>
+  `blk t' = blk t` by (rewrite_tac [blk_def] >> asm_rewrite_tac [] >> irule rd_mem_frame >> asm_rewrite_tac []) >>
+  `blk_ok t'` by fs [blk_ok_def] >>
+  `!j i. j < 16 /\ i < 8 ==> t'.mem (blk t + n2w (8 * j + i)) = t.mem (blk t + n2w (8 * j + i))` by
+     (rpt strip_tac >> qpat_x_assum `!x. ~in_rng _ 56 x ==> _` irule >>
+      `in_rng (blk t) 128 (blk t + n2w (8 * j + i))` by (irule slot_in >> simp []) >> metis_tac []) >>
+  rewrite_tac [vrel_def] >> asm_rewrite_tac [] >> simp [] >> rpt conj_tac
+  >- (rpt strip_tac >> `pr_ok (vp j) /\ ~fixed (FST (vp j)) /\ ~fixed (SND (vp j))` by fs [vp_ok_def] >>
+      qpat_x_assum `!j. j < 8 ==> holds _ _ _` (qspec_then `j` mp_tac) >> Cases_on `vp j` >> fs [holds_def, pr_ok_def, fixed_def])
+  >- (rpt gen_tac >> strip_tac >> qpat_x_assum `!j. 8 <= j /\ _ ==> _` (qspec_then `j` mp_tac) >> simp [] >> strip_tac >>
+      `rd_mem t'.mem (blk t + n2w (8 * j)) 4 = rd_mem t.mem (blk t + n2w (8 * j)) 4 /\
+       rd_mem t'.mem (blk t + n2w (8 * j + 4)) 4 = rd_mem t.mem (blk t + n2w (8 * j + 4)) 4` by
+        (conj_tac >> irule rd_mem_frame >> rpt strip_tac >> rewrite_tac [add_n2w_assoc]
+         >- (qpat_x_assum `!j i. _` (qspecl_then [`j`, `k`] mp_tac) >> simp [])
+         >> qpat_x_assum `!j i. _` (qspecl_then [`j`, `4 + k`] mp_tac) >> simp []) >>
+      fs [])
+  >> fs [rv32_mem_def] >> rpt strip_tac >>
+  `in_rng (rx t A1) p.mem_size (rx t A1 + n2w k)` by (irule in_rng_add >> simp []) >>
+  `~in_rng (rx t A0) 56 (rx t A1 + n2w k)` by metis_tac [] >>
+  qpat_x_assum `!x. ~in_rng (rx t A0) 56 x ==> _` (qspec_then `rx t A1 + n2w k` mp_tac) >> simp []
+QED
+
+Theorem al_bits4[local]:
+  !a : word32. naturally_aligned a 4 <=> (1 >< 0) a = (0w : word2)
+Proof
+  Cases >> simp [naturally_aligned_def, wordsTheory.word_extract_n2w, bitTheory.BITS_THM, wordsTheory.n2w_11]
+QED
+
+Theorem cb_fuel_ok[local]:
+  !a : word32. naturally_aligned a 4 /\ nov a 32w ==> naturally_aligned (a + 12w) 4 /\ nov a 12w
+Proof
+  rewrite_tac [al_bits4, nov_def] >> BBLAST_TAC
+QED
+
+(* NCharge: the fuel the block needs, from a2 and the word at a0 + 12. Out of fuel, the code leaves at the jal's target with the state
+   as it was. *)
+Theorem charge_ins_correct:
+  vrel vp R p s (C, t) /\ 0 < n /\ n < 2048 /\ code_at t.mem t.pc (charge_code n d) /\ code_in R t.pc 8 /\ zone t.pc 32 /\
+  side t.pc (jal_tgt (t.pc + 16w) d) /\ (1 >< 0) (jal_tgt (t.pc + 16w) d) = (0w : word2) ==>
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
+    if s.fuel < n then vrel vp R p s (C', t') /\ t'.pc = jal_tgt (t.pc + 16w) d
+    else vrel vp R p (s with fuel := s.fuel - n) (C', t') /\ t'.pc = t.pc + 32w
+Proof
+  strip_tac >> qpat_assum `vrel _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [vrel_def]) >>
+  `naturally_aligned (rx t A0 + 12w) 4 /\ nov (rx t A0) 12w` by (irule cb_fuel_ok >> fs [blk_ok_def]) >>
+  `!j. j < 4 ==> ~R (rx t A0 + 12w + n2w j)` by
+     (rpt strip_tac >> `in_rng (rx t A0) 56 (rx t A0 + n2w 12 + n2w j)` by (irule cb_byte >> simp []) >> metis_tac []) >>
+  `!i. i <= 32 ==> side t.pc (t.pc + n2w i)` by fs [zone_def] >>
+  `(1 >< 0) t.pc = (0w : word2)` by fs [zone_def] >>
+  mp_tac (Q.INST [`R` |-> `R`] charge_correct) >> asm_rewrite_tac [] >>
+  disch_then (qx_choosel_then [`k`, `C1`, `t1`] strip_assume_tac) >>
+  `LENGTH (charge_code n d) = 8` by simp [charge_code_def, skip_jal_def] >>
+  `crun (C, t) (C1, t1) /\ !x. R x ==> t1.mem x = t.mem x` by (irule xrun_crun >> metis_tac []) >>
+  qexistsl_tac [`C1`, `t1`] >> asm_rewrite_tac [] >>
+  `A0 IN C1` by (first_x_assum irule >> simp []) >>
+  Cases_on `s.fuel < n` >> fs []
+  >- (mp_tac (Q.INST [`C'` |-> `C1`, `t'` |-> `t1`, `f` |-> `s.fuel`] vrel_fuel) >> impl_tac >- simp [] >>
+      `s with fuel := s.fuel = s` by simp [state_component_equality] >> simp [])
+  >> irule vrel_fuel >> simp [] >> qexistsl_tac [`C`, `t`] >> simp []
+QED
+
+(* ---- One theorem for every instruction ---- *)
+
+Theorem jal_fwd[local]:
+  k < 2 ** 19 ==> jal_tgt a (n2w k) = a + n2w (2 * k)
+Proof
+  strip_tac >> qpat_x_assum `k < _` (assume_tac o CONV_RULE (RAND_CONV EVAL)) >>
+  `k < 1048576 /\ 2 * k < 1048576 /\ 2 * k < 2097152 /\ 2 * k < 4294967296` by decide_tac >>
+  simp [jal_tgt_def, wordsTheory.w2w_def, wordsTheory.w2n_n2w, wordsTheory.word_lsl_n2w, wordsTheory.sw2sw_w2w_add,
+        wordsTheory.word_msb_n2w, bitTheory.NOT_BIT_GT_TWOEXP]
+QED
+
+(* ---- Which instructions, and their code ---- *)
+
+(* As in B, less the divisions, mulhu and the checked cadd, csub and cmul, which are handed over. *)
+Definition ok_ins_def:
+  ok_ins n i ins <=>
+    case ins of
+    | Li a iv => a < 16 /\ i + 1 < n
+    | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
+    | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
+    | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_body f <> NONE
+    | Load wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
+    | Store wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
+    | Jmp t => t < n
+    | Bnz a t => a < 16 /\ t < n /\ i + 1 < n
+    | Jal a t => a < 16 /\ t < n /\ i + 1 < 2 ** 31
+    | Jr a => a < 16
+    | _ => F
+End
+
+(* A jal at instruction m of the code to instruction g. *)
+Definition jd_def:
+  jd (g : num) m = (n2w (2 * (g - m)) : word20)
+End
+
+(* g: how many instructions from the code's start to its hand-over. *)
+Definition ins_code_def:
+  ins_code vp g (i : num) ins =
+    case ins of
+    | Li a iv => li_ins vp a iv
+    | Mov a b => un_ins mov_code vp a b
+    | Ext f a b => un_ins (ext_code f) vp a b
+    | Alu f a b c => alu_ins (THE (alu_body f)) vp a b c
+    | Load wd a b iv =>
+        let m = LENGTH (acc_pre vp b iv) in load_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
+    | Store wd a b iv =>
+        let m = LENGTH (ld vp (28w, 29w) a ++ acc_pre vp b iv) in store_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
+    | Jal a t => li_ins vp a (n2w (i + 1))
+    | _ => []
+End
+
+Definition ins_post_def:
+  ins_post fo host R vp p s w ops C t e hc <=>
+    ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
+      ((?s1. nops_eval fo host p ops s (w : 'w) = (INL s1, w) /\ vrel vp R p s1 (C', t') /\ t'.pc = e) \/
+       (vrel vp R p s (C', t') /\ t'.pc = hc))
+End
+
+Theorem straight_post[local]:
+  lseq R C is t = SOME t' /\ EVERY flows is /\ code_at t.mem t.pc is /\ code_in R t.pc (LENGTH is) /\ zone t.pc (4 * LENGTH is) /\
+  vrel vp R p s1 (FOLDL l3_upd C is, t') /\ nops_eval fo host p ops s w = (INL s1, w) ==>
+  ins_post fo host R vp p s w ops C t (t.pc + n2w (4 * LENGTH is)) hc
+Proof
+  strip_tac >> `pc_ok t.pc (LENGTH is)` by (irule zone_pc_ok >> simp []) >>
+  `crun (C, t) (FOLDL l3_upd C is, t') /\ t'.pc = t.pc + n2w (4 * LENGTH is) /\ !a. R a ==> t'.mem a = t.mem a` by
+     (irule lseq_crun >> asm_rewrite_tac []) >>
+  rewrite_tac [ins_post_def] >> qexistsl_tac [`FOLDL l3_upd C is`, `t'`] >> asm_rewrite_tac [] >> disj1_tac >> qexists_tac `s1` >>
+  asm_rewrite_tac []
+QED
+
+Theorem plain_flows[local]:
+  EVERY plain is ==> EVERY flows is
+Proof
+  rw [listTheory.EVERY_MEM] >> res_tac >> simp [flows_def]
+QED
+
+Theorem ins_flows[local]:
+  EVERY flows (li_ins vp a iv) /\ EVERY flows (un_ins mov_code vp a b) /\ EVERY flows (un_ins (ext_code f) vp a b) /\
+  (alu_body g = SOME body /\ vp_ok vp /\ a < 16 ==> EVERY flows (alu_ins body vp a b c))
+Proof
+  rw [li_ins_def, un_ins_def, alu_ins_def, st_a0, ld_flows, plain_flows, codes_plain] >>
+  irule simple_flows >> `pr_ok (opr vp (28w, 29w) a)` by metis_tac [opr_ok] >> metis_tac [alu_body_simple]
+QED
+
+Theorem jal_at[local]:
+  m + 4 <= g /\ g < 2 ** 18 ==>
+  jal_tgt ((pc0 : word32) + n2w (4 * m) + 4w) (jd g (m + 1)) = pc0 + n2w (4 * g) /\
+  jal_tgt (pc0 + n2w (4 * m) + 16w) (jd g (m + 4)) = pc0 + n2w (4 * g)
+Proof
+  strip_tac >> qpat_x_assum `g < _` (assume_tac o CONV_RULE (RAND_CONV EVAL)) >>
+  `2 * (g - (m + 1)) < 524288 /\ 2 * (g - (m + 4)) < 524288` by decide_tac >>
+  `2 * (g - (m + 1)) < 2 ** 19 /\ 2 * (g - (m + 4)) < 2 ** 19` by simp [] >>
+  simp [jd_def, jal_fwd] >>
+  `4 * m + 4 * (g - (m + 1)) + 4 = 4 * g /\ 4 * m + 4 * (g - (m + 4)) + 16 = 4 * g` by decide_tac >>
+  rewrite_tac [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.word_add_n2w] >> asm_rewrite_tac [arithmeticTheory.ADD_ASSOC]
+QED
+
+Theorem load_post[local]:
+  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Load wd a b iv)) /\
+  code_in R t.pc (LENGTH (ins_code vp g i (Load wd a b iv))) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i (Load wd a b iv)) <= g /\
+  g < 2 ** 18 ==>
+  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] C t
+    (t.pc + n2w (4 * LENGTH (ins_code vp g i (Load wd a b iv)))) (t.pc + n2w (4 * g))
+Proof
+  simp_tac (srw_ss()) [ins_code_def, LET_THM] >> strip_tac >>
+  `LENGTH (acc_pre vp b iv) + 4 <= g` by (qpat_x_assum `LENGTH _ <= g` mp_tac >> simp [load_ins_def, bounds_code_def, skip_jal_def]) >>
+  mp_tac (Q.INST [`pc0` |-> `t.pc`, `m` |-> `LENGTH (acc_pre vp b iv)`] jal_at) >> impl_tac >- simp [] >> strip_tac >>
+  `side t.pc (t.pc + n2w (4 * g)) /\ (1 >< 0) (t.pc + n2w (4 * g)) = (0w : word2)` by
+    (qpat_x_assum `zone _ (4 * g)` (fn th => assume_tac th >> mp_tac (REWRITE_RULE [zone_def] th)) >> strip_tac >>
+     conj_tac >- (first_x_assum (qspec_then `4 * g` mp_tac) >> simp []) >> irule al_4n >> asm_rewrite_tac []) >>
+  `zone t.pc (4 * LENGTH (load_ins vp wd a b iv (jd g (LENGTH (acc_pre vp b iv) + 1)) (jd g (LENGTH (acc_pre vp b iv) + 4))))` by
+    (irule zone_mono >> qexists_tac `4 * g` >> fs []) >>
+  mp_tac (INST [mk_var ("ofs", ``:word32``) |-> ``iv : word32``]
+            (Q.INST [`hc` |-> `t.pc + n2w (4 * g)`, `d1` |-> `jd g (LENGTH (acc_pre vp b iv) + 1)`,
+                     `d2` |-> `jd g (LENGTH (acc_pre vp b iv) + 4)`] load_ins_correct)) >>
+  asm_rewrite_tac [] >> strip_tac >> rewrite_tac [ins_post_def] >> qexistsl_tac [`C'`, `t'`] >> asm_rewrite_tac [] >>
+  Cases_on `in_bounds p (ea s b iv) (width_bytes wd)` >> fs [nops_eval_def, nop_eval_def]
+QED
+
+Theorem store_post[local]:
+  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Store wd a b iv)) /\
+  code_in R t.pc (LENGTH (ins_code vp g i (Store wd a b iv))) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i (Store wd a b iv)) <= g /\
+  g < 2 ** 18 ==>
+  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NStore wd a b iv] C t
+    (t.pc + n2w (4 * LENGTH (ins_code vp g i (Store wd a b iv)))) (t.pc + n2w (4 * g))
+Proof
+  simp_tac (srw_ss()) [ins_code_def, LET_THM] >> strip_tac >>
+  `(LENGTH (ld vp (28w, 29w) a) + LENGTH (acc_pre vp b iv)) + 4 <= g` by (qpat_x_assum `LENGTH _ <= g` mp_tac >> simp [store_ins_def, bounds_code_def, skip_jal_def]) >>
+  mp_tac (Q.INST [`pc0` |-> `t.pc`, `m` |-> `(LENGTH (ld vp (28w : word5, 29w : word5) a) + LENGTH (acc_pre vp b iv))`] jal_at) >> impl_tac >- simp [] >> strip_tac >>
+  `side t.pc (t.pc + n2w (4 * g)) /\ (1 >< 0) (t.pc + n2w (4 * g)) = (0w : word2)` by
+    (qpat_x_assum `zone _ (4 * g)` (fn th => assume_tac th >> mp_tac (REWRITE_RULE [zone_def] th)) >> strip_tac >>
+     conj_tac >- (first_x_assum (qspec_then `4 * g` mp_tac) >> simp []) >> irule al_4n >> asm_rewrite_tac []) >>
+  `zone t.pc (4 * LENGTH (store_ins vp wd a b iv (jd g ((LENGTH (ld vp (28w, 29w) a) + LENGTH (acc_pre vp b iv)) + 1)) (jd g ((LENGTH (ld vp (28w, 29w) a) + LENGTH (acc_pre vp b iv)) + 4))))` by
+    (irule zone_mono >> qexists_tac `4 * g` >> fs []) >>
+  mp_tac (INST [mk_var ("ofs", ``:word32``) |-> ``iv : word32``]
+            (Q.INST [`hc` |-> `t.pc + n2w (4 * g)`, `d1` |-> `jd g ((LENGTH (ld vp (28w : word5, 29w : word5) a) + LENGTH (acc_pre vp b iv)) + 1)`,
+                     `d2` |-> `jd g ((LENGTH (ld vp (28w : word5, 29w : word5) a) + LENGTH (acc_pre vp b iv)) + 4)`] store_ins_correct)) >>
+  asm_rewrite_tac [listTheory.LENGTH_APPEND] >> strip_tac >> rewrite_tac [ins_post_def] >> qexistsl_tac [`C'`, `t'`] >> asm_rewrite_tac [] >>
+  Cases_on `in_bounds p (ea s b iv) (width_bytes wd)` >> fs [nops_eval_def, nop_eval_def]
+QED
+
+Theorem lseq_post[local]:
+  !is s1. (?t'. lseq R C is t = SOME t' /\ vrel vp R p s1 (FOLDL l3_upd C is, t')) /\ EVERY flows is /\ code_at t.mem t.pc is /\
+  code_in R t.pc (LENGTH is) /\ zone t.pc (4 * LENGTH is) /\ nops_eval fo host p ops s w = (INL s1, w) ==>
+  ins_post fo host R vp p s w ops C t (t.pc + n2w (4 * LENGTH is)) hc
+Proof
+  rpt strip_tac >> irule straight_post >> asm_rewrite_tac [] >> qexistsl_tac [`s1`, `t'`] >> asm_rewrite_tac []
+QED
+
+Theorem nil_post[local]:
+  vrel vp R p s (C, t) /\ is = [] ==> ins_post fo host R vp p s w [] C t (t.pc + n2w (4 * LENGTH is)) hc
+Proof
+  rw [ins_post_def, nops_eval_def] >> qexistsl_tac [`C`, `t`] >> simp []
+QED
+
+Theorem tr_ops_thm[local]:
+  FST (tr_instr i (Li a iv)) = [NLi a iv] /\ FST (tr_instr i (Mov a b)) = [NMov a b] /\
+  FST (tr_instr i (Ext f a b)) = [NExt f a b] /\ FST (tr_instr i (Alu g a b d)) = [NAlu g a b d] /\
+  FST (tr_instr i (Load wd a b iv)) = [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] /\
+  FST (tr_instr i (Store wd a b iv)) = [NCheck b iv (width_bytes wd) i; NStore wd a b iv] /\
+  FST (tr_instr i (Jal a u)) = [NSetReg a (n2w (i + 1))] /\
+  FST (tr_instr i (Jmp u)) = [] /\ FST (tr_instr i (Bnz a u)) = [] /\ FST (tr_instr i (Jr a)) = []
+Proof
+  simp [tr_instr_def]
+QED
+
+Theorem nil_code[local]:
+  ins_code vp g i (Jmp u) = [] /\ ins_code vp g i (Bnz a u) = [] /\ ins_code vp g i (Jr a) = []
+Proof
+  simp [ins_code_def]
+QED
+
+(* Every instruction the backend translates, less its charge and its exit. g: the hand-over, g instructions from the code's start. *)
+Theorem ins_correct:
+  ok_ins n i ins /\ vrel vp R p s (C, t) /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i ins) /\
+  code_in R t.pc (LENGTH (ins_code vp g i ins)) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i ins) <= g /\ g < 2 ** 18 ==>
+  ins_post fo host R vp p s w (FST (tr_instr i ins)) C t (t.pc + n2w (4 * LENGTH (ins_code vp g i ins))) (t.pc + n2w (4 * g))
+Proof
+  strip_tac >> `zone t.pc (4 * LENGTH (ins_code vp g i ins))` by (irule zone_mono >> qexists_tac `4 * g` >> simp []) >>
+  `vp_ok vp` by fs [vrel_def] >>
+  qpat_x_assum `ok_ins _ _ _` mp_tac >> Cases_on `ins` >> rewrite_tac [tr_ops_thm] >>
+  disch_then (strip_assume_tac o SIMP_RULE (srw_ss()) [ok_ins_def])
+  >~ [`Load wd a b iv`] >- (irule load_post >> asm_rewrite_tac [])
+  >~ [`Store wd a b iv`] >- (irule store_post >> asm_rewrite_tac [])
+  >~ [`Li a iv`]
+  >- (irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def, ins_flows] >>
+      irule li_ins_correct >> asm_rewrite_tac [])
+  >~ [`Mov a b`]
+  >- (irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def, ins_flows] >>
+      irule mov_ins_correct >> asm_rewrite_tac [])
+  >~ [`Ext f a b`]
+  >- (irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def, ins_flows] >>
+      irule ext_ins_correct >> asm_rewrite_tac [])
+  >~ [`Alu f a b c`]
+  >- (rename1 `NAlu ff aa bb cc` >> Cases_on `alu_body ff` >- fs [] >> rename1 `alu_body ff = SOME body` >>
+      `EVERY flows (alu_ins body vp aa bb cc)` by metis_tac [ins_flows] >>
+      irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>
+      irule alu_ins_correct >> asm_rewrite_tac [])
+  >~ [`Jal a u`]
+  >- (irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def, ins_flows] >>
+      irule setreg_ins_correct >> fs [])
+  >> irule nil_post >> asm_rewrite_tac [nil_code]
+QED
