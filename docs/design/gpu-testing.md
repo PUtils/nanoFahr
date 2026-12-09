@@ -41,6 +41,13 @@ the HLSL rows above rest on the drivers rounding to nearest even by default, whi
 - **MoltenVK refused every float operation's kernel compiled from HLSL.** glslang names a buffer's type and the buffer alike, and the
   Metal code MoltenVK makes from that does not compile when two buffers share the type. Without the debug names
   (`spirv-opt --strip-debug`) the same modules run.
+- **KosmicKrisp (Mesa 26.3.1) computes `(c - x) << 31` wrong.** One of the Python port's 500 integer kernels with seed 3 (kernel
+  496) differs there alone: thread 1 stores 0x80000000 where 0 is due. Shrunk, it is four instructions,
+  `OpISub %uint %c %x` and `OpShiftLeftLogical` of that by 31 (`test/repro/kosmickrisp-sub-shl31.spvasm`, `buf[i] = (1 - i) << 31`): every lane gets 0x80000000, where
+  the odd ones are due 0. The module is valid and its meaning fixed: OpISub keeps the low 32 bits of the difference, and a shift
+  by less than 32 is defined. lavapipe and MoltenVK compute it right, as KosmicKrisp does `(x - c) << 31`, `(c + x) << 31`,
+  `(c - x) << 30` and `(c - x) & 1`. It is wrong only when `c` is an odd constant and `x` is odd, which gives the result as if
+  the low bit of the difference were `c | x`. So it is the driver's, not the printer's or the model's, and the backend is left as it is.
 
 **D3D12.** `test/d3d12_run.cpp` runs the kernels through D3D12, and `.github/workflows/gpu-d3d12.yml`, started by hand, builds it on a
 Windows runner, compiles the 40 random kernels in `test/hlsl` and the 14 float operations' in `test/hlsl/ops` with dxc, and runs them on WARP. All

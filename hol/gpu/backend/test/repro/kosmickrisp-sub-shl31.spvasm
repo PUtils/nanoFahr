@@ -1,0 +1,36 @@
+; buf[i] = (1 - i) << 31, i = LocalInvocationId.x, 32 lanes. Due: 0x80000000 at even i, 0 at odd i. KosmicKrisp (Mesa 26.3.1) gives 0x80000000 at every i.
+; spirv-as --target-env vulkan1.1 kosmickrisp-sub-shl31.spvasm -o k.spv; run with vk_run: "k.spv 32 1 1 1 32 0 0 ... 0 1 20"
+               OpCapability Shader
+               OpMemoryModel Logical GLSL450
+               OpEntryPoint GLCompute %main "main" %lid
+               OpExecutionMode %main LocalSize 32 1 1
+               OpDecorate %arr ArrayStride 4
+               OpDecorate %blk Block
+               OpMemberDecorate %blk 0 Offset 0
+               OpDecorate %buf DescriptorSet 0
+               OpDecorate %buf Binding 0
+               OpDecorate %lid BuiltIn LocalInvocationId
+       %uint = OpTypeInt 32 0
+      %v3int = OpTypeVector %uint 3
+       %void = OpTypeVoid
+        %arr = OpTypeRuntimeArray %uint
+        %blk = OpTypeStruct %arr
+      %pblk = OpTypePointer StorageBuffer %blk
+      %puint = OpTypePointer StorageBuffer %uint
+        %pin = OpTypePointer Input %v3int
+         %fn = OpTypeFunction %void
+        %buf = OpVariable %pblk StorageBuffer
+        %lid = OpVariable %pin Input
+     %uint_0 = OpConstant %uint 0
+     %uint_1 = OpConstant %uint 1
+    %uint_31 = OpConstant %uint 31
+       %main = OpFunction %void None %fn
+          %e = OpLabel
+          %v = OpLoad %v3int %lid
+          %i = OpCompositeExtract %uint %v 0
+          %d = OpISub %uint %uint_1 %i
+          %r = OpShiftLeftLogical %uint %d %uint_31
+          %p = OpAccessChain %puint %buf %uint_0 %i
+               OpStore %p %r
+               OpReturn
+               OpFunctionEnd
