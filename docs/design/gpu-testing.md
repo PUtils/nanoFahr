@@ -46,8 +46,13 @@ the HLSL rows above rest on the drivers rounding to nearest even by default, whi
   `OpISub %uint %c %x` and `OpShiftLeftLogical` of that by 31 (`test/repro/kosmickrisp-sub-shl31.spvasm`, `buf[i] = (1 - i) << 31`): every lane gets 0x80000000, where
   the odd ones are due 0. The module is valid and its meaning fixed: OpISub keeps the low 32 bits of the difference, and a shift
   by less than 32 is defined. lavapipe and MoltenVK compute it right, as KosmicKrisp does `(x - c) << 31`, `(c + x) << 31`,
-  `(c - x) << 30` and `(c - x) & 1`. It is wrong only when `c` is an odd constant and `x` is odd, which gives the result as if
-  the low bit of the difference were `c | x`. So it is the driver's, not the printer's or the model's, and the backend is left as it is.
+  `(c - x) << 30` and `(c - x) & 1`. The cause is KosmicKrisp's translation to MSL (`MESA_KK_DEBUG=msl` shows it): Mesa's
+  optimizer rewrites the expression as `(-x << 31) + 0x80000000`, and KosmicKrisp gives the negation, and from it the shift and
+  the addition, MSL's signed `int`. Signed overflow is undefined in MSL, so Metal may take the addition never to overflow and
+  return 0x80000000 in every lane. Mesa issue 17026 reports the same mistyping of the negation, with a fix not yet merged. It
+  reaches no user: the host uses only the Metal backend on macOS (graphics.md), and the MSL printer does addition, subtraction,
+  multiplication and shifts left in `uint`, reading a value as `int` only for `>>`, `/`, `%` and comparisons, which do not
+  overflow (division of INT_MIN by -1 is excluded before it). So the backend is left as it is, and KosmicKrisp stays a test driver.
 
 **D3D12.** `test/d3d12_run.cpp` runs the kernels through D3D12, and `.github/workflows/gpu-d3d12.yml`, started by hand, builds it on a
 Windows runner, compiles the 40 random kernels in `test/hlsl` and the 14 float operations' in `test/hlsl/ops` with dxc, and runs them on WARP. All
