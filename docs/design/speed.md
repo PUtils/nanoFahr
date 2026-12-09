@@ -14,24 +14,32 @@ Two steps take it most of the way, each proved equal to the machine, so neither 
 2. **A translator** from `.nfb` to Pancake, carried to machine code by CakeML's compiler theorem. Measured by hand-translating two
    workloads: **about 100 to 200 times faster** than `vm_run`, 1.2 to 5 times from native C.
 
-`bench/run.sh` reproduces the first table, `bench/bench_tr.c` the translated column.
+`bench/run.sh` reproduces the first table, `bench/bench_tr.c` the translated column, `bench/other/` the Lua and Python ones.
 
 ## Results
 
-Seconds, best of 3, on one Apple M1 Pro. Each time is the CPU time of the thread that ran it, asked onto a performance core, because
-other work was running throughout (HOL builds, load average 8 to 19). Wall-clock time moved by up to 3 times between
-runs; CPU time moved by a few percent. The workloads are hand-written assembly in `bench/programs/`, and each run is checked against
-the C version's answer.
+Seconds, on one Apple M1 Pro, 2026-11-26. Each time is the CPU time of the thread that ran it, asked onto a performance core, best of
+5 (Python best of 3), because other work ran throughout: load average 14 to 22. CPU time has moved by a few percent between such runs,
+wall-clock time by up to 3 times. The workloads are hand-written assembly in `bench/programs/`, and the same four written plainly in
+Lua and Python in `bench/other/`; every run is checked against the C version's answer.
 
-| Workload | Steps | `vm_run` | Prepared, `fast.pnk` | Translated by hand | Native C (clang -O2) |
-|---|---|---|---|---|---|
-| sieve, byte memory and branches | 261.6 M | 13.26 | 0.512 | 0.132 | 0.026 |
-| matmul, 64-bit memory | 255.3 M | — | 0.582 | — | 0.009 |
-| fib, calls and returns | 298.6 M | — | 0.860 | — | 0.029 |
-| hash, string-like work | 236.3 M | — | 0.532 | 0.061 | 0.052 |
+| Workload | Steps | `vm_run` | Prepared (`nf_run`) | Lua 5.5 | Python 3.15 | Translated by hand | Native C (clang -O2) |
+|---|---|---|---|---|---|---|---|
+| sieve, byte memory and branches | 261.6 M | 11.99 | 0.573 | 0.312 | 1.338 | 0.132 | 0.026 |
+| matmul, 64-bit memory | 255.3 M | 11.63 | 0.650 | 0.363 | 1.232 | — | 0.009 |
+| fib, calls and returns | 298.6 M | 14.66 | 0.932 | 0.527 | 0.810 | — | 0.028 |
+| hash, string-like work | 236.3 M | 10.56 | 0.576 | 0.233 | 4.130 | 0.061 | 0.050 |
 
-Per step: `vm_run` about 51 ns (sieve); the prepared interpreter 2.0 to 2.9 ns. Fuel and bounds checks are on in every column but the
-last. TODO: rerun all four on a quiet machine, `vm_run` included.
+Per step: `vm_run` 45 to 49 ns, the prepared interpreter 2.2 to 3.1 ns, 16 to 21 times faster, and 11 to 74 times from native C.
+Lua is 1.8 to 2.5 times faster than the prepared interpreter; Python is slower on three of the four and faster on fib. Fuel and
+bounds checks are on in the three nanoFahr columns, and in neither Lua nor Python. The translated column is from 2026-11-23, under the
+same conditions.
+
+The runner, `build/nfrun`, the code `nfrun_compiled_correct` is about, runs the same interpreter: 0.75, 0.92, 1.26 and 0.71 seconds
+for the four, whole process, loading included, not asked onto a performance core.
+
+**What the proof costs.** The prepared interpreter reaches memory through `vm.pnk`'s own `fits`, `load_le` and `store_le`, so that
+its proof reuses their call lemmas. Copies inlined into `fast.pnk` were about 15% faster; they would need their own proofs.
 
 ### Where `vm_run`'s time goes
 

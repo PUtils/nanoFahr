@@ -33,8 +33,8 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 ## 2. Speed
 
 [The design](design/speed.md) has the measurements. The machine keeps per-instruction fuel,
-`jr` to any instruction and its bounds checks. Today's runtime, `vm_run`, takes about 50 ns a step, 400 to 1,400
-times slower than C on the four benchmarks.
+`jr` to any instruction and its bounds checks. The runtime is the prepared interpreter, 2.2 to 3.1 ns a step, 11 to 74 times
+slower than C on the four benchmarks; `vm_run`, which it replaced, took 45 to 49 ns.
 
 - [x] Measure what each part of a step costs, and what each guarantee costs
 - [x] Measure the HOL4 runtime: `bench/run.sh`, against native C, and profile where `vm_run`'s step goes
@@ -46,7 +46,7 @@ times slower than C on the four benchmarks.
 - [x] [Float instructions](design/instructions.md), as the `f64` module, with one trusted step: see [TRUST.md](../TRUST.md)
 - [ ] [Exact rationals](design/instructions.md#a-second-kind-of-number), as the `q64` module
       with `Undefined`
-- [x] A prepared interpreter in Pancake, `vm_prep` and `vm_fast` in `hol/vm/fast.pnk`: 12 to 16x faster than
+- [x] A prepared interpreter in Pancake, `vm_prep` and `vm_fast` in `hol/vm/fast.pnk`: 16 to 21x faster than
       `vm_run`, tested against the reference and against `vm_step`
 - [x] Prove `vm_fast` from `vm_prep`'s table equal to `run`, as `vm_run_implements_run` says of `vm_run`: `vm_prep_correct`,
       `vm_fast_correct`
@@ -171,7 +171,8 @@ implemented. What is claimed differs by target:
 |---|---|---|
 | Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
 | CakeML has a backend, not built yet | x86-64, RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
-| No CakeML backend | WebAssembly, 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
+| Tested, not proved | WebAssembly | `web/`: the retired C VM, compiled to WebAssembly and tested against the machine. See [webassembly.md](design/webassembly.md) for the proved routes |
+| No CakeML backend | 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
 
 The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 

@@ -2,6 +2,7 @@
    compiles them, or with -DSLOW nf_run_slow, vm.pnk's vm_run; best of RUNS,
    against the same workloads in C (native.c). The steps come from the fuel used. Measurement only: nothing here is proved.
    Usage: bench DIR [RUNS [PROGRAM]], where DIR holds sieve.nfb, matmul.nfb, fib.nfb and hash.nfb. */
+#define _DEFAULT_SOURCE /* glibc hides clock_gettime and CLOCK_THREAD_CPUTIME_ID under -std=c11 without it */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

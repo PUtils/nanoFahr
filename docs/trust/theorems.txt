@@ -1,5 +1,5 @@
 # Written by tools/trust/trustReportScript.sml from the built theories, for tools/trust.py. Do not edit.
-checked 1352 89 0
+checked 1461 97 0
 theory theorems 29 0
 theory isolation 31 0
 theory encoding 9 0
@@ -137,7 +137,7 @@ thm nfrunMain.main_correct ok
   w2n t.base_addr + 8 * nw < 18446744073709551616 /\
   (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
   (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ (t.be <=> F) /\
-  core_in t.code /\ float_in t.code /\ nfrun_in t.code /\
+  core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\
   host_ok t.ffi.oracle /\ LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\
   fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
@@ -148,9 +148,11 @@ thm nfrunMain.main_correct ok
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
        8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-       8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
-       (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
-       2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+       8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) +
+       16 * i.i_code_len <= 8 * nw /\
+       (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
+       2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb +
+       210 <= t.clock) ==>
   ?ffi0 t'.
     ffi0.oracle = t.ffi.oracle /\
     evaluate (main_body,t) =
@@ -166,6 +168,7 @@ uses file.parse
 uses nfrunMain.fills
 uses vmStep.host_ok
 uses nfrunProg.nfrun_in
+uses fastProg.fast_in
 uses vmFloatProg.float_in
 uses vmProg.core_in
 end
@@ -175,7 +178,7 @@ thm nfrunSafe.main_safe ok
   w2n t.base_addr + 8 * nw < 18446744073709551616 /\
   (!y. y < 8 * nw /\ y MOD 8 = 0 ==> t.base_addr + n2w y IN t.memaddrs) /\
   (!x. x IN t.memaddrs ==> ?w. t.memory x = Word w) /\ (t.be <=> F) /\
-  core_in t.code /\ float_in t.code /\ nfrun_in t.code /\
+  core_in t.code /\ float_in t.code /\ fast_in t.code /\ nfrun_in t.code /\
   host_ok t.ffi.oracle /\ LENGTH ab = 64 /\ fills t.ffi.oracle «args» ab /\
   fills t.ffi.oracle «allow» allow /\ fills t.ffi.oracle «file» fb /\
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
@@ -186,9 +189,11 @@ thm nfrunSafe.main_safe ok
        i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
        8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-       8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw /\
-       (303 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
-       2 * i.i_cap_count + i.i_mem_size + 3 * LENGTH fb + 200 <= t.clock) ==>
+       8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) +
+       16 * i.i_code_len <= 8 * nw /\
+       (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) +
+       2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len + 3 * LENGTH fb +
+       210 <= t.clock) ==>
   ?ffi0 out ffi' t'.
     ffi0.oracle = t.ffi.oracle /\
     nfrun_out ieee_ops ab allow fb ffi0 = (out,ffi') /\
@@ -226,6 +231,7 @@ uses nfrunMain.nfrun_out
 uses nfrunMain.fills
 uses vmStep.host_ok
 uses nfrunProg.nfrun_in
+uses fastProg.fast_in
 uses vmFloatProg.float_in
 uses vmProg.core_in
 end
@@ -257,19 +263,19 @@ thm nfrunCompiled.nfrun_compiled_correct ok
       pan_installed nfrun_bytes cbspace nfrun_bitmaps data_sp
         c'.lab_conf.ffi_names (heap_regs nfrun_config.stack_conf.reg_names) mc
         c'.lab_conf.shmem_extra ms (wlab_wloc o s.memory) s.memaddrs
-        s.sh_memaddrs /\ aligned 3 s.base_addr /\
-      (!x. x IN s.memaddrs ==> ?w. s.memory x = Word w) /\
-      host_ok s.ffi.oracle /\ LENGTH ab = 64 /\ fills s.ffi.oracle «args» ab /\
-      fills s.ffi.oracle «allow» allow /\ fills s.ffi.oracle «file» fb /\
-      le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\
-      LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
+        s.sh_memaddrs /\ host_ok s.ffi.oracle /\ LENGTH ab = 64 /\
+      fills s.ffi.oracle «args» ab /\ fills s.ffi.oracle «allow» allow /\
+      fills s.ffi.oracle «file» fb /\ le64 ab 48 = LENGTH fb /\
+      le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\
+      LENGTH fb < 2 ** 56 /\
       320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <=
       8 * nw /\
       (!i. parse (args_lims ab) fb = Accepted i ==>
            i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
            320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) +
            8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
-           8 * ((i.i_io_cap + 23) DIV 8) + i.i_mem_size <= 8 * nw) ==>
+           8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) +
+           16 * i.i_code_len <= 8 * nw) ==>
       ?ffi0.
         ffi0.oracle = s.ffi.oracle /\
         machine_sem mc s.ffi ms SUBSET

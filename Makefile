@@ -6,14 +6,17 @@
 #   make lib        build/libnfvm.a, the VM for embedding, with hol/vm/rt/nf_vm.h
 #   make trust      TRUST.md, from TRUST.in.md and the built theories: needs make proofs done here, or BUILT=/a/checkout/hol
 #   make test       that TRUST.md is generated and every theorem it cites is proved (no HOL needed), then hol/vm/test/run.sh
+#   make web        build/web/nfweb.wasm, the VM for a web page: the C VM in web/, not proved, tested by make web-test (web/README.md)
 
 HOLMAKE ?= Holmake
 CAKE    ?= $(error set CAKE to the directory holding cake and basis_ffi.c)
 CC      ?= cc
 BUILD    = build
 HOLJ     = -j2
+# A clang with the WebAssembly target and linker: emscripten's has both.
+WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 
-.PHONY: all proofs tools lib trust test clean
+.PHONY: all proofs tools lib trust test clean web web-test
 
 all: proofs tools lib test
 
@@ -48,6 +51,19 @@ $(BUILD)/libnfvm.a: $(BUILD)/nf_vm_pk.S hol/vm/rt/nf_vm.c hol/vm/rt/nf_vm.h
 	$(CC) -O2 -c -o $(BUILD)/nf_vm_pk.o $(BUILD)/nf_vm_pk.S
 	$(CC) -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -c -o $(BUILD)/nf_vm.o hol/vm/rt/nf_vm.c
 	ar rcs $@ $(BUILD)/nf_vm_pk.o $(BUILD)/nf_vm.o
+
+web: $(BUILD)/web/nfweb.wasm
+
+WEB_SRC = web/nfweb.c web/nf_vm.c web/nf_sqrt.c tools/nf_file.c
+
+# No C library: the module imports only the page's three host functions.
+$(BUILD)/web/nfweb.wasm: $(WEB_SRC) web/nf_vm.h tools/nf_file.h
+	mkdir -p $(BUILD)/web
+	"$(WASM_CC)" --target=wasm32 -std=c11 -O2 -ffp-contract=off -ffreestanding -nostdlib -Wall -Wextra -Werror -Iweb -Itools \
+	  -Wl,--no-entry -Wl,--export-memory -Wl,--strip-all -o $@ $(WEB_SRC)
+
+web-test:
+	web/test/run.sh
 
 BUILT ?= $(CURDIR)/hol
 

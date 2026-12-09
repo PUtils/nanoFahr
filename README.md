@@ -88,7 +88,9 @@ This builds `build/libnfvm.a`, with [nf_vm.h](hol/vm/rt/nf_vm.h). The VM can onl
 `nf_new` lays one out apart from every other, and hands back pointers to its code, memory, registers and state to fill in. The caller
 never gives the VM a pointer, so the overlap rules the C VM needed are gone. `nf_step` and `nf_sys_run` call `vm_step` and
 `vm_sys_run`; `nf_run` calls `fast.pnk`'s `vm_prep` then `vm_fast`, the prepared interpreter, about 20 times faster than `vm_run`, which
-`nf_run_slow` still calls. TRUST.md says what is proved about calling them from C, which is less than for the runner.
+`nf_run_slow` still calls. On Arm64, `nf_run_native` runs a function that [`nftr`](docs/design/translator.md) wrote from the program's
+`.nfb`, 12 to 27 times faster again, and falls back to `nf_run` when the instance's code is not the code it was made from. TRUST.md
+says what is proved about calling them from C, which is less than for the runner.
 
 ## Building
 
@@ -108,6 +110,14 @@ make test CAKE=path/to/cake-arm8-64
 a program ([hol/ref](hol/README.md#tested-against-the-rocq-machine)), whose every answer is checked against those of the retired Rocq
 specification and C loader, recorded in [tests/golden](tests/golden.py) before they were removed.
 
+**In a web page.** CakeML has no WebAssembly backend, so `make web` builds `build/web/nfweb.wasm` from [web/](web/README.md): the
+retired C VM, compiled to WebAssembly. It is tested against the machine, not proved; `make web-test` runs the vectors and files on it,
+and [TRUST.md](TRUST.md#what-a-web-page-has-and-does-not-have) says what that leaves. [webassembly.md](docs/design/webassembly.md)
+gives the routes to a proved one.
+
+**On Plan 9.** [plan9/](docs/plan9.md) builds the same C VM into `nfrun` with 9front's own compilers, for amd64 and arm64. It is tested,
+not proved: on 9front, it gives the native build's end state on the benchmarks and the conformance vectors.
+
 ## Layout
 
 | Path | Contents |
@@ -116,6 +126,8 @@ specification and C loader, recorded in [tests/golden](tests/golden.py) before t
 | `hol/vm/` | The VM and runner in Pancake, their proofs, and the compiled code in `compiled/` |
 | `hol/vm/rt/` | The C each program needs: `nfrt.c` for the runner, `nf_vm.c` and `nf_vm.h` for embedding |
 | `hol/gpu/` | FahrGPU, the second machine |
+| `web/` | The VM for a web page, in C, tested and not proved |
+| `plan9/` | That VM as a native Plan 9 program, `nfrun`, built by `mk` |
 | `tools/` | The assembler |
 | `examples/` | Example programs |
 | `tests/` | Vector generators, the assembler's tests, and the recorded answers |

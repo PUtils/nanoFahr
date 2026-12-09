@@ -50,6 +50,9 @@ void cml_exit(int arg) {
 
 void cml_err(int arg) { cml_exit(arg); }
 
+/* cake's x86-64 code calls this to make code it wrote at run time visible; the VM writes none, and x86-64 needs no flush. */
+void cml_clear(void) {}
+
 static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 static uint64_t get64(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = (v << 8) | p[i]; return v; }
 static uint64_t words(uint64_t n) { return (n + 7) & ~7ULL; }
@@ -184,6 +187,24 @@ int nf_run(nf_instance *inst) {
     if (!ready || busy) return NF_API_BUSY;
     busy = 1;
     nf_pk_run(inst->k, (uint64_t)(uintptr_t)inst->tbl);
+    busy = 0;
+    return NF_API_OK;
+}
+
+/* Whether fn was made from this instance's code. Before the function, nftr puts the bytecode, then its length in instructions, its
+   modules and the mark "nftr-a64", 8 bytes each. */
+static int made_from(const nf_instance *inst, nf_native_fn *fn) {
+    const uint8_t *f = (const uint8_t *)(uintptr_t)fn, *k = inst->block + CTRL;
+    if (f == NULL || memcmp(f - 8, "nftr-a64", 8) != 0) return 0;
+    uint64_t n = get64(k + 64);
+    return get64(f - 24) == n && get64(f - 16) == get64(k + 72) && memcmp(f - 24 - 8 * n, inst->code, (size_t)(8 * n)) == 0;
+}
+
+int nf_run_native(nf_instance *inst, nf_native_fn *fn) {
+    if (!ready || busy) return NF_API_BUSY;
+    if (!made_from(inst, fn)) return nf_run(inst);
+    busy = 1;
+    fn((nf_state *)(void *)(inst->block + CTRL), (void (*)(nf_state *))(void (*)(void))nf_pk_step);
     busy = 0;
     return NF_API_OK;
 }

@@ -1,0 +1,44 @@
+# nanoFahr's VM and nfrun on Plan 9 (9front): docs/plan9.md.
+#
+#   mk               $O.nfrun for $objtype: 6.nfrun on amd64, 7.nfrun on arm64
+#   mk install       into /$objtype/bin
+#   mk clean
+#
+# The VM is web/nf_vm.c, its loader web/nfweb.c and the parse tools/nf_file.c, compiled as they are, with ./include standing in for
+# the C99 headers they name (include/nf9.h). nfrun.c is the runner around them, nf_sqrt9.c the square root.
+</$objtype/mkfile
+
+TARG=nfrun
+OFILES=\
+	nfrun.$O\
+	nfweb.$O\
+	nf_vm.$O\
+	nf_file.$O\
+	nf_sqrt9.$O\
+
+HFILES=\
+	../web/nf_vm.h\
+	../tools/nf_file.h\
+	include/nf9.h\
+
+BIN=/$objtype/bin
+CFLAGS=$CFLAGS -Iinclude -I../web -I../tools
+
+</sys/src/cmd/mkone
+
+%.$O: ../web/%.c
+	$CC $CFLAGS ../web/$stem.c
+
+%.$O: ../tools/%.c
+	$CC $CFLAGS ../tools/$stem.c
+
+# The conformance vectors through the VM as built here: plan9/test/run.sh compares the output with the native build's.
+CLEANFILES=$O.vectors
+
+vectors:V: $O.vectors
+
+$O.vectors: vectors.$O nf_vm.$O nf_sqrt9.$O
+	$LD $LDFLAGS -o $target $prereq
+
+%.$O: test/%.c
+	$CC $CFLAGS test/$stem.c
