@@ -1,6 +1,7 @@
 /* Times bench/translated.pnk, sieve and hash translated to Pancake by hand, against the same in C (native.c), best of RUNS, in this
    thread's CPU time. Its memory and result block live in an instance the C API lays out, inside the Pancake program's memory. The fuel
    used is printed, to compare with the VM's step count. Measurement only. Usage: bench_tr [RUNS] */
+#define _DEFAULT_SOURCE /* glibc hides clock_gettime and CLOCK_THREAD_CPUTIME_ID under -std=c11 without it */
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>

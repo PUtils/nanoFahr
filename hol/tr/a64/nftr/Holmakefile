@@ -1,0 +1,3 @@
+INCLUDES = .. ../.. ../../.. $(HOLDIR)/examples/l3-machine-code/arm8/step $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/basis/basis-heap

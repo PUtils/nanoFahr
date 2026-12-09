@@ -9,8 +9,8 @@ the definition's fixed order. Compiled by CakeML's `cake`; a host with no GPU co
 | [`gpuload.pnk`](gpuload.pnk) | The loader: a kernel's words to the tree (`load`), and the control block and every thread's cells laid out (`prep`) |
 | [`gpuops.pnk`](gpuops.pnk) | The value operations: integers, with division by a shift-and-subtract loop, and binary32 floats in software on 64-bit words |
 | [`gpuRepScript.sml`](gpuRepScript.sml) | How memory holds a dispatch, and `ops_ok`, what the proofs need of the operations |
-| [`gpuRoundScript.sml`](gpuRoundScript.sml) | **`rnd_spec_round`:** rounding a value given as an integer, an exponent and whether bits were lost, to nearest even, against `machine_ieee` |
-| [`gpuFloatScript.sml`](gpuFloatScript.sml) | Each float operation as a function on words (`fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w`, `ftoi_w`, `fkey`), proved equal to `machine_ieee`'s |
+| [`gpuRoundScript.sml`](../float/gpuRoundScript.sml) | **`rnd_spec_round`:** rounding a value given as an integer, an exponent and whether bits were lost, to nearest even, against `machine_ieee` |
+| [`gpuFloatScript.sml`](../float/gpuFloatScript.sml) | Each float operation as a function on words (`fadd_w`, `fmul_w`, `fdiv_w`, `fsqrt_w`, `itof_w`, `ftoi_w`, `fkey`), proved equal to `machine_ieee`'s |
 | [`gpuFopsScript.sml`](gpuFopsScript.sml) | `gpuops.pnk`'s float functions (`rnd32`, `udiv64`, `fadd32`, `fmul32`, `fdiv32`, `fsqrt32`, `itof`, `ftoi32`, `fkey`, `fcmp32`) against those functions; named apart from the VM's double-precision ones, since the channel puts both in one program |
 | [`gpuOpsScript.sml`](gpuOpsScript.sml) | **`ops_in_ok`:** `gpuops.pnk`'s `un`, `bin` and `atom` meet `ops_ok`, against `unop`, `binop` and `aop` |
 | [`gpuEvScript.sml`](gpuEvScript.sml) | **`ev_correct`:** the expression evaluator computes `eval`, by induction on the expression |

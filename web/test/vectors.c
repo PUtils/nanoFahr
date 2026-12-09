@@ -1,6 +1,7 @@
 /* The conformance harness for web/nf_vm.c, as the retired C VM's tests/nf_run.c, in the line format of tests/conformance.py:
    one vector per line, "mem_size fuel granted_mask modules hexcode", "-" for no code. Prints each final state as the reference
    does. Built natively and for WebAssembly by web/test/run.sh. Test code only. */
+#define _DEFAULT_SOURCE /* glibc hides MAP_ANON and MAP_NORESERVE under -std=c11 without it */
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>

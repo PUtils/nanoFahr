@@ -1,0 +1,1 @@
+INCLUDES = .. ../tr $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point

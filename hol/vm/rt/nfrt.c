@@ -127,6 +127,10 @@ void cml_exit(int arg) {
 
 void cml_err(int arg) { cml_exit(arg); }
 
+/* The x86-64 export calls this once before running its code, to flush the instruction cache. x86-64 keeps its
+   instruction cache coherent with memory, so there is nothing to do. */
+void cml_clear(void) {}
+
 static int parse_u64(const char *s, uint64_t *out) {
   uint64_t v = 0;
   if (*s == 0) return 0;

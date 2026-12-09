@@ -93,4 +93,5 @@ def main():
     print(f'{len(cases)} cases, {bad} wrong')
     sys.exit(1 if bad else 0)
 
-main()
+if __name__ == '__main__':
+    main()

@@ -46,6 +46,13 @@ These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-comp
   and has no theorem for calling an exported function from C. The library is compiled by the `cake` binary, not in the logic.
 - **Not proved:** that `nf_vm.c` lays instances out as `rep` and `sys_layout` ask. It does so by construction, one block per instance
   allocated in the VM's own memory, and the tests run every conformance vector and `tests/system.py` through it.
+- **`nf_run_native`** runs Arm64 code `nftr` wrote. `nftr_compiled_correct` (`hol/tr/a64/nftr/compiled/nftrCompiledScript.sml`) says
+  the `nftr` binary writes the code that `a64_run_correct` (`hol/tr/a64/a64RunScript.sml`) is about, which does what `run` does under
+  HOL4's L3 model of ARMv8. `a64_run_correct` assumes what `nf_vm.c` does by construction, where things lie in memory, and that
+  calling `nf_pk_step` does one `step`. It also assumes the processor's alignment check on loads and stores (`SCTLR_EL1.A`) is off,
+  as macOS and Linux run user programs: with it on, a load or store at an address that is not a multiple of its width would fault
+  where the theorem says it reads or writes memory. **Not proved:** the check in `nf_vm.c` that the instance's code is the code
+  translated, and that the processor is as L3 models it.
 - **Assumed:** that a host function does not call the API (it is refused if it does), keeps no pointer to its buffers, and writes no
   more than its output limit.
 
@@ -109,5 +116,14 @@ proved one and which is recommended.
   ([graphics.md](docs/design/graphics.md#how-much-a-program-trusts-the-gpu)). At the proved level nothing runs on a GPU. At the
   display level a GPU only fills buffers that are shown and never come back to the program. At the compute level a program's
   results rest on the vendor, and its trust report says so. Isolation holds at every level.
+- **Homomorphic execution and its decrypter.** A `crypt {}` protected region lowers its secret operations to an FHE circuit and
+  runs holding ciphertext handles in place of values. That the lowered circuit computes the program, is oblivious, and keeps its
+  noise under the decryption threshold with a bounded run-failure probability is proved in `hol/fhe/`; three things around it are
+  not. The LWE/RLWE parameters are assumed secure — an estimate from the lattice estimator, not a theorem. TFHE-rs is assumed to
+  implement its operations as the host's plaintext model specifies. And the single small decrypter that turns a ciphertext back
+  into plaintext is protected by `reverse{}`'s techniques ([reverse.md](docs/design/reverse.md)) — a key provider, progressive
+  decryption from genuine state, a licence token — which is hardening, not a proof. FHE confines the attack surface to that one
+  component: everything around it holds only ciphertexts, with no key to trace and no plaintext to dump, so the whole is as strong
+  as the decrypter and no stronger.
 
 {{statements}}
