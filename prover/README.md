@@ -219,7 +219,7 @@ HOL's `‖` groups to the right, and the port's `imm_word` grouped it to the lef
 are named and checked as needed and whose work is not shown: a reader learns which facts the run uses, not what the code does.
 The call lemmas it applies are fixed in the method, not named in the `by`. The host's record is built as `arbitrary with
 { h_word = ..., h_bytes = ... }`, which is HOL's `<| ... |>` but reads as less than it is. A few facts keep HOL's names, as
-`state_component_equality`. No programmer has read this port. The per-instruction theories, `vmOpT*` and the rest, are not ported.
+`state_component_equality`. No programmer has read this port. The per-instruction theories are being ported, below.
 
 ### vmHost
 
@@ -319,6 +319,66 @@ The port's is one theorem whose steps say what each part of the code needs, in t
 **What it does not show.** The run of the code is still a method whose work is not shown: `run_hostio`'s call lemmas are fixed
 in the script, not named in the `by`. `hostio_seg` is defined in the script, not in the `.fp`, because the surface language has
 no way to name a piece of a definition's body. No programmer has read this port.
+
+### The per-instruction theories
+
+Each of [`hol/vm/`](../hol/vm/)'s `vmOpT<n>Script.sml` proves one theorem: one pass of `vm_step` for an instruction with that
+opcode, against one machine step. Their ports are in [`ops/`](ops/), one `.fp` file each, and each is compared with its
+original by its own `vm/vmOpT<n>FpCheckScript.sml`, through [`vm/fpCheckLib.sml`](vm/fpCheckLib.sml), the same check as
+the others' written once. All of them are ported: opcodes 1 to 8, Halt, Li, Mov, the four extensions, and 8, which no instruction
+has; the sixteen ALU opcodes, 16 to 25, 28, 29 and 80 to 83; the four divisions, 26, 27, 30 and 31; the loads and stores, 32
+to 39; the jumps, 48 to 51; the host calls, 64 and 65; the float opcodes, 96 to 102 and 104 to 108; and `vmOpIllScript.sml`,
+every byte `decode` does not know.
+
+What the opcodes share is [`ops/vmOps.fp`](ops/vmOps.fp). The original has no theory of it: it is
+[`hol/vm/vmOpsLib.sml`](../hol/vm/vmOpsLib.sml)'s local lemmas and what its tactics do. `op_setup` states what every opcode
+reads (the control block's words, the instruction's eight bytes as the VM addresses them, where the registers are), and the
+rest say how each way of ending a step keeps `rep`, or are the original's small lemmas on the VM's tests as words (`flag`,
+`and01`, `one01`, `small8`). An instruction that writes a register and moves on to the next has `rep_next` and `frame_next`
+for what the VM's `next` does, so its proof is Halt's with those two in place of the halt.
+
+The VM's code is run by one method, `run_op`, in [`vm/vmOpsRunLib.sml`](vm/vmOpsRunLib.sml). It is `run_vm` with the call
+lemmas the original's opcode tactics use, and with the facts every opcode's run needs, the original's `mem_ss`: how the VM
+reads and writes memory, its tests as words, the bytes it loads, and which opcodes it knows. Those are fixed in the method as
+`run_vm`'s evaluation equations are, so an opcode's `by` names only what that opcode adds. Named in each `by`, they made the
+needed-facts check rerun the run fifteen times, an hour of HOL for Halt alone.
+
+An opcode's proof is the same few steps each time: the machine's step, stated with the instruction's fields as the VM tests
+them; `op_setup`; one run of the VM's code, whose result names both outcomes, the instruction and the Illegal trap, by the same
+test; then `rep` and `frame` for each outcome, from `vmOps.fp`'s lemmas. The run splits on every test the VM makes, so the
+test that decides the outcome is written as the VM writes it, not as the machine's decoder does: `to_num(b1) < 16`, not
+`is_reg(to_num(b1))`, and the immediate as the word the VM assembles from four bytes, which `imm_zero` relates to the
+machine's, and `imm_sext` relates Li's value to the VM's `sext32` of that word.
+
+The ALU instructions differ in one way: the VM's `alu` call has no fixed cost, only a bound, so the run's `have` states an
+`exists num ck` with that bound, and the rest of the proof uses its `ck`. Their third register field is read as the VM reads it
+when it is 0, from register 0's own word, which `at(0)` gives from what `op_setup` says of every register.
+
+A division has a third outcome, the DivZero trap, decided by the divisor register as the VM tests it. The signed two divide
+the magnitudes and fix the sign, where the machine has `i2w` of the integer quotient or remainder: `lsr63` lets the run split
+on each sign as `word_msb` says, `quot_cases` and `rem_cases` turn the machine's value into HOL's `word_quot` and `word_rem`,
+and those unfolded are the VM's four sign cases.
+
+A load or a store has the MemFault trap as its third outcome. `run_op` runs the VM's `load_le` and `store_le` with
+`call_load_upd` and `call_store_upd`, which take the data block's base from the VM's local `m` and the access's offset from
+there, as the original's lemmas of those names do. `call_store_upd` also says the store leaves every word no data byte shares,
+which the run needs for the jump after it. Then `rep_store` and `frame_store` say what a store does to the block, from
+`data_store`, that the bytes it leaves are the machine's `mem_write`. A jump has `rep_goto`, to the next instruction, or
+`rep_jump`, to any target, and `frame_goto`; `imm_num` relates a target in the immediate to the VM's word.
+
+The host calls share [`ops/vmHostOps.fp`](ops/vmHostOps.fp), what [`hol/vm/vmHostLib.sml`](../hol/vm/vmHostLib.sml)'s tactics do:
+`host_setup` states what a host call reads besides what every opcode does, `granted_imm` that the machine grants the immediate's
+capability when the table holds it, and `rep_host` and `frame_host` that the block still holds the machine when only the scratch
+buffers and the instance's memory changed. Their code is run by `run_host`, in [`vm/vmHostRunLib.sml`](vm/vmHostRunLib.sml), which
+is `run_op` with the capability scan and the load of the answer, and tries each call lemma in full, since several match a call to
+`store_le`. The word call's `word_call` states everything about the foreign call before the run: what the host is given, that it
+answers, and what memory holds afterwards. The byte call's run stops where the checks have passed, at `hostio_seg`, in a state the
+`have` describes by its variables, and `vmHostIo.fp`'s `hostio_seg_correct` does the rest; a refused call is a second run.
+
+The float opcodes' code is run by `run_float`, in [`vm/vmFloatRunLib.sml`](vm/vmFloatRunLib.sml): `run_op` with the call to `fop`,
+`float.pnk`'s entry point, where the run splits on whether `fop` accepts the instruction. What `fop` computes is
+`vmFloatCallsScript.sml`'s, which the ports import as it is, as they do `calls` and `funs`. Their first nine conditions are one
+`requires`, since the original groups them and the check compares terms exactly.
 
 ## Limits of this slice
 
