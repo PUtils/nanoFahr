@@ -2,7 +2,10 @@
 
 Status: design. Depends on the nanoFahr VM (the decrypting variant below is a small
 extension of `vm_step`) and on the Fahr language, which does not exist yet. This
-records the design and, as importantly, its honest limits.
+records the design and, as importantly, its honest limits. The concrete runtime —
+the file format, the decrypting step, the key table and the theorems — is specified
+in [reverse-runtime.md](reverse-runtime.md); the settled Fahr surface is in
+[Fahr's reverse(){}](https://github.com/PUtils/Fahr/blob/main/docs/reverse.md).
 
 ## The one sentence to never forget
 
