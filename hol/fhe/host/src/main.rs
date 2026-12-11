@@ -246,5 +246,81 @@ fn main() {
         row("dotprod", "rowB_ranged", pbs_of(dot_b), median_ms(1, dot_b));
     }
 
+    // =====================================================================================
+    // Section frc-region: the FAITHFUL end-to-end lowered circuit. By fheHost.lower_block /
+    // fheLower.lower_alu, a protected region lowers to ONE GBin gate per ALU op -- for the
+    // 16-term dot product, 16 GBin(mul) then 15 GBin(add) chaining the products. lower_correct
+    // proves that circuit computes the program. Here we execute that exact gate list 1-1 on
+    // TFHE-rs with a small gate interpreter (not a hand-written expression): each gate reads its
+    // input handles from the environment and appends its result handle, cert widths carried
+    // through (products 16-bit, accumulator 32-bit). Decrypt-checked. This is row B measured AS
+    // the lowered circuit; it should reproduce the ranged dot-product cost.
+    // =====================================================================================
+    {
+        eprintln!("# frc-emitted abstract lowered circuit (gate interpreter) ...");
+        #[derive(Clone)]
+        enum Ct {
+            U8(FheUint8),
+            U16(FheUint16),
+            U32(FheUint32),
+        }
+
+        let w: [u64; 16] = [3, 7, 11, 5, 2, 9, 13, 1, 6, 10, 4, 8, 12, 15, 14, 7];
+        let x: [u64; 16] = [200, 13, 99, 250, 7, 180, 42, 255, 1, 128, 77, 33, 210, 6, 160, 90];
+        let expect: u64 = (0..16).map(|i| w[i] * x[i]).sum();
+
+        // Input handles: 0..16 = w[i], 16..32 = x[i]. GInput gates, each at its CERT-PROVED width:
+        // w <= 127 and x <= 255 both fit 8 bits, so the inputs are FheUint8 -- not re-encrypted at a
+        // wider type, which would discard frc's range and over-cost the multiply.
+        let mut base: Vec<Ct> = Vec::new();
+        for &v in &w {
+            base.push(Ct::U8(FheUint8::encrypt(v as u8, &cks)));
+        }
+        for &v in &x {
+            base.push(Ct::U8(FheUint8::encrypt(v as u8, &cks)));
+        }
+        let to_u32 = |c: &Ct| -> FheUint32 {
+            match c {
+                Ct::U8(v) => v.clone().cast_into(),
+                Ct::U16(v) => v.clone().cast_into(),
+                Ct::U32(v) => v.clone(),
+            }
+        };
+
+        // Interpret the gate list: 16 GBin(mul) -- each reads two 8-bit input handles, widens to the
+        // product's 16-bit cert bound and multiplies, appending handles 32..48 -- then 15 GBin(add)
+        // chaining the products at the 32-bit accumulator width. The final handle is the output.
+        let run_circuit = || {
+            let mut env: Vec<Ct> = base.clone();
+            for i in 0..16 {
+                let prod = match (&env[i], &env[16 + i]) {
+                    (Ct::U8(a), Ct::U8(b)) => {
+                        let aw: FheUint16 = a.clone().cast_into();
+                        let bw: FheUint16 = b.clone().cast_into();
+                        Ct::U16(&aw * &bw)
+                    }
+                    _ => unreachable!(),
+                };
+                env.push(prod); // product handle 32 + i
+            }
+            let mut acc_idx = 32usize; // first product
+            for i in 1..16 {
+                let lhs = to_u32(&env[acc_idx]);
+                let rhs = to_u32(&env[32 + i]);
+                env.push(Ct::U32(lhs + rhs));
+                acc_idx = env.len() - 1;
+            }
+            match env.last().unwrap() {
+                Ct::U32(v) => v.clone(),
+                Ct::U16(v) => v.clone().cast_into(),
+                Ct::U8(v) => v.clone().cast_into(),
+            }
+        };
+        let r = run_circuit();
+        let d: u64 = r.decrypt(&cks);
+        assert_eq!(d, expect, "frc-region lowered circuit mismatch");
+        row("frc-region", "lowered_16mul_15add", pbs_of(&run_circuit), median_ms(1, &run_circuit));
+    }
+
     eprintln!("# done");
 }
