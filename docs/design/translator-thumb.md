@@ -118,7 +118,7 @@ Each NTL operation has a fixed lowering, as in backend B. Every one starts with 
 | `cadd`, `csub` | branch-free, 33 instructions: the sum, whether x or y is 2^63 (the test of `eq`, kept in r12) and the overflow bit, then a mask from them that gives 2^63 |
 | `cmul` | branch-free, inline, 200 instructions: `mulhu`, then the high half corrected for signed operands (minus y when x < 0, minus x when y < 0); whether it is the sign extension of the low product goes to r12, then `mul`, then a mask that gives 2^63 on overflow or when x or y is 2^63 |
 | `NExt` | `sxtb`, `sxth`, then `asrs r1, r0, #31`; `movs r1, #0` for `zext32` |
-| `NCheck`, `NLoad`, `NStore` | bounds check against r10, then byte by byte (`ldrb`/`strb`): ARMv6-M faults on an unaligned `ldr` or `ldrh`, and a VM address can be any address |
+| `NCheck`, `NLoad`, `NStore` | the check is branch-free: the base register's two words, the offset as a constant, then 15 instructions: the 64-bit sum of the base register and the offset, the carry of adding the width, and a compare against r10, gathered into one word that `rsbs` turns into the carry, set exactly when the access is in bounds. The access computes r4 = r8 + the low word of the base + the offset, then goes byte by byte (`ldrb`/`strb`, offsets 0 to 7 from r4): ARMv6-M faults on an unaligned `ldr` or `ldrh`, and a VM address can be any address |
 | `NZero`, divisions | the zero test inline, the division a helper (shift and subtract, 64 rounds) |
 | `XGoto`, `XBranch` | `b`, `bne`/`beq` within ±256 bytes, `b` within ±2 KB, else `bl` used as a long jump |
 | `XJump` (`jr`) | bounds test, then a table of 16-bit offsets, one per pc |
@@ -183,6 +183,13 @@ register file at r7 holds the VM's registers, the code runs, one `NextStateM0` s
 file holds `set_r s a (alu_eval f (s.regs b) (s.regs c))`, the pc is after the code, r6, r7, r8 to r11, the stack pointers and the
 link register are as they were, and no byte of memory outside the register file has changed. The step theorems come from
 `m0_stepLib`, with no oracle and no cheat.
+
+The second step, proved, is constants and memory (`thumbData`). `mem_ok` relates the instance's memory to the chip's: r10 holds
+its size, the byte at r8 + k is the VM's byte k for every k below it, and none of those bytes is in the register file. `li_correct`
+puts a constant in a register; `load_correct` reads 1, 2, 4 or 8 bytes in bounds into a register, changing only the register file;
+`store_correct` writes them, and the state after it is `mem_ok` for the VM's memory after `mem_write`, with the register file
+unchanged and no byte outside the instance's memory changed. A store needs the instance's memory apart from the code
+(`mem_apart`). `check_block` leaves the carry equal to `in_bounds`, with memory and the VM's registers unchanged.
 
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 

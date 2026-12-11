@@ -40,6 +40,30 @@ Proof
   Cases_word_value >> EVAL_TAC
 QED
 
+(* High register r8 + k. *)
+Definition hr_def:
+  hr (k : word2) = R_name F (w2w k + 8w)
+End
+
+Theorem hr_eqs:
+  hr 0w = RName_8 /\ hr 1w = RName_9 /\ hr 2w = RName_10 /\ hr 3w = RName_11
+Proof
+  EVAL_TAC
+QED
+
+Theorem hr_11:
+  !a b. hr a = hr b <=> a = b
+Proof
+  Cases_word_value >> Cases_word_value >> EVAL_TAC
+QED
+
+Theorem hr_not:
+  !k i. hr k <> lr i /\ hr k <> RName_PC /\ hr k <> RName_12 /\ hr k <> RName_LR /\ hr k <> RName_SP_main /\
+        hr k <> RName_SP_process
+Proof
+  Cases_word_value >> Cases_word_value >> EVAL_TAC
+QED
+
 (* The two bytes of h at a, little-endian. *)
 Definition half_at_def:
   half_at (m : word32 -> word8) a (h : word16) <=> m a = (7 >< 0) h /\ m (a + 1w) = (15 >< 8) h
@@ -65,16 +89,17 @@ End
 
 (* Every register but the low ones, r12 and the pc is as it was. *)
 Definition tkeep_def:
-  tkeep (ms : m0_state) ms' <=> !r. (!i. r <> lr i) /\ r <> RName_12 /\ r <> RName_PC ==> ms'.REG r = ms.REG r
+  tkeep (ms : m0_state) ms' <=>
+    !r. (!i. r <> lr i) /\ (!k. r <> hr k) /\ r <> RName_12 /\ r <> RName_PC ==> ms'.REG r = ms.REG r
 End
 
 Datatype:
-  tstate = <| r : word3 -> word32 ; r12 : word32 ; mem : word32 -> word8 ; c : bool ; c_ok : bool ; pc : word32 |>
+  tstate = <| r : word3 -> word32 ; h : word2 -> word32 ; r12 : word32 ; mem : word32 -> word8 ; c : bool ; c_ok : bool ; pc : word32 |>
 End
 
 Definition tabs_def:
   tabs (ms : m0_state) ts <=>
-    (!i. ms.REG (lr i) = ts.r i) /\ ms.REG RName_12 = ts.r12 /\ ms.MEM = ts.mem /\ ms.REG RName_PC = ts.pc /\ (ts.c_ok ==> ms.PSR.C = ts.c)
+    (!i. ms.REG (lr i) = ts.r i) /\ (!k. ms.REG (hr k) = ts.h k) /\ ms.REG RName_12 = ts.r12 /\ ms.MEM = ts.mem /\ ms.REG RName_PC = ts.pc /\ (ts.c_ok ==> ms.PSR.C = ts.c)
 End
 
 (* ---- The instructions ---- *)
@@ -107,6 +132,13 @@ Datatype:
        | TSxtb word3 word3
        | TMovToR12 word3                (* mov r12, rm *)
        | TMovFromR12 word3              (* mov rd, r12 *)
+       | TAddsI word3 word8             (* adds rdn, #imm *)
+       | TSubsI word3 word8             (* subs rdn, #imm *)
+       | TMovFromHi word3 word2         (* mov rd, r8 + k *)
+       | TMovToHi word2 word3           (* mov r8 + k, rm *)
+       | TBcc bool word8                (* bcs (T) or bcc (F), by imm * 2 from the pc + 4 *)
+       | TB word11                      (* b, by imm * 2 from the pc + 4 *)
+       | TAddPc word3                   (* add pc, rm: to the pc + 4 + rm *)
 End
 
 Definition tenc_def:
@@ -136,7 +168,14 @@ Definition tenc_def:
   tenc (TSxth d m) = (0xB200w || w2w m << 3 || w2w d) /\
   tenc (TSxtb d m) = (0xB240w || w2w m << 3 || w2w d) /\
   tenc (TMovToR12 m) = (0x4684w || w2w m << 3) /\
-  tenc (TMovFromR12 d) = (0x4660w || w2w d)
+  tenc (TMovFromR12 d) = (0x4660w || w2w d) /\
+  tenc (TAddsI d i) = (0x3000w || w2w d << 8 || w2w i) /\
+  tenc (TSubsI d i) = (0x3800w || w2w d << 8 || w2w i) /\
+  tenc (TMovFromHi d k) = (0x4640w || w2w k << 3 || w2w d) /\
+  tenc (TMovToHi k m) = (0x4680w || w2w m << 3 || w2w k) /\
+  tenc (TBcc c i) = ((if c then 0xD200w else 0xD300w) || w2w i) /\
+  tenc (TB i) = (0xE000w || w2w i) /\
+  tenc (TAddPc m) = (0x4487w || w2w m << 3)
 End
 
 (* ---- What each does ---- *)
@@ -190,6 +229,13 @@ Definition tsem_def:
     | TSxtb d m => tset ts d (sw2sw ((7 >< 0) (r m) : word8))
     | TMovToR12 m => ts with <| r12 := r m ; pc := ts.pc + 2w |>
     | TMovFromR12 d => tset ts d ts.r12
+    | TAddsI d v => tadd ts d (r d) (w2w v) F
+    | TSubsI d v => tadd ts d (r d) (~w2w v) T
+    | TMovFromHi d k => tset ts d (ts.h k)
+    | TMovToHi k m => ts with <| h := (k =+ r m) ts.h ; pc := ts.pc + 2w |>
+    | TBcc c v => ts with pc := if ts.c = c then ts.pc + 4w + (sw2sw v << 1) else ts.pc + 2w
+    | TB v => ts with pc := ts.pc + 4w + (sw2sw v << 1)
+    | TAddPc m => ts with pc := (ts.pc + 4w + r m) && ~1w
 End
 
 (* What an instruction asks: a word access on a word, and the carry known when it is read. *)
@@ -200,6 +246,7 @@ Definition tok_def:
     | TLdr t n v => aligned 2 (ts.r n + w2w v << 2)
     | TAdcs d m => ts.c_ok
     | TSbcs d m => ts.c_ok
+    | TBcc c v => ts.c_ok
     | _ => T
 End
 
@@ -268,14 +315,26 @@ Proof
   BBLAST_TAC
 QED
 
+Theorem hr_v2w[local]:
+  !k : word2. R_name F (v2w [T; F; k ' 1; k ' 0]) = hr k
+Proof
+  rw [hr_def] >> AP_TERM_TAC >> BBLAST_TAC
+QED
+
+Theorem hr_not13[local]:
+  !k : word2. (v2w [T; F; k ' 1; k ' 0] : word4 = 13w <=> F) /\ (v2w [T; F; k ' 1; k ' 0] : word4 = 15w <=> F)
+Proof
+  BBLAST_TAC
+QED
+
 Theorem r12_name[local]:
   !b (d : word3). R_name b 12w = RName_12 /\ v2w [T; T; F; F] : word4 = 12w /\ (w2w d : word4 = 13w <=> F)
 Proof
   rw [R_name_def] >> TRY EVAL_TAC >> BBLAST_TAC
 QED
 
-val v2w_rws = [r12_name, v2w_7, v2w_3, v2w_3b, v2w_5, v2w_8, GSYM lr_def];
-val fin_rws = v2w_rws @ [wordsTheory.FST_ADD_WITH_CARRY, wordsTheory.ADD_WITH_CARRY_SUB, LET_THM, tsem_def, tset_def, tadd_def, tcmp_def, tshift_def, combinTheory.APPLY_UPDATE_THM, lr_not, lr_11,
+val v2w_rws = [hr_not13, hr_v2w, r12_name, v2w_7, v2w_3, v2w_3b, v2w_5, v2w_8, GSYM lr_def];
+val fin_rws = v2w_rws @ [wordsTheory.FST_ADD_WITH_CARRY, wordsTheory.ADD_WITH_CARRY_SUB, LET_THM, tsem_def, tset_def, tadd_def, tcmp_def, tshift_def, combinTheory.APPLY_UPDATE_THM, lr_not, lr_11, hr_not, hr_11, GSYM hr_not,
                          mword_def, write_word_def];
 
 fun ptac msg (g as (asl, w)) =
@@ -292,6 +351,7 @@ fun step_tac mn itm =
         full_simp_tac ss v2w_rws >>
         rpt conj_tac >>
         TRY (fs [thumb_ok_def, aligned_add2] >> NO_TAC) >>
+        TRY (fs [thumb_ok_def, alignmentTheory.aligned_extract] >> FULL_BBLAST_TAC >> NO_TAC) >>
         TRY (rw [tkeep_def, combinTheory.APPLY_UPDATE_THM] >> fs v2w_rws >> metis_tac [] >> NO_TAC) >>
                 rw [tabs_def] >> full_simp_tac ss fin_rws >>
         rw [] >> fs [lr_11, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >>
@@ -303,6 +363,9 @@ fun step_tac mn itm =
                mp_tac th >> impl_tac >- side >>
                disch_then (fn th => simp_tac (srw_ss()) [th]) >> fin >> NO_TAC) ths))
   end;
+
+(* A conditional branch: the model gives one theorem for each value of the carry. *)
+fun step_tac_c mn itm = Cases_on `ms.PSR.C` >> step_tac mn itm;
 
 Definition tpost_def:
   tpost ms ts' <=> ?ms'. NextStateM0 ms = SOME ms' /\ thumb_ok ms' /\ tabs ms' ts' /\ tkeep ms ms'
@@ -339,13 +402,24 @@ val s_sxth = step_lemma "SXTH" ``TSxth d m``;
 val s_sxtb = step_lemma "SXTB" ``TSxtb d m``;
 val s_movtor12 = step_lemma "MOV" ``TMovToR12 m``;
 val s_movfromr12 = step_lemma "MOV" ``TMovFromR12 d``;
+val s_addsi = step_lemma "ADDS (imm)" ``TAddsI d v``;
+val s_subsi = step_lemma "SUBS (imm)" ``TSubsI d v``;
+val s_movfromhi = step_lemma "MOV" ``TMovFromHi d k``;
+val s_movtohi = step_lemma "MOV" ``TMovToHi k m``;
+fun step_lemma_c mn itm =
+  let val goal = ``thumb_ok ms /\ tabs ms ts /\ half_at ts.mem ts.pc (tenc ^itm) /\ tok ^itm ts ==> tpost ms (tsem ^itm ts)``
+  in prove (goal, rewrite_tac [tpost_def] >> step_tac_c mn itm) end;
+val s_bcs = step_lemma_c "BCS" ``TBcc T v``;
+val s_bcc = step_lemma_c "BCC" ``TBcc F v``;
+val s_b = step_lemma "B" ``TB v``;
+val s_addpc = step_lemma "ADD (pc)" ``TAddPc m``;
 
 Theorem tstep_correct:
   thumb_ok ms /\ tabs ms ts /\ half_at ts.mem ts.pc (tenc i) /\ tok i ts ==> tpost ms (tsem i ts)
 Proof
-  Cases_on `i` >>
+  Cases_on `i` >> TRY (rename1 `TBcc cc _` >> Cases_on `cc`) >>
   MAP_FIRST MATCH_ACCEPT_TAC
-    [s_lsli, s_asri, s_lsri, s_adds, s_subs, s_movi, s_cmpi, s_ands, s_eors, s_lsls, s_lsrs, s_asrs, s_adcs, s_sbcs, s_rsbs, s_cmp,
+    [s_addsi, s_subsi, s_movfromhi, s_movtohi, s_bcs, s_bcc, s_b, s_addpc, s_lsli, s_asri, s_lsri, s_adds, s_subs, s_movi, s_cmpi, s_ands, s_eors, s_lsls, s_lsrs, s_asrs, s_adcs, s_sbcs, s_rsbs, s_cmp,
      s_orrs, s_muls, s_mvns, s_str, s_ldr, s_strb, s_ldrb, s_sxth, s_sxtb, s_movtor12, s_movfromr12]
 QED
 
