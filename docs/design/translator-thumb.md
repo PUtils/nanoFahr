@@ -121,7 +121,7 @@ Each NTL operation has a fixed lowering, as in backend B. Every one starts with 
 | `NCheck`, `NLoad`, `NStore` | the check is branch-free: the base register's two words, the offset as a constant, then 15 instructions: the 64-bit sum of the base register and the offset, the carry of adding the width, and a compare against r10, gathered into one word that `rsbs` turns into the carry, set exactly when the access is in bounds. The access computes r4 = r8 + the low word of the base + the offset, then goes byte by byte (`ldrb`/`strb`, offsets 0 to 7 from r4): ARMv6-M faults on an unaligned `ldr` or `ldrh`, and a VM address can be any address |
 | `NZero`, divisions | the zero test inline, the division a helper (shift and subtract, 64 rounds) |
 | `XGoto`, `XBranch` | `b`, `bne`/`beq` within ±256 bytes, `b` within ±2 KB, else `bl` used as a long jump |
-| `XJump` (`jr`) | bounds test, then a table of 16-bit offsets, one per pc |
+| `XJump` (`jr`) | a branch-free test that the register is a pc (its high word 0, its low word below `code_len`) into the carry, `bcc` to the stop; then `add pc` into a table of 8-byte entries, one per pc: `ldr r1, [pc, #0]`, `add pc, r1` and the target's distance. ARMv6-M has no `mov rd, pc` (nor does the model), so the entries carry their targets themselves, and the code does not depend on where it is loaded |
 
 ## Memory budget
 
@@ -142,7 +142,7 @@ Code size, in bytes, against the 8 bytes an instruction takes in `.nfb`:
 | divisions | 10 at each use, and the helper once (about 60 to 150 each) |
 | load, store | 14 to 20 at each use, through a helper per width |
 | a block's fuel charge | 4, or 12 when the low word borrows |
-| `jr` table | 2 per pc |
+| `jr` table | 8 per pc, once per program |
 
 So a program takes about 2 to 3 times its `.nfb` size in flash, plus under 1 KB of helpers. On the STM32F405, the game leaves about
 900 KB of flash: room for programs of a few tens of thousands of instructions.
@@ -170,7 +170,7 @@ state:
 |---|---|---|
 | `a64Step` | `thumbStep` | one lemma per Thumb instruction the backend uses, from `m0_stepLib` |
 | `a64Lower` | `thumbLower`, `thumbArith`, `thumbCmp`, `thumbShift`, `thumbMul`, `thumbChecked`, `thumbCmul`, `thumbAlu` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
-| `a64Data`, `a64Check`, `a64Ops` | `thumbData`, `thumbCheck`, `thumbOps` | constants, memory, checks, divisions, `jr` |
+| `a64Data`, `a64Check`, `a64Ops` | `thumbData`, `thumbJump`, `thumbOps` | constants, memory and checks; `jr`; divisions |
 | `a64Ins`, `a64Block` | `thumbIns`, `thumbBlock` | one lemma for every operation; blocks |
 | `a64Emit`, `a64Run` | `thumbEmit`, `thumbRun` | the bytes, and the run theorem |
 | `nftr/` | `nftr/` | the program that writes the code out, proved |
@@ -190,6 +190,9 @@ puts a constant in a register; `load_correct` reads 1, 2, 4 or 8 bytes in bounds
 `store_correct` writes them, and the state after it is `mem_ok` for the VM's memory after `mem_write`, with the register file
 unchanged and no byte outside the instance's memory changed. A store needs the instance's memory apart from the code
 (`mem_apart`). `check_block` leaves the carry equal to `in_bounds`, with memory and the VM's registers unchanged.
+
+The third, proved, is `jr` (`thumbJump`). `jr_block`: when the register is below `code_len`, the code and the table entry run
+to the entry's target; else the `bcc` goes to the stop. `table_at` says what the table holds, and the table is on a word.
 
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 

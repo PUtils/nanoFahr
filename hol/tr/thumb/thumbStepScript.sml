@@ -139,6 +139,7 @@ Datatype:
        | TBcc bool word8                (* bcs (T) or bcc (F), by imm * 2 from the pc + 4 *)
        | TB word11                      (* b, by imm * 2 from the pc + 4 *)
        | TAddPc word3                   (* add pc, rm: to the pc + 4 + rm *)
+       | TLdrLit word3 word8            (* ldr rt, [pc, #imm * 4]: from the pc + 4 rounded down to a word *)
 End
 
 Definition tenc_def:
@@ -175,7 +176,8 @@ Definition tenc_def:
   tenc (TMovToHi k m) = (0x4680w || w2w m << 3 || w2w k) /\
   tenc (TBcc c i) = ((if c then 0xD200w else 0xD300w) || w2w i) /\
   tenc (TB i) = (0xE000w || w2w i) /\
-  tenc (TAddPc m) = (0x4487w || w2w m << 3)
+  tenc (TAddPc m) = (0x4487w || w2w m << 3) /\
+  tenc (TLdrLit t i) = (0x4800w || w2w t << 8 || w2w i)
 End
 
 (* ---- What each does ---- *)
@@ -236,6 +238,7 @@ Definition tsem_def:
     | TBcc c v => ts with pc := if ts.c = c then ts.pc + 4w + (sw2sw v << 1) else ts.pc + 2w
     | TB v => ts with pc := ts.pc + 4w + (sw2sw v << 1)
     | TAddPc m => ts with pc := (ts.pc + 4w + r m) && ~1w
+    | TLdrLit t v => tset ts t (mword ts.mem (((ts.pc + 4w) && ~3w) + w2w v << 2))
 End
 
 (* What an instruction asks: a word access on a word, and the carry known when it is read. *)
@@ -333,7 +336,19 @@ Proof
   rw [R_name_def] >> TRY EVAL_TAC >> BBLAST_TAC
 QED
 
-val v2w_rws = [hr_not13, hr_v2w, r12_name, v2w_7, v2w_3, v2w_3b, v2w_5, v2w_8, GSYM lr_def];
+Theorem align_and[local]:
+  !x : word32. align 2 x = x && ~3w
+Proof
+  rewrite_tac [alignmentTheory.align_bitwise_and] >> BBLAST_TAC
+QED
+
+Theorem v2w_10[local]:
+  !w : word8. (w2w (v2w [w ' 7; w ' 6; w ' 5; w ' 4; w ' 3; w ' 2; w ' 1; w ' 0; F; F] : 10 word) : word32) = w2w w << 2
+Proof
+  BBLAST_TAC
+QED
+
+val v2w_rws = [align_and, v2w_10, hr_not13, hr_v2w, r12_name, v2w_7, v2w_3, v2w_3b, v2w_5, v2w_8, GSYM lr_def];
 val fin_rws = v2w_rws @ [wordsTheory.FST_ADD_WITH_CARRY, wordsTheory.ADD_WITH_CARRY_SUB, LET_THM, tsem_def, tset_def, tadd_def, tcmp_def, tshift_def, combinTheory.APPLY_UPDATE_THM, lr_not, lr_11, hr_not, hr_11, GSYM hr_not,
                          mword_def, write_word_def];
 
@@ -413,13 +428,14 @@ val s_bcs = step_lemma_c "BCS" ``TBcc T v``;
 val s_bcc = step_lemma_c "BCC" ``TBcc F v``;
 val s_b = step_lemma "B" ``TB v``;
 val s_addpc = step_lemma "ADD (pc)" ``TAddPc m``;
+val s_ldrlit = step_lemma "LDR (lit)" ``TLdrLit t v``;
 
 Theorem tstep_correct:
   thumb_ok ms /\ tabs ms ts /\ half_at ts.mem ts.pc (tenc i) /\ tok i ts ==> tpost ms (tsem i ts)
 Proof
   Cases_on `i` >> TRY (rename1 `TBcc cc _` >> Cases_on `cc`) >>
   MAP_FIRST MATCH_ACCEPT_TAC
-    [s_addsi, s_subsi, s_movfromhi, s_movtohi, s_bcs, s_bcc, s_b, s_addpc, s_lsli, s_asri, s_lsri, s_adds, s_subs, s_movi, s_cmpi, s_ands, s_eors, s_lsls, s_lsrs, s_asrs, s_adcs, s_sbcs, s_rsbs, s_cmp,
+    [s_addsi, s_subsi, s_movfromhi, s_movtohi, s_bcs, s_bcc, s_b, s_addpc, s_ldrlit, s_lsli, s_asri, s_lsri, s_adds, s_subs, s_movi, s_cmpi, s_ands, s_eors, s_lsls, s_lsrs, s_asrs, s_adcs, s_sbcs, s_rsbs, s_cmp,
      s_orrs, s_muls, s_mvns, s_str, s_ldr, s_strb, s_ldrb, s_sxth, s_sxtb, s_movtor12, s_movfromr12]
 QED
 
