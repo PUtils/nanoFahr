@@ -267,7 +267,17 @@ In `hol/tr/rv32/`, B's layers:
    (`rv32_enc_ml`, `li32_code_ml`, `li_code_ml`, `charge_code_ml`, `bounds_code_ml`, `enter_code_ml`). `f_img` is `rv32_img` with
    the program's instructions given by a function, as a writer reads them from the file: `f_img_thm`, for a program `prog_ok`
    takes, since its exits only go to pcs in the code.
-10. Then, as in B, `nftr/` for the program that writes the code.
+10. `nftr/`: `nftr-rv32 NAME < program.nfb > name.S` writes one function, as B's `nftr` does, for a function to load on an RV32
+    board. It reads the file as `nftr` does, and refuses a program `rv32_run_correct` is not about: one with an instruction the
+    backend does not take yet, a memory under 8 bytes, or code of 2^18 instructions or more. The resident pairs are `std_vp`: s0 and
+    s1, a4 and a5, a6 and a7, then s2 to s11 in pairs (`std_vp_ok`). Before the function it puts the bytecode, its length and modules, and
+    the eight bytes `nftr-r32`.
+    - `nftr/rv32NftrScript.sml`: `nftr_thm`, when it writes code, the code is the file's bytecode and then the words of
+      `rv32_img std_vp` for the program the machine's parse gives, a program `prog_ok` takes, under 2^32 instructions, and with an
+      image under 2^18 words: what `rv32_run_correct` asks of it.
+    - `nftr/rv32NftrProgScript.sml` is the program, with the functions of the backend translated by CakeML's translator as
+      `rv32Emit` gives them. `nftr_semantics`: run on a file, it writes what the HOL function says.
+    - `nftr/compiled/` compiles it to Arm64, the host it runs on, in the logic, and joins all of it (`nftr_compiled_correct`).
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or

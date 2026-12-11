@@ -1,7 +1,8 @@
 (* Backend RV32 (docs/design/translator-rv32.md): rv32_img in the operations CakeML's translator takes, for a program to run.
 
    The encoding and the code are words of at most 32 bits, which the translator takes as they are, but for bit fields, sw2sw and
-   negation: the ..._ml theorems restate the definitions that use them. f_img is rv32_img with the program's instructions given
+   negation, and THE and EL where the translator cannot see
+   they are defined: the ..._ml theorems restate the definitions that use them, and f_ins is ins_code with alu_fn for THE. f_img is rv32_img with the program's instructions given
    by a function, as nftr/ reads them from the file (f_img_thm). *)
 Theory rv32Emit
 Ancestors
@@ -73,6 +74,61 @@ QED
 
 Theorem enter_code_ml = REWRITE_RULE [neg] enter_code_def;
 
+(* THE and EL, which the translator takes only where it can show they are defined, are not used. *)
+
+Definition alu_fn_def:
+  alu_fn f = case alu_body f of SOME b => b | NONE => add_code
+End
+
+Definition f_ins_def:
+  f_ins vp g (i : num) ins =
+    case ins of
+    | Li a iv => li_ins vp a iv
+    | Mov a b => un_ins mov_code vp a b
+    | Ext f a b => un_ins (ext_code f) vp a b
+    | Alu f a b c => alu_ins (alu_fn f) vp a b c
+    | Load wd a b iv =>
+        let m = LENGTH (acc_pre vp b iv) in load_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
+    | Store wd a b iv =>
+        let m = LENGTH (ld vp (28w, 29w) a ++ acc_pre vp b iv) in store_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
+    | Jal a t => li_ins vp a (n2w (i + 1))
+    | _ => []
+End
+
+Theorem f_ins_eq:
+  (!f a b c. ins = Alu f a b c ==> alu_body f <> NONE) ==> f_ins vp g i ins = ins_code vp g i ins
+Proof
+  Cases_on `ins` >> simp [f_ins_def, ins_code_def, alu_fn_def] >> BasicProvers.EVERY_CASE_TAC >> fs []
+QED
+
+Definition sts_r_def:
+  sts_r b q [] = [] /\ sts_r b q (r :: rs) = Store SW b r (n2w q) :: sts_r b (q + 4) rs
+End
+
+Definition lds_r_def:
+  lds_r b q [] = [] /\ lds_r b q (r :: rs) = Load LW r b (n2w q) :: lds_r b (q + 4) rs
+End
+
+Theorem sts_ml:
+  !rs q. sts b q rs = sts_r b q rs
+Proof
+  Induct >> rw [sts_r_def, sts_def] >> pop_assum (qspec_then `q + 4` (SUBST1_TAC o SYM)) >>
+  simp [sts_def, GENLIST_CONS, GENLIST_FUN_EQ, arithmeticTheory.ADD1, arithmeticTheory.LEFT_ADD_DISTRIB]
+QED
+
+Theorem lds_ml:
+  !rs q. lds b q rs = lds_r b q rs
+Proof
+  Induct >> rw [lds_r_def, lds_def] >> pop_assum (qspec_then `q + 4` (SUBST1_TAC o SYM)) >>
+  simp [lds_def, GENLIST_CONS, GENLIST_FUN_EQ, arithmeticTheory.ADD1, arithmeticTheory.LEFT_ADD_DISTRIB]
+QED
+
+Theorem prs_ml:
+  prs vp = GENLIST (\i. if i MOD 2 = 0 then FST (vp (i DIV 2)) else SND (vp (i DIV 2))) 16
+Proof
+  simp [prs_def, GENLIST_FUN_EQ, arithmeticTheory.EVEN_MOD2] >> rw []
+QED
+
 (* ---- The image, from a fetch function ---- *)
 
 Definition f_body_def:
@@ -80,8 +136,8 @@ Definition f_body_def:
     case ft i of
     | NONE => exit_code vp loc J L h (XTrap Illegal i)
     | SOME ins =>
-        let m = LENGTH (ins_code vp 0 i ins) ; x = SND (tr_instr i ins) in
-        ins_code vp (m + LENGTH (exit_code vp loc J L (h + m) x) + 4) i ins ++ exit_code vp loc J L (h + m) x
+        let m = LENGTH (f_ins vp 0 i ins) ; x = SND (tr_instr i ins) in
+        f_ins vp (m + LENGTH (exit_code vp loc J L (h + m) x) + 4) i ins ++ exit_code vp loc J L (h + m) x
 End
 
 Definition f_block_def:
@@ -116,11 +172,13 @@ Proof
   `!h. f_body vp l1 J L ft i h = body vp l2 J L p i h`
     by (gen_tac >> asm_simp_tac std_ss [f_body_def, body_def] >> Cases_on `mfetch p i` >- simp [exit_code_def] >>
         rename1 `mfetch p i = SOME ins` >>
-        `exit_ok p.code_len (SND (tr_instr i ins))`
+        `(!f a b c. ins = Alu f a b c ==> alu_body f <> NONE) /\ exit_ok p.code_len (SND (tr_instr i ins))`
           by (qpat_x_assum `prog_ok p` (strip_assume_tac o REWRITE_RULE [prog_ok_def]) >>
               first_x_assum (qspecl_then [`i`, `ins`] mp_tac) >> asm_rewrite_tac [] >> strip_tac
-              >- simp [tr_instr_def, exit_ok_def] >>
+              >- fs [tr_instr_def, exit_ok_def] >>
+              conj_tac >- (rpt strip_tac >> gvs [ok_ins_def]) >>
               irule ok_exit >> first_assum ACCEPT_TAC) >>
+        `!g. f_ins vp g i ins = ins_code vp g i ins` by (gen_tac >> irule f_ins_eq >> first_assum ACCEPT_TAC) >>
         `!h. exit_code vp l1 J L h (SND (tr_instr i ins)) = exit_code vp l2 J L h (SND (tr_instr i ins))`
           by (gen_tac >> irule exit_cong >> qexists_tac `p.code_len` >> asm_rewrite_tac []) >>
         asm_simp_tac std_ss [LET_THM]) >>
