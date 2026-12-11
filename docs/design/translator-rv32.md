@@ -247,7 +247,21 @@ In `hol/tr/rv32/`, B's layers:
    `laid` says every block, the table and L lie in the image. `block_correct`: for a program `prog_ok` takes, from `vrel` at the
    block of a running s, the run ends in `arrive` for s', where s' is `nstep`'s: at the block of s'.pc in `vrel`, running, or at
    L in `vrel` with s1, s2 (and t3, t4 for a halt) holding the stop. The world is unchanged, since `ok_ins` takes no host call.
-8. Then, as in B: Emit, Run, and `nftr/` for the program that writes the code.
+8. `rv32RunScript.sml`: the whole function. The image (`rv32_img`) is the shared code, 101 instructions, then the jump table at
+   101 and the blocks from `rloc` on. The function is called with the control block's address k in a0 and returns to ra. 0 makes
+   a frame of 64 bytes below sp and saves ra and s0 to s11 in it. 15 leaves at once, at 84, when the status is not `Running`. 18
+   loads the memory's base and size, the fuel's low word, the resident pairs and the pc's two words. 40 sends a pc outside the
+   code to 48, which is the `BadPc` stop for that pc (it costs 1, or is `OutOfFuel` at 59); a pc inside goes through the table to
+   its block. 62 is L: it writes the pc, the status, the halt value, the fuel's low word and the pairs back to the control block.
+   84 restores the saved registers and sp, and returns. sp is made canonical on the way in and out, since the blocks do not keep
+   track of it. The control block (`cb`) is vm.pnk's layout: pc, fuel, status and halt value as 64-bit slots of two words, then
+   the register block's and the memory's addresses and the memory's size; the register block holds the 16 VM registers as
+   pairs. `lay_ok` says where things are: k, the register block, the memory, the frame and the code are aligned, on one side of
+   2^31, and pairwise apart. `rv32_run_correct`: for a program `prog_ok` takes and a layout `lay_ok` accepts, called with k in a0
+   and an aligned ra, the run of the machine returns to ra with the control block holding `run` for one step more than the fuel,
+   the world unchanged, sp, ra, s0 to s11, gp and tp as they were, and nothing written outside the control block, the register
+   block, the memory and the frame (`own`).
+9. Then, as in B: Emit, and `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or

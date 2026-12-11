@@ -223,9 +223,9 @@ Proof
 QED
 
 Theorem stop_correct:
-  vrel vp R p s (C, t) /\ c < 2048 /\ img_ok R t.mem base img /\ sub_at img h (stop_code c i h L) /\ L < LENGTH img /\
+  vrel vp kp R p s (C, t) /\ c < 2048 /\ img_ok R t.mem base img /\ sub_at img h (stop_code c i h L) /\ L < LENGTH img /\
   t.pc = at base h ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp R p s (C', t') /\ t'.pc = at base L /\
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp kp R p s (C', t') /\ t'.pc = at base L /\
           rx t' S1 = n2w c /\ rx t' S2 = n2w i /\ rx t' T3 = rx t T3 /\ rx t' T4 = rx t T4
 Proof
   strip_tac >> drule stop_pre_run >> disch_then (qspecl_then [`t`, `i`] (qx_choose_then `t1` strip_assume_tac)) >>
@@ -259,8 +259,8 @@ Proof
 QED
 
 Theorem pick_correct:
-  vrel vp R p s (C, t) /\ a < 16 ==>
-  ?t1. lseq R C (pick vp a) t = SOME t1 /\ vrel vp R p s (FOLDL l3_upd C (pick vp a), t1) /\
+  vrel vp kp R p s (C, t) /\ a < 16 ==>
+  ?t1. lseq R C (pick vp a) t = SOME t1 /\ vrel vp kp R p s (FOLDL l3_upd C (pick vp a), t1) /\
        rx t1 T3 = (31 >< 0) (s.regs a) /\ rx t1 T4 = (63 >< 32) (s.regs a) /\
        EVERY flows (pick vp a) /\ EVERY (\i. wreg i <> A0) (pick vp a)
 Proof
@@ -298,9 +298,9 @@ Definition halt_code_def:
 End
 
 Theorem halt_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ img_ok R t.mem base img /\ sub_at img h (halt_code vp a i h L) /\ L < LENGTH img /\
+  vrel vp kp R p s (C, t) /\ a < 16 /\ img_ok R t.mem base img /\ sub_at img h (halt_code vp a i h L) /\ L < LENGTH img /\
   t.pc = at base h ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp R p s (C', t') /\ t'.pc = at base L /\
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp kp R p s (C', t') /\ t'.pc = at base L /\
           rx t' S1 = 1w /\ rx t' S2 = n2w i /\ rx t' T3 = (31 >< 0) (s.regs a) /\ rx t' T4 = (63 >< 32) (s.regs a)
 Proof
   rewrite_tac [halt_code_def] >> strip_tac >> drule_all pick_correct >> strip_tac >> drule sub_split >> strip_tac >>
@@ -371,10 +371,10 @@ Proof
 QED
 
 Theorem same_jal:
-  vrel vp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img h (is ++ [Jal 0w (jrel (h + LENGTH is) k)]) /\ k < LENGTH img /\
+  vrel vp kp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img h (is ++ [Jal 0w (jrel (h + LENGTH is) k)]) /\ k < LENGTH img /\
   t.pc = at base h /\ EVERY simple is /\ EVERY (\i. wreg i <> A0) is /\ rv32_seq is t = SOME t1 /\ same_vm t t1 ==>
   crun (C, t) (FOLDL l3_upd C is DELETE 0w, t1 with pc := at base k) /\ (!x. R x ==> t1.mem x = t.mem x) /\
-  vrel vp R p s (FOLDL l3_upd C is DELETE 0w, t1 with pc := at base k)
+  vrel vp kp R p s (FOLDL l3_upd C is DELETE 0w, t1 with pc := at base k)
 Proof
   strip_tac >> `lseq R C is t = SOME t1` by simp [lseq_simple] >>
   mp_tac lseq_jal >> impl_tac >- (simp [] >> irule simple_flows >> simp []) >> strip_tac >> asm_rewrite_tac [] >>
@@ -383,10 +383,10 @@ Proof
 QED
 
 Theorem bad_correct:
-  vrel vp R p s (C, t) /\ img_ok R t.mem base img /\
+  vrel vp kp R p s (C, t) /\ img_ok R t.mem base img /\
   sub_at img h ([OpImm ADDI S1 0w 2w] ++ [Jal 0w (jrel (h + LENGTH [OpImm ADDI S1 0w 2w]) L)]) /\ L < LENGTH img /\
   t.pc = at base h ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp R p s (C', t') /\ t'.pc = at base L /\
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp kp R p s (C', t') /\ t'.pc = at base L /\
           rx t' S1 = 2w /\ rx t' S2 = rx t S2
 Proof
   strip_tac >> mp_tac (Q.INST [`is` |-> `[OpImm ADDI S1 0w 2w]`, `k` |-> `L`, `t1` |-> `wx t S1 2w`] same_jal) >>
@@ -411,9 +411,9 @@ QED
 val piece_tac = irule sub_piece >> qexists_tac `jump_code n loc J L` >> simp [jump_code_def, skip_jal_def, li32_code_def];
 
 Theorem jump_correct:
-  vrel vp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img J (jump_code n loc J L) /\ L < LENGTH img /\
+  vrel vp kp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img J (jump_code n loc J L) /\ L < LENGTH img /\
   (!j. j < n ==> loc j < LENGTH img) /\ t.pc = at base J ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp R p s (C', t') /\ rx t' S2 = rx t S2 /\
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp kp R p s (C', t') /\ rx t' S2 = rx t S2 /\
     if rx t T4 = 0w /\ w2n (rx t T3) < n then t'.pc = at base (loc (w2n (rx t T3)))
     else t'.pc = at base L /\ rx t' S1 = 2w
 Proof
@@ -434,7 +434,7 @@ Proof
   (* the high word *)
   mp_tac (Q.INST [`h` |-> `J`, `f` |-> `BEQ`, `a` |-> `T4`, `b` |-> `0w`, `k` |-> `J + 12`] skip_at) >> impl_tac >- fs [] >>
   simp [bop_eval_def] >> `rx t 0w = 0w` by simp [rx_def] >> asm_rewrite_tac [] >> strip_tac >>
-  `!t1 C1. same_vm t t1 /\ A0 IN C1 ==> vrel vp R p s (C1, t1)` by (rpt strip_tac >> irule vrel_same >> metis_tac []) >>
+  `!t1 C1. same_vm t t1 /\ A0 IN C1 ==> vrel vp kp R p s (C1, t1)` by (rpt strip_tac >> irule vrel_same >> metis_tac []) >>
   `A0 IN C DELETE 0w` by fs [vrel_def] >>
   reverse (Cases_on `rx t T4 = 0w`) >> fs []
   >- (mp_tac (Q.INST [`C` |-> `C DELETE 0w`, `t` |-> `t with pc := at base (J + 12)`, `h` |-> `J + 12`] bad_correct) >>
@@ -550,22 +550,22 @@ QED
 
 (* At the block of the state's pc, running; or at L, stopped, with the stop in s1, s2 (and t3, t4). *)
 Definition arrive_def:
-  arrive vp R p base loc L s (C, t) <=>
-    vrel vp R p s (C, t) /\
+  arrive vp kp R p base loc L s (C, t) <=>
+    vrel vp kp R p s (C, t) /\
     if s.stat = Running then s.pc < p.code_len /\ t.pc = at base (loc s.pc)
     else t.pc = at base L /\ rx t S1 = n2w (st_num s.stat) /\ rx t S2 = n2w s.pc /\
          !v. s.stat = Halted v ==> rx t T3 = (31 >< 0) v /\ rx t T4 = (63 >< 32) v
 End
 
 Theorem vrel_ps:
-  vrel vp R p (s with <| pc := a ; stat := b |>) (C, t) <=> vrel vp R p s (C, t)
+  vrel vp kp R p (s with <| pc := a ; stat := b |>) (C, t) <=> vrel vp kp R p s (C, t)
 Proof
   simp [vrel_def]
 QED
 
 Theorem vrel_frame:
-  vrel vp R p s (C, t) /\ A0 IN C' /\ t'.mem = t.mem /\ (!r. ~scratch r /\ r <> T3 /\ r <> T4 /\ r <> T5 /\ r <> T6 ==> rx t' r = rx t r) ==>
-  vrel vp R p s (C', t')
+  vrel vp kp R p s (C, t) /\ A0 IN C' /\ t'.mem = t.mem /\ (!r. ~scratch r /\ r <> T3 /\ r <> T4 /\ r <> T5 /\ r <> T6 ==> rx t' r = rx t r) ==>
+  vrel vp kp R p s (C', t')
 Proof
   strip_tac >> irule vrel_same >> asm_rewrite_tac [] >> qexistsl_tac [`C`, `t`] >> asm_rewrite_tac [same_vm_def] >>
   rpt strip_tac >> first_x_assum irule >> asm_rewrite_tac []
@@ -594,8 +594,8 @@ QED
 (* ---- The exits ---- *)
 
 Theorem goto_exit:
-  vrel vp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img h [Jal 0w (jrel h k)] /\ k < LENGTH img /\ t.pc = at base h ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp R p s (C', t') /\ t'.pc = at base k
+  vrel vp kp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img h [Jal 0w (jrel h k)] /\ k < LENGTH img /\ t.pc = at base h ==>
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp kp R p s (C', t') /\ t'.pc = at base k
 Proof
   strip_tac >> mp_tac (Q.INST [`is` |-> `[]`, `t1` |-> `t`] same_jal) >> impl_tac >- fs [rv32_seq_def, same_vm_def] >>
   strip_tac >> qexistsl_tac [`FOLDL l3_upd C [] DELETE 0w`, `t with pc := at base k`] >> fs []
@@ -603,7 +603,7 @@ QED
 
 (* ld, then the or of the two halves in s1. *)
 Theorem or_pair[local]:
-  vrel vp R p s (C, t) /\ a < 16 ==>
+  vrel vp kp R p s (C, t) /\ a < 16 ==>
   ?t1. lseq R C (ld vp (T3, T4) a ++ [Op OR S1 (SND (opr vp (T3, T4) a)) (FST (opr vp (T3, T4) a))]) t = SOME t1 /\
        (rx t1 S1 = 0w <=> s.regs a = 0w) /\ same_vm t t1 /\
        EVERY flows (ld vp (T3, T4) a ++ [Op OR S1 (SND (opr vp (T3, T4) a)) (FST (opr vp (T3, T4) a))]) /\
@@ -624,11 +624,11 @@ QED
 
 (* The bnz: the register's value is 0, or not. *)
 Theorem branch_exit:
-  vrel vp R p s (C, t) /\ a < 16 /\ img_ok R t.mem base img /\
+  vrel vp kp R p s (C, t) /\ a < 16 /\ img_ok R t.mem base img /\
   sub_at img h (ld vp (T3, T4) a ++ branch_code (opr vp (T3, T4) a) (jrel (h + LENGTH (ld vp (T3, T4) a) + 2) k1)
                                                                     (jrel (h + LENGTH (ld vp (T3, T4) a) + 3) k2)) /\
   k1 < LENGTH img /\ k2 < LENGTH img /\ t.pc = at base h ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp R p s (C', t') /\
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp kp R p s (C', t') /\
           t'.pc = at base (if s.regs a = 0w then k2 else k1)
 Proof
   strip_tac >> drule_all or_pair >> strip_tac >>
@@ -688,9 +688,9 @@ Proof
 QED
 
 Theorem jr_exit:
-  vrel vp R p s (C, t) /\ a < 16 /\ img_ok R t.mem base img /\ sub_at img h (jr_code vp a i h J) /\
+  vrel vp kp R p s (C, t) /\ a < 16 /\ img_ok R t.mem base img /\ sub_at img h (jr_code vp a i h J) /\
   sub_at img J (jump_code n loc J L) /\ L < LENGTH img /\ (!j. j < n ==> loc j < LENGTH img) /\ t.pc = at base h ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp R p s (C', t') /\ rx t' S2 = n2w i /\
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ vrel vp kp R p s (C', t') /\ rx t' S2 = n2w i /\
     if w2n (s.regs a) < n then t'.pc = at base (loc (w2n (s.regs a)))
     else t'.pc = at base L /\ rx t' S1 = 2w
 Proof
@@ -713,7 +713,7 @@ Proof
       >- (qpat_x_assum `sub_at img h (jr_code _ _ _ _ _)` mp_tac >> simp [jr_code_def, Abbr `is`])
       >> fs []) >>
   strip_tac >> `A0 IN C` by fs [vrel_def] >>
-  `vrel vp R p s (FOLDL l3_upd C is DELETE 0w, t2 with pc := at base J)` by
+  `vrel vp kp R p s (FOLDL l3_upd C is DELETE 0w, t2 with pc := at base J)` by
     (irule vrel_same >> simp [] >> conj_tac >- (irule a0_upd >> asm_rewrite_tac []) >>
      qexistsl_tac [`FOLDL l3_upd C (pick vp a)`, `t1`] >> fs [same_vm_def, rx_def, scratch_def] >> rw [] >>
      first_x_assum (qspec_then `r` mp_tac) >> simp [rx_def]) >>
@@ -768,10 +768,10 @@ Proof
 QED
 
 Theorem exit_correct:
-  vrel vp R p s (C, t) /\ exit_ok p.code_len xt /\ img_ok R t.mem base img /\ sub_at img h (exit_code vp loc J L h xt) /\
+  vrel vp kp R p s (C, t) /\ exit_ok p.code_len xt /\ img_ok R t.mem base img /\ sub_at img h (exit_code vp loc J L h xt) /\
   sub_at img J (jump_code p.code_len loc J L) /\ L < LENGTH img /\ (!j. j < p.code_len ==> loc j < LENGTH img) /\
   t.pc = at base h ==>
-  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ arrive vp R p base loc L (nexit_eval p s xt) (C', t')
+  ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\ arrive vp kp R p base loc L (nexit_eval p s xt) (C', t')
 Proof
   Cases_on `xt` >> simp [exit_ok_def, exit_code_def, nexit_eval_def, jump_def, stop_def] >> strip_tac
   >- (mp_tac (Q.INST [`k` |-> `(loc : num -> num) n`] goto_exit) >> impl_tac >- fs [] >> strip_tac >>
@@ -845,11 +845,11 @@ QED
 
 (* The charge of 1 at h: out of fuel, on to k. *)
 Theorem charge_at:
-  vrel vp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img h (charge_code 1 (jrel (h + 4) k)) /\ k < LENGTH img /\
+  vrel vp kp R p s (C, t) /\ img_ok R t.mem base img /\ sub_at img h (charge_code 1 (jrel (h + 4) k)) /\ k < LENGTH img /\
   t.pc = at base h ==>
   ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
-    if s.fuel < 1 then vrel vp R p s (C', t') /\ t'.pc = at base k
-    else vrel vp R p (s with fuel := s.fuel - 1) (C', t') /\ t'.pc = at base (h + 8)
+    if s.fuel < 1 then vrel vp kp R p s (C', t') /\ t'.pc = at base k
+    else vrel vp kp R p (s with fuel := s.fuel - 1) (C', t') /\ t'.pc = at base (h + 8)
 Proof
   strip_tac >> drule_all sub_code >> drule_all sub_zone >> drule sub_len >>
   `LENGTH (charge_code 1 (jrel (h + 4) k)) = 8` by simp [charge_code_def, skip_jal_def] >>
@@ -898,10 +898,10 @@ QED
 
 (* One block: from its place, to the next block's place, or to L with the stop. *)
 Theorem block_correct:
-  vrel vp R p s (C, t) /\ s.stat = Running /\ s.pc < p.code_len /\ prog_ok p /\ img_ok R t.mem base img /\
+  vrel vp kp R p s (C, t) /\ s.stat = Running /\ s.pc < p.code_len /\ prog_ok p /\ img_ok R t.mem base img /\
   laid vp p img loc J L /\ t.pc = at base (loc s.pc) ==>
   ?C' t' s'. nstep fo host p (translate p) s (w : 'w) = (s', w) /\ crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
-             arrive vp R p base loc L s' (C', t')
+             arrive vp kp R p base loc L s' (C', t')
 Proof
   strip_tac >> drule_all nstep_blk >> disch_then assume_tac >>
   `(!j. j < p.code_len ==> loc j < LENGTH img) /\ sub_at img (loc s.pc) (block_code vp loc J L p s.pc (loc s.pc)) /\
@@ -970,7 +970,7 @@ Proof
       >> qpat_assum `g = _` (fn th => rewrite_tac [th]) >> qpat_assum `h + (nb + 16) <= _` mp_tac >>
       qpat_assum `LENGTH img < _` mp_tac >> simp_tac arith_ss []) >>
   strip_tac >>
-  qpat_x_assum `ins_post _ _ _ _ _ _ _ _ _ _ _ _ _` (qx_choosel_then [`C2`, `t2`] strip_assume_tac o REWRITE_RULE [ins_post_def]) >>
+  qpat_x_assum `ins_post _ _ _ _ _ _ _ _ _ _ _ _ _ _` (qx_choosel_then [`C2`, `t2`] strip_assume_tac o REWRITE_RULE [ins_post_def]) >>
   `crun (C, t) (C2, t2) /\ !x. R x ==> t2.mem x = t.mem x` by (first_x_assum irule >> asm_rewrite_tac []) >>
   `img_ok R t2.mem base img` by (irule img_agree >> qexists_tac `t.mem` >> asm_rewrite_tac [])
   >- (`t2.pc = at base (h + 8 + m)` by

@@ -34,7 +34,7 @@ Definition dis_def:
 End
 
 Definition fixed_def:
-  fixed (r : word5) <=> r = 10w \/ r = 11w \/ r = 12w \/ r = 13w \/ r = 28w \/ r = 29w \/ r = 30w \/ r = 31w
+  fixed (r : word5) <=> r = 2w \/ r = 3w \/ r = 4w \/ r = 10w \/ r = 11w \/ r = 12w \/ r = 13w \/ r = 28w \/ r = 29w \/ r = 30w \/ r = 31w
 End
 
 Definition vp_ok_def:
@@ -42,9 +42,18 @@ Definition vp_ok_def:
     !j. j < 8 ==> pr_ok (vp j) /\ ~fixed (FST (vp j)) /\ ~fixed (SND (vp j)) /\ !j'. j' < 8 /\ j' <> j ==> dis (vp j) (vp j')
 End
 
+(* What the run keeps: sp, gp, tp, k and the memory's base, and the words of the control block but the fuel's high word, at k + 12. *)
+Definition kr_def:
+  kr (r : word5) <=> r = 2w \/ r = 3w \/ r = 4w \/ r = 10w \/ r = 11w
+End
+
+Definition kc_def:
+  kc (c : num) <=> c + 4 <= 56 /\ ~(8 < c /\ c < 16)
+End
+
 Definition vrel_def:
-  vrel vp R (p : prog) (s : state) (C, t) <=>
-    vp_ok vp /\ A0 IN C /\ blk_ok t /\
+  vrel vp kp R (p : prog) (s : state) (C, t) <=>
+    vp_ok vp /\ A0 IN C /\ blk_ok t /\ (!r. kr r ==> rx t r = FST kp r) /\ (!c. kc c ==> rd_mem t.mem (rx t A0 + n2w c) 4 = SND kp c) /\
     (!j. j < 8 ==> holds t (vp j) (s.regs j)) /\
     (!j. 8 <= j /\ j < 16 ==> rd_mem t.mem (blk t + n2w (8 * j)) 4 = (31 >< 0) (s.regs j) /\
                               rd_mem t.mem (blk t + n2w (8 * j + 4)) 4 = (63 >< 32) (s.regs j)) /\
@@ -121,14 +130,16 @@ Proof
 QED
 
 Theorem vrel_same:
-  vrel vp R p s (C, t) /\ same_vm t t1 /\ A0 IN C1 ==> vrel vp R p s (C1, t1)
+  vrel vp kp R p s (C, t) /\ same_vm t t1 /\ A0 IN C1 ==> vrel vp kp R p s (C1, t1)
 Proof
-  rw [vrel_def] >> imp_res_tac blk_same >> fs [same_vm_def] >>
-  `rx t1 A0 = rx t A0 /\ rx t1 A1 = rx t A1 /\ rx t1 A2 = rx t A2 /\ rx t1 A3 = rx t A3` by
-     (rpt conj_tac >> qpat_x_assum `!r. ~scratch r /\ _ ==> _` irule >> simp [scratch_def]) >>
-  fs [rv32_mem_def] >>
+  strip_tac >> imp_res_tac blk_same >>
+  `t1.mem = t.mem /\ !r. ~scratch r /\ r <> T3 /\ r <> T4 /\ r <> T5 /\ r <> T6 ==> rx t1 r = rx t r` by fs [same_vm_def] >>
+  `rx t1 A0 = rx t A0 /\ rx t1 A1 = rx t A1 /\ rx t1 A2 = rx t A2 /\ rx t1 A3 = rx t A3 /\ !r. kr r ==> rx t1 r = rx t r` by
+     (rpt conj_tac >> TRY (rpt strip_tac >> qpat_x_assum `kr _` (strip_assume_tac o REWRITE_RULE [kr_def])) >>
+      qpat_x_assum `!r. ~scratch r /\ _ ==> _` irule >> simp [scratch_def]) >>
+  fs [vrel_def, rv32_mem_def] >> rw [] >>
   qpat_x_assum `vp_ok vp` mp_tac >> rewrite_tac [vp_ok_def] >> disch_then (qspec_then `j` mp_tac) >>
-  qpat_x_assum `!j. j < 8 ==> holds _ _ _` (qspec_then `j` mp_tac) >>
+  qpat_x_assum `!j. j < 8 ==> holds t _ _` (qspec_then `j` mp_tac) >>
   Cases_on `vp j` >> simp [holds_def, pr_ok_def, fixed_def] >> rpt strip_tac >>
   `rx t1 q = rx t q /\ rx t1 r = rx t r` by (conj_tac >> qpat_x_assum `!r. ~scratch r /\ _ ==> _` irule >> simp [scratch_def]) >>
   simp []
@@ -153,14 +164,14 @@ Definition opq_def:
 End
 
 Theorem ld_correct:
-  vrel vp R p s (C, t) /\ j < 16 /\ pr_ok q /\ opq (FST q) /\ opq (SND q) ==>
+  vrel vp kp R p s (C, t) /\ j < 16 /\ pr_ok q /\ opq (FST q) /\ opq (SND q) ==>
   ?t1. lseq R C (ld vp q j) t = SOME t1 /\ holds t1 (opr vp q j) (s.regs j) /\ same_vm t t1 /\
        (!r. r <> FST q /\ r <> SND q /\ ~scratch r ==> rx t1 r = rx t r) /\ EVERY (\i. wreg i <> A0) (ld vp q j)
 Proof
   strip_tac >> `FST q <> A0 /\ SND q <> A0` by (fs [opq_def]) >>
   rewrite_tac [ld_def, opr_def] >> Cases_on `j < 8` >> asm_rewrite_tac [lseq_def]
   >- (fs [vrel_def, same_vm_def] >> simp []) >>
-  qpat_x_assum `vrel _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [vrel_def]) >>
+  qpat_x_assum `vrel _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [vrel_def]) >>
   qpat_x_assum `!j. 8 <= j /\ _ ==> _` (qspec_then `j` mp_tac) >> impl_tac >- simp [] >> strip_tac >>
   mp_tac (Q.INST [`d` |-> `q`] spill_ld_correct) >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
   qexists_tac `t'` >> Cases_on `q` >> fs [holds_def, kept_def, same_vm_def, opq_def] >> rw [] >>
@@ -168,22 +179,26 @@ Proof
 QED
 
 Theorem vrel_res:
-  vrel vp R p s (C, t) /\ a < 8 /\ A0 IN C' /\ t'.mem = t.mem /\ holds t' (vp a) v /\
+  vrel vp kp R p s (C, t) /\ a < 8 /\ A0 IN C' /\ t'.mem = t.mem /\ holds t' (vp a) v /\
   (!r. r <> FST (vp a) /\ r <> SND (vp a) /\ ~scratch r /\ ~opq r ==> rx t' r = rx t r) ==>
-  vrel vp R p (set_r s a v) (C', t')
+  vrel vp kp R p (set_r s a v) (C', t')
 Proof
   strip_tac >> `vp_ok vp` by fs [vrel_def] >>
   `~fixed (FST (vp a)) /\ ~fixed (SND (vp a)) /\ pr_ok (vp a)` by fs [vp_ok_def] >>
   `rx t' A0 = rx t A0 /\ rx t' A1 = rx t A1 /\ rx t' A2 = rx t A2 /\ rx t' A3 = rx t A3` by
      (rpt conj_tac >> qpat_x_assum `!r. _ ==> rx t' r = rx t r` irule >> rpt conj_tac >> CCONTR_TAC >> gvs [] >>
       gvs [fixed_def, opq_def, scratch_def]) >>
+  `!r. kr r ==> rx t' r = rx t r` by
+     (rpt strip_tac >> qpat_x_assum `kr _` (strip_assume_tac o REWRITE_RULE [kr_def]) >>
+      qpat_x_assum `!r. _ ==> rx t' r = rx t r` irule >> rpt conj_tac >>
+      TRY (CCONTR_TAC >> gvs [] >> gvs [fixed_def, opq_def, scratch_def] >> NO_TAC)) >>
   `blk t' = blk t /\ (blk_ok t' <=> blk_ok t)` by simp [blk_def, blk_ok_def] >>
   `!j. j < 8 /\ j <> a ==> holds t' (vp j) (s.regs j)` by
      (rpt strip_tac >>
       `pr_ok (vp j) /\ ~fixed (FST (vp j)) /\ ~fixed (SND (vp j)) /\ dis (vp j) (vp a) /\ holds t (vp j) (s.regs j)` by fs [vp_ok_def, vrel_def] >>
       Cases_on `vp j` >> Cases_on `vp a` >> fs [holds_def, dis_def] >>
       `rx t' q = rx t q /\ rx t' r = rx t r` by
-        (conj_tac >> qpat_x_assum `!r. _ ==> rx t' r = rx t r` irule >> fs [opq_def, scratch_def, pr_ok_def, fixed_def]) >>
+        (conj_tac >> qpat_x_assum `!r. r <> _ /\ _ ==> rx t' r = rx t r` irule >> fs [opq_def, scratch_def, pr_ok_def, fixed_def]) >>
       simp []) >>
   fs [vrel_def, set_r_def, set_reg_def, combinTheory.APPLY_UPDATE_THM, rv32_mem_def] >> rw [] >> fs []
 QED
@@ -223,12 +238,12 @@ Proof
 QED
 
 Theorem vrel_spill:
-  vrel vp R p s (C, t) /\ 8 <= a /\ a < 16 /\ A0 IN C' /\
+  vrel vp kp R p s (C, t) /\ 8 <= a /\ a < 16 /\ A0 IN C' /\
   t'.mem = wr_mem (wr_mem t.mem (blk t + n2w (8 * a)) 4 ((31 >< 0) v)) (blk t + n2w (8 * a + 4)) 4 ((63 >< 32) v) /\
   (!r. ~scratch r /\ ~opq r ==> rx t' r = rx t r) ==>
-  vrel vp R p (set_r s a v) (C', t')
+  vrel vp kp R p (set_r s a v) (C', t')
 Proof
-  strip_tac >> qpat_x_assum `vrel _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
+  strip_tac >> qpat_x_assum `vrel _ _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
   `rx t' A0 = rx t A0 /\ rx t' A1 = rx t A1 /\ rx t' A2 = rx t A2 /\ rx t' A3 = rx t A3` by
      (rpt conj_tac >> first_x_assum irule >> simp [opq_def, scratch_def]) >>
   `!x. ~in_rng (blk t) 128 x ==> t'.mem x = t.mem x` by
@@ -247,6 +262,11 @@ Proof
   `blk t' = blk t` by (rewrite_tac [blk_def] >> qpat_assum `rx t' A0 = _` (fn th => rewrite_tac [th]) >> qpat_assum `!c. _` (qspec_then `32` mp_tac) >> simp_tac (srw_ss()) []) >>
   `rd_mem t'.mem (rx t A0 + 12w) 4 = rd_mem t.mem (rx t A0 + 12w) 4` by (qpat_assum `!c. _` (qspec_then `12` mp_tac) >> simp_tac (srw_ss()) []) >>
   `blk_ok t'` by fs [blk_ok_def] >>
+  `!r. kr r ==> rx t' r = FST kp r` by
+     (rpt strip_tac >> `rx t' r = rx t r` by (qpat_x_assum `!r. ~scratch r /\ ~opq r ==> _` irule >>
+        qpat_x_assum `kr _` (strip_assume_tac o REWRITE_RULE [kr_def]) >> simp [scratch_def, opq_def]) >> simp []) >>
+  `!c. kc c ==> rd_mem t'.mem (rx t' A0 + n2w c) 4 = SND kp c` by
+     (rpt strip_tac >> `c + 4 <= 56` by fs [kc_def] >> metis_tac []) >>
   rewrite_tac [vrel_def] >> asm_rewrite_tac [] >> rpt conj_tac
   >- (rw [set_r_def, set_reg_def, combinTheory.APPLY_UPDATE_THM] >>
       `pr_ok (vp j) /\ ~fixed (FST (vp j)) /\ ~fixed (SND (vp j))` by fs [vp_ok_def] >>
@@ -308,21 +328,21 @@ Proof
 QED
 
 Theorem alu_ins_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ c < 16 /\ alu_body f = SOME body ==>
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ c < 16 /\ alu_body f = SOME body ==>
   ?t'. lseq R C (alu_ins body vp a b c) t = SOME t' /\
-       vrel vp R p (set_r s a (alu_eval f (s.regs b) (s.regs c))) (FOLDL l3_upd C (alu_ins body vp a b c), t')
+       vrel vp kp R p (set_r s a (alu_eval f (s.regs b) (s.regs c))) (FOLDL l3_upd C (alu_ins body vp a b c), t')
 Proof
   strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
   mp_tac (Q.INST [`j` |-> `b`, `q` |-> `(28w, 29w)`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >> strip_tac >>
   rename1 `lseq R C (ld vp (28w,29w) b) t = SOME t1` >>
   qabbrev_tac `C1 = FOLDL l3_upd C (ld vp (28w,29w) b)` >>
   `A0 IN C1` by (qunabbrev_tac `C1` >> irule a0_upd >> simp []) >>
-  `vrel vp R p s (C1, t1)` by (irule vrel_same >> metis_tac []) >>
+  `vrel vp kp R p s (C1, t1)` by (irule vrel_same >> metis_tac []) >>
   mp_tac (Q.INST [`j` |-> `c`, `q` |-> `(30w, 31w)`, `C` |-> `C1`, `t` |-> `t1`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >> strip_tac >>
   rename1 `lseq R C1 (ld vp (30w,31w) c) t1 = SOME t2` >>
   qabbrev_tac `C2 = FOLDL l3_upd C1 (ld vp (30w,31w) c)` >>
   `A0 IN C2` by (qunabbrev_tac `C2` >> irule a0_upd >> simp []) >>
-  `vrel vp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C1`, `t1`] >> simp []) >>
+  `vrel vp kp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C1`, `t1`] >> simp []) >>
   `holds t2 (opr vp (28w,29w) b) (s.regs b)` by
      (mp_tac (Q.INST [`d` |-> `opr vp (28w, 29w) b`, `e` |-> `(30w : word5, 31w : word5)`, `t` |-> `t1`, `t'` |-> `t2`, `x` |-> `s.regs b`] holds_keep) >>
       impl_tac >- (simp [opr_dis] >> mp_tac (Q.INST [`j` |-> `b`, `q` |-> `(28w : word5, 29w : word5)`] opr_ok) >> simp []) >> simp []) >>
@@ -352,7 +372,7 @@ Proof
       `holds t3 (vp a) (alu_eval f (s.regs b) (s.regs c))` by (unabbrev_all_tac >> fs [opr_def]) >>
       asm_rewrite_tac [] >> qexistsl_tac [`C2`, `t2`] >> asm_rewrite_tac [] >>
       qpat_x_assum `kept t2 t3 _` mp_tac >> unabbrev_all_tac >> simp [opr_def] >> Cases_on `vp a` >> simp [kept_def]) >>
-  `vrel vp R p s (C3, t3)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C2`, `t2`] >> simp []) >>
+  `vrel vp kp R p s (C3, t3)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C2`, `t2`] >> simp []) >>
   `D = (28w, 29w)` by (unabbrev_all_tac >> simp [opr_def]) >>
   `st vp a = spill_st_code (28w, 29w) a` by simp [st_def] >>
   `blk_ok t3 /\ !x. in_rng (blk t3) 128 x ==> ~R x` by fs [vrel_def] >>
@@ -366,14 +386,14 @@ Proof
 QED
 
 Theorem wb_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ holds t' (opr vp (28w, 29w) a) v /\ kept t t' (opr vp (28w, 29w) a) /\ A0 IN C' ==>
-  ?t''. lseq R C' (st vp a) t' = SOME t'' /\ vrel vp R p (set_r s a v) (FOLDL l3_upd C' (st vp a), t'')
+  vrel vp kp R p s (C, t) /\ a < 16 /\ holds t' (opr vp (28w, 29w) a) v /\ kept t t' (opr vp (28w, 29w) a) /\ A0 IN C' ==>
+  ?t''. lseq R C' (st vp a) t' = SOME t'' /\ vrel vp kp R p (set_r s a v) (FOLDL l3_upd C' (st vp a), t'')
 Proof
   strip_tac >> `vp_ok vp` by fs [vrel_def] >> Cases_on `a < 8`
   >- (`st vp a = []` by simp [st_def] >> simp [lseq_def] >> irule vrel_res >> fs [opr_def] >>
       qexistsl_tac [`C`, `t`] >> asm_rewrite_tac [] >> qpat_x_assum `kept t t' _` mp_tac >> Cases_on `vp a` >> simp [kept_def]) >>
   `opr vp (28w, 29w) a = (28w, 29w)` by simp [opr_def] >> fs [] >>
-  `vrel vp R p s (C', t')` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C`, `t`] >>
+  `vrel vp kp R p s (C', t')` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C`, `t`] >>
                                fs [kept_def, same_vm_def] >> rw [] >> first_x_assum irule >> simp []) >>
   `st vp a = spill_st_code (28w, 29w) a` by simp [st_def] >>
   `blk_ok t' /\ !x. in_rng (blk t') 128 x ==> ~R x` by fs [vrel_def] >>
@@ -397,15 +417,15 @@ End
 Theorem un_ins_correct:
   (!t d b x. pr_ok d /\ pr_ok b /\ apart d b /\ holds t b x ==> ?t'. rv32_seq (body d b) t = SOME t' /\ holds t' d (g x) /\ kept t t' d) /\
   (!d b. pr_ok d ==> EVERY simple (body d b) /\ EVERY (\i. wreg i = FST d \/ wreg i = SND d \/ scratch (wreg i)) (body d b)) /\
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 ==>
-  ?t'. lseq R C (un_ins body vp a b) t = SOME t' /\ vrel vp R p (set_r s a (g (s.regs b))) (FOLDL l3_upd C (un_ins body vp a b), t')
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 ==>
+  ?t'. lseq R C (un_ins body vp a b) t = SOME t' /\ vrel vp kp R p (set_r s a (g (s.regs b))) (FOLDL l3_upd C (un_ins body vp a b), t')
 Proof
   strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
   mp_tac (Q.INST [`j` |-> `b`, `q` |-> `(28w, 29w)`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >> strip_tac >>
   rename1 `lseq R C (ld vp (28w,29w) b) t = SOME t1` >>
   qabbrev_tac `C1 = FOLDL l3_upd C (ld vp (28w,29w) b)` >>
   `A0 IN C1` by (qunabbrev_tac `C1` >> irule a0_upd >> simp []) >>
-  `vrel vp R p s (C1, t1)` by (irule vrel_same >> metis_tac []) >>
+  `vrel vp kp R p s (C1, t1)` by (irule vrel_same >> metis_tac []) >>
   qabbrev_tac `D = opr vp (28w, 29w) a` >> qabbrev_tac `B = opr vp (28w, 29w) b` >>
   `pr_ok D /\ pr_ok B /\ FST D <> A0 /\ SND D <> A0` by (unabbrev_all_tac >> metis_tac [opr_ok]) >>
   `apart D B` by (unabbrev_all_tac >> metis_tac [opr_apart]) >>
@@ -426,8 +446,8 @@ Proof
 QED
 
 Theorem mov_ins_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 ==>
-  ?t'. lseq R C (un_ins mov_code vp a b) t = SOME t' /\ vrel vp R p (set_r s a (s.regs b)) (FOLDL l3_upd C (un_ins mov_code vp a b), t')
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 ==>
+  ?t'. lseq R C (un_ins mov_code vp a b) t = SOME t' /\ vrel vp kp R p (set_r s a (s.regs b)) (FOLDL l3_upd C (un_ins mov_code vp a b), t')
 Proof
   strip_tac >> mp_tac (Q.INST [`body` |-> `mov_code`, `g` |-> `\x. x`] un_ins_correct) >> impl_tac
   >- (asm_rewrite_tac [] >> BETA_TAC >> conj_tac
@@ -437,9 +457,9 @@ Proof
 QED
 
 Theorem ext_ins_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 ==>
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 ==>
   ?t'. lseq R C (un_ins (ext_code f) vp a b) t = SOME t' /\
-       vrel vp R p (set_r s a (ext_eval f (s.regs b))) (FOLDL l3_upd C (un_ins (ext_code f) vp a b), t')
+       vrel vp kp R p (set_r s a (ext_eval f (s.regs b))) (FOLDL l3_upd C (un_ins (ext_code f) vp a b), t')
 Proof
   strip_tac >> mp_tac (Q.INST [`body` |-> `ext_code f`, `g` |-> `ext_eval f`] un_ins_correct) >> impl_tac
   >- (asm_rewrite_tac [] >> conj_tac
@@ -449,8 +469,8 @@ Proof
 QED
 
 Theorem li_ins_correct:
-  vrel vp R p s (C, t) /\ a < 16 ==>
-  ?t'. lseq R C (li_ins vp a (iv : word32)) t = SOME t' /\ vrel vp R p (set_r s a (sw2sw iv)) (FOLDL l3_upd C (li_ins vp a iv), t')
+  vrel vp kp R p s (C, t) /\ a < 16 ==>
+  ?t'. lseq R C (li_ins vp a (iv : word32)) t = SOME t' /\ vrel vp kp R p (set_r s a (sw2sw iv)) (FOLDL l3_upd C (li_ins vp a iv), t')
 Proof
   strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
   qabbrev_tac `D = opr vp (28w, 29w) a` >>
@@ -546,9 +566,9 @@ Proof
 QED
 
 Theorem acc_pre_correct:
-  vrel vp R p s (C, t) /\ b < 16 ==>
+  vrel vp kp R p s (C, t) /\ b < 16 ==>
   ?t1. lseq R C (acc_pre vp b ofs) t = SOME t1 /\ holds t1 (30w, 31w) (s.regs b + sw2sw ofs) /\ t1.mem = t.mem /\
-       vrel vp R p s (FOLDL l3_upd C (acc_pre vp b ofs), t1) /\ EVERY flows (acc_pre vp b ofs) /\
+       vrel vp kp R p s (FOLDL l3_upd C (acc_pre vp b ofs), t1) /\ EVERY flows (acc_pre vp b ofs) /\
        !r. r <> 30w /\ r <> 31w /\ ~scratch r ==> rx t1 r = rx t r
 Proof
   strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
@@ -611,21 +631,26 @@ Proof
 QED
 
 Theorem vrel_mem:
-  vrel vp R p s (C, t) /\ A0 IN C' /\ rv32_mem p.mem_size m t' /\
+  vrel vp kp R p s (C, t) /\ A0 IN C' /\ rv32_mem p.mem_size m t' /\
   (!x. ~in_rng (rx t A1) p.mem_size x ==> t'.mem x = t.mem x) /\ (!r. ~scratch r ==> rx t' r = rx t r) ==>
-  vrel vp R p (s with mem := m) (C', t')
+  vrel vp kp R p (s with mem := m) (C', t')
 Proof
-  strip_tac >> qpat_x_assum `vrel _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
+  strip_tac >> qpat_x_assum `vrel _ _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
   `rx t' A0 = rx t A0 /\ rx t' A1 = rx t A1 /\ rx t' A2 = rx t A2 /\ rx t' A3 = rx t A3` by
-     (rpt conj_tac >> first_x_assum irule >> simp [scratch_def]) >>
+     (rpt conj_tac >> qpat_x_assum `!r. ~scratch r ==> _` irule >> simp [scratch_def]) >>
   `!c. c + 4 <= 56 ==> rd_mem t'.mem (rx t A0 + n2w c) 4 = rd_mem t.mem (rx t A0 + n2w c) 4` by
-     (rpt strip_tac >> irule rd_mem_frame >> rpt strip_tac >> first_x_assum irule >>
+     (rpt strip_tac >> irule rd_mem_frame >> rpt strip_tac >> qpat_x_assum `!x. ~in_rng _ _ x ==> _` irule >>
       `in_rng (rx t A0) 56 (rx t A0 + n2w c + n2w k)` by (irule cb_byte >> simp []) >> metis_tac []) >>
   `blk t' = blk t` by (rewrite_tac [blk_def] >> qpat_assum `rx t' A0 = _` (fn th => rewrite_tac [th]) >> qpat_assum `!c. _` (qspec_then `32` mp_tac) >> simp_tac (srw_ss()) []) >>
   `rd_mem t'.mem (rx t A0 + 12w) 4 = rd_mem t.mem (rx t A0 + 12w) 4` by (qpat_assum `!c. _` (qspec_then `12` mp_tac) >> simp_tac (srw_ss()) []) >>
   `blk_ok t'` by fs [blk_ok_def] >>
   `!j i. j < 16 /\ i < 8 ==> t'.mem (blk t + n2w (8 * j + i)) = t.mem (blk t + n2w (8 * j + i))` by
-     (rpt strip_tac >> first_x_assum irule >> `in_rng (blk t) 128 (blk t + n2w (8 * j + i))` by (irule slot_in >> simp []) >> metis_tac []) >>
+     (rpt strip_tac >> qpat_x_assum `!x. ~in_rng _ _ x ==> _` irule >> `in_rng (blk t) 128 (blk t + n2w (8 * j + i))` by (irule slot_in >> simp []) >> metis_tac []) >>
+  `!r. kr r ==> rx t' r = FST kp r` by
+     (rpt strip_tac >> `rx t' r = rx t r` by (qpat_x_assum `!r. ~scratch r ==> _` irule >>
+        qpat_x_assum `kr _` (strip_assume_tac o REWRITE_RULE [kr_def]) >> simp [scratch_def]) >> simp []) >>
+  `!c. kc c ==> rd_mem t'.mem (rx t' A0 + n2w c) 4 = SND kp c` by
+     (rpt strip_tac >> `c + 4 <= 56` by fs [kc_def] >> metis_tac []) >>
   rewrite_tac [vrel_def] >> asm_rewrite_tac [] >> rpt conj_tac
   >- (rpt strip_tac >> `pr_ok (vp j)` by fs [vp_ok_def] >>
       qpat_x_assum `!j. j < 8 ==> holds _ _ _` (qspec_then `j` mp_tac) >> Cases_on `vp j` >> simp [holds_def] >> strip_tac >>
@@ -648,16 +673,16 @@ Proof
 QED
 
 Theorem load_ins_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\
   code_at t.mem t.pc (load_ins vp wd a b ofs d1 d2) /\ code_in R t.pc (LENGTH (load_ins vp wd a b ofs d1 d2)) /\
   zone t.pc (4 * LENGTH (load_ins vp wd a b ofs d1 d2)) /\ side t.pc hc /\ (1 >< 0) hc = (0w : word2) /\
   jal_tgt (t.pc + n2w (4 * LENGTH (acc_pre vp b ofs)) + 4w) d1 = hc /\
   jal_tgt (t.pc + n2w (4 * LENGTH (acc_pre vp b ofs)) + 16w) d2 = hc ==>
   ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
     if in_bounds p (ea s b ofs) (width_bytes wd) then
-      vrel vp R p (set_r s a (load_le s.mem (ea s b ofs) (width_bytes wd))) (C', t') /\
+      vrel vp kp R p (set_r s a (load_le s.mem (ea s b ofs) (width_bytes wd))) (C', t') /\
       t'.pc = t.pc + n2w (4 * LENGTH (load_ins vp wd a b ofs d1 d2))
-    else vrel vp R p s (C', t') /\ t'.pc = hc
+    else vrel vp kp R p s (C', t') /\ t'.pc = hc
 Proof
   rewrite_tac [load_ins_def, GSYM listTheory.APPEND_ASSOC] >> strip_tac >>
   `vp_ok vp /\ A0 IN C /\ p.mem_size < 2 ** 31` by fs [vrel_def] >>
@@ -697,7 +722,7 @@ Proof
   `w2n (rx t1 30w) + 2 ** 32 * w2n (rx t1 31w) = w2n X` by (asm_rewrite_tac [] >> mp_tac (Q.SPEC `X` half_split) >> simp []) >>
   `in_bounds p (ea s b ofs) (width_bytes wd) <=> w2n X + width_bytes wd <= p.mem_size` by simp [in_bounds_def, ea_def, Abbr `X`] >>
   `A0 IN C2` by (first_x_assum irule >> simp []) >>
-  `vrel vp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`FOLDL l3_upd C P`, `t1`] >>
+  `vrel vp kp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`FOLDL l3_upd C P`, `t1`] >>
                                asm_rewrite_tac [same_vm_def] >> rw [] >> fs [scratch_def]) >>
   reverse (Cases_on `in_bounds p (ea s b ofs) (width_bytes wd)`) >> asm_rewrite_tac []
   >- (qexistsl_tac [`C2`, `t2`] >> asm_rewrite_tac [] >> fs [] >> rw [])
@@ -731,16 +756,16 @@ Proof
 QED
 
 Theorem st_pre_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 ==>
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 ==>
   ?t1. lseq R C (ld vp (28w, 29w) a ++ acc_pre vp b ofs) t = SOME t1 /\ holds t1 (30w, 31w) (s.regs b + sw2sw ofs) /\
        holds t1 (opr vp (28w, 29w) a) (s.regs a) /\ t1.mem = t.mem /\
-       vrel vp R p s (FOLDL l3_upd C (ld vp (28w, 29w) a ++ acc_pre vp b ofs), t1) /\ EVERY flows (ld vp (28w, 29w) a ++ acc_pre vp b ofs)
+       vrel vp kp R p s (FOLDL l3_upd C (ld vp (28w, 29w) a ++ acc_pre vp b ofs), t1) /\ EVERY flows (ld vp (28w, 29w) a ++ acc_pre vp b ofs)
 Proof
   strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
   mp_tac (Q.INST [`j` |-> `a`, `q` |-> `(28w, 29w)`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >>
   disch_then (qx_choose_then `t0` strip_assume_tac) >>
   `A0 IN FOLDL l3_upd C (ld vp (28w, 29w) a)` by (irule a0_upd >> simp []) >>
-  `vrel vp R p s (FOLDL l3_upd C (ld vp (28w, 29w) a), t0)` by
+  `vrel vp kp R p s (FOLDL l3_upd C (ld vp (28w, 29w) a), t0)` by
      (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C`, `t`] >> simp []) >>
   mp_tac (Q.INST [`C` |-> `FOLDL l3_upd C (ld vp (28w, 29w) a)`, `t` |-> `t0`] acc_pre_correct) >> asm_rewrite_tac [] >>
   disch_then (qx_choose_then `t1` strip_assume_tac) >>
@@ -765,16 +790,16 @@ Definition store_ins_def:
 End
 
 Theorem store_ins_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\
   code_at t.mem t.pc (store_ins vp wd a b ofs d1 d2) /\ code_in R t.pc (LENGTH (store_ins vp wd a b ofs d1 d2)) /\
   zone t.pc (4 * LENGTH (store_ins vp wd a b ofs d1 d2)) /\ side t.pc hc /\ (1 >< 0) hc = (0w : word2) /\
   jal_tgt (t.pc + n2w (4 * LENGTH (ld vp (28w, 29w) a ++ acc_pre vp b ofs)) + 4w) d1 = hc /\
   jal_tgt (t.pc + n2w (4 * LENGTH (ld vp (28w, 29w) a ++ acc_pre vp b ofs)) + 16w) d2 = hc ==>
   ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
     if in_bounds p (ea s b ofs) (width_bytes wd) then
-      vrel vp R p (s with mem := mem_write s.mem (ea s b ofs) (width_bytes wd) (s.regs a)) (C', t') /\
+      vrel vp kp R p (s with mem := mem_write s.mem (ea s b ofs) (width_bytes wd) (s.regs a)) (C', t') /\
       t'.pc = t.pc + n2w (4 * LENGTH (store_ins vp wd a b ofs d1 d2))
-    else vrel vp R p s (C', t') /\ t'.pc = hc
+    else vrel vp kp R p s (C', t') /\ t'.pc = hc
 Proof
   rewrite_tac [store_ins_def] >> strip_tac >>
   `vp_ok vp /\ A0 IN C /\ p.mem_size < 2 ** 31` by fs [vrel_def] >>
@@ -814,7 +839,7 @@ Proof
   `w2n (rx t1 30w) + 2 ** 32 * w2n (rx t1 31w) = w2n X` by (asm_rewrite_tac [] >> mp_tac (Q.SPEC `X` half_split) >> simp []) >>
   `in_bounds p (ea s b ofs) (width_bytes wd) <=> w2n X + width_bytes wd <= p.mem_size` by simp [in_bounds_def, ea_def, Abbr `X`] >>
   `A0 IN C2` by (first_x_assum irule >> simp []) >>
-  `vrel vp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`FOLDL l3_upd C P`, `t1`] >>
+  `vrel vp kp R p s (C2, t2)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`FOLDL l3_upd C P`, `t1`] >>
                                asm_rewrite_tac [same_vm_def] >> rw [] >> fs [scratch_def]) >>
   reverse (Cases_on `in_bounds p (ea s b ofs) (width_bytes wd)`) >> asm_rewrite_tac []
   >- (qexistsl_tac [`C2`, `t2`] >> asm_rewrite_tac [] >> fs [] >> rw [])
@@ -834,7 +859,7 @@ Proof
   `p.mem_size <= 2 ** 32` by (qpat_x_assum `p.mem_size < 2 ** 31` mp_tac >> simp []) >>
   `!kk. kk < p.mem_size ==> ~R (rx t2 A1 + n2w kk) /\ in_rng (rx t2 A1) p.mem_size (rx t2 A1 + n2w kk)` by
     (rpt gen_tac >> strip_tac >> `in_rng (rx t2 A1) p.mem_size (rx t2 A1 + n2w kk)` by (irule in_rng_add >> simp []) >>
-     qpat_assum `vrel _ _ _ _ (C2, t2)` mp_tac >> rewrite_tac [vrel_def] >> metis_tac []) >>
+     qpat_assum `vrel _ _ _ _ _ (C2, t2)` mp_tac >> rewrite_tac [vrel_def] >> metis_tac []) >>
   mp_tac (Q.INST [`d` |-> `opr vp (28w : word5, 29w : word5) a`, `bl` |-> `30w : word5`, `t` |-> `t2`, `x` |-> `X`, `m` |-> `s.mem`,
                   `n` |-> `p.mem_size`, `off` |-> `0w : word32`, `C` |-> `C2`, `v` |-> `(s : state).regs a`,
                   `R` |-> `\y. R y \/ ~in_rng (rx t2 A1) p.mem_size y`] store_ub_correct) >>
@@ -871,8 +896,8 @@ QED
 
 (* Jal's NSetReg: li of the return pc. *)
 Theorem setreg_ins_correct:
-  vrel vp R p s (C, t) /\ a < 16 /\ n < 2 ** 31 ==>
-  ?t'. lseq R C (li_ins vp a (n2w n)) t = SOME t' /\ vrel vp R p (set_r s a (n2w n)) (FOLDL l3_upd C (li_ins vp a (n2w n)), t')
+  vrel vp kp R p s (C, t) /\ a < 16 /\ n < 2 ** 31 ==>
+  ?t'. lseq R C (li_ins vp a (n2w n)) t = SOME t' /\ vrel vp kp R p (set_r s a (n2w n)) (FOLDL l3_upd C (li_ins vp a (n2w n)), t')
 Proof
   strip_tac >> drule_all sw2sw_small >> strip_tac >>
   mp_tac (INST [mk_var ("iv", ``:word32``) |-> ``n2w n : word32``] li_ins_correct) >> asm_rewrite_tac []
@@ -883,13 +908,13 @@ QED
 
 (* The charge leaves vrel to hold with the fuel it leaves: it changes only s1, s2, a2 and the fuel word in the control block. *)
 Theorem vrel_fuel:
-  vrel vp R p s (C, t) /\ A0 IN C' /\ (!r. r <> S1 /\ r <> S2 /\ r <> A2 ==> rx t' r = rx t r) /\
+  vrel vp kp R p s (C, t) /\ A0 IN C' /\ (!r. r <> S1 /\ r <> S2 /\ r <> A2 ==> rx t' r = rx t r) /\
   (!x. (!j. j < 4 ==> x <> rx t A0 + 12w + n2w j) ==> t'.mem x = t.mem x) /\
   w2n (rx t' A2) + 2 ** 32 * w2n (rd_mem t'.mem (rx t A0 + 12w) 4) = f ==>
-  vrel vp R p (s with fuel := f) (C', t')
+  vrel vp kp R p (s with fuel := f) (C', t')
 Proof
-  strip_tac >> qpat_x_assum `vrel _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
-  `rx t' A0 = rx t A0 /\ rx t' A1 = rx t A1 /\ rx t' A3 = rx t A3` by (rpt conj_tac >> first_x_assum irule >> simp []) >>
+  strip_tac >> qpat_x_assum `vrel _ _ _ _ _ _` (fn th => assume_tac th >> strip_assume_tac (REWRITE_RULE [vrel_def] th)) >>
+  `rx t' A0 = rx t A0 /\ rx t' A1 = rx t A1 /\ rx t' A3 = rx t A3` by (rpt conj_tac >> qpat_x_assum `!r. r <> S1 /\ _ ==> _` irule >> simp []) >>
   `!x. ~in_rng (rx t A0) 56 x ==> t'.mem x = t.mem x` by
      (rpt strip_tac >> qpat_x_assum `!x. (!j. _) ==> _` irule >> rpt strip_tac >>
       `in_rng (rx t A0) 56 (rx t A0 + 12w + n2w j)` by (irule cb_byte >> simp []) >> metis_tac []) >>
@@ -902,6 +927,17 @@ Proof
   `!j i. j < 16 /\ i < 8 ==> t'.mem (blk t + n2w (8 * j + i)) = t.mem (blk t + n2w (8 * j + i))` by
      (rpt strip_tac >> qpat_x_assum `!x. ~in_rng _ 56 x ==> _` irule >>
       `in_rng (blk t) 128 (blk t + n2w (8 * j + i))` by (irule slot_in >> simp []) >> metis_tac []) >>
+  `!r. kr r ==> rx t' r = FST kp r` by
+     (rpt strip_tac >> `rx t' r = rx t r` by (qpat_x_assum `!r. r <> S1 /\ _ ==> _` irule >>
+        qpat_x_assum `kr _` (strip_assume_tac o REWRITE_RULE [kr_def]) >> simp []) >> simp []) >>
+  `!c. kc c ==> rd_mem t'.mem (rx t' A0 + n2w c) 4 = SND kp c` by
+     (rpt strip_tac >>
+      `rd_mem t.mem (rx t A0 + n2w c) 4 = SND kp c` by (qpat_x_assum `!c. kc c ==> _` irule >> asm_rewrite_tac []) >>
+      `c + 4 <= 56 /\ (c <= 8 \/ 16 <= c)` by (fs [kc_def] >> decide_tac) >>
+      qpat_x_assum `_ = SND kp c` (SUBST1_TAC o SYM) >> qpat_x_assum `rx t' A0 = _` SUBST1_TAC >>
+      irule rd_mem_frame >> rpt strip_tac >> qpat_x_assum `!x. (!j. _) ==> _` irule >> rpt strip_tac >>
+      `c + k < 4294967296 /\ 12 + j < 4294967296` by simp [] >>
+      fs [add_n2w_assoc, wordsTheory.WORD_EQ_ADD_LCANCEL, wordsTheory.n2w_11]) >>
   rewrite_tac [vrel_def] >> asm_rewrite_tac [] >> simp [] >> rpt conj_tac
   >- (rpt strip_tac >> `pr_ok (vp j) /\ ~fixed (FST (vp j)) /\ ~fixed (SND (vp j))` by fs [vp_ok_def] >>
       qpat_x_assum `!j. j < 8 ==> holds _ _ _` (qspec_then `j` mp_tac) >> Cases_on `vp j` >> fs [holds_def, pr_ok_def, fixed_def])
@@ -933,13 +969,13 @@ QED
 (* NCharge: the fuel the block needs, from a2 and the word at a0 + 12. Out of fuel, the code leaves at the jal's target with the state
    as it was. *)
 Theorem charge_ins_correct:
-  vrel vp R p s (C, t) /\ 0 < n /\ n < 2048 /\ code_at t.mem t.pc (charge_code n d) /\ code_in R t.pc 8 /\ zone t.pc 32 /\
+  vrel vp kp R p s (C, t) /\ 0 < n /\ n < 2048 /\ code_at t.mem t.pc (charge_code n d) /\ code_in R t.pc 8 /\ zone t.pc 32 /\
   side t.pc (jal_tgt (t.pc + 16w) d) /\ (1 >< 0) (jal_tgt (t.pc + 16w) d) = (0w : word2) ==>
   ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
-    if s.fuel < n then vrel vp R p s (C', t') /\ t'.pc = jal_tgt (t.pc + 16w) d
-    else vrel vp R p (s with fuel := s.fuel - n) (C', t') /\ t'.pc = t.pc + 32w
+    if s.fuel < n then vrel vp kp R p s (C', t') /\ t'.pc = jal_tgt (t.pc + 16w) d
+    else vrel vp kp R p (s with fuel := s.fuel - n) (C', t') /\ t'.pc = t.pc + 32w
 Proof
-  strip_tac >> qpat_assum `vrel _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [vrel_def]) >>
+  strip_tac >> qpat_assum `vrel _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [vrel_def]) >>
   `naturally_aligned (rx t A0 + 12w) 4 /\ nov (rx t A0) 12w` by (irule cb_fuel_ok >> fs [blk_ok_def]) >>
   `!j. j < 4 ==> ~R (rx t A0 + 12w + n2w j)` by
      (rpt strip_tac >> `in_rng (rx t A0) 56 (rx t A0 + n2w 12 + n2w j)` by (irule cb_byte >> simp []) >> metis_tac []) >>
@@ -1009,16 +1045,16 @@ Definition ins_code_def:
 End
 
 Definition ins_post_def:
-  ins_post fo host R vp p s w ops i C t e hc <=>
+  ins_post fo host R vp kp p s w ops i C t e hc <=>
     ?C' t'. crun (C, t) (C', t') /\ (!x. R x ==> t'.mem x = t.mem x) /\
-      ((?s1. nops_eval fo host p ops s (w : 'w) = (INL s1, w) /\ vrel vp R p s1 (C', t') /\ t'.pc = e) \/
-       (nops_eval fo host p ops s w = (INR (stop s i (Trapped MemFault)), w) /\ vrel vp R p s (C', t') /\ t'.pc = hc))
+      ((?s1. nops_eval fo host p ops s (w : 'w) = (INL s1, w) /\ vrel vp kp R p s1 (C', t') /\ t'.pc = e) \/
+       (nops_eval fo host p ops s w = (INR (stop s i (Trapped MemFault)), w) /\ vrel vp kp R p s (C', t') /\ t'.pc = hc))
 End
 
 Theorem straight_post[local]:
   lseq R C is t = SOME t' /\ EVERY flows is /\ code_at t.mem t.pc is /\ code_in R t.pc (LENGTH is) /\ zone t.pc (4 * LENGTH is) /\
-  vrel vp R p s1 (FOLDL l3_upd C is, t') /\ nops_eval fo host p ops s w = (INL s1, w) ==>
-  ins_post fo host R vp p s w ops i C t (t.pc + n2w (4 * LENGTH is)) hc
+  vrel vp kp R p s1 (FOLDL l3_upd C is, t') /\ nops_eval fo host p ops s w = (INL s1, w) ==>
+  ins_post fo host R vp kp p s w ops i C t (t.pc + n2w (4 * LENGTH is)) hc
 Proof
   strip_tac >> `pc_ok t.pc (LENGTH is)` by (irule zone_pc_ok >> simp []) >>
   `crun (C, t) (FOLDL l3_upd C is, t') /\ t'.pc = t.pc + n2w (4 * LENGTH is) /\ !a. R a ==> t'.mem a = t.mem a` by
@@ -1055,10 +1091,10 @@ Proof
 QED
 
 Theorem load_post[local]:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Load wd a b iv)) /\
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Load wd a b iv)) /\
   code_in R t.pc (LENGTH (ins_code vp g i (Load wd a b iv))) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i (Load wd a b iv)) <= g /\
   g < 2 ** 18 ==>
-  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] i C t
+  ins_post fo host R vp kp p s w [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] i C t
     (t.pc + n2w (4 * LENGTH (ins_code vp g i (Load wd a b iv)))) (t.pc + n2w (4 * g))
 Proof
   simp_tac (srw_ss()) [ins_code_def, LET_THM] >> strip_tac >>
@@ -1077,10 +1113,10 @@ Proof
 QED
 
 Theorem store_post[local]:
-  vrel vp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Store wd a b iv)) /\
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i (Store wd a b iv)) /\
   code_in R t.pc (LENGTH (ins_code vp g i (Store wd a b iv))) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i (Store wd a b iv)) <= g /\
   g < 2 ** 18 ==>
-  ins_post fo host R vp p s w [NCheck b iv (width_bytes wd) i; NStore wd a b iv] i C t
+  ins_post fo host R vp kp p s w [NCheck b iv (width_bytes wd) i; NStore wd a b iv] i C t
     (t.pc + n2w (4 * LENGTH (ins_code vp g i (Store wd a b iv)))) (t.pc + n2w (4 * g))
 Proof
   simp_tac (srw_ss()) [ins_code_def, LET_THM] >> strip_tac >>
@@ -1099,15 +1135,15 @@ Proof
 QED
 
 Theorem lseq_post[local]:
-  !is s1. (?t'. lseq R C is t = SOME t' /\ vrel vp R p s1 (FOLDL l3_upd C is, t')) /\ EVERY flows is /\ code_at t.mem t.pc is /\
+  !is s1. (?t'. lseq R C is t = SOME t' /\ vrel vp kp R p s1 (FOLDL l3_upd C is, t')) /\ EVERY flows is /\ code_at t.mem t.pc is /\
   code_in R t.pc (LENGTH is) /\ zone t.pc (4 * LENGTH is) /\ nops_eval fo host p ops s w = (INL s1, w) ==>
-  ins_post fo host R vp p s w ops i C t (t.pc + n2w (4 * LENGTH is)) hc
+  ins_post fo host R vp kp p s w ops i C t (t.pc + n2w (4 * LENGTH is)) hc
 Proof
   rpt strip_tac >> irule straight_post >> asm_rewrite_tac [] >> qexistsl_tac [`s1`, `t'`] >> asm_rewrite_tac []
 QED
 
 Theorem nil_post[local]:
-  vrel vp R p s (C, t) /\ is = [] ==> ins_post fo host R vp p s w [] i C t (t.pc + n2w (4 * LENGTH is)) hc
+  vrel vp kp R p s (C, t) /\ is = [] ==> ins_post fo host R vp kp p s w [] i C t (t.pc + n2w (4 * LENGTH is)) hc
 Proof
   rw [ins_post_def, nops_eval_def] >> qexistsl_tac [`C`, `t`] >> simp []
 QED
@@ -1131,9 +1167,9 @@ QED
 
 (* Every instruction the backend translates, less its charge and its exit. g: the hand-over, g instructions from the code's start. *)
 Theorem ins_correct:
-  ok_ins n i ins /\ vrel vp R p s (C, t) /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i ins) /\
+  ok_ins n i ins /\ vrel vp kp R p s (C, t) /\ 8 <= p.mem_size /\ code_at t.mem t.pc (ins_code vp g i ins) /\
   code_in R t.pc (LENGTH (ins_code vp g i ins)) /\ zone t.pc (4 * g) /\ LENGTH (ins_code vp g i ins) <= g /\ g < 2 ** 18 ==>
-  ins_post fo host R vp p s w (FST (tr_instr i ins)) i C t (t.pc + n2w (4 * LENGTH (ins_code vp g i ins))) (t.pc + n2w (4 * g))
+  ins_post fo host R vp kp p s w (FST (tr_instr i ins)) i C t (t.pc + n2w (4 * LENGTH (ins_code vp g i ins))) (t.pc + n2w (4 * g))
 Proof
   strip_tac >> `zone t.pc (4 * LENGTH (ins_code vp g i ins))` by (irule zone_mono >> qexists_tac `4 * g` >> simp []) >>
   `vp_ok vp` by fs [vrel_def] >>
