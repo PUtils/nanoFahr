@@ -476,6 +476,36 @@ Proof
    qpat_x_assum `w2n _ = _` SUBST1_TAC >> metis_tac [LESS_EQ_TRANS])
 QED
 
+(* What the guard settles, from the registers r and memory m on entry: with the step 1 and i below n, the loop makes nt = n - i trips,
+   every access of each in bounds, and the bnz goes back after each but the last. *)
+Theorem guard_ok:
+  loop_ok (MAP (ins_at p) qs) l /\ r l.ls = 1w /\ r l.li <+ r l.ln /\ nt = w2n (r l.ln) - w2n (r l.li) /\
+  range_ok p r nt (checks l.lind [] (MAP (ins_at p) qs)) ==>
+  0 < nt /\ (!k. k < nt ==> trip_ok p qs (trips p qs k (r, m))) /\
+  (!k. 0 < k /\ k < nt ==> FST (trips p qs k (r, m)) l.lc <> 0w) /\ FST (trips p qs nt (r, m)) l.lc = 0w
+Proof
+  strip_tac >>
+  `w2n (r l.li) < w2n (r l.ln)` by fs [WORD_LO] >>
+  `!j. j <= nt ==> (r l.li + n2w j <+ r l.ln <=> j < nt)` by
+    (rpt strip_tac >> `w2n (r l.ln) < dimword (:64)` by simp [w2n_lt] >>
+     `w2n (r l.li + n2w j) = w2n (r l.li) + j` by
+       (irule w2n_add_n2w >> qpat_x_assum `w2n _ < dimword _` mp_tac >> qpat_x_assum `j <= nt` mp_tac >>
+        qpat_x_assum `nt = _` SUBST1_TAC >> simp []) >>
+     simp [WORD_LO]) >>
+  `!k. FST (trips p qs (SUC k) (r, m)) l.lc = if r l.li + n2w (SUC k) <+ r l.ln then 1w else 0w` by
+    (gen_tac >> drule trips_test >> disch_then (qspecl_then [`k`, `(r, m)`] mp_tac) >> simp []) >>
+  rpt conj_tac
+  >- simp []
+  >- (rpt strip_tac >> rewrite_tac [trip_ok_okl] >> irule okl_split >> rpt strip_tac >>
+      irule guard_access >> simp [] >> metis_tac [])
+  >- (rpt strip_tac >> Cases_on `k` >- fs [] >> rename1 `SUC j < nt` >>
+      `r l.li + n2w (SUC j) <+ r l.ln` by (qpat_x_assum `!j. j <= nt ==> _` (qspec_then `SUC j` mp_tac) >> simp []) >>
+      qpat_x_assum `!k. FST _ l.lc = _` (qspec_then `j` mp_tac) >> fs [])
+  >> `~(r l.li + n2w nt <+ r l.ln)` by (qpat_x_assum `!j. j <= nt ==> _` (qspec_then `nt` mp_tac) >> simp []) >>
+     `SUC (nt - 1) = nt` by simp [] >>
+     qpat_x_assum `!k. FST _ l.lc = _` (qspec_then `nt - 1` mp_tac) >> asm_rewrite_tac [] >> fs []
+QED
+
 (* The guard: with the step 1, i below n, the fuel for the n - i trips, and every access in bounds over them, the loop's
    n - i trips are their effects alone. *)
 Theorem guard_run:
@@ -487,25 +517,6 @@ Theorem guard_run:
                fuel := s.fuel - nt * trip_cost p qs ; pc := LAST qs + 1 |>, w)
 Proof
   strip_tac >>
-  `w2n (s.regs l.li) < w2n (s.regs l.ln)` by fs [WORD_LO] >>
-  `!j. j <= nt ==> (s.regs l.li + n2w j <+ s.regs l.ln <=> j < nt)` by
-    (rpt strip_tac >> `w2n (s.regs l.ln) < dimword (:64)` by simp [w2n_lt] >>
-     `w2n (s.regs l.li + n2w j) = w2n (s.regs l.li) + j` by
-       (irule w2n_add_n2w >> qpat_x_assum `w2n _ < dimword _` mp_tac >> qpat_x_assum `j <= nt` mp_tac >>
-        qpat_x_assum `nt = _` SUBST1_TAC >> simp []) >>
-     simp [WORD_LO]) >>
-  `!k. FST (trips p qs (SUC k) (s.regs, s.mem)) c =
-       if s.regs l.li + n2w (SUC k) <+ s.regs l.ln then 1w else 0w` by
-    (gen_tac >> drule trips_test >> disch_then (qspecl_then [`k`, `(s.regs, s.mem)`] mp_tac) >> simp []) >>
-  qspecl_then [`nt`, `s`, `w`] mp_tac loop_run >> impl_tac >- (
-    rpt conj_tac >> TRY (simp [] >> NO_TAC)
-    >- (rpt strip_tac >> rewrite_tac [trip_ok_okl] >> irule okl_split >> rpt strip_tac >>
-        irule guard_access >> simp [] >> metis_tac [])
-    >- (rpt strip_tac >> Cases_on `k` >- fs [] >> rename1 `SUC m < nt` >>
-        `s.regs l.li + n2w (SUC m) <+ s.regs l.ln` by (qpat_x_assum `!j. j <= nt ==> _` (qspec_then `SUC m` mp_tac) >> simp []) >>
-        qpat_x_assum `!k. FST _ c = _` (qspec_then `m` mp_tac) >> fs [])
-    >> `~(s.regs l.li + n2w nt <+ s.regs l.ln)` by (qpat_x_assum `!j. j <= nt ==> _` (qspec_then `nt` mp_tac) >> simp []) >>
-       `SUC (nt - 1) = nt` by simp [] >>
-       qpat_x_assum `!k. FST _ c = _` (qspec_then `nt - 1` mp_tac) >> asm_rewrite_tac [] >> fs []) >>
-  simp []
+  mp_tac (Q.INST [`r` |-> `s.regs`, `m` |-> `s.mem`] guard_ok) >> impl_tac >- simp [] >> strip_tac >>
+  irule loop_run >> rfs [] >> metis_tac []
 QED
