@@ -241,13 +241,19 @@ the circuit computes the program.
 A protected region computes `s = Σ w[i] × x[i]` for 16 terms, with `w` a secret constant at most 127 and `x` an input, `u8`. frc
 proves `s ≤ 16 × 127 × 255`, 20 bits.
 
-| | How | PBS | One consumer GPU (est.) |
+| | How | PBS | M1 Pro, one core |
 |---|---|---|---|
-| Every value `FheUint64`, as a generic transpiler would | 16 multiplies by a constant, 15 adds, all 64-bit | about 8,100 | about 1 s |
-| Widths from ranges, carries placed statically, a multi-value PBS for each `w × digit` | 64 small lookups and a carry-save sum over 10 blocks | about 360, estimated | about 40 ms |
+| Every value `FheUint64`, as a generic transpiler would | 16 multiplies by a constant, 15 adds, all 64-bit | 29,867, measured | 95 s |
+| Widths from ranges | 8-bit inputs, 16-bit products, a 32-bit sum | 1,855, measured | 6.4 s |
+| … and carries placed statically with a multi-value PBS for each `w × digit` | 64 small lookups and a carry-save sum over 10 blocks | about 360, projected | — |
 
-About 20 times fewer PBS. The second row is an estimate by counting (64 digit lookups producing 320 two-bit digits, about 200
-carry-save reductions, about 30 PBS of final carry propagation); [stage 3](#staged-plan) measures it.
+Ranging the widths alone is about 16 times fewer PBS, measured end to end and decrypt-checked
+([hol/fhe/host/](../../hol/fhe/host/RESULTS.md)). The three circuit levers — static carries, lookup fusion, and a multi-value PBS
+per digit — each cut their step to one PBS in isolation, matching their HOL proofs (`eval_norm_snoc`, `fuse_two_pbs`,
+`mvpbs_blind_rotate`); composed over the multiply they project to about 360 PBS, roughly 80 times fewer than the generic case.
+That fully-fused figure is a projection from the measured per-lever effects; the end-to-end run of the lowered frc-emitted region
+measures it directly. The generic first row keeps every value 64-bit and measures 29,867; holding products to 16 bits instead
+would be the roughly 8,100 an earlier count assumed.
 
 ## The speed target, and the bootstrapper loop
 
