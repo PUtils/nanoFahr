@@ -424,8 +424,8 @@ Each stage ends in something measured or proved. The heavy, measured work (stage
 
 ## Decisions
 
-Fahr-family syntax and semantics are the project's call; the language rows here are proposals. Decisions 1, 3, 5 and 6 are settled
-(marked **Decided** below); 2, 4 and 7 are open.
+Fahr-family syntax and semantics are the project's call; the language rows here are proposals. Decisions 1, 3, 5, 6 and 7 are settled
+(marked **Decided** below); 2 and 4 are open.
 
 1. **The revealing boundary.** **Decided: reveal only through the `reverse{}`-hardened decrypter.** The alternatives — a trusted
    enclave where one exists (Mac has none programmable) or obfuscation for a secret core (toy scale today) — are not taken. This
@@ -461,9 +461,17 @@ Fahr-family syntax and semantics are the project's call; the language rows here 
    The last two are already stage-8 speed items ([lookup fusion, multi-value PBS](#the-speed-target-and-the-bootstrapper-loop)); the
    measured 64-bit multiply at 1772 PBS ([hol/fhe/host/](../../hol/fhe/host/RESULTS.md)) is the cliff they attack. None touches
    correctness or obliviousness — the proofs (`lower_correct`, `lower_oblivious`) are over the plaintext circuit, and sharing or
-   vectorizing the work computes the same circuit — but each adds noise the stage-5 plan must carry. The decision is whether the
-   host interface and the obliviousness theorem account for all three from the first, so the lazy host (decision 4) can use them
-   freely, or whether they are bolted on after the scalar host works.
+   vectorizing the work computes the same circuit — but each adds noise the stage-5 plan must carry.
+
+   **Decided: bolt on after the scalar host, as lemmas.** The circuit stays scalar; each lever attaches as a
+   semantics-preserving lemma that computes the same scalar circuit — packing as N lifted copies (noise stays per-ciphertext, so
+   packing only simplifies the accounting), multi-value PBS as `k` bootstraps sharing one blind-rotate with scalar as `k = 1` — so
+   the lazy host (decision 4) batches them freely by composition, with no pre-generalized interface. Two things are stated from the
+   start, both cheap: the obliviousness side-condition that a lowering is a function of the public program only, which
+   `lower_oblivious` already supplies through `run_trace_const`, and the per-ciphertext noise accounting, already in force.
+   VM-level SIMD over the bootstrap math is not part of this decision — it speeds the bootstrapper-in-Fahr loop below the gate and
+   is a stage-8 backend item. A single unified vector circuit (scalar as width-1) is not taken: it would reopen every proved scalar
+   theorem, and if packing ever becomes the dominant workload it is the BGV/BFV batch mode of the Later row.
 
 ## Not established
 
