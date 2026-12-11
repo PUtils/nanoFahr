@@ -374,8 +374,8 @@ the web runtime, all speak it. Frames are presented from GPU buffers and never c
 FahrGPU gives the same bits everywhere, and GPU APIs do not promise that. The SPIR-V and WGSL specifications allow division to be
 2.5 ULP off and square root to be approximate, let subnormals be flushed to zero, let `a * b + c` be fused into one rounding, and leave
 some integer cases undefined. So the translator writes out what the hardware does not guarantee. Each row is a cost a kernel pays on
-a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; outside SPIR-V's and
-HLSL's addition, subtraction and multiplication they are integer code instead:
+a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; outside SPIR-V's, HLSL's
+and MSL's addition, subtraction and multiplication they are integer code instead:
 
 | What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
 |---|---|---|---|
@@ -422,15 +422,30 @@ flushes subnormals, which the ranges keep out, and `precise` forbids fusing. Aga
 | `a = y / (a + y)`, `a = sqrt(a + y)` | 1.2 to 1.3 times faster | 1.2 times faster |
 
 Division and square root stay integer code, so only their addition gains. Operands outside the ranges cost what the integer code
-does. A prototype on Metal (fast and fused math off, `precise::sqrt`) gave the same bits for all five operations. MSL and WGSL
-stay integer code, because their specifications promise less:
+does. A prototype on Metal (fast and fused math off, `precise::sqrt`) gave the same bits for all five operations.
+
+The MSL backend does the same with `fadd`, `fsub` and `fmul`, each a float operation between `as_type` reinterpretations, under
+`#pragma METAL fp math_mode(safe)` and `#pragma METAL fp contract(off)`. MSL promises the three correctly rounded, but to nearest even
+or toward zero at the device's choice, with no way to ask which (MSL 4.1, 8.2), so gpuMsl's model reads them as rounded to nearest
+even, and the host uses them only on a device whose rounding probe finds it, the integer code elsewhere
+([gpu-testing.md](gpu-testing.md#what-has-run)). Against the integer code, both printed by HOL, on this Mac's
+GPU (Apple M1 Pro) through Metal, two runs of 5,000 iterations in 32,768 threads:
+
+| Loop | Through Metal |
+|---|---|
+| `a = a + y` | 2.3 to 3.6 times faster |
+| `a = a * x` | 4.3 to 5.5 times faster |
+| `a = a * x + y` | 3.7 to 4.7 times faster |
+| `a = y / (a + y)`, `a = sqrt(a + y)` | 1.2 to 1.3 times faster |
+
+`test/float_bench.py` runs these loops. WGSL stays integer code, because its specification promises less:
 
 | Target | Add, subtract, multiply | Divide, square root |
 |---|---|---|
 | SPIR-V for Vulkan | **Used:** nearest even with `RoundingModeRTE`, which a device may lack, and `NoContraction` against fusing | Not exact: 2.5 ULP for division |
 | HLSL on D3D | **Used:** nearest even, in the D3D11.3 functional specification (3.1), with subnormals flushed, and `precise` against fusing | Not exact |
 | WGSL | Rounded up or down, and an implementation may fuse, with no way to forbid it (WGSL 15.7) | Not exact |
-| MSL | Correctly rounded, but to nearest even or toward zero, at the implementation's choice (MSL 4.1, 8.2); fusing can be turned off | Correctly rounded with fast math off, in the same rounding mode |
+| MSL | **Used:** correctly rounded, to nearest even or toward zero at the device's choice (MSL 4.1, 8.2), so only where a probe finds nearest even; `math_mode(safe)` and `fp contract(off)` against fusing | Correctly rounded with fast math off, in the same rounding mode |
 
 The exactness is not optional: a backend that skipped any row
 would give a different frame on a different card, which is what the design exists to rule out.

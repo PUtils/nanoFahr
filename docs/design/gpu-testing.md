@@ -15,9 +15,9 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
   random kernels with float operations among the integer ones (`--floats --count 60 --seed 7`). The expected values are numpy's.
 - **fahrdraw's** two rendering kernels, on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`).
 
-The SPIR-V modules and the HLSL kernels use the GPU's own float addition, subtraction and multiplication where their result is
-exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. MSL and WGSL use the integer
-code throughout.
+The SPIR-V modules and the HLSL and MSL kernels use the GPU's own float addition, subtraction and multiplication where their result
+is exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. WGSL uses the integer code
+throughout.
 
 | Backend | Through | Integer kernels | Float operations | fahrdraw's kernels |
 |---|---|---|---|---|
@@ -71,8 +71,17 @@ every conformant Vulkan driver that accepts the module:
   device that promises `shaderRoundingModeRTEFloat32`. `test/vk_run.c` enables `VK_KHR_shader_float_controls`, prints the promise,
   and refuses such a module on a device without it rather than running it. lavapipe, KosmicKrisp and MoltenVK all promise it.
 
-MSL and WGSL use the integer code for every float operation. HLSL relies on Direct3D's rules instead: the three operations rounded to
+WGSL uses the integer code for every float operation. HLSL relies on Direct3D's rules instead: the three operations rounded to
 nearest even, subnormals flushed (kept out by the same ranges), and `precise` against fusing.
+
+**What the MSL kernels ask of a device.** MSL 4.1 lets a device flush subnormals (8.1), which the ranges keep out, and fusing and
+unsafe float optimizations are turned off in the source, by `#pragma METAL fp math_mode(safe)` and `#pragma METAL fp contract(off)`
+(1.6.3). The rounding cannot be pinned the same way: addition, subtraction and multiplication are correctly rounded (Table 8.2), but
+to nearest even or toward zero, whichever the device supports (8.2), and Metal has no way to ask which. So `test/metal_run.swift`
+first runs a probe, 13 additions, subtractions and multiplications printed as the kernels print them, on pairs whose results round
+differently to nearest even and toward zero, ties among them, and refuses any kernel that calls `fadd`, `fsub` or `fmul` on a device
+where a result differs from nearest even. This Mac's GPU (Apple M1 Pro) rounds to nearest even. The host is to run the same probe
+before it uses an MSL module with the hardware's floats, and the integer-only module otherwise.
 
 **NVIDIA on Kaggle.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04) and CUDA,
 but not its user-space graphics driver. `test/kaggle_nvidia.py` takes that driver from NVIDIA's installer of the same version,

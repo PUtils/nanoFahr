@@ -1,6 +1,7 @@
 """Kernels as a HOL script that runs the proved lowering and a backend's printer or encoder on each and writes its code to a file.
 Run it with hol in hol/gpu/backend, after the theories are built: hol < FILE. Test code only."""
 import json
+import os
 
 UN = ['INeg', 'INot', 'FNeg', 'FAbs', 'FSqrt', 'FToI', 'FToU', 'IToF', 'UToF']
 BIN = ['IAdd', 'ISub', 'IMul', 'UDiv', 'SDiv', 'URem', 'SRem', 'IAnd', 'IOr', 'IXor', 'IShl', 'UShr', 'SShr',
@@ -55,11 +56,16 @@ fun go out path q =
 '''
 
 
+# The targets that get the GPU's own float add, sub and mul where exact (lower_kh T); FAHRGPU_INT=1 gives every target the integer
+# code, to compare.
+HW = () if os.environ.get('FAHRGPU_INT') else ('spirv', 'hlsl', 'metal')
+
+
 def script(target, tests):
     out = [HEAD]
     for path, t in tests:
         nh = len(t['handles'])
         out.append('val _ = go %s %s `case lower_kh %s <| body := %s ; shared := %d |> %d of NONE => NONE | SOME lk => %s`;\n' % (
-            'words' if target == 'spirv' else 'text', json.dumps(path), 'T' if target in ('spirv', 'hlsl') else 'F', stmt(t['body']), t['wsize'], nh,
+            'words' if target == 'spirv' else 'text', json.dumps(path), 'T' if target in HW else 'F', stmt(t['body']), t['wsize'], nh,
             CODE[target](nh, t['gs'])))
     return ''.join(out)

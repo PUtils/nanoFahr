@@ -2,7 +2,8 @@
 
 Every value is a uint; signed operations read it with as_type<int>. Buffer b is `device uint* b<b>` at [[buffer(b)]]; one more
 buffer, `info`, holds the buffers' lengths and then the bounds. The workgroup memory is zeroed at entry, then a barrier (always, so
-every kernel starts the same way), since MSL leaves threadgroup memory undefined. Registers and counters are locals set to 0."""
+every kernel starts the same way), since MSL leaves threadgroup memory undefined. Registers and counters are locals set to 0.
+LFAdd, LFSub and LFMul call fadd, fsub and fmul, which compute in float under `fp math_mode(safe)` and `fp contract(off)`."""
 
 U = {'LNeg': '-', 'LNot': '~'}
 BINS = {'LAdd': '+', 'LSub': '-', 'LMul': '*', 'LAnd': '&', 'LOr': '|', 'LXor': '^', 'LShl': '<<', 'LShrU': '>>',
@@ -10,6 +11,12 @@ BINS = {'LAdd': '+', 'LSub': '-', 'LMul': '*', 'LAnd': '&', 'LOr': '|', 'LXor': 
 SIGNED = {'LShrS': '>>', 'LDivS': '/', 'LRemS': '%'}
 CMP = {'LEq': '==', 'LNe': '!=', 'LLtU': '<', 'LLeU': '<='}
 SCMP = {'LLtS': '<', 'LLeS': '<='}
+FOP = {'LFAdd': 'fadd', 'LFSub': 'fsub', 'LFMul': 'fmul'}
+HEAD = ('#include <metal_stdlib>\nusing namespace metal;\n\n'
+        '#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(off)\n'
+        'static uint fadd(uint a, uint b) { float r = as_type<float>(a) + as_type<float>(b); return as_type<uint>(r); }\n'
+        'static uint fsub(uint a, uint b) { float r = as_type<float>(a) - as_type<float>(b); return as_type<uint>(r); }\n'
+        'static uint fmul(uint a, uint b) { float r = as_type<float>(a) * as_type<float>(b); return as_type<uint>(r); }\n\n')
 AOP = ['atomic_fetch_add_explicit', 'atomic_fetch_min_explicit', 'atomic_fetch_max_explicit', 'atomic_fetch_min_explicit',
        'atomic_fetch_max_explicit', 'atomic_fetch_and_explicit', 'atomic_fetch_or_explicit', 'atomic_fetch_xor_explicit']
 SIGNED_AOP = {3, 4}
@@ -31,6 +38,7 @@ def exp(e, nh):
     if t == 'LUn': return '(%s%s)' % (U[e[1]], exp(e[2], nh))
     if t == 'LSel': return 'select(%s, %s, %s != 0u)' % (exp(e[3], nh), exp(e[2], nh), exp(e[1], nh))
     op, x, y = e[1], exp(e[2], nh), exp(e[3], nh)
+    if op in FOP: return '%s(%s, %s)' % (FOP[op], x, y)
     if op in BINS: return '(%s %s %s)' % (x, BINS[op], y)
     if op in SIGNED: return 'as_type<uint>(%s %s %s)' % (si(x), SIGNED[op], si(y))
     if op in CMP: return 'uint(%s %s %s)' % (x, CMP[op], y)
@@ -77,7 +85,7 @@ def kernel(lk, nh, name='fahr'):
     body, shared = lk
     vs = sorted(nvars(body, set()))
     args = ''.join('    device uint* b%d [[buffer(%d)]],\n' % (b, b) for b in range(nh))
-    out = '#include <metal_stdlib>\nusing namespace metal;\n\n'
+    out = HEAD
     out += 'kernel void %s(\n%s    constant uint* info [[buffer(%d)]],\n' % (name, args, nh)
     out += ('    uint lid [[thread_position_in_threadgroup]], uint gid [[threadgroup_position_in_grid]],\n'
             '    uint gsz [[threads_per_threadgroup]], uint ngr [[threadgroups_per_grid]])\n{\n')

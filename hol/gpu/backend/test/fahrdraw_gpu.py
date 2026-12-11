@@ -37,7 +37,7 @@ tmp = tempfile.mkdtemp()
 
 def kfile(name, body, nh):
     p = os.path.join(a.code or tmp, '%s.%s' % (name, a.target))
-    if not a.code: write_kernel(a.target, p, lower.lower_k(body, 0, nh, a.target in ('spirv', 'hlsl')), nh)
+    if not a.code: write_kernel(a.target, p, lower.lower_k(body, 0, nh, a.target in holgen.HW), nh)
     return p
 
 
