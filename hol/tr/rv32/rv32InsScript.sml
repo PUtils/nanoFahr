@@ -166,7 +166,8 @@ End
 Theorem ld_correct:
   vrel vp kp R p s (C, t) /\ j < 16 /\ pr_ok q /\ opq (FST q) /\ opq (SND q) ==>
   ?t1. lseq R C (ld vp q j) t = SOME t1 /\ holds t1 (opr vp q j) (s.regs j) /\ same_vm t t1 /\
-       (!r. r <> FST q /\ r <> SND q /\ ~scratch r ==> rx t1 r = rx t r) /\ EVERY (\i. wreg i <> A0) (ld vp q j)
+       (!r. r <> FST q /\ r <> SND q /\ ~scratch r ==> rx t1 r = rx t r) /\ EVERY (\i. wreg i <> A0) (ld vp q j) /\
+       (!r. r <> FST q /\ r <> SND q /\ r <> S1 ==> rx t1 r = rx t r)
 Proof
   strip_tac >> `FST q <> A0 /\ SND q <> A0` by (fs [opq_def]) >>
   rewrite_tac [ld_def, opr_def] >> Cases_on `j < 8` >> asm_rewrite_tac [lseq_def]
@@ -466,6 +467,92 @@ Proof
       >- (rpt strip_tac >> drule_all ext_correct >> simp [])
       >> rpt gen_tac >> PairCases_on `d` >> PairCases_on `b'` >> Cases_on `f` >> simp [ext_code_def, mv_def, simple_def, wreg_def, pr_ok_def])
   >> simp []
+QED
+
+(* sel: the condition's mask into s4, then the two values into the two pairs, then the choice. The loads keep s4. *)
+Definition sel_ins_def:
+  sel_ins vp a b c e =
+    ld vp (28w, 29w) b ++ mask_code (opr vp (28w, 29w) b) ++ ld vp (28w, 29w) c ++ ld vp (30w, 31w) e ++
+    sel_code (opr vp (28w, 29w) a) (opr vp (28w, 29w) c) (opr vp (30w, 31w) e) ++ st vp a
+End
+
+Theorem mask_simple[local]:
+  pr_ok b ==> EVERY simple (mask_code b) /\ EVERY (\i. wreg i = S4) (mask_code b)
+Proof
+  PairCases_on `b` >> rw [mask_code_def, simple_def, wreg_def] >> fs [pr_ok_def]
+QED
+
+Theorem sel_simple[local]:
+  pr_ok d ==> EVERY simple (sel_code d c e) /\ EVERY (\i. wreg i = FST d \/ wreg i = SND d \/ scratch (wreg i)) (sel_code d c e)
+Proof
+  PairCases_on `c` >> PairCases_on `d` >> PairCases_on `e` >> rw [sel_code_def, simple_def, wreg_def, scratch_def] >> fs [pr_ok_def]
+QED
+
+Theorem sel_ins_correct:
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ c < 16 /\ e < 16 ==>
+  ?t'. lseq R C (sel_ins vp a b c e) t = SOME t' /\
+       vrel vp kp R p (set_r s a (if s.regs b <> 0w then s.regs c else s.regs e)) (FOLDL l3_upd C (sel_ins vp a b c e), t')
+Proof
+  strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
+  (* the condition *)
+  mp_tac (Q.INST [`j` |-> `b`, `q` |-> `(28w, 29w)`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >> strip_tac >>
+  rename1 `lseq R C (ld vp (28w,29w) b) t = SOME t1` >>
+  qabbrev_tac `C1 = FOLDL l3_upd C (ld vp (28w,29w) b)` >>
+  `A0 IN C1` by (qunabbrev_tac `C1` >> irule a0_upd >> simp []) >>
+  `vrel vp kp R p s (C1, t1)` by (irule vrel_same >> metis_tac []) >>
+  qabbrev_tac `B = opr vp (28w, 29w) b` >>
+  `pr_ok B` by (unabbrev_all_tac >> metis_tac [opr_ok]) >>
+  (* the mask *)
+  qspecl_then [`B`, `t1`, `s.regs b`] mp_tac (Q.GENL [`b`, `t`, `x`] mask_correct) >> impl_tac >- simp [] >> strip_tac >>
+  rename1 `rv32_seq (mask_code B) t1 = SOME t2` >>
+  `EVERY simple (mask_code B) /\ EVERY (\i. wreg i = S4) (mask_code B)` by metis_tac [mask_simple] >>
+  `lseq R C1 (mask_code B) t1 = SOME t2` by simp [lseq_simple] >>
+  qabbrev_tac `C2 = FOLDL l3_upd C1 (mask_code B)` >>
+  `A0 IN C2` by (qunabbrev_tac `C2` >> irule a0_upd >> simp [] >> irule listTheory.EVERY_MONOTONIC >>
+                 goal_assum (first_assum o mp_then Any mp_tac) >> rw [] >> fs []) >>
+  `vrel vp kp R p s (C2, t2)` by
+     (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C1`, `t1`] >> asm_rewrite_tac [same_vm_def] >> rpt strip_tac >>
+      qpat_x_assum `!r. r <> S4 ==> rx t2 r = _` irule >> CCONTR_TAC >> fs [scratch_def]) >>
+  (* the two values *)
+  mp_tac (Q.INST [`j` |-> `c`, `q` |-> `(28w, 29w)`, `C` |-> `C2`, `t` |-> `t2`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >>
+  strip_tac >> rename1 `lseq R C2 (ld vp (28w,29w) c) t2 = SOME t3` >>
+  qabbrev_tac `C3 = FOLDL l3_upd C2 (ld vp (28w,29w) c)` >>
+  `A0 IN C3` by (qunabbrev_tac `C3` >> irule a0_upd >> simp []) >>
+  `vrel vp kp R p s (C3, t3)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C2`, `t2`] >> simp []) >>
+  mp_tac (Q.INST [`j` |-> `e`, `q` |-> `(30w, 31w)`, `C` |-> `C3`, `t` |-> `t3`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >>
+  strip_tac >> rename1 `lseq R C3 (ld vp (30w,31w) e) t3 = SOME t4` >>
+  qabbrev_tac `C4 = FOLDL l3_upd C3 (ld vp (30w,31w) e)` >>
+  `A0 IN C4` by (qunabbrev_tac `C4` >> irule a0_upd >> simp []) >>
+  `vrel vp kp R p s (C4, t4)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C3`, `t3`] >> simp []) >>
+  `rx t4 S4 = rx t2 S4` by
+     (`rx t4 S4 = rx t3 S4` by (qpat_x_assum `!r. _ /\ _ /\ r <> S1 ==> rx t4 r = rx t3 r` irule >> simp []) >>
+      `rx t3 S4 = rx t2 S4` by (qpat_x_assum `!r. _ /\ _ /\ r <> S1 ==> rx t3 r = rx t2 r` irule >> simp []) >>
+      simp []) >>
+  `holds t4 (opr vp (28w,29w) c) (s.regs c)` by
+     (mp_tac (Q.INST [`d` |-> `opr vp (28w, 29w) c`, `e` |-> `(30w : word5, 31w : word5)`, `t` |-> `t3`, `t'` |-> `t4`, `x` |-> `s.regs c`] holds_keep) >>
+      impl_tac >- (simp [opr_dis] >> mp_tac (Q.INST [`j` |-> `c`, `q` |-> `(28w : word5, 29w : word5)`] opr_ok) >> simp []) >> simp []) >>
+  (* the choice *)
+  qabbrev_tac `D = opr vp (28w, 29w) a` >> qabbrev_tac `Cv = opr vp (28w, 29w) c` >> qabbrev_tac `E = opr vp (30w, 31w) e` >>
+  `pr_ok D /\ pr_ok Cv /\ pr_ok E /\ FST D <> A0 /\ SND D <> A0` by (unabbrev_all_tac >> metis_tac [opr_ok]) >>
+  `apart D Cv /\ apart D E` by (unabbrev_all_tac >> metis_tac [opr_apart]) >>
+  qspecl_then [`D`, `Cv`, `E`, `t4`, `s.regs c`, `s.regs e`] mp_tac (Q.GENL [`d`, `c`, `e`, `t`, `y`, `z`] sel_correct) >>
+  impl_tac >- (asm_rewrite_tac [] >> rw []) >> strip_tac >> rename1 `rv32_seq (sel_code D Cv E) t4 = SOME t5` >>
+  `EVERY simple (sel_code D Cv E) /\ EVERY (\i. wreg i = FST D \/ wreg i = SND D \/ scratch (wreg i)) (sel_code D Cv E)` by
+     metis_tac [sel_simple] >>
+  `lseq R C4 (sel_code D Cv E) t4 = SOME t5` by simp [lseq_simple] >>
+  qabbrev_tac `C5 = FOLDL l3_upd C4 (sel_code D Cv E)` >>
+  `A0 IN C5` by (qunabbrev_tac `C5` >> irule a0_upd >> simp [] >> irule listTheory.EVERY_MONOTONIC >>
+                 goal_assum (first_assum o mp_then Any mp_tac) >> rw [] >> fs [scratch_def]) >>
+  `(if rx t4 S4 = 0w then s.regs e else s.regs c) = (if s.regs b <> 0w then s.regs c else s.regs e)` by (rw [] >> fs []) >>
+  qspecl_then [`C4`, `t4`, `t5`, `C5`, `if s.regs b <> 0w then s.regs c else s.regs e`] mp_tac
+    (Q.GENL [`C`, `t`, `t'`, `C'`, `v`] wb_correct) >>
+  impl_tac >- (unabbrev_all_tac >> fs []) >> strip_tac >> qexists_tac `t''` >>
+  `FOLDL l3_upd C (sel_ins vp a b c e) = FOLDL l3_upd C5 (st vp a)` by
+     (unabbrev_all_tac >> simp [sel_ins_def, rich_listTheory.FOLDL_APPEND]) >>
+  asm_rewrite_tac [] >>
+  qpat_x_assum `lseq R C4 _ _ = _` mp_tac >> qpat_x_assum `lseq R C3 _ _ = _` mp_tac >> qpat_x_assum `lseq R C2 _ _ = _` mp_tac >>
+  qpat_x_assum `lseq R C1 _ _ = _` mp_tac >> qpat_x_assum `lseq R C _ _ = _` mp_tac >> qpat_x_assum `lseq R C5 _ _ = _` mp_tac >>
+  unabbrev_all_tac >> simp [sel_ins_def, lseq_append, rich_listTheory.FOLDL_APPEND]
 QED
 
 Theorem li_ins_correct:
@@ -1014,6 +1101,7 @@ Definition ok_ins_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_body f <> NONE
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Load wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
@@ -1036,6 +1124,7 @@ Definition ins_code_def:
     | Mov a b => un_ins mov_code vp a b
     | Ext f a b => un_ins (ext_code f) vp a b
     | Alu f a b c => alu_ins (THE (alu_body f)) vp a b c
+    | Sel a b c d => sel_ins vp a b c d
     | Load wd a b iv =>
         let m = LENGTH (acc_pre vp b iv) in load_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
     | Store wd a b iv =>
@@ -1075,6 +1164,14 @@ Theorem ins_flows[local]:
 Proof
   rw [li_ins_def, un_ins_def, alu_ins_def, st_a0, ld_flows, plain_flows, codes_plain] >>
   irule simple_flows >> `pr_ok (opr vp (28w, 29w) a)` by metis_tac [opr_ok] >> metis_tac [alu_body_simple]
+QED
+
+Theorem sel_flows[local]:
+  vp_ok vp /\ a < 16 /\ b < 16 ==> EVERY flows (sel_ins vp a b c e)
+Proof
+  rw [sel_ins_def, st_a0, ld_flows] >> irule simple_flows
+  >- (`pr_ok (opr vp (28w, 29w) b)` by metis_tac [opr_ok] >> metis_tac [mask_simple])
+  >> `pr_ok (opr vp (28w, 29w) a)` by metis_tac [opr_ok] >> metis_tac [sel_simple]
 QED
 
 Theorem jal_at[local]:
@@ -1151,6 +1248,7 @@ QED
 Theorem tr_ops_thm[local]:
   FST (tr_instr i (Li a iv)) = [NLi a iv] /\ FST (tr_instr i (Mov a b)) = [NMov a b] /\
   FST (tr_instr i (Ext f a b)) = [NExt f a b] /\ FST (tr_instr i (Alu g a b d)) = [NAlu g a b d] /\
+  FST (tr_instr i (Sel a b c d)) = [NSel a b c d] /\
   FST (tr_instr i (Load wd a b iv)) = [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] /\
   FST (tr_instr i (Store wd a b iv)) = [NCheck b iv (width_bytes wd) i; NStore wd a b iv] /\
   FST (tr_instr i (Jal a u)) = [NSetReg a (n2w (i + 1))] /\
@@ -1191,6 +1289,10 @@ Proof
       `EVERY flows (alu_ins body vp aa bb cc)` by metis_tac [ins_flows] >>
       irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>
       irule alu_ins_correct >> asm_rewrite_tac [])
+  >~ [`Sel a b c d`]
+  >- (`EVERY flows (sel_ins vp a b c d)` by metis_tac [sel_flows] >>
+      irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>
+      irule sel_ins_correct >> asm_rewrite_tac [])
   >~ [`Jal a u`]
   >- (irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def, ins_flows] >>
       irule setreg_ins_correct >> fs [])

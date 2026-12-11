@@ -217,7 +217,11 @@ In `hol/tr/rv32/`, B's layers:
    instance's memory and the code apart. An operation reads a spilled source into t3, t4 or t5, t6 first, and builds a spilled
    result in t3, t4, then stores it (`alu_ins`, `un_ins`, `li_ins`). `alu_ins_correct`, `mov_ins_correct`, `ext_ins_correct` and
    `li_ins_correct`: from a state in `vrel`, the code ends in `vrel` with the register set as `nop_eval` sets it;
-   `setreg_ins_correct` is Jal's `NSetReg`. A load or a store builds its address in t5, t6 (`acc_pre`), checks it with
+   `setreg_ins_correct` is Jal's `NSetReg`. `sel_ins_correct` is `NSel`, without a branch: the condition's
+   halves or'ed and turned into a mask of all ones or all zeros in s4 (`mask_code`), then each half of the result is the else
+   value's with the bits where the then value differs flipped under the mask (`sel_code`). Each half of the result is written only
+   after the same half of both values is read, so the destination may be any of the sources; the loads of spilled values leave s4
+   as it is. A load or a store builds its address in t5, t6 (`acc_pre`), checks it with
    `bounds_code`, whose two exits both go to the instruction's hand-over, and then goes a byte at a time.
    `load_ins_correct` and `store_ins_correct` are stated over runs of the machine (`crun`), for code in a `zone` (aligned, on one
    side of 2^31, clear of 0x7FFFFFFC): in bounds, the run ends after the code in `vrel` for the state `nop_eval` gives; out of

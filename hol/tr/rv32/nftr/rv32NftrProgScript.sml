@@ -68,6 +68,8 @@ val res = translate mov_code_def;
 val res = translate ext_code_def;
 val res = translate li_code_ml;
 val res = translate ea_code_def;
+val res = translate mask_code_def;
+val res = translate sel_code_def;
 
 (* Memory. *)
 val res = translate li32_code_ml;
@@ -100,6 +102,7 @@ val res = translate li_ins_def;
 val res = translate acc_pre_def;
 val res = translate load_ins_def;
 val res = translate store_ins_def;
+val res = translate sel_ins_def;
 val res = translate jd_def;
 val res = translate alu_fn_def;
 val res = translate f_ins_def;

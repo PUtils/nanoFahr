@@ -502,6 +502,38 @@ Proof
   simp [eq_code_def, alu_eval_def, cmp_fact, pair_w2w] >> op_tac [cmp_fact, pair_w2w]
 QED
 
+(* sel: the mask, all ones when the condition's pair is not 0, in s4; then each half of the result is e's, with the bits where
+   c's differ flipped where the mask is set. d is written only after both its sources' halves of the same side are read, so it
+   may be c or e. *)
+Definition mask_code_def:
+  mask_code (bl, bh : word5) = [Op OR S4 bl bh; Op SLTU S4 0w S4; Op SUB S4 0w S4]
+End
+
+Definition sel_code_def:
+  sel_code (dl, dh) (cl, ch) (el, eh : word5) =
+    [Op XOR S2 cl el; Op AND S2 S2 S4; Op XOR dl S2 el; Op XOR S3 ch eh; Op AND S3 S3 S4; Op XOR dh S3 eh]
+End
+
+Theorem mask_correct:
+  pr_ok b /\ holds t b x ==>
+  ?t'. rv32_seq (mask_code b) t = SOME t' /\ rx t' S4 = (if x <> 0w then 0xFFFFFFFFw else 0w) /\ t'.mem = t.mem /\
+       !r. r <> S4 ==> rx t' r = rx t r
+Proof
+  PairCases_on `b` >> rpt strip_tac >> fs [pr_ok_def] >> fs [holds_def, rx_def] >>
+  simp (mask_code_def :: seq_rw) >> rw [] >> gvs [] >> rpt (pop_assum mp_tac) >> BBLAST_TAC
+QED
+
+Theorem sel_correct:
+  pr_ok d /\ pr_ok c /\ pr_ok e /\ apart d c /\ apart d e /\ holds t c y /\ holds t e z /\
+  (rx t S4 = 0xFFFFFFFFw \/ rx t S4 = 0w) ==>
+  ?t'. rv32_seq (sel_code d c e) t = SOME t' /\ holds t' d (if rx t S4 = 0w then z else y) /\ kept t t' d
+Proof
+  PairCases_on `c` >> PairCases_on `d` >> PairCases_on `e` >> simp [sel_code_def] >>
+  rpt strip_tac >> pairs_tac >> fs [holds_def, rx_def] >>
+  rpt (qpat_x_assum `t.x _ = _` (assume_tac o SYM)) >>
+  simp seq_rw >> rw [] >> gvs [] >> rw [] >> gvs [] >> rpt (pop_assum mp_tac) >> BBLAST_TAC
+QED
+
 Theorem shl_correct:
   pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
   ?t'. rv32_seq (shl_code d a b) t = SOME t' /\ holds t' d (alu_eval Shl x y) /\ kept t t' d
