@@ -261,7 +261,13 @@ In `hol/tr/rv32/`, B's layers:
    and an aligned ra, the run of the machine returns to ra with the control block holding `run` for one step more than the fuel,
    the world unchanged, sp, ra, s0 to s11, gp and tp as they were, and nothing written outside the control block, the register
    block, the memory and the frame (`own`).
-9. Then, as in B: Emit, and `nftr/` for the program that writes the code.
+9. `rv32EmitScript.sml`: the image for a program to compute. B writes every piece of its code again over numbers, since its
+   encoder is L3's, over bit strings. Here the encoding and the code are words of at most 32 bits, which CakeML's translator
+   takes as they are, so only the definitions with bit fields, `sw2sw` or negation are restated in the operations it takes
+   (`rv32_enc_ml`, `li32_code_ml`, `li_code_ml`, `charge_code_ml`, `bounds_code_ml`, `enter_code_ml`). `f_img` is `rv32_img` with
+   the program's instructions given by a function, as a writer reads them from the file: `f_img_thm`, for a program `prog_ok`
+   takes, since its exits only go to pcs in the code.
+10. Then, as in B, `nftr/` for the program that writes the code.
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or
