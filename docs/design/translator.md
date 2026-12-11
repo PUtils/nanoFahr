@@ -205,6 +205,7 @@ x86-64, as it does on every other CPU where backend B is missing.
 | `NLoad` / `NStore` | `ldrb`, `ldrh`, `ldr w`, `ldr x` / `strb`, `strh`, `str w`, `str x` at [x1, ea]: little-endian, and unaligned accesses are allowed for normal memory |
 | `NLi` | `movz` or `movn`, then `movk` |
 | `NAlu` | `add`, `sub`, `mul`, `and`, `orr`, `eor`, `umulh`; `lslv`, `lsrv`, `asrv`, which take the shift modulo 64 as `alu_eval` does; `cmp` and `cset` for `ltu`, `eq`, `slt`. The checked `cadd`, `csub` and `cmul` are handed over in the prototype; natively they are `adds`/`subs`/`smulh` with the overflow test and the tests for `undefined_word` |
+| `NSel` | `cmp xB, #0` then `csel xA, xC, xD, ne`: two instructions and no branch |
 | `NExt` | `sxtb`, `sxth`, `sxtw`, and a 32-bit `mov` for `zext32` |
 | `NZero` | `cbz rc,` a hand-over at this pc |
 | `NDivu`, `NDivs`, `NRemu`, `NRems` | `udiv`, `sdiv`, and `msub` for the remainders. Arm64 gives −2^63 for −2^63 / −1 and 0 for its remainder, as `exec` does |

@@ -45,6 +45,7 @@ val res = translate n_goto_def;
 val res = translate n_cmpi_def;
 val res = translate n_alu_def;
 val res = translate alu_ok_def;
+val res = translate n_sel_def;
 val res = translate n_ext_def;
 val res = translate n_zero_def;
 val res = translate n_div_def;

@@ -20,6 +20,7 @@ cost.
 | Signed | 28 `slt`, 29 `sra`, 30 `divs`, 31 `rems` | See below |
 | Wide multiply | 80 `mulhu` | `rA :=` the high 64 bits of the unsigned product |
 | Checked arithmetic | 81 `cadd`, 82 `csub`, 83 `cmul` | `rA :=` the result, or the reserved word -2^63 if an input already is it or the result does not fit. See [Integers](#integers) |
+| Select | 40 `sel` | `rA := rC` if `rB` is not zero, else `rD`; the immediate names `rD` and must be below 16. Added later, for if-conversion: [decision 6](homomorphic.md#decisions) |
 | Float arithmetic | 96 `fadd`, 97 `fsub`, 98 `fmul`, 99 `fdiv`, 104 `fsqrt` | IEEE 754 binary64, round to nearest, one canonical NaN |
 | Float comparison | 100 `flt`, 101 `fle`, 102 `feq` | `rA :=` 1 or 0, false if either is a NaN |
 | Float conversion | 105 `itof`, 106 `ftoi`, 107 `ftos`, 108 `stof` | Signed 64-bit to f64, f64 to signed 64-bit, f64 to f32, f32 to f64 |

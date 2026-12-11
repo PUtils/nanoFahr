@@ -16,7 +16,7 @@
 #define HEADER_BYTES 56
 
 enum { SEC_CODE, SEC_DATA };
-enum { S_A, S_A_IMM, S_AB, S_ABC, S_AB_IMM, S_TARGET, S_A_TARGET, S_CAP };
+enum { S_A, S_A_IMM, S_AB, S_ABC, S_ABCD, S_AB_IMM, S_TARGET, S_A_TARGET, S_CAP };
 
 typedef struct {
     const char *name;
@@ -31,6 +31,7 @@ static const op_info OPS[] = {
     {"or", 20, S_ABC}, {"xor", 21, S_ABC}, {"shl", 22, S_ABC}, {"shr", 23, S_ABC},
     {"ltu", 24, S_ABC}, {"eq", 25, S_ABC}, {"divu", 26, S_ABC}, {"remu", 27, S_ABC},
     {"slt", 28, S_ABC}, {"sra", 29, S_ABC}, {"divs", 30, S_ABC}, {"rems", 31, S_ABC},
+    {"sel", 40, S_ABCD},
     {"mulhu", 80, S_ABC}, {"cadd", 81, S_ABC}, {"csub", 82, S_ABC}, {"cmul", 83, S_ABC},
     {"fadd", 96, S_ABC}, {"fsub", 97, S_ABC}, {"fmul", 98, S_ABC}, {"fdiv", 99, S_ABC},
     {"flt", 100, S_ABC}, {"fle", 101, S_ABC}, {"feq", 102, S_ABC},
@@ -383,6 +384,7 @@ static void instruction(const op_info *info, char *rest)
     case S_A_IMM: want = 2; break;
     case S_AB: want = 2; break;
     case S_ABC: want = 3; break;
+    case S_ABCD: want = 4; break;
     case S_AB_IMM: want = 3; break;
     case S_TARGET: want = 1; break;
     case S_A_TARGET: want = 2; break;
@@ -405,6 +407,12 @@ static void instruction(const op_info *info, char *rest)
     case S_ABC:
         ok = parse_reg(arg[0], &a) && parse_reg(arg[1], &b) && parse_reg(arg[2], &c);
         break;
+    case S_ABCD: {
+        uint8_t d = 0; /* the else register, carried in the immediate */
+        ok = parse_reg(arg[0], &a) && parse_reg(arg[1], &b) && parse_reg(arg[2], &c) && parse_reg(arg[3], &d);
+        imm = d;
+        break;
+    }
     case S_AB_IMM:
         ok = parse_reg(arg[0], &a) && parse_reg(arg[1], &b) && parse_signed_imm(arg[2], &imm);
         break;

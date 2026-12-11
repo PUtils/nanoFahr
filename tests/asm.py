@@ -107,6 +107,9 @@ def check_encoding(t, rng):
         code, _, out = t.assemble(f"{name} r1, r2\n")
         if code != 0 or out != expect_file(ins(op, 1, 2)):
             raise SystemExit(f"FAIL encoding of {name}")
+    code, _, out = t.assemble("sel r1, r2, r3, r15\n")
+    if code != 0 or out != expect_file(ins(40, 1, 2, 3, imm=15)):
+        raise SystemExit("FAIL encoding of sel")
     for name, op in MEM.items():
         code, _, out = t.assemble(f"{name} r1, r2, -4\n")
         if code != 0 or out != expect_file(ins(op, 1, 2, imm=-4)):
@@ -154,6 +157,8 @@ BAD_SOURCE = [
     ("mov r1", "wrong number of operands"),
     ("mov r1, r2, r3", "wrong number of operands"),
     ("halt", "wrong number of operands"),
+    ("sel r1, r2, r3", "wrong number of operands"),
+    ("sel r1, r2, r3, r16", "register"),
     ("li r1, 2147483648", "signed 32-bit"),
     ("li r1, -2147483649", "signed 32-bit"),
     ("li r1, 4294967295", "signed 32-bit"),

@@ -113,7 +113,7 @@ val body_slow = save_thm ("body_slow", prove (slow_goal,
 
 val byte_eq = prove(``w2n (b : word8) = n ==> b = n2w n``, rw[] >> simp[]);
 val body_thms = map (fn n => DB.fetch "fastLoop" ("fast_body_op" ^ Int.toString n))
-  [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51];
+  [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 40, 48, 49, 50, 51];
 (* pt is in the hypotheses only, so irule leaves it to be given. *)
 val ftac = fn th => irule th >> fs[] >> TRY (qexists_tac `pt` >> fs[]);
 
