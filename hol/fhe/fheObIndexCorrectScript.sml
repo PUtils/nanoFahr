@@ -176,3 +176,121 @@ Proof
   \\ first_x_assum (qspec_then ‘sB’ mp_tac) \\ simp []
   \\ disch_then kall_tac \\ unabbrev_all_tac \\ simp [idx_rounds_def, state_component_equality]
 QED
+
+(* ---- One round selects the current datum into rx exactly on a hit, and never touches the index ---- *)
+
+Theorem idx_round_tr_sel:
+  idx_distinct pb pj rv rhit ridx rx rone rc rn ==>
+  (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r rx =
+     if r pj = r ridx then load_le m (w2n (r pb + sw2sw off)) (width_bytes wd) else r rx) /\
+  (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx = r ridx)
+Proof
+  strip_tac
+  \\ ‘(1w:word64) <> 0w’ by simp []
+  \\ qpat_x_assum ‘idx_distinct _ _ _ _ _ _ _ _ _’
+       (strip_assume_tac o SIMP_RULE (srw_ss ()) [idx_distinct_def, listTheory.ALL_DISTINCT, listTheory.MEM])
+  \\ Cases_on ‘r pj = r ridx’
+  \\ asm_simp_tac bool_ss
+       [idx_round_tr_def, idx_tr_def, set_reg_def, combinTheory.APPLY_UPDATE_THM, boolTheory.LET_THM]
+QED
+
+(* ---- Once the public counter has passed the secret index, no later round touches rx ---- *)
+
+Theorem idx_rounds_rx_miss:
+  idx_distinct pb pj rv rhit ridx rx rone rc rn ==>
+  !k r. w2n (r ridx) < w2n (r pj) /\ w2n (r pj) + k < dimword (:64) ==>
+    idx_rounds wd pb off rv rhit pj ridx rx rone rc m k r rx = r rx
+Proof
+  strip_tac \\ Induct
+  >- simp [idx_rounds_def]
+  \\ rpt strip_tac
+  \\ ‘r pj <> r ridx’ by (CCONTR_TAC \\ fs [])
+  \\ simp [idx_rounds_def]
+  \\ ‘idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj = r pj + 1w /\
+      idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx = r ridx /\
+      idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r rx = r rx’
+       by metis_tac [idx_round_tr_pub, idx_round_tr_sel]
+  \\ ‘w2n (r pj + 1w) = w2n (r pj) + 1’ by
+       (‘w2n (r pj) + 1 < dimword (:64)’ by fs []
+        \\ simp [wordsTheory.word_add_def, wordsTheory.w2n_n2w])
+  \\ first_x_assum (qspec_then ‘idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r’ mp_tac)
+  \\ impl_tac >- fs [] \\ simp []
+QED
+
+(* ---- Operational payoff: after a full scan over a public range that covers the
+        secret index, the secret result register rx holds exactly the datum the VM
+        would load directly at the slot the secret index names. ---- *)
+
+Theorem idx_scan_reads:
+  idx_distinct pb pj rv rhit ridx rx rone rc rn ==>
+  !k r. w2n (r pj) <= w2n (r ridx) /\ w2n (r ridx) < w2n (r pj) + k /\
+        w2n (r pj) + k < dimword (:64) ==>
+    idx_rounds wd pb off rv rhit pj ridx rx rone rc m k r rx =
+      load_le m (w2n (r pb + (r ridx - r pj) + sw2sw off)) (width_bytes wd)
+Proof
+  strip_tac \\ Induct
+  >- (* k = 0: the range is empty, so it cannot cover the index — vacuous *)
+     (rpt strip_tac \\ fs [])
+  \\ (* SUC k: one round, then the index is hit in this round or a later one *)
+  rpt strip_tac
+  \\ simp [idx_rounds_def]
+  \\ ‘idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj = r pj + 1w /\
+      idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pb = r pb + 1w /\
+      idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx = r ridx’
+       by metis_tac [idx_round_tr_pub, idx_round_tr_sel]
+  \\ ‘w2n (r pj + 1w) = w2n (r pj) + 1’ by
+       (‘w2n (r pj) + 1 < dimword (:64)’ by fs []
+        \\ simp [wordsTheory.word_add_def, wordsTheory.w2n_n2w])
+  \\ ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj) = w2n (r pj) + 1’
+       by asm_simp_tac std_ss []
+  \\ ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx) = w2n (r ridx)’
+       by asm_simp_tac std_ss []
+  \\ Cases_on ‘r pj = r ridx’
+  >- (* hit on this round: rx takes the datum at the current slot, and the
+        remaining rounds leave it unchanged *)
+     (‘idx_rounds wd pb off rv rhit pj ridx rx rone rc m k
+         (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r) rx =
+       idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r rx’
+        by (irule idx_rounds_rx_miss
+            \\ conj_tac
+            >- (qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj) = _’
+                  (fn wpj => qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx) = _’
+                     (fn wridx => rewrite_tac [wpj, wridx]))
+                \\ qpat_x_assum ‘r pj = r ridx’ (fn hit => rewrite_tac [hit]) \\ DECIDE_TAC)
+            \\ conj_tac
+            >- (qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj) = _’
+                  (fn wpj => rewrite_tac [wpj])
+                \\ qpat_x_assum ‘w2n (r pj) + SUC k < dimword (:64)’ mp_tac \\ DECIDE_TAC)
+            \\ qexists_tac ‘rn’ \\ first_assum ACCEPT_TAC)
+      \\ ‘idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r rx =
+            load_le m (w2n (r pb + sw2sw off)) (width_bytes wd)’
+           by metis_tac [idx_round_tr_sel]
+      \\ ‘r pb + -1w * r pj + r ridx = r pb’ by
+           (qpat_x_assum ‘r pj = r ridx’ (fn th => rewrite_tac [th]) \\ blastLib.BBLAST_TAC)
+      \\ qpat_x_assum ‘r pj = r ridx’ kall_tac \\ asm_simp_tac std_ss [])
+  \\ (* miss on this round: rx is unchanged, and the index is hit later; close by
+        the induction hypothesis on the advanced register file *)
+  ‘w2n (r pj) < w2n (r ridx)’ by
+     (qpat_x_assum ‘w2n (r pj) <= w2n (r ridx)’ mp_tac
+      \\ qpat_x_assum ‘r pj <> r ridx’ mp_tac
+      \\ rewrite_tac [GSYM wordsTheory.w2n_11] \\ DECIDE_TAC)
+  \\ first_x_assum (qspec_then ‘idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r’ mp_tac)
+  \\ impl_tac
+  >- (conj_tac
+      >- (qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj) = _’ (fn wpj => rewrite_tac [wpj])
+          \\ qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx) = _’ (fn wridx => rewrite_tac [wridx])
+          \\ qpat_x_assum ‘w2n (r pj) < w2n (r ridx)’ mp_tac \\ DECIDE_TAC)
+      \\ conj_tac
+      >- (qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj) = _’ (fn wpj => rewrite_tac [wpj])
+          \\ qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx) = _’ (fn wridx => rewrite_tac [wridx])
+          \\ qpat_x_assum ‘w2n (r ridx) < w2n (r pj) + SUC k’ mp_tac \\ DECIDE_TAC)
+      \\ (qpat_x_assum ‘w2n (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj) = _’ (fn wpj => rewrite_tac [wpj])
+          \\ qpat_x_assum ‘w2n (r pj) + SUC k < dimword (:64)’ mp_tac \\ DECIDE_TAC))
+  \\ strip_tac
+  \\ ‘idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pb +
+      (idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r ridx -
+       idx_round_tr wd pb off rv rhit pj ridx rx rone rc m r pj) =
+      r pb + -1w * r pj + r ridx’
+       by (asm_simp_tac std_ss [] \\ blastLib.BBLAST_TAC)
+  \\ asm_simp_tac std_ss []
+QED
