@@ -643,3 +643,58 @@ Proof
   FIRST (map (fn th => drule_all th >> disch_then ACCEPT_TAC)
     [add_correct, sub_correct, mul_correct, shl_correct, shr_correct, sra_correct, and_correct, or_correct, xor_correct, ltu_correct, slt_correct, eq_correct])
 QED
+
+(* ---- Sel ---- *)
+
+Definition ldrdeq0_def:
+  ldrdeq0 (j : num) = (0w : word4, Load (LoadDual (T, T, F, 0w, 1w, 4w, immediate_form2 (w2w (n2w (8 * j) : word8)))))
+End
+
+(* ldrdeq r0, [r4, #8j]: VM register j into r0:r1 when Z is set, else nothing. *)
+Theorem ldrdeq0_pair:
+  !ms. arm32_ok ms /\ b < 16 /\ regs_at ms.MEM (ms.REG RName_4usr) r /\ aligned 2 (ms.REG RName_4usr) /\
+       word_at ms.MEM (ms.REG RName_PC) (enc (ldrdeq0 b)) ==>
+       NextStateARM ms = SOME (ms with <| CurrentCondition := 0w; Encoding := Encoding_ARM;
+         REG := ms.REG⦇RName_PC ↦ ms.REG RName_PC + 4w;
+                        RName_1usr ↦ (if ms.CPSR.Z then (63 >< 32) (r b) else ms.REG RName_1usr);
+                        RName_0usr ↦ (if ms.CPSR.Z then (31 >< 0) (r b) else ms.REG RName_0usr)⦈;
+         undefined := F |>)
+Proof
+  rpt strip_tac >> drule_all aligned_off >> strip_tac >> Cases_on `ms.CPSR.Z`
+  >- (mp_tac (Q.SPEC `ms` (Q.INST [`imm` |-> `n2w (8 * b)`] step_ldrdeq0_t)) >>
+      impl_tac >- fs [ldrdeq0_def] >>
+      drule addr_off >> strip_tac >> asm_rewrite_tac [] >>
+      drule_all regs_at_bytes >> strip_tac >> asm_rewrite_tac [] >> strip_tac >>
+      rw [armTheory.arm_state_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >>
+      rw [machineTheory.byte_of_def] >> TRY BBLAST_TAC)
+  >> mp_tac (Q.SPEC `ms` (Q.INST [`imm` |-> `n2w (8 * b)`] step_ldrdeq0_f)) >>
+  impl_tac >- fs [ldrdeq0_def] >> strip_tac >> asm_rewrite_tac [] >>
+  rw [armTheory.arm_state_component_equality, FUN_EQ_THM, combinTheory.APPLY_UPDATE_THM] >> rw []
+QED
+
+(* NSel a b c d: orrs sets Z when VM register b is 0; c is loaded, then d over it when Z is set, and the pair stored to a. No
+   branch, and every load comes before the one store, so a may be any of b, c and d. *)
+Definition sel_code_def:
+  sel_code a b c d = [ldrd0 b; dp 12w T 0w 0w 1w; ldrd0 c; ldrdeq0 d; strd0 a]
+End
+
+Theorem sel_correct:
+  !ms s a b c d.
+    a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ arm32_ok ms /\ regs_at ms.MEM (ms.REG RName_4usr) s.regs /\
+    aligned 2 (ms.REG RName_4usr) /\ code_at ms.MEM (ms.REG RName_PC) (sel_code a b c d) ==>
+    ?ms'. NRC arm32_next (LENGTH (sel_code a b c d)) ms ms' /\
+          ms'.REG RName_PC = ms.REG RName_PC + n2w (4 * LENGTH (sel_code a b c d)) /\
+          arm32_keeps (ms.REG RName_4usr) ms ms' /\
+          regs_at ms'.MEM (ms.REG RName_4usr) (set_reg s.regs a (if s.regs b <> 0w then s.regs c else s.regs d))
+Proof
+  rpt gen_tac >> strip_tac >> fs [code_at_def, sel_code_def] >>
+  map_every step [ld0, at step_orrs0_1, at (Q.INST [`r` |-> `s.regs`, `b` |-> `c`] ldrd0_pair),
+                  at (Q.INST [`r` |-> `s.regs`, `b` |-> `d`] ldrdeq0_pair), st] >>
+  simp [arithmeticTheory.NRC] >> rpt conj_tac >>
+  TRY (head_is "regs_at" >> qpat_x_assum `regs_at m' _ _` mp_tac >> simp [machineTheory.set_reg_def] >>
+       match_mp_tac regs_at_imp >> rpt (pop_assum kall_tac) >> rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC >> NO_TAC) >>
+  TRY (head_is "arm32_keeps" >>
+       rw [arm32_keeps_def] >> fs [arm32_ok_def, aligned4, aligned_add, aligned_lits, combinTheory.APPLY_UPDATE_THM] >> NO_TAC) >>
+  TRY (head_is "=" >> simp [GSYM wordsTheory.WORD_ADD_ASSOC, wordsTheory.word_add_n2w] >> NO_TAC) >>
+  NO_TAC
+QED

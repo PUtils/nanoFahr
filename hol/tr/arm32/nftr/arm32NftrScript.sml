@@ -27,6 +27,7 @@ Definition f_ok_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_ok f
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Load wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n

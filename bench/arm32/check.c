@@ -12,7 +12,7 @@
 #include "nf_vm.h"
 #include "nf_file.h"
 
-static const char *names[] = {"mem", "div", "jrbad", "jrmid", "end", "loop", "host"};
+static const char *names[] = {"mem", "div", "jrbad", "jrmid", "end", "loop", "host", "sel"};
 #define N (sizeof names / sizeof names[0])
 
 /* The emulator's memory: the code, the control block, the register block, the program's memory, the step's address, the return

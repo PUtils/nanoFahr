@@ -82,6 +82,7 @@ is to come, and is handed over until then.
 | `NAlu Cadd`, `Csub`, `Cmul` | handed over, as on Arm64 |
 | `NExt` | `sxtb`, `sxth` (ARMv6) then `asr r1, r0, #31`; `Sext32` is the `asr` alone; `Zext32` is `mov r1, #0` |
 | `NMov` | the two loads and the two stores |
+| `NSel a b c d` | `ldrd r0, [b]; orrs r0, r0, r1; ldrd r0, [c]; ldrdeq r0, [d]; strd r0, [a]`: no branch, and every load before the store, so a may be b, c or d (`sel_correct`) |
 | `NLi` | the low word as `mov` of its low byte and three `orr` of the others, each a rotated 8-bit immediate; the high word `asr r1, r0, #31`; then `strd`. Shorter forms for small constants can come later |
 | `NZero`, `NDivu`, `NDivs`, `NRemu`, `NRems` | handed over: ARMv6K has no divide |
 
@@ -181,7 +182,7 @@ does: the bytecode, its length, its modules and the mark `nftr-a32`, then the fu
 - `compiled/` compiles it to Arm64 in the logic with CakeML's compiler, so it runs on the machine that builds the code
   (`arm32NftrCompiledScript.sml` joins the two theorems, as backend B's `nftrCompiled` does).
 
-**Running it.** `bench/run_arm32.sh` writes the code for the seven programs of `bench/a64/` with `nftr-arm32` and runs each in Unicorn
+**Running it.** `bench/run_arm32.sh` writes the code for the eight programs of `bench/a64/`, `sel.nfahr` among them, with `nftr-arm32` and runs each in Unicorn
 (QEMU's CPU), as an ARM1176 (ARMv6K) and as a Cortex-A15 (ARMv7-A), in user mode, from the program's start with every fuel from 0 to
 59. `vm_step` is the VM's own: where the code calls the step's address, the harness copies the control block, the register block and
 the memory to a native instance, runs `nf_step` on it, copies them back, and overwrites r0 to r3 and r12 as a call may. The whole

@@ -146,6 +146,13 @@ Proof
   CONV_TAC (LAND_CONV (SIMP_CONV enc_ss ([ldrd0_def, ldrd2_def, strd0_def] @ enc_rws))) >> EVAL_TAC
 QED
 
+Theorem ldrdeq_nums:
+  j < 16 ==> enc (ldrdeq0 j) = n2w (n_dual 29622480 j)
+Proof
+  rewrite_tac [lt16] >> strip_tac >> rpt BasicProvers.VAR_EQ_TAC >>
+  CONV_TAC (LAND_CONV (SIMP_CONV enc_ss (ldrdeq0_def :: enc_rws))) >> EVAL_TAC
+QED
+
 (* ---- Instructions ---- *)
 
 val ld0 = ``n_dual 3787718864``;
@@ -198,6 +205,10 @@ End
 
 Definition n_ext_def:
   n_ext f a b = [^ld0 b] ++ n_ext_mid f ++ [^st0 a]
+End
+
+Definition n_sel_def:
+  n_sel a b c d = [^ld0 b; ^(enc_n ``(^al, Data (Register (12w, T, 0w, 0w, 1w, SRType_LSL, 0)))``); ^ld0 c; n_dual 29622480 d; ^st0 a]
 End
 
 Definition n_mov_def:
@@ -278,6 +289,7 @@ Definition n_ins_def:
     | Mov a b => n_mov a b
     | Ext f a b => n_ext f a b
     | Alu f a b d => n_alu f a b d
+    | Sel a b c' d => n_sel a b c' d
     | Load wd a b imm => n_guard h c wd b (w2n imm) ++ n_load wd a
     | Store wd a b imm => n_guard h c wd b (w2n imm) ++ n_store wd a
     | Jal a t => n_li a (i + 1)
@@ -292,6 +304,7 @@ Proof
   >- simp [mov_code_def, n_mov_def, dual_nums]
   >- (simp [ext_code_def, n_ext_def, dual_nums] >> Cases_on `e` >> simp [ext_mid_def, n_ext_mid_def] >> fixed_tac)
   >- (Cases_on `alu_mid a` >> fs [alu_code_def] >> simp [n_alu_def, dual_nums] >> metis_tac [alu_mid_nums])
+  >- (simp [sel_code_def, n_sel_def, dual_nums, ldrdeq_nums] >> fixed_tac)
   >- (rewrite_tac [MAP_APPEND] >> BINOP_TAC >- simp [guard_nums] >>
       Cases_on `w` >> simp [load_code_def, n_load_def, dual_nums] >> fixed_tac)
   >- (rewrite_tac [MAP_APPEND] >> BINOP_TAC >- simp [guard_nums] >>

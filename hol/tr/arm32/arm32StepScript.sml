@@ -314,6 +314,10 @@ fun ldrd t = ``(^al, Load (LoadDual (T, T, F, ^(w4 t), ^(w4 (t + 1)), 4w, immedi
 val _ = step_lemma "step_ldrd0" [true] (ldrd 0);
 val _ = step_lemma "step_ldrd2" [true] (ldrd 2);
 val _ = step_lemma "step_strd0" [true] ``(^al, Store (StoreDual (T, T, F, 0w, 1w, 4w, immediate_form2 (w2w (imm : word8)))))``;
+(* ldrdeq r0, [r4, #imm], for sel: taken, and not. *)
+val ldrdeq0 = ``(0w : word4, Load (LoadDual (T, T, F, 0w, 1w, 4w, immediate_form2 (w2w (imm : word8)))))``;
+val _ = step_lemma "step_ldrdeq0_t" [false, true] ldrdeq0;
+val _ = step_lemma "step_ldrdeq0_f" [true, false] ldrdeq0;
 
 (* ---- Conditional instructions, both ways in one lemma ---- *)
 

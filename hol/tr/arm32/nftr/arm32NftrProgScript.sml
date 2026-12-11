@@ -43,6 +43,7 @@ val res = translate n_alu_def;
 val res = translate n_ext_mid_def;
 val res = translate n_ext_def;
 val res = translate n_mov_def;
+val res = translate n_sel_def;
 val res = translate n_lim_def;
 val res = translate n_check_def;
 val res = translate n_align_def;

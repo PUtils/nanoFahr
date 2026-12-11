@@ -26,6 +26,7 @@ Definition ok_ins_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_code f a b c <> NONE
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Load wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
@@ -47,6 +48,7 @@ Definition ins_code_def:
     | Mov a b => mov_code a b
     | Ext f a b => ext_code f a b
     | Alu f a b d => THE (alu_code f a b d)
+    | Sel a b c' d => sel_code a b c' d
     | Load wd a b imm => guard_at h c wd b imm ++ load_code wd a
     | Store wd a b imm => guard_at h c wd b imm ++ store_code wd a
     | Jal a t => li_code a (n2w (i + 1))
@@ -152,6 +154,17 @@ Proof
   strip_tac >> data_hyps >> mp_tac (Q.SPECL [`f`, `a`, `b`, `d`, `ms`, `s`] alu_code_correct) >>
   impl_tac >- asm_rewrite_tac [] >> strip_tac >>
   match_mp_tac (Q.INST [`k` |-> `LENGTH (THE (alu_code f a b d))`, `v` |-> `alu_eval f ((s : state).regs b) (s.regs d)`] data_post) >>
+  rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> simp_tac (srw_ss()) ops_ss
+QED
+
+Theorem sel_post[local]:
+  a < 16 /\ b < 16 /\ d < 16 /\ e < 16 /\ arm32_rel cx p s ms /\ ms.REG RName_PC = at base h /\
+  code_at ms.MEM (ms.REG RName_PC) (sel_code a b d e) ==>
+  ins_post fo host cx p s w [NSel a b d e] base (h + LENGTH (sel_code a b d e)) c ms
+Proof
+  strip_tac >> data_hyps >> drule_all sel_correct >> strip_tac >>
+  match_mp_tac (Q.INST [`k` |-> `LENGTH (sel_code a b d e)`,
+                        `v` |-> `if (s : state).regs b <> 0w then s.regs d else s.regs e`] data_post) >>
   rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> simp_tac (srw_ss()) ops_ss
 QED
 
@@ -319,6 +332,7 @@ QED
 Theorem ins_code_thm[local]:
   ins_code h c i (Li a imm) = li_code a imm /\ ins_code h c i (Mov a b) = mov_code a b /\
   ins_code h c i (Ext f a b) = ext_code f a b /\ ins_code h c i (Alu g a b d) = THE (alu_code g a b d) /\
+  ins_code h c i (Sel a b d e) = sel_code a b d e /\
   ins_code h c i (Load wd a b imm) = guard_at h c wd b imm ++ load_code wd a /\
   ins_code h c i (Store wd a b imm) = guard_at h c wd b imm ++ store_code wd a /\
   ins_code h c i (Jal a t) = li_code a (n2w (i + 1)) /\
@@ -330,6 +344,7 @@ QED
 Theorem tr_ops_thm[local]:
   FST (tr_instr i (Li a imm)) = [NLi a imm] /\ FST (tr_instr i (Mov a b)) = [NMov a b] /\
   FST (tr_instr i (Ext f a b)) = [NExt f a b] /\ FST (tr_instr i (Alu g a b d)) = [NAlu g a b d] /\
+  FST (tr_instr i (Sel a b d e)) = [NSel a b d e] /\
   FST (tr_instr i (Load wd a b imm)) = [NCheck b imm (width_bytes wd) i; NLoad wd a b imm] /\
   FST (tr_instr i (Store wd a b imm)) = [NCheck b imm (width_bytes wd) i; NStore wd a b imm] /\
   FST (tr_instr i (Jal a t)) = [NSetReg a (n2w (i + 1))] /\
@@ -354,6 +369,7 @@ Proof
   >~ [`Alu f a b d`]
   >- (rpt (pop_assum mp_tac) >> into >> rpt strip_tac >> irule alu_post >> fs [optionTheory.IS_SOME_EXISTS] >>
       Cases_on `alu_code f a b d` >> fs [])
+  >~ [`Sel a b d e`] >- (rpt (pop_assum mp_tac) >> into >> rpt strip_tac >> irule sel_post >> asm_rewrite_tac [])
   >~ [`Load wd a b imm`]
   >- (rpt (pop_assum mp_tac) >> into >> rpt strip_tac >> irule load_post >> asm_rewrite_tac [] >>
       qpat_x_assum `_ <= c` mp_tac >> simp_tac std_ss [listTheory.LENGTH_APPEND] >> decide_tac)
