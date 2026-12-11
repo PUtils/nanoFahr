@@ -636,17 +636,17 @@ QED
 
 (* ---- A block ---- *)
 
-(* From the start of the block of the state's pc: on to the code for another pc after at least one step, or to the hand-over, after any
-   number of steps, none included. *)
-Theorem block_correct:
-  s.stat = Running /\ s.pc < p.code_len /\ x64_rel vloc cx p s ms /\ ms.RIP = at base (loc s.pc) /\
+(* From the start of a block of the state's pc, at h: on to the code for another pc after at least one step, or to the hand-over, after
+   any number of steps, none included. *)
+Theorem block_at_correct:
+  s.stat = Running /\ s.pc < p.code_len /\ x64_rel vloc cx p s ms /\ ms.RIP = at base h /\
   bytes_at ms.MEM base bs /\ code_safe cx p base bs /\
-  sub_at bs (loc s.pc) (block vloc loc cov p (loc s.pc) s.pc) /\
-  loc s.pc + LENGTH (block vloc (K 0) cov p 0 s.pc) < 2 ** 31 /\
+  sub_at bs h (block vloc loc cov p h s.pc) /\
+  h + LENGTH (block vloc (K 0) cov p 0 s.pc) < 2 ** 31 /\
   p.code_len < 2 ** 31 /\ (!i. i < p.code_len ==> loc i < 2 ** 31) ==>
   path_post fo host vloc cx p base loc s w ms
 Proof
-  strip_tac >> qabbrev_tac `h = loc s.pc` >> qabbrev_tac `ps = path p (MIN (cov s.pc) 4095) s.pc` >>
+  strip_tac >> qabbrev_tac `ps = path p (MIN (cov s.pc) 4095) s.pc` >>
   `LENGTH (block vloc loc cov p h s.pc) = LENGTH (block vloc (K 0) cov p 0 s.pc)` by MATCH_ACCEPT_TAC block_len >>
   `bytes_at ms.MEM (at base h) (block vloc loc cov p h s.pc)` by (irule code_of_sub >> qexists_tac `bs` >> asm_rewrite_tac []) >>
   Cases_on `ps = []`
@@ -738,4 +738,15 @@ Proof
   rewrite_tac [path_post_def] >> strip_tac >> qexistsl_tac [`j`, `s'`, `ms'`] >> asm_rewrite_tac [] >>
   (conj_tac >- (irule rtc_trans >> qexists_tac `ms1` >> asm_rewrite_tac []) >>
    irule out_trans >> qexists_tac `ms1` >> asm_rewrite_tac [] >> irule out_same >> first_assum ACCEPT_TAC)
+QED
+
+Theorem block_correct:
+  s.stat = Running /\ s.pc < p.code_len /\ x64_rel vloc cx p s ms /\ ms.RIP = at base (loc s.pc) /\
+  bytes_at ms.MEM base bs /\ code_safe cx p base bs /\
+  sub_at bs (loc s.pc) (block vloc loc cov p (loc s.pc) s.pc) /\
+  loc s.pc + LENGTH (block vloc (K 0) cov p 0 s.pc) < 2 ** 31 /\
+  p.code_len < 2 ** 31 /\ (!i. i < p.code_len ==> loc i < 2 ** 31) ==>
+  path_post fo host vloc cx p base loc s w ms
+Proof
+  strip_tac >> irule block_at_correct >> metis_tac []
 QED
