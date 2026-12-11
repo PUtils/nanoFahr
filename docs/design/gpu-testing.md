@@ -83,6 +83,20 @@ differently to nearest even and toward zero, ties among them, and refuses any ke
 where a result differs from nearest even. This Mac's GPU (Apple M1 Pro) rounds to nearest even. The host is to run the same probe
 before it uses an MSL module with the hardware's floats, and the integer-only module otherwise.
 
+What the hardware's floats save on this GPU, against the integer code, both printed by HOL (`test/float_bench.py`: each of 32,768
+threads runs one loop 5,000 times; both kernels of a loop give the same words; two runs):
+
+| Loop | Hardware floats | Integer code | Faster |
+|---|---|---|---|
+| `a = a + y` | 2.4 to 3.4 ms | 7.9 to 8.7 ms | 2.3 to 3.6 times |
+| `a = a * x` | 1.6 to 2.0 ms | 8.4 to 8.8 ms | 4.3 to 5.5 times |
+| `a = a * x + y` | 3.2 to 3.8 ms | 14.1 to 14.9 ms | 3.7 to 4.7 times |
+| `a = y / (a + y)` | 25.0 to 25.2 ms | 30.4 to 30.8 ms | 1.2 times |
+| `a = sqrt(a + y)` | 20.7 to 20.9 ms | 25.4 to 26.4 ms | 1.2 to 1.3 times |
+
+Division and square root stay integer code, so only their addition gains. fahrdraw's two kernels have no float operations and
+do not change.
+
 **NVIDIA on Kaggle.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04) and CUDA,
 but not its user-space graphics driver. `test/kaggle_nvidia.py` takes that driver from NVIDIA's installer of the same version,
 extracted and not installed, points the Vulkan loader at it alone, and runs `vendor_linux.sh` on the T4. The device promises
