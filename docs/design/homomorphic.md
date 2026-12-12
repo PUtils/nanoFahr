@@ -257,7 +257,7 @@ would be the roughly 8,100 an earlier count assumed.
 
 ## The speed target, and the bootstrapper loop
 
-The user's target is **at least half of Python's speed** for a protected program. In [speed.md](speed.md) Python runs the benchmarks
+My target is **at least half of Python's speed** for a protected program. In [speed.md](speed.md) Python runs the benchmarks
 at 2.7 to 17 ns a nanoFahr step, so half of Python is about 5 to 35 ns a step. The honest position is that **no FHE technique
 reaches that for a step that does encrypted work**: the cheapest encrypted operation is microseconds even with heavy batching, a
 hundred to a million times short. So the target is met the only way it can be — by keeping almost every step public and native, and
