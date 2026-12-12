@@ -14,7 +14,14 @@ Libs
 Theorem nftr_fs_code:
   nftr nm (implode text) = INR ls ==>
   ?im cs ws.
-    nftr_fs [c; nm] fs text = add_stdout (fastForwardFD fs 0) (concat ls) /    parse no_limits (MAP (n2w o ORD) text) = Accepted im /    ls = head ++ MAP line cs ++ marks nm im.i_code_len (w2n im.i_modules) ++ MAP line ws /    LENGTH cs = 2 * im.i_code_len /    (!i. i < LENGTH cs ==> EL i cs = le32 (MAP (n2w o ORD) text) (code_off im + 4 * i)) /    prog_ok (loaded_prog (MAP (n2w o ORD) text) im) /\ im.i_code_len < 2 ** 32 /    LENGTH (rv32_img std_vp (loaded_prog (MAP (n2w o ORD) text) im)) < 2 ** 18 /    MAP n2w ws = MAP rv32_enc (rv32_img std_vp (loaded_prog (MAP (n2w o ORD) text) im))
+    nftr_fs [c; nm] fs text = add_stdout (fastForwardFD fs 0) (concat ls) /\
+    parse no_limits (MAP (n2w o ORD) text) = Accepted im /\
+    ls = head ++ MAP line cs ++ marks nm im.i_code_len (w2n im.i_modules) ++ MAP line ws /\
+    LENGTH cs = 2 * im.i_code_len /\
+    (!i. i < LENGTH cs ==> EL i cs = le32 (MAP (n2w o ORD) text) (code_off im + 4 * i)) /\
+    prog_ok (loaded_prog (MAP (n2w o ORD) text) im) /\ im.i_code_len < 2 ** 32 /\
+    LENGTH (rv32_img std_vp (loaded_prog (MAP (n2w o ORD) text) im)) < 2 ** 18 /\
+    MAP n2w ws = MAP rv32_enc (rv32_img std_vp (loaded_prog (MAP (n2w o ORD) text) im))
 Proof
   strip_tac >> `bytes (implode text) = MAP (n2w o ORD) text` by simp [bytes_def] >>
   drule nftr_thm >> strip_tac >> gvs [] >> simp [nftr_fs_def] >> metis_tac []
