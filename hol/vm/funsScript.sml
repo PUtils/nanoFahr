@@ -180,12 +180,22 @@ Proof
   Cases >> fs[w2w_def, w2n_n2w, is_known_256]
 QED
 
+(* The vector decoder knows only its six opcodes. Shown without unfolding its cases, which would multiply out. *)
+Theorem vdecode_other[local]:
+  op <> 128 /\ op <> 129 /\ op <> 130 /\ op <> 131 /\ op <> 132 /\ op <> 133 ==> vdecode op a b c imm = NONE
+Proof
+  strip_tac >> rewrite_tac[vdecode_def, LET_THM] >> BETA_TAC >> asm_rewrite_tac[] >> rw[]
+QED
+
 (* Any other byte decodes to nothing, whatever its fields. *)
 Theorem decode_unknown:
   ~MEM op known_ops ==> decode op a b c imm = NONE
 Proof
   rewrite_tac[known_ops_def, listTheory.MEM, DE_MORGAN_THM] >> strip_tac >>
-  asm_rewrite_tac[decode_def, LET_THM, alu_of_opcode_def] >> BETA_TAC >> asm_rewrite_tac[] >> rw[vdecode_def]
+  `vdecode op a b c imm = NONE` by (irule vdecode_other >> asm_rewrite_tac[]) >>
+  asm_rewrite_tac[decode_def, LET_THM, alu_of_opcode_def] >> BETA_TAC >> asm_rewrite_tac[] >>
+  (* Plain rewriting: rw[] would hand the sixty inequalities and 128 <= op to the arithmetic decision procedure. *)
+  rewrite_tac[optionTheory.option_case_def, COND_ID]
 QED
 
 Theorem fetch_unknown:
