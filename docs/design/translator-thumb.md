@@ -171,7 +171,7 @@ state:
 | `a64Step` | `thumbStep` | one lemma per Thumb instruction the backend uses, from `m0_stepLib` |
 | `a64Lower` | `thumbLower`, `thumbArith`, `thumbCmp`, `thumbShift`, `thumbMul`, `thumbChecked`, `thumbCmul`, `thumbAlu` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
 | `a64Data`, `a64Check`, `a64Ops` | `thumbData`, `thumbJump`, `thumbOps` | constants, memory and checks; `jr`; divisions |
-| `a64Ins`, `a64Block` | `thumbIns`, `thumbBlock` | one lemma for every operation; blocks |
+| `a64Ins`, `a64Block` | `thumbExit`, `thumbBlock` | far jumps, the hand-over and the fuel charge; one lemma for every operation, and blocks |
 | `a64Emit`, `a64Run` | `thumbEmit`, `thumbRun` | the bytes, and the run theorem |
 | `nftr/` | `nftr/` | the program that writes the code out, proved |
 
@@ -193,6 +193,20 @@ unchanged and no byte outside the instance's memory changed. A store needs the i
 
 The third, proved, is `jr` (`thumbJump`). `jr_block`: when the register is below `code_len`, the code and the table entry run
 to the entry's target; else the `bcc` goes to the stop. `table_at` says what the table holds, and the table is on a word.
+
+The fourth, proved, is the exits (`thumbExit`). A far jump loads its distance in seven instructions and adds the pc, so it reaches
+anywhere and does not depend on where the code is loaded. A hand-over puts the pc in r0 and jumps to the shared exit. The fuel
+charge subtracts from r6, borrows from r9 when the low word runs out, and hands over, with the fuel as it was, when there is not
+enough.
+
+The fifth, proved, is blocks (`thumbBlock`). The block at a pc charges one unit, runs the operation and jumps to the next block;
+a load or a store first tests its bounds, and a `bcc` takes a failed test to the charge's own hand-over, before anything has
+changed. `trel` is the relation: the register file at r7, `mem_ok`, the fuel in r9:r6. `tsafe` keeps the code and the 512 bytes
+after it apart from the register file and the instance's memory, so a store never writes code. `block_correct`: from a block's
+start with `trel`, the block either runs one VM step and arrives at the next pc's block with `trel` again, or reaches the exit with
+the pc in r0 and the VM's state as it was. `li`, `mov`, the extensions, every `NAlu` operation, loads, stores, `jmp`, `bnz` and `jal`
+run natively (`bnz` tests the register for zero into the carry and a `bcs` picks one of two far jumps); `jr` hands over until its
+block is proved, and every other operation hands over.
 
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 
