@@ -170,8 +170,8 @@ implemented. What is claimed differs by target:
 | Tier | Targets | What is claimed today |
 |---|---|---|
 | Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
-| Proved, direct backend | RISC-V 32, 32-bit Arm | A direct backend writes the machine code, proved against the target's L3 hardware model, and the code runs as the VM does on the machine under emulation |
-| CakeML has a backend, not built yet | x86-64, RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
+| Proved, direct backend | RISC-V 32, 32-bit Arm, x86-64, IA-32 | A direct backend writes the machine code, proved against the target's L3 hardware model, and the code runs as the VM does on the machine under emulation |
+| CakeML has a backend, not built yet | RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
 | Tested, not proved | WebAssembly | `web/`: the retired C VM, compiled to WebAssembly and tested against the machine. See [webassembly.md](design/webassembly.md) for the proved routes |
 | No CakeML backend | native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
 

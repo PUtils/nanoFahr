@@ -12,7 +12,8 @@
 target arm64-macos proved build/nfrun Arm64 (`aarch64-macos`)
 target riscv32 proved-direct - RISC-V 32
 target arm32 proved-direct - 32-bit Arm
-target x86-64 cakeml-unbuilt - x86-64
+target x86-64 proved-direct - x86-64
+target ia32 proved-direct - IA-32
 target riscv64 cakeml-unbuilt - RISC-V 64
 target mips64 cakeml-unbuilt - MIPS 64
 target silver cakeml-unbuilt - Silver
