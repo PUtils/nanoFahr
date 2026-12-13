@@ -8,7 +8,7 @@ ifeq ($(UNAME),Darwin)
   DEFS = -DFG_WITH_METAL -DFG_WITH_VULKAN
   LIBS = -L$(VULKAN)/lib -lvulkan -framework Metal -framework Foundation
   INC = -I$(VULKAN)/include
-  OBJC = -fobjc-arc
+  ARC = -fobjc-arc
 else
   SRC = host.c vulkan.c
   DEFS = -DFG_WITH_VULKAN
@@ -16,7 +16,7 @@ else
 endif
 
 test/host_run: $(SRC) test/host_run.c fahrgpu_host.h backend.h
-	$(CC) $(CFLAGS) $(OBJC) $(DEFS) $(INC) $(SRC) test/host_run.c $(LIBS) -o $@
+	$(CC) $(CFLAGS) $(ARC) $(DEFS) $(INC) $(SRC) test/host_run.c $(LIBS) -o $@
 
 clean:
 	rm -f test/host_run
