@@ -139,7 +139,7 @@ checks out — never their hardness.
 ## The build order
 
 1. **Format:** version 2 in [fileScript.sml](../../hol/fileScript.sml), its parse in [nfrun.pnk](../../hol/vm/nfrun.pnk), and the mirror check in
-   [nf_file.c](../../tools/nf_file.c) / [nf_file.h](../../tools/nf_file.h). nfas learns `.region` and `.key` directives and writes the sections.
+   [nf_file.c](../../tools/nf_file.c) / [nf_file.h](../../tools/nf_file.h). nfas learns `.keyslot` and `.reverse` directives, encrypts the regions, and writes the sections.
 2. **keygen:** `tools/nfkeygen.c`, and a build rule. (Done on this branch.)
 3. **VM:** ChaCha20 and Poly1305 in the logic, `region_of`, the decrypting fetch, the tag check, status 10, and `instkey`, in `vm.pnk`, rebuilt through
    CakeML to `hol/vm/compiled/nfrun_compiled.S`. Proof 1 first, so nothing already proved regresses.

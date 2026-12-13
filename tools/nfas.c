@@ -8,12 +8,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include "nf_file.h"
+#include "nf_crypto.h"
 
 #define MAX_LINE 4096
 #define MAX_IMM_POS 2147483647LL
 #define MAX_IMM_NEG (-2147483648LL)
 #define MAX_U32 4294967295ULL
 #define HEADER_BYTES 56
+#define HEADER2_BYTES 72
+#define REGION_BYTES 48
+#define KEY_BYTES 24
+#define PROVIDER_LITERAL 0   /* the key is the 32 bytes in data; no host call (reverse-runtime.md) */
 
 enum { SEC_CODE, SEC_DATA };
 enum { S_A, S_A_IMM, S_AB, S_ABC, S_ABCD, S_AB_IMM, S_TARGET, S_A_TARGET, S_CAP };
@@ -90,6 +95,30 @@ static int stmt_end_col;
 static int gen_dbg;
 /* The register jal/jr use as the return register: -1 none seen, -2 inconsistent, else the reg. */
 static int ret_reg;
+
+/* reverse{} regions (docs/design/reverse-runtime.md). A key slot carries the 32 key bytes nfas encrypts with; for a
+   literal provider those bytes are also written to data so the runtime has them. A region names the slot and a range of
+   instructions, encrypted with ChaCha20 and tagged with Poly1305 at the end of assembly. */
+typedef struct {
+    uint64_t provider;      /* PROVIDER_LITERAL for now */
+    uint8_t key[32];        /* the key nfas encrypts with */
+    uint64_t arg_off;       /* set at emit: offset into data of the provider's argument (literal: the 32 key bytes) */
+    uint64_t arg_len;
+} keyslot;
+
+typedef struct {
+    uint64_t slot;
+    uint64_t start;         /* first instruction (a pc) */
+    uint64_t end;           /* one past the last */
+    uint8_t tag[16];        /* Poly1305 over the ciphertext, filled at emit */
+} region;
+
+static keyslot *keyslots;
+static uint64_t keyslot_count;
+static uint64_t keyslot_room;
+static region *regions;
+static uint64_t region_count;
+static uint64_t region_room;
 
 static void fail(const char *what, const char *detail)
 {
@@ -521,6 +550,131 @@ static void ascii(char *s)
     }
 }
 
+static int hexval(char ch)
+{
+    if (ch >= '0' && ch <= '9') return ch - '0';
+    if (ch >= 'a' && ch <= 'f') return ch - 'a' + 10;
+    if (ch >= 'A' && ch <= 'F') return ch - 'A' + 10;
+    return -1;
+}
+
+/* A literal key given inline as hex:<64 hex digits>, into 32 bytes. */
+static int parse_hexkey(const char *s, uint8_t out[32])
+{
+    int i;
+    if (strncmp(s, "hex:", 4) != 0) {
+        return 0;
+    }
+    s = s + 4;
+    for (i = 0; i < 32; i = i + 1) {
+        int hi = hexval(s[2 * i]);
+        int lo = hexval(s[2 * i + 1]);
+        if (hi < 0 || lo < 0) {
+            return 0;
+        }
+        out[i] = (uint8_t)(hi * 16 + lo);
+    }
+    return s[64] == 0;   /* exactly 64 digits */
+}
+
+/* A key file written by nfkeygen: exactly 32 bytes, nothing else. */
+static int read_keyfile(const char *p, uint8_t out[32])
+{
+    FILE *f = fopen(p, "rb");
+    size_t n;
+    int extra;
+    if (f == NULL) {
+        return 0;
+    }
+    n = fread(out, 1, 32, f);
+    extra = fgetc(f) != EOF;
+    fclose(f);
+    return n == 32 && !extra;
+}
+
+/* .keyslot SLOT, PROVIDER, SRC [, ARG] — declares key slot SLOT (next in order). Only the literal provider is
+   supported here; the host-resolved providers (env/file/prompt/server/token) await their capability numbers and the
+   loader's resolution, and nfas never encrypts a 'from' region. SRC is hex:<64> or a key-file path. */
+static void keyslot_directive(char **arg, int n)
+{
+    uint64_t slot;
+    int neg;
+    uint8_t key[32];
+    if (n < 3) {
+        fail("usage: .keyslot SLOT, PROVIDER, SRC [, ARG]", NULL);
+        return;
+    }
+    if (!parse_number(arg[0], &neg, &slot) || neg) {
+        fail("expected a slot number, got", arg[0]);
+        return;
+    }
+    if (slot != keyslot_count) {
+        fail("key slots must be declared in order from 0; expected the next slot", arg[0]);
+        return;
+    }
+    if (strcmp(arg[1], "literal") != 0) {
+        if (strcmp(arg[1], "env") == 0 || strcmp(arg[1], "file") == 0 || strcmp(arg[1], "prompt") == 0 ||
+            strcmp(arg[1], "server") == 0 || strcmp(arg[1], "token") == 0 || strcmp(arg[1], "from") == 0) {
+            fail("only the literal provider is supported so far; this one needs the loader", arg[1]);
+        } else {
+            fail("unknown key provider", arg[1]);
+        }
+        return;
+    }
+    if (n > 3) {
+        fail("the literal provider takes no argument", arg[3]);
+        return;
+    }
+    if (parse_hexkey(arg[2], key)) {
+        /* ok */
+    } else if (read_keyfile(arg[2], key)) {
+        /* ok */
+    } else {
+        fail("literal key must be hex:<64 hex digits> or a 32-byte key file", arg[2]);
+        return;
+    }
+    if (keyslot_count == keyslot_room) {
+        keyslot_room = keyslot_room == 0 ? 8 : keyslot_room * 2;
+        keyslots = grow(keyslots, keyslot_room, sizeof(keyslot));
+    }
+    keyslots[keyslot_count].provider = PROVIDER_LITERAL;
+    memcpy(keyslots[keyslot_count].key, key, 32);
+    keyslots[keyslot_count].arg_off = 0;
+    keyslots[keyslot_count].arg_len = 0;
+    keyslot_count = keyslot_count + 1;
+}
+
+/* .reverse SLOT, START, END — the instructions [START, END) are a region, encrypted under key slot SLOT. START and
+   END are code labels or instruction indices. */
+static void reverse_directive(char **arg, int n)
+{
+    uint64_t slot, start, end;
+    int neg;
+    if (n != 3) {
+        fail("usage: .reverse SLOT, START, END", NULL);
+        return;
+    }
+    if (!parse_number(arg[0], &neg, &slot) || neg) {
+        fail("expected a slot number, got", arg[0]);
+        return;
+    }
+    if (!parse_value(arg[1], &neg, &start) || neg || !parse_value(arg[2], &neg, &end) || neg) {
+        return;   /* parse_value already reported */
+    }
+    if (slot >= keyslot_count) {
+        fail("no such key slot; declare it with .keyslot first", arg[0]);
+        return;
+    }
+    if (region_count == region_room) {
+        region_room = region_room == 0 ? 8 : region_room * 2;
+        regions = grow(regions, region_room, sizeof(region));
+    }
+    regions[region_count].slot = slot;
+    regions[region_count].start = start;
+    regions[region_count].end = end;
+    region_count = region_count + 1;
+}
+
 static void directive(const char *name, char *rest)
 {
     /* Static, to keep the stack frame small. */
@@ -601,6 +755,14 @@ static void directive(const char *name, char *rest)
             }
             put_le(&data, neg ? 0 - v : v, width);
         }
+        return;
+    }
+    if (strcmp(name, ".keyslot") == 0) {
+        keyslot_directive(arg, n);
+        return;
+    }
+    if (strcmp(name, ".reverse") == 0) {
+        reverse_directive(arg, n);
         return;
     }
     fail("unknown directive", name);
@@ -688,6 +850,8 @@ static void run_pass(FILE *in)
     mem_set = 0;
     mem_size = 0;
     io_cap = 0;
+    keyslot_count = 0;
+    region_count = 0;
     while (fgets(line_buf, sizeof(line_buf), in) != NULL) {
         line_no = line_no + 1;
         if (strlen(line_buf) > MAX_LINE) {
@@ -789,6 +953,79 @@ static int write_dbg(const char *out_path)
     return 0;
 }
 
+/* After both passes: place each literal key in data, sort and check the regions, then encrypt each region's
+   instructions (ChaCha20, nonce = the region's index in the sorted table) and tag the ciphertext (Poly1305).
+   nonce byte layout, the i DIV 8 / (i MOD 8)*8 split, and encrypt-then-MAC are the confirmed convention; the
+   Poly1305 one-time key comes from a reserved ChaCha20 counter, as encryption uses counters from 0 up. */
+static void finalize_reverse(void)
+{
+    uint64_t i, j;
+    uint64_t n_inst = code.len / 8;
+    uint64_t prev_end = 0;
+
+    for (i = 0; i < keyslot_count; i = i + 1) {
+        if (keyslots[i].provider == PROVIDER_LITERAL) {
+            keyslots[i].arg_off = data.len;
+            keyslots[i].arg_len = 32;
+            for (j = 0; j < 32; j = j + 1) {
+                put(&data, keyslots[i].key[j]);
+            }
+        }
+    }
+
+    for (i = 1; i < region_count; i = i + 1) {
+        region x = regions[i];
+        uint64_t k = i;
+        while (k > 0 && regions[k - 1].start > x.start) {
+            regions[k] = regions[k - 1];
+            k = k - 1;
+        }
+        regions[k] = x;
+    }
+    for (i = 0; i < region_count; i = i + 1) {
+        if (regions[i].start >= regions[i].end || regions[i].end > n_inst) {
+            fprintf(stderr, "%s: a .reverse range is empty or past the code\n", path);
+            errors = errors + 1;
+            return;
+        }
+        if (regions[i].start < prev_end) {
+            fprintf(stderr, "%s: .reverse regions overlap\n", path);
+            errors = errors + 1;
+            return;
+        }
+        prev_end = regions[i].end;
+    }
+
+    for (i = 0; i < region_count; i = i + 1) {
+        uint8_t nonce[12];
+        uint8_t ks[64];
+        uint8_t pblock[64];
+        uint64_t slot = regions[i].slot;
+        uint64_t start = regions[i].start;
+        uint64_t rlen = regions[i].end - start;
+        uint64_t idx;
+        for (j = 0; j < 12; j = j + 1) {
+            nonce[j] = 0;
+        }
+        nonce[0] = (uint8_t)(i);
+        nonce[1] = (uint8_t)(i >> 8);
+        nonce[2] = (uint8_t)(i >> 16);
+        nonce[3] = (uint8_t)(i >> 24);
+        for (idx = 0; idx < rlen; idx = idx + 1) {
+            uint64_t base = (start + idx) * 8;
+            uint64_t off = (idx % 8) * 8;
+            if (idx % 8 == 0) {
+                nf_chacha20_block(keyslots[slot].key, (uint32_t)(idx / 8), nonce, ks);
+            }
+            for (j = 0; j < 8; j = j + 1) {
+                code.bytes[base + j] ^= ks[off + j];
+            }
+        }
+        nf_chacha20_block(keyslots[slot].key, 0xFFFFFFFFU, nonce, pblock);
+        nf_poly1305(pblock, &code.bytes[start * 8], rlen * 8, regions[i].tag);
+    }
+}
+
 int main(int argc, char **argv)
 {
     FILE *in;
@@ -831,6 +1068,12 @@ int main(int argc, char **argv)
         return 1;
     }
     line_no = 0;
+    if (region_count > 0) {
+        finalize_reverse();
+        if (errors != 0) {
+            return 1;
+        }
+    }
     if (!mem_set) {
         mem_size = data.len;
     }
@@ -846,15 +1089,36 @@ int main(int argc, char **argv)
     sort_caps();
 
     put_le(&file, 0x4841464EULL, 4);
-    put_le(&file, 1, 4);
+    put_le(&file, region_count > 0 ? 2 : 1, 4);
     put_le(&file, code.len / 8, 8);
     put_le(&file, mem_size, 8);
     put_le(&file, io_cap, 8);
     put_le(&file, cap_count, 8);
     put_le(&file, data.len, 8);
     put_le(&file, needs_modules, 8);
+    if (region_count > 0) {
+        put_le(&file, region_count, 8);     /* @56 */
+        put_le(&file, keyslot_count, 8);    /* @64 */
+    }
     for (i = 0; i < cap_count; i = i + 1) {
         put_le(&file, caps[i], 4);
+    }
+    if (region_count > 0) {
+        uint64_t b;
+        for (i = 0; i < region_count; i = i + 1) {
+            put_le(&file, regions[i].start, 8);
+            put_le(&file, regions[i].end, 8);
+            put_le(&file, regions[i].slot, 8);
+            for (b = 0; b < 16; b = b + 1) {
+                put(&file, regions[i].tag[b]);
+            }
+            put_le(&file, 0, 8);            /* reserved */
+        }
+        for (i = 0; i < keyslot_count; i = i + 1) {
+            put_le(&file, keyslots[i].provider, 8);
+            put_le(&file, keyslots[i].arg_off, 8);
+            put_le(&file, keyslots[i].arg_len, 8);
+        }
     }
     for (i = 0; i < code.len; i = i + 1) {
         put(&file, code.bytes[i]);
