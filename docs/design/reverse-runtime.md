@@ -81,11 +81,16 @@ and **block counter `(i*8) / 64`, offset `(i*8) % 64`**, where `i = pc - start` 
 that position. Because the position is a pure function of the pc, any instruction decrypts on its own: a jump into the middle of a region needs no state
 from the instructions before it. One ChaCha block (64 bytes) covers eight instructions; a region's stream never has to be produced in order.
 
+The nonce is the region's index in the (sorted) region table as a little-endian 32-bit number in the first four of ChaCha20's twelve nonce bytes, the
+other eight zero. Encryption counts blocks from 0, so `i = 0` uses counter 0.
+
 The plaintext lives only in `op`, `a`, `b`, `cc`, `imm` for the one step, and is gone at the next. Nothing writes it to memory.
 
 ## A wrong key
 
-Each region carries a Poly1305 tag over its ciphertext under its key. The runner checks the tag when the key is installed — at load for the resolved
+Each region carries a Poly1305 tag over its ciphertext under its key. The one-time Poly1305 key is the first 32 bytes of the ChaCha20 block for this
+region's key and nonce at the **reserved block counter `0xFFFFFFFF`** — a block the encryption counters (0 up) never reach, so the MAC key never overlaps
+the keystream that encrypts the instructions. The runner checks the tag when the key is installed — at load for the resolved
 slots, and at `instkey` for a `from` slot. On a mismatch it does not run the region: it sets a new status, **10, bad key**, named in
 [vm.pnk](../../hol/vm/vm.pnk)'s status list and in `tests/harness.h`.
 
