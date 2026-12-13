@@ -11,14 +11,19 @@ reconstructed exactly by replaying forward from the nearest checkpoint.
 
 | File | What |
 |---|---|
-| [`nfdbg.h`](nfdbg.h) | the engine API: open, step/continue/breakpoint/inspect, seek/reverse-step/reverse-continue |
-| [`nfdbg.c`](nfdbg.c) | the engine |
+| [`nfdbg.h`](nfdbg.h) | the engine API: open, step/continue/breakpoint/inspect, seek/reverse-step/reverse-continue, and the source-level calls |
+| [`nfdbg.c`](nfdbg.c) | the engine, including the `.nfdbg` reader and source-level projection |
+| [`nfdbg-format.md`](nfdbg-format.md) | the `.nfdbg` debug-info format `frc`/`mfc`/`nfas` emit |
 | [`demo.c`](demo.c) | a worked session: run a loop, walk it backward, seek, reverse-continue |
-| [`test/nfdbg_test.c`](test/nfdbg_test.c) | differential test — every reconstructed step matches a forward run, and the host oracle is replayed |
+| [`test/nfdbg_test.c`](test/nfdbg_test.c) | differential test (reconstruction + host oracle) and a source-level test |
 
-Still to come (see the design doc): the `.nfdbg` debug-info format emitted by `frc`/`mfc` for the
-source level, the stdio wire protocol (`nfdbg` CLI) and the Node DAP adapter, and the
-reconstruction-faithfulness theorem.
+**Source level.** With a `.nfdbg` sidecar loaded (`nfdbg_load_debug`), the engine reports the source
+span of the current pc, the enclosing function, named locals read against the live registers and
+memory, and source-line stepping forward and back. `nfas … -g` emits a reference sidecar for
+hand-written nanoFahr; `frc`/`mfc` emit the full one (see the format spec).
+
+Still to come (see the design doc): the stdio wire protocol (`nfdbg` CLI) and the Node DAP adapter,
+loading real `.nfb` files, memory-delta checkpoints, and the reconstruction-faithfulness theorem.
 
 ## Building
 
