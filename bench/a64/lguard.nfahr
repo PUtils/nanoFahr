@@ -1,0 +1,21 @@
+; Loops a guard settles on entry: one whose trips all stay in memory, then one whose accesses leave it, so that its guard falls
+; back to the checked block and the store at 64 traps.
+.mem 64
+.code
+        li r12, 1
+        li r7, 0
+        li r6, 8
+        li r1, 5
+fill:   store8 r1, r7, 0
+        add r7, r7, r12
+        load8 r2, r7, 7
+        add r3, r3, r2
+        ltu r8, r7, r6
+        bnz r8, fill
+        li r7, 60
+        li r6, 70
+over:   store8 r1, r7, 0
+        add r7, r7, r12
+        ltu r8, r7, r6
+        bnz r8, over
+        halt r3

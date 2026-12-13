@@ -7,6 +7,11 @@ open HolKernel boolLib bossLib wordsLib fileTheory x64EmitTheory;
 val lims = ``<| max_code := 2 ** 64 ; max_mem := 2 ** 64 ; max_io := 2 ** 64 ; max_caps := 2 ** 64 ; allow_modules := 1w |> : limits``;
 
 val () = computeLib.add_funs [x64Theory.encode_def, x64Theory.rex_prefix_def, x64Theory.not_byte_def, x64Theory.is_rax_def, x64Theory.Zsize_width_def, indexedListsTheory.findi_def];
+(* ntlLoop's chain has an existential that evaluation leaves stuck; x64Emit's chain_compute is it as a case. The constants whose
+   compiled equations took chain's in when their theories were loaded are added again after it. *)
+val () = computeLib.del_consts [``ntlLoop$chain``, ``x64Loop$lp_ok``, ``x64Loop$loop_at``, ``x64Loop$lblock``, ``x64Run$blen``];
+val () = computeLib.add_funs [x64EmitTheory.chain_compute, x64LoopTheory.lp_ok_def, x64LoopTheory.loop_at_def, x64LoopTheory.lblock_def,
+                              x64RunTheory.blen_def];
 val () = computeLib.add_funs (map #2 (List.filter (fn (n, _) => String.isPrefix "e_" n) (DB.definitions "x64")));
 
 fun bytes_thm_with vloc cov ints =
