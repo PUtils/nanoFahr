@@ -20,7 +20,7 @@ Theory costBounds
 Ancestors
   machine theorems arithmetic
 Libs
-  wordsLib
+  wordsLib blastLib
 
 (* Eliminate a paired let `let (x,y) = z in f x y` into FST/SND form. *)
 Theorem let_pair_elim[local]:
@@ -111,6 +111,111 @@ Proof
   fs[]
 QED
 
+(* ---- Worked example: a bounded countdown loop ----
+
+   A loop that counts register 1 down to zero, one unit per turn, and halts.
+   The slots hold:
+     0: Li 2 1      load the decrement into register 2
+     1: Bnz 1 3     if register 1 is non-zero jump to 3, else fall through
+     2: Halt 0      stop
+     3: Alu Sub 1 1 2   register 1 := register 1 - 1
+     4: Jmp 1       back to the test
+   The run spends the entry cost plus the loop body's cost once per unit of the
+   initial register-1 value, plus the final test-and-halt. The bound is a
+   formula over the entry register `s.regs 1` -- statically computable once that
+   value is known, and independent of how much fuel is supplied. The potential
+   carries the exact remaining cost at each program point; the invariant pins
+   register 2 to the decrement 1 on every slot the loop can re-enter. *)
+
+(* sw2sw of the literal 1 is the 64-bit 1. *)
+Theorem sw2sw_1[local]:
+  sw2sw (1w:word32) = (1w:word64)
+Proof
+  blastLib.BBLAST_TAC
+QED
+
+(* A non-zero word's numeric value drops by exactly one when 1 is subtracted. *)
+Theorem w2n_sub1[local]:
+  (x:word64) <> 0w ==> w2n (x - 1w) = w2n x - 1
+Proof
+  strip_tac >> imp_res_tac wordsTheory.SUC_WORD_PRED >> decide_tac
+QED
+
+(* Peel one copy of B off a strictly positive multiple r * B. *)
+Theorem mul_pred[local]:
+  0 < (r:num) ==> r * B = B + (r - 1) * B
+Proof
+  Cases_on `r` >> fs[arithmeticTheory.MULT]
+QED
+
+Theorem countdown_example:
+  p.code_len = 5 /\
+  fetch p 0 = SOME (Li 2 1w) /\ fetch p 1 = SOME (Bnz 1 3) /\
+  fetch p 2 = SOME (Halt 0) /\ fetch p 3 = SOME (Alu Sub 1 1 2) /\
+  fetch p 4 = SOME (Jmp 1) /\ s.pc = 0 /\ s.stat = Running ==>
+  !n w. spent fo host n p s w <=
+        step_cost p 0 +
+        w2n (s.regs 1) * (step_cost p 1 + step_cost p 3 + step_cost p 4) +
+        (step_cost p 1 + step_cost p 2)
+Proof
+  strip_tac >> rpt gen_tac >>
+  qspecl_then
+    [`fo`,`host`,`p`,
+     `\t:state. t.stat = Running ==>
+        (t.pc < 5 /\ (t.pc = 3 ==> t.regs 1 <> 0w) /\
+         ((t.pc = 1 \/ t.pc = 2 \/ t.pc = 3 \/ t.pc = 4) ==> t.regs 2 = 1w))`,
+     `\t:state.
+        if t.stat <> Running then 0n
+        else if t.pc = 0 then step_cost p 0 + w2n (t.regs 1) * (step_cost p 1 + step_cost p 3 + step_cost p 4) + (step_cost p 1 + step_cost p 2)
+        else if t.pc = 1 then w2n (t.regs 1) * (step_cost p 1 + step_cost p 3 + step_cost p 4) + (step_cost p 1 + step_cost p 2)
+        else if t.pc = 2 then step_cost p 2
+        else if t.pc = 3 then step_cost p 3 + step_cost p 4 + (w2n (t.regs 1) - 1) * (step_cost p 1 + step_cost p 3 + step_cost p 4) + (step_cost p 1 + step_cost p 2)
+        else if t.pc = 4 then step_cost p 4 + w2n (t.regs 1) * (step_cost p 1 + step_cost p 3 + step_cost p 4) + (step_cost p 1 + step_cost p 2)
+        else 0`]
+    mp_tac cost_bounded_by_potential_inv >>
+  impl_tac
+  >- (qx_genl_tac [`t`,`wv`] >> strip_tac >> fs[] >>
+      `t.pc < 5` by fs[] >>
+      `t.pc = 0 \/ t.pc = 1 \/ t.pc = 2 \/ t.pc = 3 \/ t.pc = 4`
+        by (qpat_x_assum `t.pc < 5` mp_tac >> decide_tac) >>
+      qabbrev_tac `NS = FST (step fo host p t wv)` >>
+      pop_assum strip_assume_tac
+      >| [ (* pc=0 : Li 2 1 -> pc 1, register 1 unchanged, register 2 := 1 *)
+           `NS.stat = Running /\ NS.pc = 1 /\ NS.regs 1 = t.regs 1 /\ NS.regs 2 = 1w` by
+             gvs[Abbr`NS`, step_def, exec_def, goto_def, set_reg_def, combinTheory.APPLY_UPDATE_THM, sw2sw_1] >>
+           gvs[],
+           (* pc=1 : Bnz 1 3 -- taken (register 1 non-zero) peels a body, else exits *)
+           `t.regs 2 = 1w` by fs[] >>
+           Cases_on `t.regs 1 = 0w`
+           >- (`NS.stat = Running /\ NS.pc = 2 /\ NS.regs 1 = t.regs 1 /\ NS.regs 2 = t.regs 2` by
+                 gvs[Abbr`NS`, step_def, exec_def, goto_def, set_reg_def] >>
+               gvs[])
+           >> (`NS.stat = Running /\ NS.pc = 3 /\ NS.regs 1 = t.regs 1 /\ NS.regs 2 = t.regs 2` by
+                 gvs[Abbr`NS`, step_def, exec_def, goto_def, set_reg_def] >>
+               (* peel one loop body off the entry count: w2n r1 > 0 here *)
+               `w2n (t.regs 1) * (step_cost p 1 + step_cost p 3 + step_cost p 4) =
+                  (step_cost p 1 + step_cost p 3 + step_cost p 4) +
+                  (w2n (t.regs 1) - 1) * (step_cost p 1 + step_cost p 3 + step_cost p 4)`
+                 by (irule mul_pred >> Cases_on `t.regs 1` >> fs[]) >>
+               gvs[]),
+           (* pc=2 : Halt *)
+           `NS.stat = Halted (t.regs 0)` by
+             gvs[Abbr`NS`, step_def, exec_def, goto_def, set_reg_def] >>
+           gvs[],
+           (* pc=3 : Sub 1 1 2 -> pc 4, register 1 := register 1 - 1 *)
+           `t.regs 1 <> 0w` by fs[] >> `t.regs 2 = 1w` by fs[] >>
+           `NS.stat = Running /\ NS.pc = 4 /\ NS.regs 1 = t.regs 1 - 1w /\ NS.regs 2 = 1w` by
+             gvs[Abbr`NS`, step_def, exec_def, goto_def, set_reg_def, combinTheory.APPLY_UPDATE_THM, alu_eval_def] >>
+           `w2n (t.regs 1 - 1w) = w2n (t.regs 1) - 1` by (irule w2n_sub1 >> fs[]) >>
+           gvs[],
+           (* pc=4 : Jmp 1 -> pc 1, registers unchanged *)
+           `NS.stat = Running /\ NS.pc = 1 /\ NS.regs = t.regs` by
+             gvs[Abbr`NS`, step_def, exec_def, goto_def, set_reg_def] >>
+           `t.regs 2 = 1w` by fs[] >>
+           gvs[] ]) >>
+  disch_then (qspecl_then [`n`,`s`,`w`] mp_tac) >> impl_tac >- fs[] >> fs[]
+QED
+
 (* No cheat and no oracle: DISK_THM only marks a theorem read back from a stored
    theory, which is how every ancestor arrives. *)
 val _ = List.app (fn (nm, th) =>
@@ -120,4 +225,5 @@ val _ = List.app (fn (nm, th) =>
              else raise Fail (nm ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
           [("cost_bounded_by_potential_inv", cost_bounded_by_potential_inv),
            ("cost_bounded_by_potential", cost_bounded_by_potential),
-           ("straightline_example", straightline_example)];
+           ("straightline_example", straightline_example),
+           ("countdown_example", countdown_example)];
