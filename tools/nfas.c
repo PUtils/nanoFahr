@@ -44,6 +44,8 @@ static const op_info OPS[] = {
 typedef struct {
     char *name;
     uint64_t value;
+    int section;
+    int line;
 } label;
 
 typedef struct {
@@ -51,6 +53,14 @@ typedef struct {
     uint64_t len;
     uint64_t cap;
 } buffer;
+
+/* The debug line table (nfas -g): one row per emitted instruction, recorded in pass 2. */
+typedef struct {
+    uint64_t instr;
+    int line;
+    int col;
+    int end_col;
+} dbgrow;
 
 static label *labels;
 static uint64_t label_count;
@@ -71,6 +81,14 @@ static int line_no;
 static const char *path;
 static int errors;
 static char line_buf[MAX_LINE + 2];
+static dbgrow *dbg;
+static uint64_t dbg_count;
+static uint64_t dbg_room;
+static int stmt_col;
+static int stmt_end_col;
+static int gen_dbg;
+/* The register jal/jr use as the return register: -1 none seen, -2 inconsistent, else the reg. */
+static int ret_reg;
 
 static void fail(const char *what, const char *detail)
 {
@@ -185,6 +203,8 @@ static void define_label(const char *name, uint64_t value)
     labels[label_count].name = grow(NULL, n, 1);
     memcpy(labels[label_count].name, name, n);
     labels[label_count].value = value;
+    labels[label_count].section = section;
+    labels[label_count].line = line_no;
     label_count = label_count + 1;
 }
 
@@ -358,8 +378,25 @@ static void note_cap(uint32_t c)
     cap_count = cap_count + 1;
 }
 
+static void record_dbg(uint64_t instr)
+{
+    if (!gen_dbg || pass != 2) {
+        return;
+    }
+    if (dbg_count == dbg_room) {
+        dbg_room = dbg_room == 0 ? 256 : dbg_room * 2;
+        dbg = grow(dbg, dbg_room, sizeof(dbgrow));
+    }
+    dbg[dbg_count].instr = instr;
+    dbg[dbg_count].line = line_no;
+    dbg[dbg_count].col = stmt_col;
+    dbg[dbg_count].end_col = stmt_end_col;
+    dbg_count = dbg_count + 1;
+}
+
 static void emit(int op, uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
 {
+    record_dbg(code.len / 8);
     put(&code, (uint8_t)op);
     put(&code, a);
     put(&code, b);
@@ -427,6 +464,14 @@ static void instruction(const op_info *info, char *rest)
     if (ok) {
         if (info->op >= 96) {
             needs_modules = needs_modules | 1; /* a float instruction: the f64 module */
+        }
+        /* jal rA / jr rA name the return register; note it for the debug frame record. */
+        if ((info->op == 50 || info->op == 51) && pass == 2) {
+            if (ret_reg == -1) {
+                ret_reg = a;
+            } else if (ret_reg != a) {
+                ret_reg = -2;
+            }
         }
         emit(info->op, a, b, c, imm);
     }
@@ -616,6 +661,8 @@ static void assemble_line(char *s)
         s = skip_space(end + 1);
     }
     if (*s != 0) {
+        stmt_col = (int)(s - line_buf) + 1;
+        stmt_end_col = stmt_col + (int)strlen(s);
         statement(s);
     }
 }
@@ -624,6 +671,7 @@ static void run_pass(FILE *in)
 {
     rewind(in);
     line_no = 0;
+    ret_reg = -1;
     section = SEC_CODE;
     code.len = 0;
     data.len = 0;
@@ -663,6 +711,76 @@ static void sort_caps(void)
     }
 }
 
+/* The reference .nfdbg sidecar (debug/nfdbg-format.md): a file record, a run-length line table,
+   and a fun record per code label. No var or frame records: hand-written assembly has no typed
+   locals and no fixed calling convention. Returns 0, or an exit code on a write failure. */
+static int write_dbg(const char *out_path)
+{
+    char *dbg_path;
+    FILE *out;
+    uint64_t i;
+    uint64_t j;
+    int prev_line = -1;
+    int prev_col = -1;
+    int prev_end = -1;
+    size_t n = strlen(out_path);
+
+    dbg_path = grow(NULL, n + 7, 1);
+    memcpy(dbg_path, out_path, n);
+    memcpy(dbg_path + n, ".nfdbg", 7);
+    out = fopen(dbg_path, "wb");
+    if (out == NULL) {
+        perror(dbg_path);
+        free(dbg_path);
+        return 2;
+    }
+    fprintf(out, "nfdbg 1\n");
+    fprintf(out, "producer nfas 1\n");
+    fprintf(out, "target code_len %llu\n", (unsigned long long)(code.len / 8));
+    fprintf(out, "file 0 %s\n", path);
+    for (i = 0; i < dbg_count; i = i + 1) {
+        if (dbg[i].line == prev_line && dbg[i].col == prev_col && dbg[i].end_col == prev_end) {
+            continue;
+        }
+        fprintf(out, "line %llu 0 %d %d %d %d\n", (unsigned long long)dbg[i].instr, dbg[i].line, dbg[i].col,
+                dbg[i].line, dbg[i].end_col);
+        prev_line = dbg[i].line;
+        prev_col = dbg[i].col;
+        prev_end = dbg[i].end_col;
+    }
+    /* fun records from code labels, in ascending entry order; hi is the next label's entry. */
+    for (i = 0; i < label_count; i = i + 1) {
+        uint64_t hi;
+        if (labels[i].section != SEC_CODE) {
+            continue;
+        }
+        hi = code.len / 8;
+        for (j = 0; j < label_count; j = j + 1) {
+            if (labels[j].section == SEC_CODE && labels[j].value > labels[i].value && labels[j].value < hi) {
+                hi = labels[j].value;
+            }
+        }
+        fprintf(out, "fun %llu %llu %llu 0 %d %s\n", (unsigned long long)labels[i].value,
+                (unsigned long long)labels[i].value, (unsigned long long)hi, labels[i].line, labels[i].name);
+    }
+    /* The call convention, when the code makes calls: jal/jr through a register. A single register
+       across every jal and jr is the return register; a mix leaves it to the debugger to read each
+       jal/jr. Code with no jal/jr declares no frame. */
+    if (ret_reg >= 0) {
+        fprintf(out, "frame convention=jal ret_reg=%d\n", ret_reg);
+    } else if (ret_reg == -2) {
+        fprintf(out, "frame convention=jal\n");
+    }
+    if (fclose(out) != 0) {
+        perror(dbg_path);
+        remove(dbg_path);
+        free(dbg_path);
+        return 2;
+    }
+    free(dbg_path);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     FILE *in;
@@ -674,11 +792,19 @@ int main(int argc, char **argv)
     nf_image img;
     int r;
 
-    if (argc == 4 && strcmp(argv[2], "-o") == 0) {
+    if ((argc == 4 || argc == 5) && strcmp(argv[2], "-o") == 0) {
         path = argv[1];
         out_path = argv[3];
+        if (argc == 5) {
+            if (strcmp(argv[4], "-g") == 0) {
+                gen_dbg = 1;
+            } else {
+                fprintf(stderr, "usage: nfas input.nfahr -o output.nfb [-g]\n");
+                return 2;
+            }
+        }
     } else {
-        fprintf(stderr, "usage: nfas input.nfahr -o output.nfb\n");
+        fprintf(stderr, "usage: nfas input.nfahr -o output.nfb [-g]\n");
         return 2;
     }
     in = fopen(path, "r");
@@ -755,6 +881,12 @@ int main(int argc, char **argv)
         perror(out_path);
         remove(out_path);
         return 2;
+    }
+    if (gen_dbg) {
+        r = write_dbg(out_path);
+        if (r != 0) {
+            return r;
+        }
     }
     return 0;
 }

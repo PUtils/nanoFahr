@@ -7,6 +7,9 @@ did not allow.
 build/nfas examples/sieve.nfahr -o sieve.nfb
 ```
 
+Add `-g` to also write `sieve.nfb.nfdbg`, the debugger's source map (a line table and the code
+labels as functions): see [the debug-info format](../debug/nfdbg-format.md).
+
 ```bash
 build/nfrun --allow 1 sieve.nfb
 ```

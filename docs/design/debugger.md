@@ -130,42 +130,35 @@ session so that reconstruction is exact:
 the compilers' existing output and diagnostics. The debugger runs fully without it (bytecode
 level); with it, source level switches on.
 
-Format: one JSON object, UTF-8, easy to emit from C (`mfc`, `nfas`) and from `frc`, and to read
-from the engine and from the editor side. Fields:
+The format is **line-oriented text** — one record per line, UTF-8 — so it is trivial to emit from
+C (`mfc`, `nfas`) and from `frc`, and to read in both the C engine and the JavaScript adapter with
+no JSON parser. The authoritative spec is [`debug/nfdbg-format.md`](../../debug/nfdbg-format.md);
+in brief:
 
-```jsonc
-{
-  "format": 1,
-  "producer": "frc 0.x",            // compiler and version
-  "target": { "bytes": <code_len>, "hash": "sha256:…" },  // which .nfb this describes
-  "files": [ { "id": 0, "path": "sieve.fahr", "hash": "sha256:…" } ], // sources, hashed to catch staleness
-  "lines": [                        // instruction index -> source span; run-length: valid until the next row
-    { "instr": 0, "file": 0, "line": 12, "col": 3, "end_line": 12, "end_col": 20 }
-  ],
-  "vars": [                         // a variable live over a range of instructions
-    { "name": "i", "type": "u64", "scope": [2, 40],
-      "loc": { "kind": "reg", "reg": 3 } }                // or {"kind":"mem","base":"reg"|"abs","reg":5,"off":0,"size":8}
-  ],
-  "funs": [                         // for the logical call stack and step-over
-    { "name": "sieve", "entry": 0, "range": [0, 41], "line": 10 }
-  ],
-  "frames": { "return_reg_convention": "jal-writes-ra" } // how calls are made, for stack reconstruction
-}
+```
+nfdbg 1
+producer frc 0.7
+target code_len 41
+file 0 sieve.fahr
+line 0 0 12 3 12 20      # instruction 0 ← sieve.fahr 12:3..12:20; holds (RLE) until the next `line`
+var 2 40 reg 3 u64 i     # register 3 holds `i` (u64) over instructions [2, 40)
+fun 0 0 41 0 10 sieve    # the function `sieve`: entry 0, range [0,41), declared at 10
+frame ret_reg=1          # how this producer makes calls
 ```
 
-- **`lines`** maps instruction indices to source spans, run-length encoded (a row holds until the
-  next row's `instr`). Many instructions may share a position and one position may recur.
-- **`vars`** gives each variable a location and the instruction range over which that location
-  holds it, with a type tag for rendering (`u64`/`i64`/narrower widths, `f64`, pointer,
-  struct/enum reference). Locations are a register, or memory at `base_reg + off` or an absolute
-  data address, with a size.
-- **`funs`** lets the adapter name the current function and bound "step over".
-- **The logical call stack.** nanoFahr has no hardware stack: `jal` writes the return index to a
-  register and calls are by convention. So a call stack is reconstructed, best-effort, from the
-  call convention `frames` names and the `funs` ranges. The engine exposes one frame when no
-  frame info is present. The exact convention is **owner/compiler territory** — this file
-  proposes the sidecar shape and asks the Fahr/microFahr side to fill `frames`; it does not fix
-  the calling convention.
+- **`line`** maps instruction indices to source spans, run-length encoded (a row holds until the
+  next row's instruction). Many instructions may share a position and one position may recur.
+- **`var`** gives each variable a location — a register, or memory at `base_reg + off` or an
+  absolute data address with a size — and the instruction range over which that location holds it,
+  with a type tag for rendering (`u64`/`i64`/narrower widths, `f64`, pointer, struct/enum ref).
+- **`fun`** lets the adapter name the current function and bound "step over".
+- **The logical call stack.** nanoFahr has no hardware stack: `jal rA, t` writes the return index
+  into register `A` and calls are by convention. So the debugger **imposes no calling convention**:
+  each producer declares its own in `frame` records, and the stack is reconstructed best-effort
+  from the pc, the `fun` ranges and the declared convention. The engine shows a single frame when
+  no frame info is present. `frc`/`mfc` own their convention and fill `frame`; the `nfas` reference
+  emits `fun` records (from code labels) and a `frame` record (nanoFahr's `jal`/`jr` convention,
+  with the return register when it is consistent) whenever the code makes calls.
 
 ## The protocol: DAP
 

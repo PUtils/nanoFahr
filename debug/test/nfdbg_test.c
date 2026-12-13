@@ -154,10 +154,101 @@ static void test_host_oracle(void) {
     nfdbg_close(d);
 }
 
+static void write_file(const char *path, const char *text) {
+    FILE *f = fopen(path, "wb");
+    assert(f);
+    fputs(text, f);
+    assert(fclose(f) == 0);
+}
+
+static void test_source(void) {
+    uint8_t code[5 * 8];
+    instr(code, 0, 2, 1, 0, 0, 5);   /* li   r1, 5          */
+    instr(code, 1, 2, 2, 0, 0, 1);   /* li   r2, 1          */
+    instr(code, 2, 17, 1, 1, 2, 0);  /* sub  r1, r1, r2     */
+    instr(code, 3, 49, 1, 0, 0, 2);  /* bnz  r1, 2          */
+    instr(code, 4, 1, 1, 0, 0, 0);   /* halt r1             */
+
+    const char *dbgpath = "nfdbg_src_tmp.nfdbg";
+    write_file(dbgpath,
+        "nfdbg 1\n"
+        "producer test 1\n"
+        "target code_len 5\n"
+        "file 0 countdown.nfahr\n"
+        "line 0 0 1 1 1 12\n"
+        "line 1 0 2 1 2 12\n"
+        "line 2 0 3 1 3 20\n"
+        "line 4 0 5 1 5 10\n"
+        "var 0 5 reg 1 u64 counter\n"
+        "fun 0 0 5 0 1 main\n"
+        "frame convention=jal ret_reg=15\n");
+
+    nfdbg *d = nfdbg_open(code, 5, 0, NULL, 0, NULL, 0, 0, 0, 1000, 4);
+    assert(d);
+    assert(!nfdbg_has_debug(d));
+    assert(nfdbg_frame_ret_reg(d) == -1);           /* none before load */
+    assert(nfdbg_load_debug(d, dbgpath) == NFDBG_OK);
+    assert(nfdbg_has_debug(d));
+    assert(nfdbg_frame_ret_reg(d) == 15);            /* from the frame record */
+
+    /* at step 0: pc 0 -> line 1, function main, local `counter`=r1=0 */
+    assert(nfdbg_seek(d, 0) == NFDBG_OK);
+    nfdbg_span sp;
+    assert(nfdbg_src(d, &sp) && sp.line == 1 && sp.col == 1 && sp.end_col == 12);
+    assert(nfdbg_file_path(d, 0) && strcmp(nfdbg_file_path(d, 0), "countdown.nfahr") == 0);
+    assert(nfdbg_func_name(d) && strcmp(nfdbg_func_name(d), "main") == 0);
+    assert(nfdbg_local_count(d) == 1);
+    nfdbg_local v;
+    assert(nfdbg_local_at(d, 0, &v));
+    assert(strcmp(v.name, "counter") == 0 && v.in_reg && v.reg == 1 && v.value == 0);
+
+    /* step a source line: from line 1 we land on line 2, and counter becomes 5 */
+    assert(nfdbg_step_line(d) == NFDBG_OK);
+    assert(nfdbg_src(d, &sp) && sp.line == 2);
+    assert(nfdbg_local_at(d, 0, &v) && v.value == 5);
+
+    /* run to the end so the full step history exists to seek within */
+    assert(nfdbg_seek(d, 0) == NFDBG_OK);
+    while (nfdbg_status(d) == NF_RUNNING) assert(nfdbg_step_forward(d, 1) == NFDBG_OK);
+
+    /* the RLE: instruction 3 has no line row, so it shares instruction 2's line 3 */
+    assert(nfdbg_seek(d, 0) == NFDBG_OK);
+    uint64_t pc3 = 0;
+    for (uint64_t s = 0; s <= nfdbg_frontier(d); s++) {
+        assert(nfdbg_seek(d, s) == NFDBG_OK);
+        if (nfdbg_pc(d) == 3) { pc3 = s; break; }
+    }
+    assert(nfdbg_seek(d, pc3) == NFDBG_OK && nfdbg_pc(d) == 3);
+    assert(nfdbg_src(d, &sp) && sp.line == 3);     /* RLE: inherited from instr 2 */
+
+    /* reverse-step a source line back to line 1 */
+    assert(nfdbg_seek(d, 0) == NFDBG_OK);
+    nfdbg_step_line(d);                             /* now on line 2 */
+    assert(nfdbg_src(d, &sp) && sp.line == 2);
+    nfdbg_reverse_step_line(d);
+    assert(nfdbg_src(d, &sp) && sp.line == 1);
+
+    nfdbg_close(d);
+
+    /* a stale sidecar (wrong code_len) is refused */
+    const char *stale = "nfdbg_stale_tmp.nfdbg";
+    write_file(stale, "nfdbg 1\ntarget code_len 99\n");
+    nfdbg *e = nfdbg_open(code, 5, 0, NULL, 0, NULL, 0, 0, 0, 1000, 4);
+    assert(e);
+    assert(nfdbg_load_debug(e, stale) == NFDBG_RANGE);
+    assert(!nfdbg_has_debug(e));
+    nfdbg_close(e);
+
+    remove(dbgpath);
+    remove(stale);
+    printf("  source level: line table, function, local `counter`, line-step both ways, frame ret_reg, stale-sidecar guard\n");
+}
+
 int main(void) {
     printf("nfdbg differential test\n");
     test_countdown();
     test_host_oracle();
+    test_source();
     printf("ALL OK\n");
     return 0;
 }
