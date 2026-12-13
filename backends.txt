@@ -3,19 +3,20 @@
 #
 #   target NAME TIER BUILT LABEL
 #       NAME   a short name for the target
-#       TIER   proved (proved and tested), cakeml-unbuilt (CakeML has a backend, not built yet), tested (tested, not proved),
-#              or none (no CakeML backend)
+#       TIER   proved (proved and tested), proved-direct (proved, direct backend), cakeml-unbuilt (CakeML has a backend, not built yet),
+#              tested (tested, not proved), or none (no CakeML backend)
 #       BUILT  the file under nanoFahr that is there when the target is built here, or - where there is none to build
 #       LABEL  the target as the Targets column of the table names it
 #   module NAME    an optional module of the machine, as docs/design/instructions.md#modules lists them
 
 target arm64-macos proved build/nfrun Arm64 (`aarch64-macos`)
+target riscv32 proved-direct - RISC-V 32
+target arm32 proved-direct - 32-bit Arm
 target x86-64 cakeml-unbuilt - x86-64
 target riscv64 cakeml-unbuilt - RISC-V 64
 target mips64 cakeml-unbuilt - MIPS 64
 target silver cakeml-unbuilt - Silver
 target wasm tested build/web/nfweb.wasm WebAssembly
-target arm32 none - 32-bit Arm
 target windows none - native Windows
 target templeos none - TempleOS/HolyC
 target plan9 none - Plan 9
