@@ -12,6 +12,12 @@
 
 enum { MODE_RECORD, MODE_REPLAY };
 
+/* Checkpoint memory is stored as deltas against a single base image (the memory at step 0): a
+   checkpoint keeps only the fixed-size blocks that differ from the base, so a run that touches a
+   small working set costs far less than a full copy per checkpoint. Reconstruction copies the base
+   and overlays the checkpoint's changed blocks. */
+#define NFDBG_BLK 4096
+
 /* One recorded host answer, in call order. */
 typedef struct {
     int is_io;          /* 0: host (word only); 1: hostio */
@@ -20,19 +26,24 @@ typedef struct {
     uint8_t *out;       /* hostio: out_len bytes, malloc'd */
 } hostrec;
 
-/* A snapshot of the mutable state at a step. */
+/* A snapshot of the mutable state at a step. Memory is a delta against d->base: `blk` lists the
+   indices of the NFDBG_BLK-byte blocks that differ from the base, and `data` holds their bytes
+   (nblk * NFDBG_BLK; the final block of memory is clamped to mem_size on use). */
 typedef struct {
     uint64_t step;
     uint64_t hc;        /* host-call count at this step */
     nf_state st;
     uint64_t regs[NF_NUM_REGS];
-    uint8_t *mem;       /* mem_size bytes */
+    uint64_t *blk;      /* nblk block indices, differing from the base */
+    uint8_t  *data;     /* nblk * NFDBG_BLK bytes */
+    uint64_t nblk;
 } checkpoint;
 
 struct nfdbg {
     nf_instance *inst;
     uint64_t code_len, mem_size;
     uint64_t k;                 /* steps between checkpoints */
+    uint8_t *base;              /* memory at step 0; checkpoints store deltas against it */
 
     uint64_t step, frontier;
 
@@ -139,13 +150,38 @@ static int snapshot(nfdbg *d) {
         d->ckpt = nk; d->ckpt_cap = nc;
     }
     checkpoint *c = &d->ckpt[d->ckpt_len];
-    c->mem = malloc(d->mem_size ? (size_t)d->mem_size : 1);
-    if (!c->mem) return NFDBG_NOMEM;
     c->step = d->step;
     c->hc = d->hc;
     c->st = *nf_state_of(d->inst);
     memcpy(c->regs, nf_regs(d->inst), sizeof c->regs);
-    if (d->mem_size) memcpy(c->mem, nf_mem(d->inst), (size_t)d->mem_size);
+    c->blk = NULL; c->data = NULL; c->nblk = 0;
+
+    if (d->mem_size) {
+        const uint8_t *m = nf_mem(d->inst);
+        uint64_t nblocks = (d->mem_size + NFDBG_BLK - 1) / NFDBG_BLK;
+        /* Pass 1: count the blocks that differ from the base. */
+        uint64_t nb = 0;
+        for (uint64_t b = 0; b < nblocks; b++) {
+            uint64_t off = b * NFDBG_BLK;
+            size_t len = d->mem_size - off < NFDBG_BLK ? (size_t)(d->mem_size - off) : NFDBG_BLK;
+            if (memcmp(m + off, d->base + off, len) != 0) nb++;
+        }
+        if (nb) {
+            c->blk = malloc(nb * sizeof *c->blk);
+            c->data = malloc(nb * (size_t)NFDBG_BLK);
+            if (!c->blk || !c->data) { free(c->blk); free(c->data); return NFDBG_NOMEM; }
+            /* Pass 2: store them. */
+            for (uint64_t b = 0; b < nblocks; b++) {
+                uint64_t off = b * NFDBG_BLK;
+                size_t len = d->mem_size - off < NFDBG_BLK ? (size_t)(d->mem_size - off) : NFDBG_BLK;
+                if (memcmp(m + off, d->base + off, len) != 0) {
+                    c->blk[c->nblk] = b;
+                    memcpy(c->data + c->nblk * (size_t)NFDBG_BLK, m + off, len);
+                    c->nblk++;
+                }
+            }
+        }
+    }
     d->ckpt_len++;
     return 0;
 }
@@ -162,7 +198,15 @@ static checkpoint *find_ckpt(nfdbg *d, uint64_t target) {
 static void restore(nfdbg *d, checkpoint *c) {
     *nf_state_of(d->inst) = c->st;
     memcpy(nf_regs(d->inst), c->regs, sizeof c->regs);
-    if (d->mem_size) memcpy(nf_mem(d->inst), c->mem, (size_t)d->mem_size);
+    if (d->mem_size) {
+        uint8_t *m = nf_mem(d->inst);
+        memcpy(m, d->base, (size_t)d->mem_size);
+        for (uint64_t i = 0; i < c->nblk; i++) {
+            uint64_t off = c->blk[i] * NFDBG_BLK;
+            size_t len = d->mem_size - off < NFDBG_BLK ? (size_t)(d->mem_size - off) : NFDBG_BLK;
+            memcpy(m + off, c->data + i * (size_t)NFDBG_BLK, len);
+        }
+    }
     d->step = c->step;
     d->hc = c->hc;
 }
@@ -220,7 +264,12 @@ nfdbg *nfdbg_open(const uint8_t *code, uint64_t code_len,
     d->mode = MODE_RECORD;
     nf_set_host(inst, rec_host, rec_hostio, d);
 
-    if (snapshot(d) != 0) { free(d); return NULL; }  /* the step-0 checkpoint */
+    /* The base image: memory at step 0, the anchor every checkpoint delta is taken against. */
+    d->base = malloc(mem_size ? (size_t)mem_size : 1);
+    if (!d->base) { free(d); return NULL; }
+    if (mem_size) memcpy(d->base, nf_mem(inst), (size_t)mem_size);
+
+    if (snapshot(d) != 0) { free(d->base); free(d); return NULL; }  /* the step-0 checkpoint */
     return d;
 }
 
@@ -228,8 +277,9 @@ void nfdbg_close(nfdbg *d) {
     if (!d) return;
     for (uint64_t i = 0; i < d->log_len; i++) free(d->log[i].out);
     free(d->log);
-    for (uint64_t i = 0; i < d->ckpt_len; i++) free(d->ckpt[i].mem);
+    for (uint64_t i = 0; i < d->ckpt_len; i++) { free(d->ckpt[i].blk); free(d->ckpt[i].data); }
     free(d->ckpt);
+    free(d->base);
     free(d->bp);
     if (d->info) {
         for (uint64_t i = 0; i < d->info->nfiles; i++) free(d->info->files[i].path);

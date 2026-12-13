@@ -154,6 +154,83 @@ static void test_host_oracle(void) {
     nfdbg_close(d);
 }
 
+/* Memory reconstruction over block-delta checkpoints: scattered byte stores across several
+   4 KiB blocks (one address written twice), reconstructed bit for bit at every step. */
+static void test_memory(void) {
+    enum { MEM = 5 * 4096 };               /* five blocks */
+    uint8_t code[19 * 8];
+    instr(code,  0, 2,  2, 0, 0, 0);       /* li   r2, 0            (address base) */
+    instr(code,  1, 2,  3, 0, 0, 0x11);    /* li   r3, 0x11         */
+    instr(code,  2, 34, 3, 2, 0, 0);       /* sb   r3, [r2+0]       block 0 */
+    instr(code,  3, 2,  3, 0, 0, 0x22);    /* li   r3, 0x22         */
+    instr(code,  4, 34, 3, 2, 0, 50);      /* sb   r3, [r2+50]      block 0 */
+    instr(code,  5, 2,  3, 0, 0, 0x33);    /* li   r3, 0x33         */
+    instr(code,  6, 34, 3, 2, 0, 4096);    /* sb   r3, [r2+4096]    block 1 */
+    instr(code,  7, 2,  3, 0, 0, 0x44);    /* li   r3, 0x44         */
+    instr(code,  8, 34, 3, 2, 0, 8192);    /* sb   r3, [r2+8192]    block 2 */
+    instr(code,  9, 2,  3, 0, 0, 0x55);    /* li   r3, 0x55         */
+    instr(code, 10, 34, 3, 2, 0, 8200);    /* sb   r3, [r2+8200]    block 2 again */
+    instr(code, 11, 2,  3, 0, 0, 0x66);    /* li   r3, 0x66         */
+    instr(code, 12, 34, 3, 2, 0, 12288);   /* sb   r3, [r2+12288]   block 3 */
+    instr(code, 13, 2,  3, 0, 0, 0x77);    /* li   r3, 0x77         */
+    instr(code, 14, 34, 3, 2, 0, 0);       /* sb   r3, [r2+0]       overwrite block 0 */
+    instr(code, 15, 2,  3, 0, 0, 0x88);    /* li   r3, 0x88         */
+    instr(code, 16, 34, 3, 2, 0, 16384);   /* sb   r3, [r2+16384]   block 4 */
+    instr(code, 17, 2,  0, 0, 0, 0);       /* li   r0, 0            */
+    instr(code, 18, 1,  0, 0, 0, 0);       /* halt r0               */
+
+    nfdbg *d = nfdbg_open(code, 19, MEM, NULL, 0, NULL, 0, 0, 0, 1000, 3 /*K*/);
+    assert(d);
+
+    /* forward to halt, recording state and a full memory image at every step */
+    snap ref[64];
+    uint8_t *refmem[64];
+    uint64_t n = 0;
+    ref[n] = grab(d);
+    refmem[n] = malloc(MEM); assert(refmem[n]); assert(nfdbg_read_mem(d, 0, refmem[n], MEM) == NFDBG_OK);
+    n++;
+    while (nfdbg_status(d) == NF_RUNNING) {
+        assert(nfdbg_step_forward(d, 1) == NFDBG_OK);
+        assert(nfdbg_step(d) == n);
+        ref[n] = grab(d);
+        refmem[n] = malloc(MEM); assert(refmem[n]);
+        assert(nfdbg_read_mem(d, 0, refmem[n], MEM) == NFDBG_OK);
+        n++; assert(n < 64);
+    }
+    uint64_t frontier = nfdbg_frontier(d);
+    assert(nfdbg_status(d) == NF_HALTED);
+
+    uint8_t buf[MEM];
+    /* scrambled, then strictly reverse: each reconstruction must match memory byte for byte */
+    uint64_t order[64];
+    for (uint64_t i = 0; i <= frontier; i++) order[i] = (i * 7 + 3) % (frontier + 1);
+    for (uint64_t i = 0; i <= frontier; i++) {
+        uint64_t t = order[i];
+        assert(nfdbg_seek(d, t) == NFDBG_OK);
+        snap got = grab(d);
+        assert(same(&got, &ref[t]));
+        assert(nfdbg_read_mem(d, 0, buf, MEM) == NFDBG_OK);
+        assert(memcmp(buf, refmem[t], MEM) == 0);
+    }
+    for (uint64_t s = frontier + 1; s-- > 0;) {
+        assert(nfdbg_seek(d, s) == NFDBG_OK);
+        assert(nfdbg_read_mem(d, 0, buf, MEM) == NFDBG_OK);
+        assert(memcmp(buf, refmem[s], MEM) == 0);
+    }
+
+    /* explicit landmarks: block 0 holds 0x11 after its first store, 0x77 after the overwrite */
+    assert(nfdbg_seek(d, 3) == NFDBG_OK && nfdbg_read_mem(d, 0, buf, 1) == NFDBG_OK && buf[0] == 0x11);
+    assert(nfdbg_seek(d, 15) == NFDBG_OK && nfdbg_read_mem(d, 0, buf, 1) == NFDBG_OK && buf[0] == 0x77);
+    assert(nfdbg_seek(d, frontier) == NFDBG_OK);
+    assert(nfdbg_read_mem(d, 16384, buf, 1) == NFDBG_OK && buf[0] == 0x88);
+    assert(nfdbg_read_mem(d, 4096, buf, 1) == NFDBG_OK && buf[0] == 0x33);
+
+    for (uint64_t i = 0; i <= frontier; i++) free(refmem[i]);
+    nfdbg_close(d);
+    printf("  memory: %llu steps across 5 blocks, reconstructed bit-exact (scrambled + reverse)\n",
+           (unsigned long long)(frontier + 1));
+}
+
 static void write_file(const char *path, const char *text) {
     FILE *f = fopen(path, "wb");
     assert(f);
@@ -248,6 +325,7 @@ int main(void) {
     printf("nfdbg differential test\n");
     test_countdown();
     test_host_oracle();
+    test_memory();
     test_source();
     printf("ALL OK\n");
     return 0;
