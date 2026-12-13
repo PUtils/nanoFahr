@@ -5,6 +5,7 @@
    restores this before returning. Reconstruction of an earlier step restores the nearest
    checkpoint and replays forward under the recorded host oracle; because `step` is a function of
    state and host answers, the reconstructed state equals the original bit for bit. */
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "nfdbg.h"
@@ -53,6 +54,24 @@ struct nfdbg {
     /* breakpoints: instruction indices */
     uint64_t *bp;
     uint64_t bp_len, bp_cap;
+
+    /* optional source-level debug info (.nfdbg) */
+    struct dbginfo *info;
+};
+
+/* ---- source-level debug info (.nfdbg, debug/nfdbg-format.md) ---- */
+
+typedef struct { uint64_t instr; int file, line, col, end_line, end_col; } linerow;
+typedef struct { uint64_t entry, lo, hi; int file, line; char *name; } funrow;
+typedef struct { uint64_t lo, hi; int is_mem, reg; int base; uint64_t off, size; char *type, *name; } varrow;
+typedef struct { int id; char *path; } filerow;
+
+struct dbginfo {
+    uint64_t code_len;
+    filerow *files; uint64_t nfiles, cfiles;
+    linerow *lines; uint64_t nlines, clines;
+    funrow  *funs;  uint64_t nfuns,  cfuns;
+    varrow  *vars;  uint64_t nvars,  cvars;
 };
 
 /* ---- the host oracle: our wrappers, installed on the instance ---- */
@@ -211,6 +230,13 @@ void nfdbg_close(nfdbg *d) {
     for (uint64_t i = 0; i < d->ckpt_len; i++) free(d->ckpt[i].mem);
     free(d->ckpt);
     free(d->bp);
+    if (d->info) {
+        for (uint64_t i = 0; i < d->info->nfiles; i++) free(d->info->files[i].path);
+        for (uint64_t i = 0; i < d->info->nfuns; i++) free(d->info->funs[i].name);
+        for (uint64_t i = 0; i < d->info->nvars; i++) { free(d->info->vars[i].type); free(d->info->vars[i].name); }
+        free(d->info->files); free(d->info->lines); free(d->info->funs); free(d->info->vars);
+        free(d->info);
+    }
     free(d);
     nf_clear();
 }
@@ -317,4 +343,230 @@ int nfdbg_reverse_continue(nfdbg *d) {
     }
     reconstruct(d, 0);
     return NFDBG_OK;
+}
+
+/* ---- source level ---- */
+
+/* append a line to a growing array; returns a pointer to the new slot or NULL */
+#define GROW(arr, n, c, T) ( (n) == (c) \
+    ? ( (c) = (c) ? (c) * 2 : 16, (arr) = realloc((arr), (c) * sizeof(T)) ) : (arr) )
+
+static char *dup_rest(char *s) {  /* duplicate a trimmed rest-of-line token */
+    while (*s == ' ' || *s == '\t') s++;
+    size_t n = strlen(s);
+    while (n && (s[n-1] == '\n' || s[n-1] == '\r' || s[n-1] == ' ' || s[n-1] == '\t')) n--;
+    char *o = malloc(n + 1);
+    if (o) { memcpy(o, s, n); o[n] = 0; }
+    return o;
+}
+
+int nfdbg_load_debug(nfdbg *d, const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+    struct dbginfo *g = calloc(1, sizeof *g);
+    if (!g) { fclose(f); return NFDBG_NOMEM; }
+    char ln[4096];
+    int seen_version = 0;
+    while (fgets(ln, sizeof ln, f)) {
+        char *s = ln;
+        while (*s == ' ' || *s == '\t') s++;
+        if (*s == '#' || *s == '\n' || *s == '\r' || *s == 0) continue;
+        char kw[32];
+        int adv = 0;
+        if (sscanf(s, "%31s%n", kw, &adv) != 1) continue;
+        char *rest = s + adv;
+        if (!strcmp(kw, "nfdbg")) { seen_version = 1; }
+        else if (!strcmp(kw, "target")) {
+            uint64_t v;
+            if (sscanf(rest, " code_len %llu", (unsigned long long *)&v) == 1) g->code_len = v;
+        }
+        else if (!strcmp(kw, "file")) {
+            int id, a = 0;
+            if (sscanf(rest, " %d%n", &id, &a) == 1) {
+                GROW(g->files, g->nfiles, g->cfiles, filerow);
+                if (!g->files) break;
+                g->files[g->nfiles].id = id;
+                g->files[g->nfiles].path = dup_rest(rest + a);
+                g->nfiles++;
+            }
+        }
+        else if (!strcmp(kw, "line")) {
+            linerow r; memset(&r, 0, sizeof r);
+            unsigned long long instr;
+            if (sscanf(rest, " %llu %d %d %d %d %d", &instr, &r.file, &r.line, &r.col, &r.end_line, &r.end_col) >= 3) {
+                r.instr = instr;
+                GROW(g->lines, g->nlines, g->clines, linerow);
+                if (!g->lines) break;
+                g->lines[g->nlines++] = r;
+            }
+        }
+        else if (!strcmp(kw, "fun")) {
+            funrow r; memset(&r, 0, sizeof r);
+            unsigned long long e, lo, hi; int a = 0;
+            if (sscanf(rest, " %llu %llu %llu %d %d%n", &e, &lo, &hi, &r.file, &r.line, &a) == 5) {
+                r.entry = e; r.lo = lo; r.hi = hi; r.name = dup_rest(rest + a);
+                GROW(g->funs, g->nfuns, g->cfuns, funrow);
+                if (!g->funs) break;
+                g->funs[g->nfuns++] = r;
+            }
+        }
+        else if (!strcmp(kw, "var")) {
+            varrow r; memset(&r, 0, sizeof r);
+            unsigned long long lo, hi; char kind[8]; int a = 0;
+            if (sscanf(rest, " %llu %llu %7s%n", &lo, &hi, kind, &a) == 3) {
+                r.lo = lo; r.hi = hi;
+                char *p = rest + a;
+                char type[64], name[256];
+                if (!strcmp(kind, "reg")) {
+                    int reg, b = 0;
+                    if (sscanf(p, " %d %63s%n", &reg, type, &b) == 2) {
+                        r.is_mem = 0; r.reg = reg; r.type = dup_rest(type); r.name = dup_rest(p + b);
+                        GROW(g->vars, g->nvars, g->cvars, varrow); if (!g->vars) break;
+                        g->vars[g->nvars++] = r;
+                    }
+                } else if (!strcmp(kind, "mem")) {
+                    int base, b = 0; unsigned long long off, size;
+                    if (sscanf(p, " %d %llu %llu %63s%n", &base, &off, &size, type, &b) == 4) {
+                        r.is_mem = 1; r.base = base; r.off = off; r.size = size;
+                        r.type = dup_rest(type); r.name = dup_rest(p + b);
+                        GROW(g->vars, g->nvars, g->cvars, varrow); if (!g->vars) break;
+                        g->vars[g->nvars++] = r;
+                    }
+                }
+                (void)name;
+            }
+        }
+        /* producer, filehash, frame, and unknown records are ignored */
+    }
+    fclose(f);
+    if (!seen_version) { /* not a .nfdbg */ }
+    if (g->code_len && g->code_len != d->code_len) {
+        /* stale sidecar for different code */
+        for (uint64_t i = 0; i < g->nfiles; i++) free(g->files[i].path);
+        for (uint64_t i = 0; i < g->nfuns; i++) free(g->funs[i].name);
+        for (uint64_t i = 0; i < g->nvars; i++) { free(g->vars[i].type); free(g->vars[i].name); }
+        free(g->files); free(g->lines); free(g->funs); free(g->vars); free(g);
+        return NFDBG_RANGE;
+    }
+    if (d->info) { /* replace */ nfdbg *tmp = d; (void)tmp; }
+    d->info = g;
+    return NFDBG_OK;
+}
+
+int nfdbg_has_debug(nfdbg *d) { return d->info != NULL; }
+
+/* the line row governing a pc: the last row with instr <= pc */
+static const linerow *line_for(nfdbg *d, uint64_t pc) {
+    if (!d->info) return NULL;
+    const linerow *best = NULL;
+    for (uint64_t i = 0; i < d->info->nlines; i++) {
+        if (d->info->lines[i].instr <= pc) best = &d->info->lines[i];
+        else break;  /* rows are ascending by instr */
+    }
+    return best;
+}
+
+int nfdbg_src(nfdbg *d, nfdbg_span *out) {
+    const linerow *r = line_for(d, nfdbg_pc(d));
+    if (!r) return 0;
+    out->file = r->file; out->line = r->line; out->col = r->col;
+    out->end_line = r->end_line; out->end_col = r->end_col;
+    return 1;
+}
+
+const char *nfdbg_file_path(nfdbg *d, int file) {
+    if (!d->info) return NULL;
+    for (uint64_t i = 0; i < d->info->nfiles; i++) if (d->info->files[i].id == file) return d->info->files[i].path;
+    return NULL;
+}
+
+const char *nfdbg_func_name(nfdbg *d) {
+    if (!d->info) return NULL;
+    uint64_t pc = nfdbg_pc(d);
+    const funrow *best = NULL;
+    for (uint64_t i = 0; i < d->info->nfuns; i++) {
+        funrow *fr = &d->info->funs[i];
+        if (pc >= fr->lo && pc < fr->hi) {
+            /* innermost: the one with the smallest range containing pc */
+            if (!best || (fr->hi - fr->lo) < (best->hi - best->lo)) best = fr;
+        }
+    }
+    return best ? best->name : NULL;
+}
+
+/* the (file,line) of the current pc, or (-1,-1) if none */
+static void cur_fl(nfdbg *d, int *file, int *line) {
+    const linerow *r = line_for(d, nfdbg_pc(d));
+    if (r) { *file = r->file; *line = r->line; } else { *file = -1; *line = -1; }
+}
+
+int nfdbg_step_line(nfdbg *d) {
+    int f0, l0; cur_fl(d, &f0, &l0);
+    uint64_t guard = 0;
+    while (nfdbg_status(d) == NF_RUNNING || d->step < d->frontier) {
+        int r = nfdbg_step_forward(d, 1);
+        if (r) return r;
+        int f, l; cur_fl(d, &f, &l);
+        if (f != f0 || l != l0) break;
+        if (nfdbg_status(d) != NF_RUNNING && d->step == d->frontier) break;
+        if (++guard > 1000000) break;
+    }
+    return NFDBG_OK;
+}
+
+int nfdbg_reverse_step_line(nfdbg *d) {
+    int f0, l0; cur_fl(d, &f0, &l0);
+    while (d->step > 0) {
+        nfdbg_reverse_step(d);
+        int f, l; cur_fl(d, &f, &l);
+        if (f != f0 || l != l0) break;
+    }
+    return NFDBG_OK;
+}
+
+/* read `size` little-endian bytes (<= 8) of memory at addr into a word */
+static uint64_t read_word(nfdbg *d, uint64_t addr, uint64_t size) {
+    uint8_t buf[8] = {0};
+    if (size > 8) size = 8;
+    if (nfdbg_read_mem(d, addr, buf, size) != NFDBG_OK) return 0;
+    uint64_t v = 0;
+    for (uint64_t i = 0; i < size; i++) v |= (uint64_t)buf[i] << (8 * i);
+    return v;
+}
+
+static const varrow *var_in_scope(nfdbg *d, uint64_t pc, int which) {
+    int seen = 0;
+    for (uint64_t i = 0; i < d->info->nvars; i++) {
+        varrow *v = &d->info->vars[i];
+        if (pc >= v->lo && pc < v->hi) {
+            if (seen == which) return v;
+            seen++;
+        }
+    }
+    return NULL;
+}
+
+int nfdbg_local_count(nfdbg *d) {
+    if (!d->info) return 0;
+    uint64_t pc = nfdbg_pc(d);
+    int n = 0;
+    for (uint64_t i = 0; i < d->info->nvars; i++)
+        if (pc >= d->info->vars[i].lo && pc < d->info->vars[i].hi) n++;
+    return n;
+}
+
+int nfdbg_local_at(nfdbg *d, int i, nfdbg_local *out) {
+    if (!d->info) return 0;
+    const varrow *v = var_in_scope(d, nfdbg_pc(d), i);
+    if (!v) return 0;
+    out->name = v->name; out->type = v->type;
+    if (v->is_mem) {
+        uint64_t base = v->base < 0 ? 0 : nfdbg_reg(d, (unsigned)v->base);
+        out->value = read_word(d, base + v->off, v->size);
+        out->in_reg = 0; out->reg = -1;
+    } else {
+        out->value = nfdbg_reg(d, (unsigned)v->reg);
+        out->in_reg = 1; out->reg = v->reg;
+    }
+    return 1;
 }

@@ -72,4 +72,30 @@ int nfdbg_seek(nfdbg *d, uint64_t step);       /* reconstruct the exact state at
 int nfdbg_reverse_step(nfdbg *d);              /* seek(current - 1); no-op at step 0 */
 int nfdbg_reverse_continue(nfdbg *d);          /* to the latest breakpoint strictly before now, else step 0 */
 
+/* ---- source level ---- */
+/* Optional: load a .nfdbg sidecar (debug/nfdbg-format.md). Then the calls below report source
+   positions, functions and named locals against the current pc. NFDBG_OK, NFDBG_RANGE if the
+   sidecar's target code_len does not match the loaded code, NFDBG_NOMEM, or NFDBG_RANGE's
+   neighbour -1 on an open/parse error. The engine works fully without it. */
+int nfdbg_load_debug(nfdbg *d, const char *path);
+int nfdbg_has_debug(nfdbg *d);
+
+typedef struct { int file, line, col, end_line, end_col; } nfdbg_span;
+
+/* The source span the current pc came from: 1 and *out filled, or 0 if none / no debug info. */
+int nfdbg_src(nfdbg *d, nfdbg_span *out);
+/* The path of file id `file`, or NULL. */
+const char *nfdbg_file_path(nfdbg *d, int file);
+/* The name of the function whose instruction range contains the current pc, or NULL. */
+const char *nfdbg_func_name(nfdbg *d);
+
+/* Source-line stepping: forward/back until the (file,line) changes or the run ends / step 0. */
+int nfdbg_step_line(nfdbg *d);
+int nfdbg_reverse_step_line(nfdbg *d);
+
+/* Named locals in scope at the current pc, read against the live registers and memory. */
+typedef struct { const char *name, *type; uint64_t value; int in_reg, reg; } nfdbg_local;
+int nfdbg_local_count(nfdbg *d);                        /* how many variables are in scope now */
+int nfdbg_local_at(nfdbg *d, int i, nfdbg_local *out);  /* 1 and *out filled for the i-th, else 0 */
+
 #endif
