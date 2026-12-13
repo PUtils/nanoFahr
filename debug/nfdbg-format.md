@@ -75,8 +75,10 @@ frame stack=mem          # frames live in the instance's memory
 ```
 
 With no `frame`/`fun` information the engine shows a single frame (the current function, or none).
-The nanoFahr reference emitter (`nfas`) emits `fun` records from code labels but no `frame`, since
-hand-written assembly follows no fixed convention.
+The nanoFahr reference emitter (`nfas`) emits `fun` records from code labels, and a `frame` record
+whenever the code makes calls: `frame convention=jal ret_reg=<n>` when every `jal`/`jr` uses the
+same register `<n>`, or `frame convention=jal` when they vary (the debugger then reads the register
+from each `jal`/`jr`). Code with no `jal`/`jr` declares no frame.
 
 ## A tiny example
 
@@ -98,7 +100,8 @@ the function `main`.
 ## Emitting and consuming
 
 - **`nfas`** emits the reference sidecar with `-g` (writing `<output>.nfdbg`): a `file` record for
-  the input, a `line` record per source line, and a `fun` record per code label.
+  the input, a `line` record per source line, a `fun` record per code label, and a `frame` record
+  when the code uses `jal`/`jr`.
 - **`frc` / `mfc`** emit the full sidecar — `var` records with real names and types, and `frame`
   records for their calling convention — behind their own flag, independent of their other output.
 - **The engine** loads it with `nfdbg_load_debug`; the source-level API (current span, locals,

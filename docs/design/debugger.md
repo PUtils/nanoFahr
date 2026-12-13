@@ -157,7 +157,8 @@ frame ret_reg=1          # how this producer makes calls
   each producer declares its own in `frame` records, and the stack is reconstructed best-effort
   from the pc, the `fun` ranges and the declared convention. The engine shows a single frame when
   no frame info is present. `frc`/`mfc` own their convention and fill `frame`; the `nfas` reference
-  emits `fun` records (from code labels) but no `frame`.
+  emits `fun` records (from code labels) and a `frame` record (nanoFahr's `jal`/`jr` convention,
+  with the return register when it is consistent) whenever the code makes calls.
 
 ## The protocol: DAP
 

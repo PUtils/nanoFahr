@@ -180,13 +180,16 @@ static void test_source(void) {
         "line 2 0 3 1 3 20\n"
         "line 4 0 5 1 5 10\n"
         "var 0 5 reg 1 u64 counter\n"
-        "fun 0 0 5 0 1 main\n");
+        "fun 0 0 5 0 1 main\n"
+        "frame convention=jal ret_reg=15\n");
 
     nfdbg *d = nfdbg_open(code, 5, 0, NULL, 0, NULL, 0, 0, 0, 1000, 4);
     assert(d);
     assert(!nfdbg_has_debug(d));
+    assert(nfdbg_frame_ret_reg(d) == -1);           /* none before load */
     assert(nfdbg_load_debug(d, dbgpath) == NFDBG_OK);
     assert(nfdbg_has_debug(d));
+    assert(nfdbg_frame_ret_reg(d) == 15);            /* from the frame record */
 
     /* at step 0: pc 0 -> line 1, function main, local `counter`=r1=0 */
     assert(nfdbg_seek(d, 0) == NFDBG_OK);
@@ -238,7 +241,7 @@ static void test_source(void) {
 
     remove(dbgpath);
     remove(stale);
-    printf("  source level: line table, function, local `counter`, line-step both ways, stale-sidecar guard\n");
+    printf("  source level: line table, function, local `counter`, line-step both ways, frame ret_reg, stale-sidecar guard\n");
 }
 
 int main(void) {

@@ -87,6 +87,8 @@ static uint64_t dbg_room;
 static int stmt_col;
 static int stmt_end_col;
 static int gen_dbg;
+/* The register jal/jr use as the return register: -1 none seen, -2 inconsistent, else the reg. */
+static int ret_reg;
 
 static void fail(const char *what, const char *detail)
 {
@@ -463,6 +465,14 @@ static void instruction(const op_info *info, char *rest)
         if (info->op >= 96) {
             needs_modules = needs_modules | 1; /* a float instruction: the f64 module */
         }
+        /* jal rA / jr rA name the return register; note it for the debug frame record. */
+        if ((info->op == 50 || info->op == 51) && pass == 2) {
+            if (ret_reg == -1) {
+                ret_reg = a;
+            } else if (ret_reg != a) {
+                ret_reg = -2;
+            }
+        }
         emit(info->op, a, b, c, imm);
     }
 }
@@ -661,6 +671,7 @@ static void run_pass(FILE *in)
 {
     rewind(in);
     line_no = 0;
+    ret_reg = -1;
     section = SEC_CODE;
     code.len = 0;
     data.len = 0;
@@ -751,6 +762,14 @@ static int write_dbg(const char *out_path)
         }
         fprintf(out, "fun %llu %llu %llu 0 %d %s\n", (unsigned long long)labels[i].value,
                 (unsigned long long)labels[i].value, (unsigned long long)hi, labels[i].line, labels[i].name);
+    }
+    /* The call convention, when the code makes calls: jal/jr through a register. A single register
+       across every jal and jr is the return register; a mix leaves it to the debugger to read each
+       jal/jr. Code with no jal/jr declares no frame. */
+    if (ret_reg >= 0) {
+        fprintf(out, "frame convention=jal ret_reg=%d\n", ret_reg);
+    } else if (ret_reg == -2) {
+        fprintf(out, "frame convention=jal\n");
     }
     if (fclose(out) != 0) {
         perror(dbg_path);

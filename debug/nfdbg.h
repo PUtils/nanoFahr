@@ -79,6 +79,9 @@ int nfdbg_reverse_continue(nfdbg *d);          /* to the latest breakpoint stric
    neighbour -1 on an open/parse error. The engine works fully without it. */
 int nfdbg_load_debug(nfdbg *d, const char *path);
 int nfdbg_has_debug(nfdbg *d);
+/* The producer's return register from a `frame ret_reg=` record, or -1 if none declared. For
+   best-effort call-stack reconstruction (a later slice); the format imposes no convention. */
+int nfdbg_frame_ret_reg(nfdbg *d);
 
 typedef struct { int file, line, col, end_line, end_col; } nfdbg_span;
 

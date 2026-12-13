@@ -68,6 +68,7 @@ typedef struct { int id; char *path; } filerow;
 
 struct dbginfo {
     uint64_t code_len;
+    int frame_ret_reg;   /* the producer's return register, or -1 if none declared */
     filerow *files; uint64_t nfiles, cfiles;
     linerow *lines; uint64_t nlines, clines;
     funrow  *funs;  uint64_t nfuns,  cfuns;
@@ -365,6 +366,7 @@ int nfdbg_load_debug(nfdbg *d, const char *path) {
     if (!f) return -1;
     struct dbginfo *g = calloc(1, sizeof *g);
     if (!g) { fclose(f); return NFDBG_NOMEM; }
+    g->frame_ret_reg = -1;
     char ln[4096];
     int seen_version = 0;
     while (fgets(ln, sizeof ln, f)) {
@@ -436,7 +438,14 @@ int nfdbg_load_debug(nfdbg *d, const char *path) {
                 (void)name;
             }
         }
-        /* producer, filehash, frame, and unknown records are ignored */
+        else if (!strcmp(kw, "frame")) {
+            char *p = strstr(rest, "ret_reg=");
+            if (p) {
+                int r = atoi(p + 8);
+                if (r >= 0) g->frame_ret_reg = r;
+            }
+        }
+        /* producer, filehash, and unknown records are ignored */
     }
     fclose(f);
     if (!seen_version) { /* not a .nfdbg */ }
@@ -454,6 +463,8 @@ int nfdbg_load_debug(nfdbg *d, const char *path) {
 }
 
 int nfdbg_has_debug(nfdbg *d) { return d->info != NULL; }
+
+int nfdbg_frame_ret_reg(nfdbg *d) { return d->info ? d->info->frame_ret_reg : -1; }
 
 /* the line row governing a pc: the last row with instr <= pc */
 static const linerow *line_for(nfdbg *d, uint64_t pc) {
