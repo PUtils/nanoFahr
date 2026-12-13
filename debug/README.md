@@ -11,14 +11,27 @@ reconstructed exactly by replaying forward from the nearest checkpoint.
 
 | File | What |
 |---|---|
-| [`nfdbg.h`](nfdbg.h) | the engine API: open, step/continue/breakpoint/inspect, seek/reverse-step/reverse-continue |
-| [`nfdbg.c`](nfdbg.c) | the engine |
+| [`nfdbg.h`](nfdbg.h) | the engine API: open, step/continue/breakpoint/inspect, seek/reverse-step/reverse-continue, and the source-level calls |
+| [`nfdbg.c`](nfdbg.c) | the engine, including the `.nfdbg` reader and source-level projection |
+| [`nfdbg-format.md`](nfdbg-format.md) | the `.nfdbg` debug-info format `frc`/`mfc`/`nfas` emit |
+| [`nfdbg_cli.c`](nfdbg_cli.c) | the `nfdbg` CLI: loads a `.nfb` (+`.nfdbg`) and serves the stdio wire protocol |
+| [`nfdbg-wire.md`](nfdbg-wire.md) | the wire protocol the DAP adapter sits on |
 | [`demo.c`](demo.c) | a worked session: run a loop, walk it backward, seek, reverse-continue |
-| [`test/nfdbg_test.c`](test/nfdbg_test.c) | differential test — every reconstructed step matches a forward run, and the host oracle is replayed |
+| [`test/nfdbg_test.c`](test/nfdbg_test.c) | differential test (reconstruction + host oracle) and a source-level test |
+| [`test/cli_test.sh`](test/cli_test.sh) | drives the wire protocol over a pipe and checks the replies |
 
-Still to come (see the design doc): the `.nfdbg` debug-info format emitted by `frc`/`mfc` for the
-source level, the stdio wire protocol (`nfdbg` CLI) and the Node DAP adapter, and the
-reconstruction-faithfulness theorem.
+**Source level.** With a `.nfdbg` sidecar loaded (`nfdbg_load_debug`), the engine reports the source
+span of the current pc, the enclosing function, named locals read against the live registers and
+memory, and source-line stepping forward and back. `nfas … -g` emits a reference sidecar for
+hand-written nanoFahr; `frc`/`mfc` emit the full one (see the format spec).
+
+**The wire protocol.** `build/nfdbg program.nfb [program.nfb.nfdbg]` (`make cli`) reads one command
+per line and writes one JSON object per line — the boundary a Node DAP adapter wraps (`stepBack` →
+`rstep`, `reverseContinue` → `rcontinue`, `supportsStepBack: true`). See
+[`nfdbg-wire.md`](nfdbg-wire.md).
+
+Still to come (see the design doc): the Node DAP adapter (with the editor extensions),
+memory-delta checkpoints, and the reconstruction-faithfulness theorem.
 
 ## Building
 
