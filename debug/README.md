@@ -1,0 +1,36 @@
+<h1><img src="../docs/logo/nanofahr-mark.svg" alt="" height="32"> The debugger</h1>
+
+A debugger for the Fahr family that drives the proven VM one step at a time and steps **backward**
+as readily as forward. The design is [docs/design/debugger.md](../docs/design/debugger.md).
+
+This directory holds the engine — the bytecode-level core. It calls the C API
+([`../hol/vm/rt/nf_vm.h`](../hol/vm/rt/nf_vm.h)) `nf_step` once per step and reads the instance's
+own bytes back, so there is no second execution engine to trust. Time travel is **record and
+replay**: checkpoints every K steps plus a recorded host oracle, so any earlier state is
+reconstructed exactly by replaying forward from the nearest checkpoint.
+
+| File | What |
+|---|---|
+| [`nfdbg.h`](nfdbg.h) | the engine API: open, step/continue/breakpoint/inspect, seek/reverse-step/reverse-continue |
+| [`nfdbg.c`](nfdbg.c) | the engine |
+| [`demo.c`](demo.c) | a worked session: run a loop, walk it backward, seek, reverse-continue |
+| [`test/nfdbg_test.c`](test/nfdbg_test.c) | differential test — every reconstructed step matches a forward run, and the host oracle is replayed |
+
+Still to come (see the design doc): the `.nfdbg` debug-info format emitted by `frc`/`mfc` for the
+source level, the stdio wire protocol (`nfdbg` CLI) and the Node DAP adapter, and the
+reconstruction-faithfulness theorem.
+
+## Building
+
+The engine builds on the embedding VM. Build that first from the repository root:
+
+```bash
+make lib CAKE=/path/to/dir/holding/cake
+```
+
+Then here:
+
+```bash
+make test    # build and run the differential + oracle test
+make demo    # build and run the worked session
+```

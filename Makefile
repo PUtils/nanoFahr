@@ -16,7 +16,7 @@ HOLJ     = -j2
 # A clang with the WebAssembly target and linker: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 
-.PHONY: all proofs tools lib trust test clean web web-test
+.PHONY: all proofs tools lib trust test clean web web-test debug
 
 all: proofs tools lib test
 
@@ -51,6 +51,11 @@ $(BUILD)/libnfvm.a: $(BUILD)/nf_vm_pk.S hol/vm/rt/nf_vm.c hol/vm/rt/nf_vm.h
 	$(CC) -O2 -c -o $(BUILD)/nf_vm_pk.o $(BUILD)/nf_vm_pk.S
 	$(CC) -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -c -o $(BUILD)/nf_vm.o hol/vm/rt/nf_vm.c
 	ar rcs $@ $(BUILD)/nf_vm_pk.o $(BUILD)/nf_vm.o
+
+# The debugger engine, debug/, built on the embedding VM. Drives the proven vm_step and steps
+# backward by replay; debug/README.md and docs/design/debugger.md.
+debug: lib
+	$(MAKE) -C debug test
 
 web: $(BUILD)/web/nfweb.wasm
 
