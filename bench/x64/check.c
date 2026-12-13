@@ -8,9 +8,9 @@
 #include "nf_file.h"
 
 extern void nf_pk_step(uint64_t k);
-nf_native_fn x64_t_mem, x64_t_div, x64_t_jrbad, x64_t_jrmid, x64_t_end, x64_t_loop, x64_t_host;
-static const char *names[] = {"mem", "div", "jrbad", "jrmid", "end", "loop", "host"};
-static nf_native_fn *fns[] = {x64_t_mem, x64_t_div, x64_t_jrbad, x64_t_jrmid, x64_t_end, x64_t_loop, x64_t_host};
+nf_native_fn x64_t_mem, x64_t_div, x64_t_jrbad, x64_t_jrmid, x64_t_end, x64_t_loop, x64_t_host, x64_t_lguard;
+static const char *names[] = {"mem", "div", "jrbad", "jrmid", "end", "loop", "host", "lguard"};
+static nf_native_fn *fns[] = {x64_t_mem, x64_t_div, x64_t_jrbad, x64_t_jrmid, x64_t_end, x64_t_loop, x64_t_host, x64_t_lguard};
 #define N (sizeof names / sizeof names[0])
 
 int main(int argc, char **argv) {

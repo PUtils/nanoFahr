@@ -11,7 +11,7 @@
    thing assumed is vm_call_ok: that a call of the address in rsi runs one machine step on the control block, as vm_step does. *)
 Theory x64Run
 Ancestors
-  list rich_list machine theorems ntl x64_step x64Step x64Ops x64Check x64Ins x64Block x64Mem
+  list rich_list machine theorems ntl x64_step x64Step x64Ops x64Check x64Ins x64Block x64Mem x64Loop
 Libs
   wordsLib blastLib x64ChainLib
 
@@ -126,7 +126,7 @@ End
 (* ---- The function ---- *)
 
 Definition blen_def:
-  blen vloc cov p i = LENGTH (block vloc (K 0) cov p 0 i)
+  blen vloc cov p i = LENGTH (lblock vloc (K 0) cov p 0 i)
 End
 
 (* Where the block for pc i starts. *)
@@ -140,7 +140,7 @@ Definition fits_def:
 End
 
 Definition blk_bytes_def:
-  blk_bytes vloc cov p i = block vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i
+  blk_bytes vloc cov p i = lblock vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i
 End
 
 Definition x64_bytes_def:
@@ -1411,7 +1411,7 @@ QED
 Theorem blk_len[local]:
   (\i. LENGTH (blk_bytes vloc cov p i)) = blen vloc cov p
 Proof
-  rw [FUN_EQ_THM, blk_bytes_def, blen_def] >> metis_tac [block_len]
+  rw [FUN_EQ_THM, blk_bytes_def, blen_def] >> metis_tac [lblock_len]
 QED
 
 Theorem bytes_len:
@@ -1422,7 +1422,7 @@ QED
 
 Theorem sub_block[local]:
   fits vloc cov p /\ i < p.code_len ==>
-  sub_at (x64_bytes vloc cov p) (bloc vloc cov p i) (block vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i)
+  sub_at (x64_bytes vloc cov p) (bloc vloc cov p i) (lblock vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i)
 Proof
   rw [x64_bytes_def, sub_at_def] >>
   `?rest. FLAT (GENLIST (blk_bytes vloc cov p) p.code_len) =
@@ -1566,7 +1566,7 @@ Proof
         strip_tac >> qexists_tac `ms'` >> asm_rewrite_tac [] >> conj_tac >- metis_tac [rel_same] >> fs [x64_same_def]) >>
   `code_safe cx p base (x64_bytes vloc cov p)` by metis_tac [safe] >>
   `bytes_at ms1.MEM base (x64_bytes vloc cov p)` by asm_rewrite_tac [] >>
-  inst_mp (INST_TYPE [alpha |-> ``:'w``] block_correct) [`ms` |-> `ms1`, `loc` |-> `bloc vloc cov p`, `bs` |-> `x64_bytes vloc cov p`] >>
+  inst_mp (INST_TYPE [alpha |-> ``:'w``] lblock_correct) [`ms` |-> `ms1`, `loc` |-> `bloc vloc cov p`, `bs` |-> `x64_bytes vloc cov p`] >>
   impl_tac
   >- (rewrite_tac [GSYM blen_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> TRY (irule sub_block >> fs [] >> NO_TAC) >>
       rpt strip_tac >> imp_res_tac loc_bounds >> decide_tac) >>
