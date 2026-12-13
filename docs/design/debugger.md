@@ -65,9 +65,12 @@ While the machine makes genuine forward progress — past the furthest step reac
 **frontier** — the debugger records two things:
 
 - **Checkpoints.** Every `K` steps it snapshots the mutable state: the 4 state words, the 16
-  registers, and the `mem_size` bytes of memory. Step 0 (the pristine start) is always a
-  checkpoint, so the worst case is always a replay from the beginning. A checkpoint also stores
-  the host-call count reached at that step (see below).
+  registers, and the memory. Step 0 (the pristine start) is always a checkpoint, so the worst
+  case is always a replay from the beginning. A checkpoint also stores the host-call count reached
+  at that step (see below). Memory is stored as **block deltas** against a single base image (the
+  memory at step 0): a checkpoint keeps only the fixed-size blocks that differ from the base, so a
+  run that touches a small working set costs far less than a full copy per checkpoint. Restoring a
+  checkpoint copies the base and overlays its changed blocks.
 - **The host oracle.** `step` is a function of state *and the host's answers*. Each `host`
   answer (one word) and each `hostio` answer (a word, a length, and that many output bytes) is
   appended to a log in call order, tagged with the step it occurred at. The debugger installs
@@ -97,7 +100,8 @@ The result is bit-for-bit the state the machine was in at step `N` of the origin
 ### Cost and responsiveness
 
 A reverse-step or seek costs one checkpoint restore plus at most `K` steps of replay. Memory is
-`(number of checkpoints) × mem_size`. The two trade off through `K`:
+the base image plus, per checkpoint, the blocks it changed — `(number of checkpoints) × mem_size`
+only in the worst case where every block changes every window. The two trade off through `K`:
 
 - `K` is chosen from `mem_size` and a target replay latency (keep `K` steps well under a frame,
   ~10 ms) so a reverse-step feels instant.
@@ -105,9 +109,9 @@ A reverse-step or seek costs one checkpoint restore plus at most `K` steps of re
   near the frontier, sparse in the deep past — so total memory stays bounded while recent
   reverse-stepping, which is almost all of it, stays cheap. A deep seek pays a longer replay,
   acceptably rare.
-- Later: snapshot memory as **deltas** between checkpoints (most steps touch little memory), and
-  copy-on-write pages, to cut both axes. The format above does not forbid it; the first slice
-  takes whole-memory copies.
+- Memory is snapshotted as **block deltas** against the base image (above), so most steps, which
+  touch little memory, cost little. A later refinement could track dirty blocks by copy-on-write
+  rather than comparing against the base at snapshot time.
 
 ### Determinism — what it rests on, and its limits
 
