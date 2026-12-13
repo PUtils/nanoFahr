@@ -202,27 +202,28 @@ real theorem.
 bytes, read through the C API the VM wrote them through. There is no second interpreter to drift.
 This rests on the C API's trust story in [TRUST.md](../../TRUST.md), nothing new.
 
-**Reconstruction faithfulness** is the theorem to prove, and it is about `step` alone — not
-Pancake, not the compiled code — so it is tractable in the existing HOL development:
+**Reconstruction faithfulness** is proved in
+[`hol/debuggerScript.sml`](../../hol/debuggerScript.sml) — and it is about the machine `step`
+alone, not Pancake and not the compiled code, so it needed nothing of the heavier development:
 
-> Let `f` be the host oracle of a run and `s0` its start state. For any checkpoint taken at step
-> `c` and any `N ≥ c` within the run, restoring the checkpoint and applying `step` under `f`
-> exactly `N − c` times yields the same machine state as applying `step` under `f` exactly `N`
-> times to `s0`.
+> **`reconstruct_faithful`.** For any checkpoint step `c ≤ n`, restoring the checkpoint
+> `(sc, wc) = run fo host c p s w` and replaying `n − c` steps yields exactly
+> `run fo host n p s w` — the state and world of running `n` steps from the start.
 
-It reduces to three facts:
+It rests on three facts, all discharged:
 
-1. `step` is a function — already true; it is a HOL function.
-2. A checkpoint captures exactly the state `step` reads and writes that can change: the control
-   words, registers and memory. The dual is already in hand — the frame of
-   [`vm_run`](../../hol/vm/README.md) proves a run writes only the control block, registers,
-   memory and scratch. The lemma needed is the "footprint" of one `step`.
-3. The oracle replays the same answers in the same order — guaranteed because (1) makes the
-   intervening calls identical.
+1. `step` is a function — it is a HOL function, so the result is determined by its arguments.
+2. A checkpoint captures the whole machine `state` — `regs`, `mem`, `pc`, `fuel`, `stat` — which
+   is exactly the argument `step` takes; there is no hidden footprint, so the snapshot is complete
+   by construction (the debugger copies all five). The one further thing `step` reads is the host's
+   world `w`, which the theorem threads and which the oracle stands in for.
+3. The oracle replays the same answers in the same order — captured by the theorems quantifying
+   over every `fo`, `host` and `w`, so they hold for the real host and a replay host alike.
 
-With (1) in place, (2) is the crux and (3) follows. A reference `checkpoint`/`reconstruct` pair
-defined in HOL over `step`, with this theorem, would anchor the C engine: the C code is outside
-the proof, but it is a transcription of exactly this statement, and the differential tests
+The whole thing then reduces to `run` being iterated `step`: the lemma
+**`run_add`** (`run fo host (n + m) = run n` then `run m`) gives reconstruction directly, and
+**`reverse_step_faithful`** is the `c = n − 1` instance. The C `checkpoint`/`reconstruct` code is
+outside the proof, but it is a transcription of exactly this statement, and the differential tests
 (below) hold it to the proven path.
 
 ## Testing
