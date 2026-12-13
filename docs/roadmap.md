@@ -70,9 +70,9 @@ costs at least 1.
 - [x] A cost for each instruction, separate from what it does
 - [ ] Costs that reflect the work: every instruction is still 1
 - [x] A theorem that a run's fuel use is the sum of its instruction costs
-- [ ] Proven cost bounds for programs
-- [ ] Exhaustive search for the shortest sequence, up to a stated length, for small
-      hot paths
+- [x] Proven cost bounds for programs. Done 2026-12-13 (`80eb91c`): `hol/cost/costBoundsScript.sml`, a run's fuel use bounded by its cost model
+- [x] Exhaustive search for the shortest sequence, up to a stated length, for small
+      hot paths. Done 2026-12-12 (`1b111aa`): `hol/opt/superoptScript.sml`, bounded search with a local-optimality theorem per sequence
 
 The labels to use are "cost-bounded" and "locally optimal up to length K under cost
 model M". Nothing here proves code is the fastest possible on real hardware, which
@@ -170,12 +170,16 @@ implemented. What is claimed differs by target:
 | Tier | Targets | What is claimed today |
 |---|---|---|
 | Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
+| Proved, direct backend | RISC-V 32, 32-bit Arm | A direct backend writes the machine code, proved against the target's L3 hardware model, and the code runs as the VM does on the machine under emulation |
 | CakeML has a backend, not built yet | x86-64, RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
 | Tested, not proved | WebAssembly | `web/`: the retired C VM, compiled to WebAssembly and tested against the machine. See [webassembly.md](design/webassembly.md) for the proved routes |
-| No CakeML backend | 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
+| No CakeML backend | native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
 
 [`backends.txt`](../backends.txt) has this table as data, for tools such as `frc version`, and `tools/backends.py`, run by `make test`,
 checks that the two agree: a target that changes tier changes in both.
+
+The branch-free `sel` instruction (opcode 40) is lowered and proved against every Backend B target it reaches — Arm64, x86-64,
+IA-32, WebAssembly, RISC-V 32 and 32-bit Arm — and the prepared interpreter takes it on its fast path.
 
 The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 
