@@ -5,7 +5,8 @@
 #   make tools      build/nfas, the assembler, and build/nfrun, the runner compiled in the logic
 #   make lib        build/libnfvm.a, the VM for embedding, with hol/vm/rt/nf_vm.h
 #   make trust      TRUST.md, from TRUST.in.md and the built theories: needs make proofs done here, or BUILT=/a/checkout/hol
-#   make test       that TRUST.md is generated and every theorem it cites is proved (no HOL needed), then hol/vm/test/run.sh
+#   make test       that backends.txt agrees with the roadmap, that TRUST.md is generated and every theorem it cites is proved (no HOL
+#                   needed), then hol/vm/test/run.sh
 #   make web        build/web/nfweb.wasm, the VM for a web page: the C VM in web/, not proved, tested by make web-test (web/README.md)
 
 HOLMAKE ?= Holmake
@@ -78,6 +79,7 @@ trust:
 	python3 tools/trust.py render
 
 test:
+	python3 tools/backends.py
 	python3 tools/trust.py check
 	CAKE="$(CAKE)" hol/vm/test/run.sh
 

@@ -174,6 +174,9 @@ implemented. What is claimed differs by target:
 | Tested, not proved | WebAssembly | `web/`: the retired C VM, compiled to WebAssembly and tested against the machine. See [webassembly.md](design/webassembly.md) for the proved routes |
 | No CakeML backend | 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
 
+[`backends.txt`](../backends.txt) has this table as data, for tools such as `frc version`, and `tools/backends.py`, run by `make test`,
+checks that the two agree: a target that changes tier changes in both.
+
 The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 
 [Optional modules](design/instructions.md#modules) exist: a module that is off traps `Illegal`,
