@@ -151,6 +151,7 @@ static int m_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t n
         if (ngroups == 0) return FG_OK; /* FahrGPU's dispatch of no threads changes nothing */
         NSMutableArray<id<MTLBuffer>> *mb = [NSMutableArray arrayWithCapacity:nb + 1];
         for (uint32_t b = 0; b <= nb; b++) {
+            if (b < nb && fg_first(bufs, b) < b) { [mb addObject:mb[fg_first(bufs, b)]]; continue; }
             size_t n = b < nb ? lens[b] : ninfo;
             if (n * 4 > s->dev.maxBufferLength) return FG_TOO_LARGE;
             id<MTLBuffer> x = [s->dev newBufferWithLength:(n ? n : 1) * 4 options:MTLResourceStorageModeShared];
@@ -168,7 +169,7 @@ static int m_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t n
         [cb waitUntilCompleted];
         if (cb.status != MTLCommandBufferStatusCompleted) return FG_DEVICE_ERROR;
         for (uint32_t b = 0; b < nb; b++)
-            if (lens[b]) memcpy(bufs[b], mb[b].contents, lens[b] * 4);
+            if (lens[b] && fg_first(bufs, b) == b) memcpy(bufs[b], mb[b].contents, lens[b] * 4);
         if (gpu_seconds) *gpu_seconds = cb.GPUEndTime - cb.GPUStartTime;
         return FG_OK;
     }

@@ -113,8 +113,8 @@ def ops_tests(r, count):
         yield dict(body=body, wsize=0, bufs=[xs, ys, [0] * len(xs)], handles=[0, 1, 2], bounds=[], ngroups=len(xs) // 4, gs=4), [xs, ys, want]
 
 
-def fits(t):
-    return t['gs'] > 0 and len(set(t['handles'])) == len(t['handles'])
+def fits(t, alias=False):
+    return t['gs'] > 0 and (alias or len(set(t['handles'])) == len(t['handles']))
 
 
 def inputs(t, target):
@@ -125,12 +125,14 @@ def inputs(t, target):
     return bound, info
 
 
-def job(path, t, reps=1, target='metal'):
+def job(path, t, reps=1, target='metal', alias=False):
     bound, info = inputs(t, target)
     nh = len(bound)
     words = ['%s %d %d %d %d' % (path, t['gs'], t['ngroups'], nh, reps)]
-    for b in bound + [info]:
-        words.append(' '.join([str(len(b))] + ['%x' % w for w in b]))
+    for s, b in enumerate(bound + [info]):
+        # With alias, a slot naming the same buffer as an earlier one is written =k, k that slot: the host binds one buffer for both.
+        first = t['handles'].index(t['handles'][s]) if alias and s < nh else s
+        words.append('=%d' % first if first < s else ' '.join([str(len(b))] + ['%x' % w for w in b]))
     return ' '.join(words)
 
 
@@ -170,6 +172,7 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--floats', action='store_true')
     ap.add_argument('--ops', action='store_true')
+    ap.add_argument('--alias', action='store_true', help='keep dispatches that name a buffer in two slots (host_run only)')
     ap.add_argument('--suite', help='with --code, write the kernels, inputs and expected outputs as JSON for the WebGPU page')
     a = ap.parse_args()
     r = random.Random(a.seed)
@@ -182,7 +185,7 @@ def main():
         tests.append((t, want, path))
     while not a.ops and len(tests) < a.count:
         t = check.gen_test(r)
-        if not fits(t) or not kok(t['body']): continue
+        if not fits(t, a.alias) or not kok(t['body']): continue
         want, ok = traced(t['body'], t['wsize'], t['bufs'], t['handles'], t['bounds'], t['ngroups'], t['gs'])
         if not ok: continue
         lk = lower.lower_k(t['body'], t['wsize'], len(t['handles']), a.target in holgen.HW)
@@ -201,7 +204,7 @@ def main():
                               want=[want[h] for h in t['handles']]))
         json.dump(cases, open(a.suite, 'w'), separators=(',', ':'))
         return 0
-    lines = [job(p, t, target=a.target) for t, _, p in tests]
+    lines = [job(p, t, target=a.target, alias=a.alias) for t, _, p in tests]
     out = subprocess.run(a.run.split(), input='\n'.join(lines) + '\n', capture_output=True, text=True)
     got = [l for l in out.stdout.splitlines() if not l.startswith('time')]
     if len(got) != len(tests):

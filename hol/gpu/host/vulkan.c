@@ -166,6 +166,7 @@ static int v_run(void *st, void *p, uint32_t ngroups, uint32_t gs, uint32_t nb, 
     int res = FG_DEVICE_ERROR;
     if (!buf || !mem || !map || !dbi || !wr) goto out;
     for (uint32_t i = 0; i < nbuf; i++) {
+        if (i < nb && fg_first(bufs, i) < i) { dbi[i] = dbi[fg_first(bufs, i)]; continue; }
         uint32_t n = i < nb ? lens[i] : ninfo;
         VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, 0, 0, 4 * (VkDeviceSize)(n ? n : 1),
                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_SHARING_MODE_EXCLUSIVE, 0, 0};
@@ -209,7 +210,7 @@ static int v_run(void *st, void *p, uint32_t ngroups, uint32_t gs, uint32_t nb, 
     if (vkWaitForFences(s->dev, 1, &fence, 1, ~0ull) != VK_SUCCESS) goto out;
     clock_gettime(CLOCK_MONOTONIC, &t1);
     for (uint32_t i = 0; i < nb; i++)
-        if (lens[i]) memcpy(bufs[i], map[i], 4 * (size_t)lens[i]);
+        if (lens[i] && fg_first(bufs, i) == i) memcpy(bufs[i], map[i], 4 * (size_t)lens[i]);
     if (gpu_seconds) *gpu_seconds = (double)(t1.tv_sec - t0.tv_sec) + 1e-9 * (double)(t1.tv_nsec - t0.tv_nsec);
     res = FG_OK;
 out:

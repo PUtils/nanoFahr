@@ -48,3 +48,4 @@ jobs:
           python3 check_gpu.py --target spirv --floats --count 200 --seed 7 --run '../../host/test/host_run vulkan'
           python3 check_gpu.py --target spirv --count 1000 --seed 7 --run '../../host/test/host_run vulkan'
           FAHRGPU_FLOATS=int FAHRGPU_INT=1 python3 check_gpu.py --target spirv --floats --count 100 --seed 5 --run '../../host/test/host_run vulkan'
+          python3 check_gpu.py --target spirv --alias --count 500 --seed 11 --run '../../host/test/host_run vulkan'

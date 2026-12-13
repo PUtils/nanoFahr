@@ -21,6 +21,13 @@ typedef struct fg_ops {
                const uint32_t *info, uint32_t ninfo, double *gpu_seconds);
 } fg_ops;
 
+/* The first slot below b that names the same memory as slot b, or b: such slots are one buffer on the GPU too. */
+static inline uint32_t fg_first(uint32_t *const *bufs, uint32_t b) {
+    for (uint32_t a = 0; a < b; a++)
+        if (bufs[a] == bufs[b]) return a;
+    return b;
+}
+
 extern const fg_ops fg_metal_ops, fg_vulkan_ops, fg_d3d12_ops;
 
 #ifdef __cplusplus

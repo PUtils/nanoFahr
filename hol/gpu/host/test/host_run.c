@@ -42,15 +42,23 @@ int main(int argc, char **argv) {
         unsigned gs = (unsigned)strtoul(strtok(NULL, " \n"), NULL, 10), ng = (unsigned)strtoul(strtok(NULL, " \n"), NULL, 10);
         unsigned nb = (unsigned)strtoul(strtok(NULL, " \n"), NULL, 10), reps = (unsigned)strtoul(strtok(NULL, " \n"), NULL, 10);
         uint32_t **bufs = calloc(nb + 1, sizeof *bufs), **init = calloc(nb + 1, sizeof *init), *lens = calloc(nb + 1, 4);
+        unsigned *first = calloc(nb + 1, sizeof *first);
         for (unsigned b = 0; b <= nb; b++) {
-            lens[b] = (uint32_t)strtoul(strtok(NULL, " \n"), NULL, 10);
+            char *w = strtok(NULL, " \n");
+            first[b] = b;
+            if (w[0] == '=') { /* the same buffer as an earlier slot */
+                first[b] = (unsigned)strtoul(w + 1, NULL, 10);
+                lens[b] = lens[first[b]], bufs[b] = bufs[first[b]], init[b] = init[first[b]];
+                continue;
+            }
+            lens[b] = (uint32_t)strtoul(w, NULL, 10);
             bufs[b] = calloc(lens[b] + 1, 4), init[b] = calloc(lens[b] + 1, 4);
             for (uint32_t j = 0; j < lens[b]; j++) init[b][j] = (uint32_t)strtoul(strtok(NULL, " \n"), NULL, 16);
         }
         double total = 0;
         int r = code ? 0 : FG_REFUSED;
         for (unsigned k = 0; k < reps && !r; k++) {
-            for (unsigned b = 0; b < nb; b++) memcpy(bufs[b], init[b], lens[b] * 4);
+            for (unsigned b = 0; b < nb; b++) memcpy(bufs[b], init[b], lens[b] * 4);  /* an alias copies the same words again */
             double t = 0;
             r = fg_dispatch_code(h, code, code_len, ng, gs, nb, bufs, lens, init[nb], lens[nb], &t);
             total += t;
@@ -65,8 +73,9 @@ int main(int argc, char **argv) {
         }
         printf("time %g\n", reps ? total / reps : 0.0);
         fflush(stdout);
-        for (unsigned b = 0; b <= nb; b++) free(bufs[b]), free(init[b]);
-        free(bufs), free(init), free(lens), free(code);
+        for (unsigned b = 0; b <= nb; b++)
+            if (first[b] == b) free(bufs[b]), free(init[b]);
+        free(bufs), free(init), free(lens), free(code), free(first);
     }
     fg_close(h);
     return 0;

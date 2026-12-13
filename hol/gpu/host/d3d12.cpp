@@ -195,7 +195,13 @@ int d_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t nb, uint
     if (ngroups == 0) return FG_OK;
     if (ngroups > D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION) return FG_TOO_LARGE;
     std::vector<ComPtr<ID3D12Resource>> up(nb + 1), def(nb + 1), rb(nb);
+    std::vector<bool> own(nb + 1, true);  // a slot naming the same memory as an earlier one shares its buffers
     for (UINT i = 0; i <= nb; i++) {
+        if (i < nb && fg_first(bufs, i) < i) {
+            own[i] = false;
+            up[i] = up[fg_first(bufs, i)], def[i] = def[fg_first(bufs, i)], rb[i] = rb[fg_first(bufs, i)];
+            continue;
+        }
         size_t n = i < nb ? lens[i] : ninfo;
         UINT64 bytes = 4 * (UINT64)(n ? n : 1);
         up[i] = buffer(s, bytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_GENERIC_READ);
@@ -211,13 +217,14 @@ int d_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t nb, uint
     // Buffers go back to the common state after each submission, so every list starts from it.
     if (!begin(s)) return FG_DEVICE_ERROR;
     for (UINT i = 0; i <= nb; i++) {
+        if (!own[i]) continue;
         barrier(s, def[i].Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
         s->cl->CopyResource(def[i].Get(), up[i].Get());
         barrier(s, def[i].Get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
     }
     if (!submit(s) || !begin(s)) return FG_DEVICE_ERROR;
     for (UINT i = 0; i <= nb; i++)
-        barrier(s, def[i].Get(), D3D12_RESOURCE_STATE_COMMON,
+        if (own[i]) barrier(s, def[i].Get(), D3D12_RESOURCE_STATE_COMMON,
                 i < nb ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     s->cl->SetComputeRootSignature(pp->root.Get());
     s->cl->SetPipelineState(pp->pso.Get());
@@ -225,7 +232,7 @@ int d_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t nb, uint
     s->cl->SetComputeRootShaderResourceView(nb, def[nb]->GetGPUVirtualAddress());
     s->cl->Dispatch(ngroups, 1, 1);
     for (UINT i = 0; i <= nb; i++)
-        barrier(s, def[i].Get(), i < nb ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+        if (own[i]) barrier(s, def[i].Get(), i < nb ? D3D12_RESOURCE_STATE_UNORDERED_ACCESS : D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
                 D3D12_RESOURCE_STATE_COMMON);
     LARGE_INTEGER a, b;
     QueryPerformanceCounter(&a);
@@ -233,6 +240,7 @@ int d_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t nb, uint
     QueryPerformanceCounter(&b);
     if (!begin(s)) return FG_DEVICE_ERROR;
     for (UINT i = 0; i < nb; i++) {
+        if (!own[i]) continue;
         barrier(s, def[i].Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE);
         s->cl->CopyResource(rb[i].Get(), def[i].Get());
         barrier(s, def[i].Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_COMMON);
@@ -241,11 +249,13 @@ int d_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t nb, uint
     // Every buffer is mapped before any is written, so that a failure leaves them all as they were.
     std::vector<uint32_t *> got(nb);
     for (UINT i = 0; i < nb; i++)
-        if (FAILED(rb[i]->Map(0, nullptr, (void **)&got[i]))) {
-            for (UINT j = 0; j < i; j++) rb[j]->Unmap(0, nullptr);
+        if (own[i] && FAILED(rb[i]->Map(0, nullptr, (void **)&got[i]))) {
+            for (UINT j = 0; j < i; j++)
+                if (own[j]) rb[j]->Unmap(0, nullptr);
             return FG_DEVICE_ERROR;
         }
     for (UINT i = 0; i < nb; i++) {
+        if (!own[i]) continue;
         if (lens[i]) memcpy(bufs[i], got[i], 4 * (size_t)lens[i]);
         rb[i]->Unmap(0, nullptr);
     }
