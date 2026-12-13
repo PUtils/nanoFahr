@@ -529,7 +529,7 @@ Theorem spill_ld_correct:
   j < 16 /\ blk_ok t /\ A0 IN C /\ pr_ok d /\ FST d <> A0 /\ SND d <> A0 ==>
   ?t'. lseq R C (spill_ld_code d j) t = SOME t' /\
        rx t' (FST d) = rd_mem t.mem (blk t + n2w (8 * j)) 4 /\ rx t' (SND d) = rd_mem t.mem (blk t + n2w (8 * j + 4)) 4 /\
-       kept t t' d
+       kept t t' d /\ (!r. r <> FST d /\ r <> SND d /\ r <> S1 ==> rx t' r = rx t r)
 Proof
   sp_pre >> simp ([spill_ld_code_def, lop_ext_def, lop_bytes_def, kept_def] @ run_rw) >>
   simp [combinTheory.APPLY_UPDATE_THM] >> rw [] >> gvs [combinTheory.APPLY_UPDATE_THM]
