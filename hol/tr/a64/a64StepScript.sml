@@ -522,6 +522,16 @@ Proof
   step_tac [] ``Data (ConditionalSelect@64 (1w, F, F, cnd:word4, 31w, rb:word5, ra:word5))``
 QED
 
+(* csel xa, xb, xc, cnd. *)
+Theorem step_csel_reg:
+  ra <> 31w /\ rb <> 31w /\ rc <> 31w /\ a64_ok ms /\
+  word_at ms.MEM ms.PC (enc (Data (ConditionalSelect@64 (1w, F, F, cnd, rc, rb, ra)))) ==>
+  NextStateARM8 ms = SOME (set_x ms ra
+    (if ConditionTest (cnd, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) then ms.REG rb else ms.REG rc))
+Proof
+  step_tac [] ``Data (ConditionalSelect@64 (1w, F, F, cnd:word4, rc:word5, rb:word5, ra:word5))``
+QED
+
 (* ---- A 12-bit immediate added or subtracted ---- *)
 
 Theorem step_addi:

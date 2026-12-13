@@ -41,7 +41,7 @@ It is built from one theorem per case, each the loop body against `step`:
 | Theory | What it proves |
 |---|---|
 | [`vmStep`](vmStepScript.sml) | The stopped machine, no fuel, and a pc outside the code |
-| `vmOpT0` to `vmOpT108` | Each of the 53 opcodes, every trap included, and bytes 0 and 103 |
+| `vmOpT0` to `vmOpT108` | Each of the 54 opcodes, every trap included, and bytes 0 and 103 |
 | `vmOpIll8` to `vmOpIll109` | The six ranges of bytes no instruction has, which trap as illegal |
 | [`vmStepAll`](vmStepAllScript.sml) | `vm_step_correct`: every byte is one of those cases (`byte_split`, checked for all 256), so one step is always right |
 | [`vmLoop`](vmLoopScript.sml) | `vm_run_correct`: from correct steps, the loop is right, by induction on `run` |
@@ -65,7 +65,7 @@ Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
 
 - **The VM** ([`compare.py`](test/compare.py)) runs `vm.pnk` and `float.pnk` on the conformance vectors through a small harness. It
   agrees with the Rocq machine's recorded answers on all 20,571 vectors with memory a buffer can hold, floats and host calls included; the 160 asking for
-  4 GiB or more are left out. Eight bugs planted in it: seven were caught, and the eighth, a carry in the divider, was never needed and
+  4 GiB or more are left out. It also agrees with the HOL4 reference on 1,211 vectors for `sel`, which the Rocq machine never had. Eight bugs planted in it: seven were caught, and the eighth, a carry in the divider, was never needed and
   is gone.
 - **The runner** ([`files.py`](test/files.py)) runs all of `nfrun.pnk`, the loader included, on 12,037 whole files: `tests/file.py`'s
   hostile and valid files, and files made from the conformance programs, whose data fills part of memory. On each, what main hands

@@ -159,6 +159,7 @@ Definition ok_ins_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_code f a b c <> NONE
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Load wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
@@ -195,6 +196,7 @@ Definition ins_code_def:
     | Mov a b => mov_code a b
     | Ext f a b => ext_code f a b
     | Alu f a b c' => THE (alu_code f a b c')
+    | Sel a b c' d => sel_code a b c' d
     | Load wd a b imm =>
         check_hi b imm (n2w c - n2w (h + 24)) ++ check_lo wd (n2w c - n2w (h + 24 + LENGTH (bytes (check_lo wd 0w)))) ++
         load_code wd a b imm
@@ -491,7 +493,7 @@ QED
 
 val code_defs = [op_code_def, alu_code_def, ext_code_def, li_code_def, mov_code_def, two_code_def, ltu_code_def,
                  slt_code_def, eq_code_def, mul_code_def, mulhu_code_def, shift_code_def, ladder_def, stage_def,
-                 shl_step_def, shr_step_def, sra_step_def, bit_out_def];
+                 shl_step_def, shr_step_def, sra_step_def, bit_out_def, sel_code_def];
 
 Theorem op_pure:
   op_code op = SOME is ==> EVERY pure is
@@ -712,6 +714,8 @@ val native_mov = store_thm ("native_mov", native_goal ``Mov a b``, op_tac `NMov 
 val native_ext = store_thm ("native_ext", native_goal ``Ext f a b``, op_tac `NExt f a b` `ext_code f a b` `s.pc + 1`);
 val native_alu = store_thm ("native_alu", native_goal ``Alu f a b d``,
   op_tac0 (Cases_on `alu_code f a b d` >> fs []) `NAlu f a b d` `THE (alu_code f a b d)` `s.pc + 1`);
+val native_sel = store_thm ("native_sel", native_goal ``Sel a b c' d``,
+  op_tac `NSel a b c' d` `sel_code a b c' d` `s.pc + 1`);
 val native_jal = store_thm ("native_jal", native_goal ``Jal a t``,
   op_tac `NLi a (n2w (s.pc + 1))` `li_code a (n2w (s.pc + 1))` `t` >>
   `sw2sw (n2w (s.pc + 1) : word32) = (n2w (s.pc + 1) : word64)` by (irule sw2sw_small >> simp []) >> fs []);
@@ -774,7 +778,7 @@ val native_jr = store_thm ("native_jr", native_goal ``Jr a``,
 
 val native_in = store_thm ("native_in", native_tm,
   Cases_on `ins` >> TRY (simp [ok_ins_def] >> NO_TAC) >>
-  FIRST (map MATCH_ACCEPT_TAC [native_li, native_mov, native_ext, native_alu, native_load, native_store, native_jmp,
+  FIRST (map MATCH_ACCEPT_TAC [native_li, native_mov, native_ext, native_alu, native_sel, native_load, native_store, native_jmp,
                                native_bnz, native_jal, native_jr]));
 
 Theorem charge_len:

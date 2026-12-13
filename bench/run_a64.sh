@@ -20,7 +20,7 @@ for p in sieve matmul fib hash; do
   build/nfas bench/programs/$p.nfahr -o $B/$p.nfb
   emit $B/$p.nfb a64_$p $B/a64_$p
 done
-for t in mem div jrbad jrmid end loop host; do
+for t in mem div jrbad jrmid end loop host sel; do
   build/nfas bench/a64/$t.nfahr -o $B/a64/$t.nfb
   emit $B/a64/$t.nfb a64_t_$t $B/a64/$t
 done

@@ -41,6 +41,7 @@ The data section loads at address 0, and the rest of memory starts as zeros.
 | `slt sra divs rems rA, rB, rC` | The signed forms: `rB < rC`, shift keeping the sign, division and remainder |
 | `mulhu rA, rB, rC` | `rA :=` the high 64 bits of the unsigned product |
 | `cadd csub cmul rA, rB, rC` | Checked signed arithmetic. `rA :=` the result, or `Undefined`, -2^63, if either input is it or the result does not fit between -(2^63 - 1) and 2^63 - 1 |
+| `sel rA, rB, rC, rD` | `rA := rC` if `rB` is not zero, else `rD`, with no branch. The encoding carries `rD` in the immediate |
 | `li rA, imm` | `rA :=` imm, sign-extended |
 | `mov rA, rB` | `rA := rB` |
 | `sext8 sext16 sext32 rA, rB` | `rA :=` the low bits of `rB`, sign-extended |

@@ -143,6 +143,16 @@ Definition mov_code_def:
   mov_code a b = [Ld EAX (lo b); Ld EDX (hi b); St (lo a) EAX; St (hi a) EDX]
 End
 
+(* sel, with no branch: cmp and sbb make EAX all ones when both halves of rB are 0 and 0 otherwise; each half of rA is then
+   c xor ((c xor d) and EAX), which is d's half under the all-ones mask and c's under 0. *)
+Definition sel_code_def:
+  sel_code a b c d =
+    [Ld EAX (lo b); Op BOr EAX (hi b); OpI BCmp EAX 1w; OpR BSbb EAX EAX;
+     Ld ECX (lo c); Op BXor ECX (lo d); OpR BAnd ECX EAX; Op BXor ECX (lo c);
+     Ld EDX (hi c); Op BXor EDX (hi d); OpR BAnd EDX EAX; Op BXor EDX (hi c);
+     St (lo a) ECX; St (hi a) EDX]
+End
+
 (* The code of an NTL integer operation; NONE for every other operation. *)
 Definition op_code_def:
   op_code op =
@@ -151,6 +161,7 @@ Definition op_code_def:
     | NMov a b => SOME (mov_code a b)
     | NExt f a b => SOME (ext_code f a b)
     | NAlu f a b c => alu_code f a b c
+    | NSel a b c d => SOME (sel_code a b c d)
     | _ => NONE
 End
 
@@ -320,6 +331,13 @@ Theorem ext_seq:
   ?A'. aseq (ext_code f a b) A = SOME A' /\ keeps A A' /\ vm_blk (set_reg r a (ext_eval f (r b))) A'
 Proof
   Cases_on `f` >> seq_tac [ext_code_def, ext_eval_def]
+QED
+
+Theorem sel_seq:
+  a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ vm_blk r A ==>
+  ?A'. aseq (sel_code a b c d) A = SOME A' /\ keeps A A' /\ vm_blk (set_reg r a (if r b <> 0w then r c else r d)) A'
+Proof
+  seq_tac [sel_code_def]
 QED
 
 (* ---- Multiplies ---- *)
@@ -602,6 +620,7 @@ Definition op_regs_def:
     | NMov a b => set_reg r a (r b)
     | NExt f a b => set_reg r a (ext_eval f (r b))
     | NAlu f a b c => set_reg r a (alu_eval f (r b) (r c))
+    | NSel a b c d => set_reg r a (if r b <> 0w then r c else r d)
     | _ => r
 End
 
@@ -613,6 +632,7 @@ Definition op_ok_def:
     | NMov a b => a < 16 /\ b < 16
     | NExt f a b => a < 16 /\ b < 16
     | NAlu f a b c => a < 16 /\ b < 16 /\ c < 16
+    | NSel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16
     | _ => F
 End
 
@@ -638,8 +658,9 @@ Proof
   >- (irule li_seq >> simp [])
   >- (irule mov_seq >> simp [])
   >- (irule ext_seq >> simp [])
-  >> qmatch_asmsub_rename_tac `alu_code f _ _ _` >> Cases_on `f` >> gvs [alu_code_def] >>
-  FIRST [irule mul_seq >> simp [], irule mulhu_seq >> simp [], irule alu_seq >> simp [alu_code_def]]
+  >- (qmatch_asmsub_rename_tac `alu_code f _ _ _` >> Cases_on `f` >> gvs [alu_code_def] >>
+      FIRST [irule mul_seq >> simp [], irule mulhu_seq >> simp [], irule alu_seq >> simp [alu_code_def]])
+  >> irule sel_seq >> simp []
 QED
 
 Theorem straight_op_code:
@@ -648,7 +669,7 @@ Proof
   Cases_on `op` >> simp [op_code_def, straight_op_def] >> rpt strip_tac >> gvs [alu_code_def, AllCaseEqs ()] >>
   TRY (Cases_on `e`) >>
   simp [li_code_def, mov_code_def, ext_code_def, two_code_def, ltu_code_def, slt_code_def, eq_code_def, bit_out_def,
-        mul_code_def, mulhu_code_def, is_je_def, bytes_def, enc_length]
+        mul_code_def, mulhu_code_def, sel_code_def, is_je_def, bytes_def, enc_length]
 QED
 
 (* op_correct, for the operations whose code has no branch: from an abstract state at the code's start whose block holds the VM's

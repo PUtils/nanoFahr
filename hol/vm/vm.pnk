@@ -216,7 +216,7 @@ fun zero(1 dst, 1 n) {
 
 // Whether op is an opcode byte decode knows: every other byte is illegal, whatever its fields.
 fun is_op(1 op) {
-  if (((op >=+ 1) && (op <=+ 7)) || ((op >=+ 16) && (op <=+ 39)) || ((op >=+ 48) && (op <=+ 51)) || ((op >=+ 64) && (op <=+ 65)) ||
+  if (((op >=+ 1) && (op <=+ 7)) || ((op >=+ 16) && (op <=+ 40)) || ((op >=+ 48) && (op <=+ 51)) || ((op >=+ 64) && (op <=+ 65)) ||
       ((op >=+ 80) && (op <=+ 83)) || ((op >=+ 96) && (op <=+ 102)) || ((op >=+ 104) && (op <=+ 108))) {
     return 1;
   }
@@ -342,6 +342,19 @@ fun vm_step(1 k) {
     var 1 v = reg(k, a);
     var 1 w = store_le(m + ea, n, v);
     var 1 z = goto(k, pc + 1);
+    return 0;
+  }
+  // sel: a := c if b is not 0, else the register the immediate names. The immediate is tested a byte at a time: the low one below 16
+  // and the other three 0.
+  if ((op == 40) && (r3 == 1) && ((ld8 (ia + 4)) <+ 16) && ((ld8 (ia + 5)) == 0) && ((ld8 (ia + 6)) == 0) && ((ld8 (ia + 7)) == 0)) {
+    var 1 x = reg(k, b);
+    if (x == 0) {
+      var 1 e = reg(k, ld8 (ia + 4));
+      var 1 z = next(k, a, e);
+      return 0;
+    }
+    var 1 y = reg(k, cc);
+    var 1 z = next(k, a, y);
     return 0;
   }
   if ((op == 48) && (a == 0) && (b == 0) && (cc == 0)) { var 1 z = goto(k, imm); return 0; }

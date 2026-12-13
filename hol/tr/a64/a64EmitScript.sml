@@ -385,6 +385,20 @@ Proof
   sum_tac
 QED
 
+(* cmp xb, #0, then csel xa, xc, xd, ne. *)
+Definition n_sel_def:
+  n_sel a b c d = [4043309087 + 32 * vn b; r3 (2592079872 + 4096 * 1) (vn d) (vn c) (vn a)]
+End
+
+Theorem sel_nums[local]:
+  a < 16 /\ b < 16 /\ c < 16 /\ d < 16 ==> MAP enc (sel_code a b c d) = MAP n2w (n_sel a b c d)
+Proof
+  strip_tac >> `vn a < 32 /\ vn b < 32 /\ vn c < 32 /\ vn d < 32` by simp [vn_lt] >>
+  rewrite_tac [sel_code_def, listTheory.MAP, enc_imm, enc_regs] >>
+  simp ([n_sel_def, vreg_vn, f3_def, fields] @ shifts) >> sum_tac >>
+  `2592083968 + 65536 * vn d + 32 * vn c + vn a < 4294967296` by decide_tac >> simp [arithmeticTheory.LESS_MOD]
+QED
+
 Definition n_ext_def:
   n_ext f a b =
     case f of
@@ -524,6 +538,7 @@ Definition n_ins_def:
     | Mov a b => [r3 2852126720 (vn b) 31 (vn a)]
     | Ext f a b => [n_ext f a b]
     | Alu f a b d => n_alu f a b d
+    | Sel a b c d => n_sel a b c d
     | Divu a b d => n_zero d (c - h) ++ n_div T a b d
     | Divs a b d => n_zero d (c - h) ++ n_div F a b d
     | Remu a b d => n_zero d (c - h) ++ n_rem T a b d
@@ -541,6 +556,7 @@ Definition n_ok_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_ok f
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Divu a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Remu a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Divs a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
@@ -564,7 +580,7 @@ Theorem ins_nums[local]:
   n_ok n i ins /\ i < 18446744073709551615 ==> MAP enc (ins_code h c i ins) = MAP n2w (n_ins h c i ins)
 Proof
   Cases_on `ins` >> simp [n_ok_def, ins_code_def, n_ins_def] >> strip_tac >>
-  simp [vreg_vn, sx_word, li_nums, vn_lt, ext_nums, alu_nums, div_nums, guard_nums, ea_nums, mem_nums, mov_code_def, enc_regs,
+  simp [vreg_vn, sx_word, li_nums, vn_lt, ext_nums, alu_nums, sel_nums, div_nums, guard_nums, ea_nums, mem_nums, mov_code_def, enc_regs,
         SIMP_RULE (srw_ss()) [] (Q.INST [`n` |-> `31`] f3_r3)]
 QED
 

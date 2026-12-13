@@ -70,6 +70,7 @@ Definition ok_ins_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_code f a b c <> NONE
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Divu a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Remu a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Divs a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
@@ -94,6 +95,7 @@ Definition ins_code_def:
     | Mov a b => mov_code a b
     | Ext f a b => [ext_ins f a b]
     | Alu f a b d => THE (alu_code f a b d)
+    | Sel a b c d => sel_code a b c d
     | Divu a b d => zero_code d (n2w (c - h)) ++ div_code T a b d
     | Divs a b d => zero_code d (n2w (c - h)) ++ div_code F a b d
     | Remu a b d => zero_code d (n2w (c - h)) ++ rem_code T a b d
@@ -191,6 +193,21 @@ Proof
   inst_mp alu_code_correct [`c` |-> `d`] >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
   ex_tac post_done [`ms'`, `set_r s a (alu_eval f (s.regs b) (s.regs d))`] >>
   `a64_rel cx p (set_r s a (alu_eval f (s.regs b) (s.regs d))) ms'`
+    by (ex_tac rel_keeps [`ms`] >> asm_rewrite_tac []) >>
+  asm_rewrite_tac [at_add] >> rpt conj_tac
+  >- (irule arithmeticTheory.NRC_RTC >> goal_assum drule)
+  >- fs [a64_keeps_def]
+  >> simp_tac (srw_ss()) ops_ss
+QED
+
+Theorem sel_post[local]:
+  a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ code_at ms.MEM ms.PC (sel_code a b c d) ==>
+  ins_post fo host cx p s w [NSel a b c d] base (h + 2) e ms
+Proof
+  strip_tac >> `a64_ok ms /\ a64_regs s ms` by fs [a64_rel_def, a64_st_def] >>
+  drule_all sel_code_correct >> strip_tac >>
+  ex_tac post_done [`ms'`, `set_r s a (if s.regs b <> 0w then s.regs c else s.regs d)`] >>
+  `a64_rel cx p (set_r s a (if s.regs b <> 0w then s.regs c else s.regs d)) ms'`
     by (ex_tac rel_keeps [`ms`] >> asm_rewrite_tac []) >>
   asm_rewrite_tac [at_add] >> rpt conj_tac
   >- (irule arithmeticTheory.NRC_RTC >> goal_assum drule)
@@ -322,6 +339,7 @@ QED
 Theorem ins_code_thm[local]:
   ins_code h c i (Li a imm) = liv_code (vreg a) (sw2sw imm) /\ ins_code h c i (Mov a b) = mov_code a b /\
   ins_code h c i (Ext f a b) = [ext_ins f a b] /\ ins_code h c i (Alu g a b d) = THE (alu_code g a b d) /\
+  ins_code h c i (Sel a b d e) = sel_code a b d e /\
   ins_code h c i (Divu a b d) = zero_code d (n2w (c - h)) ++ div_code T a b d /\
   ins_code h c i (Divs a b d) = zero_code d (n2w (c - h)) ++ div_code F a b d /\
   ins_code h c i (Remu a b d) = zero_code d (n2w (c - h)) ++ rem_code T a b d /\
@@ -337,6 +355,7 @@ QED
 Theorem tr_ops_thm[local]:
   FST (tr_instr i (Li a imm)) = [NLi a imm] /\ FST (tr_instr i (Mov a b)) = [NMov a b] /\
   FST (tr_instr i (Ext f a b)) = [NExt f a b] /\ FST (tr_instr i (Alu g a b d)) = [NAlu g a b d] /\
+  FST (tr_instr i (Sel a b d e)) = [NSel a b d e] /\
   FST (tr_instr i (Divu a b d)) = [NZero d i; NDivu a b d] /\ FST (tr_instr i (Divs a b d)) = [NZero d i; NDivs a b d] /\
   FST (tr_instr i (Remu a b d)) = [NZero d i; NRemu a b d] /\ FST (tr_instr i (Rems a b d)) = [NZero d i; NRems a b d] /\
   FST (tr_instr i (Load wd a b imm)) = [NCheck b imm (width_bytes wd) i; NLoad wd a b imm] /\
@@ -348,10 +367,10 @@ Proof
 QED
 
 Theorem small_lens[local]:
-  LENGTH (mov_code a b) = 1 /\ LENGTH (zero_code d o1 ++ div_code u a b d) = 2 /\ LENGTH (zero_code d o1 ++ rem_code u a b d) = 3 /\
+  LENGTH (mov_code a b) = 1 /\ LENGTH (sel_code a b d e) = 2 /\ LENGTH (zero_code d o1 ++ div_code u a b d) = 2 /\ LENGTH (zero_code d o1 ++ rem_code u a b d) = 3 /\
   LENGTH [x] = 1 /\ h + 0 = h /\ LENGTH [] = 0n
 Proof
-  simp [mov_code_def, zero_code_def, div_code_def, rem_code_def]
+  simp [mov_code_def, sel_code_def, zero_code_def, div_code_def, rem_code_def]
 QED
 
 val into = rewrite_tac [ins_code_thm, tr_ops_thm, small_lens, listTheory.LENGTH, arithmeticTheory.ADD_CLAUSES] >> strip_tac;
@@ -371,6 +390,7 @@ Proof
   >- (Cases_on `alu_code f a b d` >- fs [] >> rpt (pop_assum mp_tac) >> into >> rpt strip_tac >>
       qpat_x_assum `code_at _ _ _` mp_tac >> asm_rewrite_tac [optionTheory.THE_DEF] >> strip_tac >>
       irule alu_post >> asm_rewrite_tac [])
+  >~ [`Sel a b d e`] >- (rpt (pop_assum mp_tac) >> into >> rpt strip_tac >> irule sel_post >> asm_rewrite_tac [])
   >~ [`Divu a b d`]
   >- (rpt (pop_assum mp_tac) >> into >> rpt strip_tac >> ex_tac div_post [`a`, `b`, `d`, `T`] >>
       asm_rewrite_tac [] >> `h < c` by decide_tac >> asm_rewrite_tac [] >> rpt strip_tac >> asm_simp_tac (srw_ss()) (div_val_def :: rem_val_def :: ops_ss))

@@ -14,14 +14,14 @@ typedef nf_native_fn code_fn;
 typedef void code_fn(nf_state *);
 #define RUN(f, in) (f)(nf_state_of(in))
 #endif
-code_fn a64_t_mem, a64_t_div, a64_t_jrbad, a64_t_jrmid, a64_t_end, a64_t_loop;
-static const char *names[] = {"mem", "div", "jrbad", "jrmid", "end", "loop"};
-static code_fn *fns[] = {a64_t_mem, a64_t_div, a64_t_jrbad, a64_t_jrmid, a64_t_end, a64_t_loop};
+code_fn a64_t_mem, a64_t_div, a64_t_jrbad, a64_t_jrmid, a64_t_end, a64_t_loop, a64_t_sel;
+static const char *names[] = {"mem", "div", "jrbad", "jrmid", "end", "loop", "sel"};
+static code_fn *fns[] = {a64_t_mem, a64_t_div, a64_t_jrbad, a64_t_jrmid, a64_t_end, a64_t_loop, a64_t_sel};
 
 int main(int argc, char **argv) {
   if (argc < 2 || nf_init(16ULL << 20) != 0) return 2;
   int bad = 0;
-  for (int p = 0; p < 6; p++) {
+  for (int p = 0; p < 7; p++) {
     char path[4096];
     snprintf(path, sizeof path, "%s/%s.nfb", argv[1], names[p]);
     FILE *f = fopen(path, "rb");

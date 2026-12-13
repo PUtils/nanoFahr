@@ -70,7 +70,10 @@ Proof
   rpt strip_tac >> imp_res_tac trel_reg >>
   Cases_on `op` >> gvs[op_code_def, nop_eval_def, set_r_def, set_reg_def, AllCaseEqs()] >>
   TRY (rename1 `alu_exp f _ _ = SOME _` >> Cases_on `f` >> gvs[alu_exp_def]) >>
-  simp (and63 :: and63c :: mod64 :: lv_def :: rv_def :: run_ss) >> irule trel_set_reg >> simp[alu_eval_def, and63, and63c, mod64] >> rw[]
+  simp (and63 :: and63c :: mod64 :: lv_def :: rv_def :: run_ss) >>
+  TRY (rename1 `if s.regs bb = 0w then 1w else 0w` >> Cases_on `s.regs bb = 0w` >>
+       simp (lv_def :: rv_def :: run_ss) >> irule trel_set_reg >> simp[] >> NO_TAC) >>
+  irule trel_set_reg >> simp[alu_eval_def, and63, and63c, mod64] >> rw[]
 QED
 
 (* ---- The fuel ---- *)

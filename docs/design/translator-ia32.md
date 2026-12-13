@@ -73,6 +73,7 @@ two halves; each NTL integer operation is a short sequence of 32-bit instruction
 | `ltu` | `cmp` on the low halves, `sbb` on the high ones: CF is the 64-bit borrow; then `sbb eax, eax` and `and eax, 1` |
 | `slt` | as `ltu`, with the sign bits of both high halves flipped first by `xor` with 0x80000000 |
 | `eq` | `xor` each half, `or` the two, then `cmp eax, 1` (CF exactly when it was 0), `sbb`, `and` |
+| `sel` | `or` of the condition's halves, `cmp eax, 1` and `sbb eax, eax`: all ones when it is 0; then each half of the result is `c ^ ((c ^ d) & eax)`. The model has no `cmov` |
 | `shl`, `shr`, `sra` by a register | the count's six low bits, tested one by one with `test` and `je`: a step of 32 moves one half into the other, a step of 16, 8, 4, 2 or 1 is a double shift by an immediate, `shl`, `shr` and `or` (`sar` for the high half of `sra`) |
 | `sext8`, `sext16` | `shl` by 24 or 16, `sar` back, and the high half `sar` by 31 |
 | `sext32`, `zext32` | the high half is the low half `sar` 31, or 0 |

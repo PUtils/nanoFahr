@@ -3,7 +3,8 @@
 //
 // The table at pt holds two words for each of the code's instructions, at pt + 16 * i:
 //   word 0: a kind, and for a kind other than 0 the register fields times 8, at bits 8, 16 and 24
-//   word 1: the immediate sign-extended for li and the memory instructions, the target for jmp, bnz and jal, and 0 otherwise
+//   word 1: the immediate sign-extended for li and the memory instructions, the target for jmp, bnz and jal, the else register
+//           times 8 for sel, and 0 otherwise
 // Kind 0 is every instruction vm_fast leaves to vm_step, with both words 0. The other kinds, and what makes an instruction one:
 //    1 li     a < 16, b = c = 0
 //    2 mov    a, b < 16, c = 0, imm = 0
@@ -14,6 +15,7 @@
 //   24 bnz    a < 16, b = c = 0 and a target inside the code
 //   25 jal    the same
 //   26 jr     a < 16, b = c = 0, imm = 0
+//   27 sel    a, b, c < 16, imm < 16; word 1 is imm times 8, the else register's offset
 // Each is exactly the condition under which the machine's decode gives that instruction, with the target check added for the three
 // that jump to a constant. The last instruction is kind 0 unless it is jmp, jal or jr: any other moves to the pc after it, outside the
 // code, and the machine traps there. So a step vm_fast takes always leaves the pc inside the code. Opcodes 96 and up, the f64 module's, are all kind 0, so the modules need no check here.
@@ -60,6 +62,7 @@ fun prep_one(1 ia, 1 i, 1 clen, 1 e) {
   if (op == 49) { kd = 24; }
   if (op == 50) { kd = 25; }
   if (op == 51) { kd = 26; }
+  if (op == 40) { kd = 27; }
   var x = 0;
   if (kd != 0) {
     var ok = 0;
@@ -70,6 +73,7 @@ fun prep_one(1 ia, 1 i, 1 clen, 1 e) {
     if (kd == 23) { if (a == 0) { if (b == 0) { if (cc == 0) { if (imm <+ clen) { ok = 1; x = imm; } } } } }
     if ((kd == 24) || (kd == 25)) { if (a <+ 16) { if (b == 0) { if (cc == 0) { if (imm <+ clen) { ok = 1; x = imm; } } } } }
     if (kd == 26) { if (a <+ 16) { if (b == 0) { if (cc == 0) { if (imm == 0) { ok = 1; } } } } }
+    if (kd == 27) { if (a <+ 16) { if (b <+ 16) { if (cc <+ 16) { if (imm <+ 16) { ok = 1; x = imm << 3; } } } } }
     if (ok == 0) { kd = 0; x = 0; }
   }
   if ((i + 1) == clen) {
@@ -426,14 +430,27 @@ fun fast_loop(1 k, 1 pt) {
             st (k + 8), fuel;
             continue;
           } else {
-            var ra = r + ((w >>> 8) & 255);
-            var t = lds 1 ra;
-            if (clen <=+ t) { break; }
-            pc = t;
-            fuel = fuel - 1;
-            st k, pc;
-            st (k + 8), fuel;
-            continue;
+            if (kd <+ 27) {
+              var ra = r + ((w >>> 8) & 255);
+              var t = lds 1 ra;
+              if (clen <=+ t) { break; }
+              pc = t;
+              fuel = fuel - 1;
+              st k, pc;
+              st (k + 8), fuel;
+              continue;
+            } else {
+              var ra = r + ((w >>> 8) & 255);
+              var rb = r + ((w >>> 16) & 255);
+              var rc = r + (w >>> 24);
+              var rd = r + (lds 1 (e + 8));
+              if ((lds 1 rb) == 0) { st ra, (lds 1 rd); } else { st ra, (lds 1 rc); }
+              pc = pc + 1;
+              fuel = fuel - 1;
+              st k, pc;
+              st (k + 8), fuel;
+              continue;
+            }
           }
         }
       }

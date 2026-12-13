@@ -32,7 +32,7 @@ val prep_leaf = simp[panSemTheory.state_component_equality, prep_entry_def, fetc
 
 val prep_tac = bytes_tac >> run_tac [call_sext32] (i1 :: mem_ss) >> prep_leaf;
 
-val fast_op_nums = [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51];
+val fast_op_nums = [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 40, 48, 49, 50, 51];
 
 val _ = List.app (fn n => ignore (save_thm ("prep_one_op" ^ Int.toString n, prove (op_goal n, prep_tac)))) fast_op_nums;
 
@@ -54,7 +54,7 @@ Proof
 QED
 
 (* Every other byte: no opcode test in prep_one passes, so it writes (0, 0), which is prep_entry_slow's. The opcode is not known here,
-   so its 26 exclusions are kept as byte disequalities: as numbers, the arithmetic over them does not end. *)
+   so its 27 exclusions are kept as byte disequalities: as numbers, the arithmetic over them does not end. *)
 val byte_iff = prove(``!b:word8 n. n < 256 ==> (w2n b = n <=> b = n2w n)``, rw[] >> eq_tac >> rw[] >> simp[]);
 val b8w = prove(``!b:word8 n. n < 256 ==> (((n2w (w2n b) : word64) = n2w n) <=> b = n2w n)``,
   rw[] >> `w2n b < 256` by (mp_tac (Q.ISPEC `b:word8` w2n_lt) >> simp[]) >> eq_tac >> rw[] >> fs[] >> simp[]);

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs the Pancake VM on the conformance vectors and compares every final state with the reference's: the HOL4 machine in hol/ref,
-which hol/ref/oracle.py checks against the retired Rocq machine's answers in tests/golden.py.
+which hol/ref/oracle.py checks against the retired Rocq machine's answers in tests/golden.py. The sel vectors, which the retired
+machine never ran, go in a batch of their own, answered by the HOL4 machine alone.
 
 Left out, and counted: memory above the --max-mem limit, which the test buffer does not hold.
 
@@ -27,14 +28,21 @@ def main():
     ap.add_argument("--heap", default="64")
     args = ap.parse_args()
     dirs, rand, loops = conformance.generate(3000, 300, 20261102)
-    vectors = dirs + rand + loops
+    # Two batches: generate's, whose every answer the reference cross-checks against the retired oracle's, and sel's, which that
+    # oracle never knew and the reference answers alone.
+    ok = batch("conformance", dirs + rand + loops, args)
+    return 0 if batch("sel", conformance.sel_vectors(), args) and ok else 1
+
+
+def batch(name, vectors, args):
     kept = [v for v in vectors if covered(v, args.max_mem)]
     lines = [conformance.to_line(v) for v in kept]
     text = "\n".join(lines) + "\n"
     want = subprocess.run([args.ref], input=text, capture_output=True, text=True)
     if want.returncode != 0 or len(want.stdout.splitlines()) != len(lines):
-        print(f"FAIL the reference exited {want.returncode} with {len(want.stdout.splitlines())} lines for {len(lines)}\n{want.stderr[:1000]}")
-        return 1
+        print(f"FAIL {name}: the reference exited {want.returncode} with {len(want.stdout.splitlines())} lines for {len(lines)}\n"
+              f"{want.stderr[:1000]}")
+        return False
     got = subprocess.run([args.vm], input=text, capture_output=True, text=True,
                          env=dict(os.environ, CML_HEAP_SIZE=args.heap, CML_STACK_SIZE="64"))
     w, g = want.stdout.splitlines(), got.stdout.splitlines()
@@ -42,15 +50,14 @@ def main():
     endings = {}
     for l in w:
         endings[l.split()[0]] = endings.get(l.split()[0], 0) + 1
-    print(f"{len(kept)} vectors compared, {len(vectors) - len(kept)} left out; endings {dict(sorted(endings.items()))}")
+    print(f"{name}: {len(kept)} vectors compared, {len(vectors) - len(kept)} left out; endings {dict(sorted(endings.items()))}")
     if bad or got.returncode != 0:
-        print(f"FAIL {len(bad)} differ, exit {got.returncode}, {len(g)} lines for {len(w)} {got.stderr[:200]}")
+        print(f"FAIL {name}: {len(bad)} differ, exit {got.returncode}, {len(g)} lines for {len(w)} {got.stderr[:200]}")
         for i in bad[:5]:
             print(f"  vector {i}: {lines[i][:160]}\n    VM   {g[i] if i < len(g) else '(none)'}\n    ref  {w[i]}")
-        return 1
-    print("PASS the Pancake VM agrees with the reference on every vector")
-    return 0
-
+        return False
+    print(f"PASS {name}: the VM agrees with the reference on every vector")
+    return True
 
 if __name__ == "__main__":
     sys.exit(main())

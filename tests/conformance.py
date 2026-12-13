@@ -348,6 +348,71 @@ def generate(count, loops, seed):
             [loop_vector(rng) for _ in range(loops)])
 
 
+SEL = 40
+SEL_SEED = 20261209
+
+
+def sel(a, b, c, d):
+    """a := c if b is not 0, else d. The else register rides in the immediate."""
+    return ins(SEL, a, b, c, imm=d)
+
+
+def sel_directed():
+    """The condition on whole words, every aliasing of the four registers, and each field out of range."""
+    out = []
+    conds = [0, 1, 2, 0x80, 0xFFFFFFFF, 0x100000000, 0xFFFFFFFF00000000, 2**63, 2**64 - 1]
+    for x in conds:
+        setup = load_constant(1, x) + load_constant(2, 0x1111222233334444, scratch=12, shift=13) + li(3, -7)
+        for regs in [(4, 1, 2, 3), (1, 1, 2, 3), (2, 1, 2, 3), (3, 1, 2, 3), (4, 1, 1, 3), (4, 1, 2, 1), (4, 1, 2, 2),
+                     (1, 1, 1, 1), (0, 1, 3, 2), (15, 1, 2, 3)]:
+            a = regs[0]
+            out.append((16, 80, 0, setup + sel(*regs) + ins(1, a)))
+    # Fields: dest, condition and then-register must be registers; the immediate must name one, so 16 and every upper byte are illegal.
+    setup = li(1, 5) + li(2, 6) + li(3, 7)
+    for imm in [0, 3, 15, 16, 17, 255, 0x100, 0x103, 0x10000, 0x1000000, 0x80000000, 0xFFFFFFFF]:
+        out.append((16, 20, 0, setup + ins(SEL, 4, 1, 2, imm=imm) + ins(1, 4)))
+    for a, b, c in [(16, 1, 2), (1, 16, 2), (1, 2, 16), (255, 1, 2), (1, 255, 2), (1, 2, 255)]:
+        out.append((16, 20, 0, setup + sel(a, b, c, 3) + ins(1, 1)))
+    # The last instruction: sel writes, then the pc runs off the code.
+    out.append((16, 20, 0, setup + sel(4, 1, 2, 3)))
+    # Without the f64 module, and with every module: sel is core.
+    for modules in [0, 2**64 - 1]:
+        out.append((16, 20, 0, setup + sel(4, 1, 2, 3) + ins(1, 4), modules))
+    return out
+
+
+def sel_random(rng):
+    length = rng.randrange(1, 40)
+    mem_size = rng.choice([0, 8, 64])
+    reg = lambda: rng.randrange(16)
+    code = b"".join(sel(reg(), reg(), reg(), reg()) if rng.random() < 0.3 else random_instr(rng, length, mem_size)
+                    for _ in range(length))
+    return (mem_size, rng.choice([20, 100, 400]), rng.getrandbits(64), code, rng.choice([0, 1]))
+
+
+def sel_loop(rng):
+    """A counted loop whose body mixes sel with arithmetic: r14 the counter, r15 the constant 1, neither written by the body."""
+    code = [li(r, rng.choice([0, 0, 1, -1, rng.randrange(1, 1000), *INTERESTING])) for r in range(14)]
+    code.append(li(14, rng.randrange(5, 40)))
+    code.append(li(15, 1))
+    start = len(code)
+    for _ in range(rng.randrange(8, 30)):
+        if rng.random() < 0.5:
+            code.append(sel(rng.randrange(14), rng.randrange(16), rng.randrange(16), rng.randrange(16)))
+        else:
+            code.append(ins(rng.choice(ALU), rng.randrange(14), rng.randrange(16), rng.randrange(16)))
+    code.append(ins(17, 14, 14, 15))
+    code.append(ins(49, 14, imm=start))
+    code.append(ins(1, rng.randrange(14)))
+    return (16, 3000, 0, b"".join(code))
+
+
+def sel_vectors(count=1000, loops=100, seed=SEL_SEED):
+    """The vectors for sel, apart from generate's: those have recorded answers from the retired oracle, which never knew sel."""
+    rng = random.Random(seed)
+    return sel_directed() + [sel_random(rng) for _ in range(count)] + [sel_loop(rng) for _ in range(loops)]
+
+
 def modules_of(vec):
     """A vector has the f64 module unless it says otherwise."""
     return vec[4] if len(vec) > 4 else F64_MODULE

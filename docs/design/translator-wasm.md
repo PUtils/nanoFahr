@@ -94,6 +94,7 @@ block in memory and reads them back.
 |---|---|
 | `NLi`, `NSetReg` | `i64.const`, `local.set` |
 | `NMov` | `local.get`, `local.set` |
+| `NSel` | `local.get` the then and else registers, then the condition `i64.ne` 0, `select`, `local.set` |
 | `NAlu` | `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr_u`, `shr_s`; `lt_u`, `eq`, `lt_s` then `i64.extend_i32_u`; `mulhu` from four 32 × 32-bit products. The checked `cadd`, `csub`, `cmul` are handed over |
 | `NExt` | `i64.extend8_s`, `i64.extend16_s`, `i64.extend32_s`; `i32.wrap_i64` then `i64.extend_i32_u` |
 | `NDivu`, `NRemu`, `NRems` | `div_u`, `rem_u`, `rem_s` |
