@@ -1,0 +1,18 @@
+# nftr-ia32, compiled to Arm64 (the machine it runs on) in the logic: Holmake nftr-ia32 builds the program, and Holmake
+# ia32NftrCompiledTheory its theorem.
+X86 = $(HOLDIR)/examples/machine-code/instruction-set-models
+INCLUDES = .. ../.. ../../.. ../../../.. $(X86)/common $(X86)/x86 $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point \
+           $(CAKEMLDIR)/compiler/backend/arm8 $(CAKEMLDIR)/compiler/backend/arm8/proofs \
+           $(CAKEMLDIR)/cv_translator $(CAKEMLDIR)/compiler/backend/cv_compute \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+
+CFLAGS += -O2
+LDLIBS += -lm
+
+nftr-ia32.S: ia32NftrCompileTheory.uo
+
+nftr-ia32: nftr-ia32.S ia32NftrCompileTheory.uo $(CAKEMLDIR)/basis/basis_ffi.o
+	$(CC) $(CFLAGS) -o $@ $< $(protect $(CAKEMLDIR)/basis/basis_ffi.o) $(LDLIBS)
+
+EXTRA_CLEANS = nftr-ia32 nftr-ia32.S
