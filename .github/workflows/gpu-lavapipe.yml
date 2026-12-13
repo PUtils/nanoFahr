@@ -1,5 +1,6 @@
 # FahrGPU's SPIR-V backend on lavapipe, Mesa's Vulkan on the CPU: the Python port's kernels (lower.py with spirv.py) run through
-# test/vk_run.c and are compared word for word with FahrGPU's definition. Runs on every change to hol/gpu.
+# test/vk_run.c, and through the host's Vulkan backend (hol/gpu/host), and are compared word for word with FahrGPU's definition. Runs
+# on every change to hol/gpu.
 name: GPU backend on lavapipe
 on:
   push:
@@ -35,3 +36,15 @@ jobs:
         run: |
           python3 check_gpu.py --target spirv --count 1000 --seed 7 --run ./vk_run
           python3 check_gpu.py --target spirv --count 500 --seed 3 --run ./vk_run
+      - name: Build the host
+        working-directory: hol/gpu/host
+        run: |
+          make
+          ./test/host_run vulkan --info
+      - name: The host's Vulkan backend
+        working-directory: hol/gpu/backend/test
+        run: |
+          python3 check_gpu.py --target spirv --ops --count 3000 --run '../../host/test/host_run vulkan'
+          python3 check_gpu.py --target spirv --floats --count 200 --seed 7 --run '../../host/test/host_run vulkan'
+          python3 check_gpu.py --target spirv --count 1000 --seed 7 --run '../../host/test/host_run vulkan'
+          FAHRGPU_FLOATS=int FAHRGPU_INT=1 python3 check_gpu.py --target spirv --floats --count 100 --seed 5 --run '../../host/test/host_run vulkan'
