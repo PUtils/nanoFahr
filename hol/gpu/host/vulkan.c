@@ -6,6 +6,7 @@
    Vulkan 1.1 is the minimum. */
 #include "backend.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -19,6 +20,7 @@ typedef struct {
     VkCommandPool pool;
     VkPhysicalDeviceMemoryProperties mp;
     int rte32;
+    char key[512]; /* the device's name and IDs, its driver's version and the API's */
 } vstate;
 
 typedef struct {
@@ -50,6 +52,8 @@ static int v_open(void **st, int *hw) {
         if (pp.deviceType != VK_PHYSICAL_DEVICE_TYPE_CPU) { s->pd = pds[i]; break; }
     }
     vkGetPhysicalDeviceProperties(s->pd, &pp);
+    snprintf(s->key, sizeof s->key, "%s %04x:%04x|driver %u|api %u", pp.deviceName, pp.vendorID, pp.deviceID, pp.driverVersion,
+             pp.apiVersion);
     if (pp.apiVersion < VK_API_VERSION_1_1) { vkDestroyInstance(s->inst, 0); free(s); return FG_NO_BACKEND; }
     vkGetPhysicalDeviceMemoryProperties(s->pd, &s->mp);
     uint32_t nq = 16, qf;
@@ -226,4 +230,6 @@ out:
     return res;
 }
 
-const fg_ops fg_vulkan_ops = {"vulkan", FG_SPIRV, v_open, v_close, v_compile, v_release, v_run};
+static const char *v_key(void *st) { return ((vstate *)st)->key; }
+
+const fg_ops fg_vulkan_ops = {"vulkan", FG_SPIRV, v_open, v_close, v_compile, v_release, v_run, v_key};

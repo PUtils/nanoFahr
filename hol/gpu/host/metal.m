@@ -3,8 +3,8 @@
    MSL lets a device round float addition, subtraction and multiplication to nearest even or toward zero, and gives no way to ask which
    (MSL 4.1, 8.2). gpuMsl's model reads them as nearest even, so the code uses the GPU's own (lower_kh T) only on a device whose
    rounding probe finds nearest even, and the integer code (lower_kh F) on any other. The probe runs once per device and OS version,
-   and its verdict is kept in ~/Library/Caches/FahrGPU/rounding. FAHRGPU_FLOATS=hw or int forces either, for testing: hw on a device
-   that does not round to nearest even gives wrong results. */
+   and its verdict is kept with the host's others (host.c), "pass" for nearest even. FAHRGPU_FLOATS=hw or int forces either, for
+   testing: hw on a device that does not round to nearest even gives wrong results. */
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -16,6 +16,7 @@
 typedef struct {
     id<MTLDevice> dev;
     id<MTLCommandQueue> queue;
+    char key[512]; /* the device's name and registry ID, and the OS's version */
 } mstate;
 
 /* The helpers and pragmas exactly as gpuMsl's pkernel prints them. */
@@ -64,32 +65,6 @@ static int probe(mstate *s) {
     return 1;
 }
 
-static NSString *cache_path(void) {
-    NSString *dir = getenv("FAHRGPU_CACHE") ? @(getenv("FAHRGPU_CACHE"))
-                                            : [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Caches/FahrGPU"];
-    return [dir stringByAppendingPathComponent:@"rounding"];
-}
-
-/* The kept verdict for this device and OS version: 1, 0, or -1 if none is kept. Lines are "name<TAB>os<TAB>nearest-even|other". */
-static int kept_verdict(NSString *key) {
-    NSString *all = [NSString stringWithContentsOfFile:cache_path() encoding:NSUTF8StringEncoding error:nil];
-    for (NSString *line in [all componentsSeparatedByString:@"\n"]) {
-        NSRange r = [line rangeOfString:@"\t" options:NSBackwardsSearch];
-        if (r.location != NSNotFound && [[line substringToIndex:r.location] isEqualToString:key])
-            return [[line substringFromIndex:r.location + 1] isEqualToString:@"nearest-even"] ? 1 : 0;
-    }
-    return -1;
-}
-
-static void keep_verdict(NSString *key, int v) {
-    NSString *path = cache_path();
-    [[NSFileManager defaultManager] createDirectoryAtPath:[path stringByDeletingLastPathComponent] withIntermediateDirectories:YES
-                                               attributes:nil error:nil];
-    NSString *all = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
-    NSString *line = [NSString stringWithFormat:@"%@\t%@\n", key, v ? @"nearest-even" : @"other"];
-    [[all stringByAppendingString:line] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
-}
-
 static int m_open(void **st, int *hw) {
     @autoreleasepool {
         id<MTLDevice> dev = MTLCreateSystemDefaultDevice();
@@ -101,12 +76,15 @@ static int m_open(void **st, int *hw) {
         const char *force = getenv("FAHRGPU_FLOATS");
         if (force && !strcmp(force, "hw")) *hw = 1;
         else if (force && !strcmp(force, "int")) *hw = 0;
-        else {
-            NSString *key = [NSString stringWithFormat:@"%@\t%@", dev.name, [[NSProcessInfo processInfo] operatingSystemVersionString]];
-            int v = kept_verdict(key);
+        snprintf(s->key, sizeof s->key, "%s %llx|%s", dev.name.UTF8String, (unsigned long long)dev.registryID,
+                 [[NSProcessInfo processInfo] operatingSystemVersionString].UTF8String);
+        if (!(force && (!strcmp(force, "hw") || !strcmp(force, "int")))) {
+            char key[600];
+            snprintf(key, sizeof key, "rounding|metal|%s", s->key);
+            int v = fg_cache_get(key);
             if (v < 0) {
                 v = probe(s);
-                if (v >= 0) keep_verdict(key, v);
+                if (v >= 0) fg_cache_put(key, v);
             }
             *hw = v == 1;
         }
@@ -175,4 +153,6 @@ static int m_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t n
     }
 }
 
-const fg_ops fg_metal_ops = {"metal", FG_MSL, m_open, m_close, m_compile, m_release, m_run};
+static const char *m_key(void *st) { return ((mstate *)st)->key; }
+
+const fg_ops fg_metal_ops = {"metal", FG_MSL, m_open, m_close, m_compile, m_release, m_run, m_key};

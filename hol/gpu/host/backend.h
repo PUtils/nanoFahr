@@ -19,7 +19,13 @@ typedef struct fg_ops {
     void (*release)(void *st, void *pipe);
     int (*run)(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t nb, uint32_t *const *bufs, const uint32_t *lens,
                const uint32_t *info, uint32_t ninfo, double *gpu_seconds);
+    /* What names the device and what its results may depend on: its name and IDs, and its driver's or the OS's version. */
+    const char *(*device_key)(void *st);
 } fg_ops;
+
+/* Kept verdicts (host.c): 1 pass, 0 fail, -1 none kept for the key. */
+int fg_cache_get(const char *key);
+void fg_cache_put(const char *key, int pass);
 
 /* The first slot below b that names the same memory as slot b, or b: such slots are one buffer on the GPU too. */
 static inline uint32_t fg_first(uint32_t *const *bufs, uint32_t b) {

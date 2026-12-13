@@ -4,23 +4,36 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #endif
 
-/* graphics.md's table, fastest first; the interpreter, last everywhere, is the caller's. */
-static const fg_ops *const order[] = {
+#include "selftest.h"
+
+/* What a kept verdict depends on beyond the device and its driver: this file's code and the translator's. */
+#define FG_HOST_VERSION "1"
+
+/* graphics.md's order, fastest first; the interpreter, last everywhere, is the caller's. macOS uses Metal alone, Windows D3D12 and
+   then Vulkan, Linux Vulkan. A backend built in but not in its platform's order (Vulkan on macOS) is used only when named. */
+static const struct { const fg_ops *ops; int chosen; } order[] = {
 #ifdef FG_WITH_METAL
-    &fg_metal_ops,
+    {&fg_metal_ops, 1},
 #endif
 #ifdef FG_WITH_D3D12
-    &fg_d3d12_ops,
+    {&fg_d3d12_ops, 1},
 #endif
 #ifdef FG_WITH_VULKAN
-    &fg_vulkan_ops,
+#ifdef __APPLE__
+    {&fg_vulkan_ops, 0},
+#else
+    {&fg_vulkan_ops, 1},
 #endif
-    NULL};
+#endif
+    {NULL, 0}};
 
 typedef struct entry {
     struct entry *next;
@@ -37,17 +50,146 @@ struct fg_host {
     entry *kept;
 };
 
+/* ---- Kept verdicts ----
+
+   One line each, "key<TAB>pass" or "key<TAB>fail", in the user's cache folder: ~/Library/Caches/FahrGPU on macOS, %LOCALAPPDATA%\FahrGPU
+   on Windows, $XDG_CACHE_HOME/fahrgpu or ~/.cache/fahrgpu elsewhere, or FAHRGPU_CACHE. A key names what the verdict holds for, so a
+   new driver, OS, host or translator is a new key and is tested again. */
+
+static void cache_path(char *p, size_t n) {
+    const char *d = getenv("FAHRGPU_CACHE");
+    if (d && *d) { snprintf(p, n, "%s/verdicts", d); return; }
+#if defined(_WIN32)
+    snprintf(p, n, "%s\\FahrGPU\\verdicts", getenv("LOCALAPPDATA") ? getenv("LOCALAPPDATA") : ".");
+#elif defined(__APPLE__)
+    snprintf(p, n, "%s/Library/Caches/FahrGPU/verdicts", getenv("HOME") ? getenv("HOME") : ".");
+#else
+    if (getenv("XDG_CACHE_HOME") && *getenv("XDG_CACHE_HOME")) snprintf(p, n, "%s/fahrgpu/verdicts", getenv("XDG_CACHE_HOME"));
+    else snprintf(p, n, "%s/.cache/fahrgpu/verdicts", getenv("HOME") ? getenv("HOME") : ".");
+#endif
+}
+
+int fg_cache_get(const char *key) {
+    char path[4096], line[2048];
+    cache_path(path, sizeof path);
+    FILE *f = fopen(path, "r");
+    if (!f) return -1;
+    int v = -1;
+    size_t kl = strlen(key);
+    while (fgets(line, sizeof line, f))
+        if (!strncmp(line, key, kl) && line[kl] == '\t') v = !strncmp(line + kl + 1, "pass", 4); /* the last line for a key wins */
+    fclose(f);
+    return v;
+}
+
+static void make_dirs(char *path) {
+    for (char *p = path + 1; *p; p++)
+        if (*p == '/' || *p == '\\') {
+            char c = *p;
+            *p = 0;
+#ifdef _WIN32
+            CreateDirectoryA(path, NULL);
+#else
+            mkdir(path, 0755);
+#endif
+            *p = c;
+        }
+}
+
+void fg_cache_put(const char *key, int pass) {
+    char path[4096];
+    cache_path(path, sizeof path);
+    make_dirs(path);
+    FILE *f = fopen(path, "a");
+    if (!f) return;
+    fprintf(f, "%s\t%s\n", key, pass ? "pass" : "fail");
+    fclose(f);
+}
+
+/* ---- The translator's identity: FNV-1a of its file ---- */
+
+static int find_fgtr(char *p, size_t n) {
+    const char *f = getenv("FAHRGPU_FGTR");
+    if (f && *f) { snprintf(p, n, "%s", f); return 1; }
+    const char *path = getenv("PATH");
+#ifdef _WIN32
+    const char sep = ';', *exe = "fgtr.exe";
+#else
+    const char sep = ':', *exe = "fgtr";
+#endif
+    while (path && *path) {
+        const char *e = strchr(path, sep);
+        size_t l = e ? (size_t)(e - path) : strlen(path);
+        snprintf(p, n, "%.*s/%s", (int)l, path, exe);
+        FILE *t = fopen(p, "rb");
+        if (t) { fclose(t); return 1; }
+        path = e ? e + 1 : NULL;
+    }
+    return 0;
+}
+
+static int translator_id(char *out, size_t n) {
+    char p[4096];
+    if (!find_fgtr(p, sizeof p)) return 0;
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    uint64_t h = 1469598103934665603ull;
+    for (int c; (c = getc(f)) != EOF;) h = (h ^ (uint64_t)c) * 1099511628211ull;
+    fclose(f);
+    snprintf(out, n, "%016llx", (unsigned long long)h);
+    return 1;
+}
+
+/* ---- The self-test: selftest.h's cases, through the translator, word for word ---- */
+
+static int selftest(fg_host *h) {
+    for (size_t c = 0; c < sizeof fg_selftest / sizeof fg_selftest[0]; c++) {
+        const struct fg_selftest_case *t = &fg_selftest[c];
+        uint32_t *bufs[FG_SELFTEST_SLOTS] = {0};
+        int ok = 1;
+        for (uint32_t s = 0; s < t->nslots; s++) {
+            if (t->first[s] != s) { bufs[s] = bufs[t->first[s]]; continue; }
+            bufs[s] = malloc((t->lens[s] ? t->lens[s] : 1) * 4u);
+            if (!bufs[s]) ok = 0;
+            else memcpy(bufs[s], t->in[s], t->lens[s] * 4u);
+        }
+        if (ok) ok = fg_dispatch(h, t->kernel, t->kernel_words, t->ngroups, t->gs, t->nslots, bufs, t->lens, t->bounds, t->nbounds,
+                                 NULL) == FG_OK;
+        for (uint32_t s = 0; s < t->nslots; s++)
+            if (t->first[s] == s) {
+                if (ok && memcmp(bufs[s], t->out[s], t->lens[s] * 4u)) ok = 0;
+                free(bufs[s]);
+            }
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
 fg_host *fg_open(const char *only) {
     if (!only) only = getenv("FAHRGPU_BACKEND");
-    for (int i = 0; order[i]; i++) {
-        if (only && *only && strcmp(only, order[i]->name)) continue;
+    const char *skip = getenv("FAHRGPU_SELFTEST");
+    for (int i = 0; order[i].ops; i++) {
+        const fg_ops *ops = order[i].ops;
+        if (only && *only ? strcmp(only, ops->name) != 0 : !order[i].chosen) continue;
         void *st = NULL;
         int hw = 0;
-        if (order[i]->open(&st, &hw)) continue;
+        if (ops->open(&st, &hw)) continue;
         fg_host *h = calloc(1, sizeof *h);
-        if (!h) { order[i]->close(st); return NULL; }
-        h->ops = order[i], h->st = st, h->hw = hw;
-        return h;
+        if (!h) { ops->close(st); return NULL; }
+        h->ops = ops, h->st = st, h->hw = hw;
+        if (skip && !strcmp(skip, "skip")) return h; /* for tests of a backend's dispatches alone */
+        /* A device is used only once it passes the self-test, for this driver or OS, host and translator, and with this choice of
+           floats; a failure keeps it off until one of them changes. With no translator there is nothing to test or keep. */
+        char tid[32], key[1024];
+        int v = 0;
+        if (translator_id(tid, sizeof tid)) {
+            snprintf(key, sizeof key, "selftest|%s|%s|%s|host %s|fgtr %s", ops->name, ops->device_key(st), hw ? "hw" : "int",
+                     FG_HOST_VERSION, tid);
+            v = fg_cache_get(key);
+            if (v < 0) fg_cache_put(key, v = selftest(h));
+        }
+        if (v == 1) return h;
+        fg_close(h);
     }
     return NULL;
 }

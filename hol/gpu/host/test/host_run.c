@@ -28,6 +28,12 @@ int main(int argc, char **argv) {
     for (int i = 1; i < argc; i++)
         if (!strcmp(argv[i], "--info")) info_only = 1;
         else only = argv[i];
+    /* The runner tests a backend's dispatches of code already written, so it skips the self-test, which needs the translator. */
+#ifdef _WIN32
+    if (!getenv("FAHRGPU_SELFTEST")) _putenv_s("FAHRGPU_SELFTEST", "skip");
+#else
+    setenv("FAHRGPU_SELFTEST", "skip", 0);
+#endif
     fg_host *h = fg_open(only);
     if (!h) { fprintf(stderr, "no backend\n"); return 2; }
     static const char *lang[] = {"msl", "spirv", "wgsl", "hlsl"};

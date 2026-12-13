@@ -33,6 +33,7 @@ struct DState {
     UINT64 fenceval = 0;
     LARGE_INTEGER hz{};
     unsigned serial = 0;
+    char key[512] = {};  // the adapter's name and IDs, and its driver's version
 };
 
 struct DPipe {
@@ -102,6 +103,14 @@ int d_open(void **st, int *hw) {
                    FAILED(D3D12CreateDevice(ad.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&s->dev))))) {
         delete s;
         return FG_NO_BACKEND;
+    }
+    {
+        DXGI_ADAPTER_DESC1 d;
+        LARGE_INTEGER umd = {};
+        ad->GetDesc1(&d);
+        ad->CheckInterfaceSupport(__uuidof(IDXGIDevice), &umd);
+        snprintf(s->key, sizeof s->key, "%ls %04x:%04x|driver %llx", d.Description, d.VendorId, d.DeviceId,
+                 (unsigned long long)umd.QuadPart);
     }
     // Shader model 6.2 is the minimum.
     D3D12_FEATURE_DATA_SHADER_MODEL sm = {D3D_SHADER_MODEL_6_2};
@@ -263,6 +272,8 @@ int d_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t nb, uint
     return FG_OK;
 }
 
+const char *d_key(void *st) { return static_cast<DState *>(st)->key; }
+
 }  // namespace
 
-extern "C" const fg_ops fg_d3d12_ops = {"d3d12", FG_HLSL, d_open, d_close, d_compile, d_release, d_run};
+extern "C" const fg_ops fg_d3d12_ops = {"d3d12", FG_HLSL, d_open, d_close, d_compile, d_release, d_run, d_key};

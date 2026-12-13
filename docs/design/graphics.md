@@ -337,11 +337,30 @@ order. The choice changes speed, never the result.
 | Platform | Backends, fastest first |
 |---|---|
 | macOS, iOS | Metal |
-| Windows | D3D12, Vulkan, then D3D11 |
+| Windows | D3D12, then Vulkan |
 | Linux, Android | Vulkan, then OpenGL ES 3.1 compute |
 | Web | WebGPU |
 | Every platform, last | FahrGPU's interpreter on the CPU |
 | MS-DOS, Plan 9, TempleOS, most embedded | FahrGPU's interpreter, presenting to a VESA framebuffer, `/dev/draw`, TempleOS's screen or the device's display |
+
+macOS has no Vulkan fallback through MoltenVK: where Metal is not used, the interpreter is. D3D11 is not a backend for now.
+
+**How the host runs a dispatch** ([`hol/gpu/host`](../../hol/gpu/host)):
+
+- **The level.** A host that has a backend, and a device that passes its self-test, grants the compute level; with neither, the
+  proved level, where every dispatch runs on the interpreter. The display level waits for `create_image` in the definition. The
+  level is not in the channel's definition, whose rules hold at every level; it only decides where a dispatch runs.
+- **The hook.** The channel calls the host twice, after `chan_step`'s own checks: `@fg_load` with a kernel's words when it is
+  loaded, and `@fg_dispatch` with the dispatch, its buffers copied once each into bytes the GPU block owns. The host may write only
+  those bytes; the channel copies them back into the buffers the dispatch names, or, for a nonzero status, runs the dispatch on the
+  interpreter. So whatever the host does, a program reaches only its own buffers.
+- **Translation at the first dispatch.** A kernel's code depends on how many buffers a dispatch binds, so the host translates at the
+  first dispatch, with fgtr, the proved lowering and printer compiled with CakeML, and keeps the code for the next.
+- **The self-test** is a fixed suite of about fifty dispatches, every float operation on edge values among them, with the
+  definition's results built in. It runs in seconds. A device that fails it does not use that backend until its driver or OS, the
+  host or the translator changes, and the interpreter takes over.
+- **Verdicts** are kept in the user's cache folder (`~/Library/Caches`, `$XDG_CACHE_HOME`, `%LOCALAPPDATA%`), keyed by the device,
+  its driver or OS version, and the host's and the translator's versions.
 
 **Each target is translated to directly, and proved.** SPIR-V, Metal's MSL, WebGPU's WGSL and D3D12's HLSL each have a translation of
 their own, proved to compute the definition given the target's specification, so no cross-compiler (SPIRV-Cross, Naga) sits between.
@@ -503,7 +522,7 @@ no matrix of versions to test, only "has what we need" or "falls back".
 hardware, and no public emulator reproduces them. So the device that runs the program is the one that is tested:
 
 - **A self-test on first use.** The first time a device uses a GPU backend, and again after a driver update, the host runs a short
-  conformance suite on it and compares every result, bit for bit, with the interpreter. It takes seconds and needs no network. A
+  conformance suite on it and compares every result, bit for bit, with the definition's. It takes seconds and needs no network. A
   backend that disagrees is not used on that device, which falls back to the next backend or the interpreter.
 - **Audit mode.** Later dispatches are rerun on the CPU at a sampled rate, and their buffers' hashes compared, so a bug the self-test
   missed is a reported mismatch, not silent drift. A mismatch takes that backend off the device, as the self-test does.
@@ -564,9 +583,11 @@ We still test the vendors' side, because a bug is ours to notice even when it is
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
 5. **The GPU backends.** The translations to SPIR-V, MSL, WGSL and HLSL are **done and proved**, floats included
-   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). SPIR-V uses the
-   hardware's addition, subtraction and multiplication where they are exact. Left: the same for the other targets where their
-   specifications allow it, each API's host code, and the chooser.
+   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). SPIR-V, HLSL and
+   MSL use the hardware's addition, subtraction and multiplication where they are exact, MSL only where a device's rounding probe
+   finds nearest even. The host code for Metal, Vulkan and D3D12, the chooser, the self-test and the host's side of the channel's
+   calls are written ([`hol/gpu/host`](../../hol/gpu/host)) and run every kernel set through each. Left: fgtr built, the
+   channel's side of the calls, the WebGPU host in the web runtime, and OpenGL ES.
 6. Compilers to FahrGPU from Fahr and the other languages ENOUGH! will mix.
 
 ## Problems still open

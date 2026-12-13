@@ -1,4 +1,4 @@
-# FahrGPU's host, built with this platform's backends, and its test runner (test/host_run). On Windows, the D3D12 workflow builds it
+# FahrGPU's host, built with this platform's backends, and its test runners (test/host_run, test/ffi_run). On Windows, the D3D12 workflow builds it
 # with cl (.github/workflows/gpu-d3d12.yml).
 UNAME := $(shell uname)
 CFLAGS ?= -O2 -Wall
@@ -15,8 +15,17 @@ else
   LIBS = -lvulkan
 endif
 
-test/host_run: $(SRC) test/host_run.c fahrgpu_host.h backend.h
+all: test/host_run test/ffi_run
+
+test/host_run: $(SRC) test/host_run.c fahrgpu_host.h backend.h selftest.h
 	$(CC) $(CFLAGS) $(ARC) $(DEFS) $(INC) $(SRC) test/host_run.c $(LIBS) -o $@
 
+test/ffi_run: $(SRC) fahrgpu_ffi.c test/ffi_run.c fahrgpu_host.h backend.h selftest.h
+	$(CC) $(CFLAGS) $(ARC) $(DEFS) $(INC) $(SRC) fahrgpu_ffi.c test/ffi_run.c $(LIBS) -o $@
+
+# The self-test's cases, from FahrGPU's definition in Python; the header is kept in the repository.
+selftest.h: test/gen_selftest.py
+	python3 test/gen_selftest.py > $@
+
 clean:
-	rm -f test/host_run
+	rm -f test/host_run test/ffi_run
