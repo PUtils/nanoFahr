@@ -625,8 +625,11 @@ with `x64_vloc` for every program and `cov` 32, all eight programs and all four 
 | hash | 1.349 | 0.119 | 0.104 | 0.059 | 11.3 | 2.0 |
 
 Guarded loops make matmul's inner loops 1.47 times faster. Fib has no loop the guard takes. Sieve's guarded loop
-gains nothing measurable. Hash's inner loop, guarded, is slower by 14%, though it runs 65536 trips per entry, so the cost is in
-the trips, not the guard; why is not yet known.
+gains nothing measurable. Hash's guarded inner loop is the unguarded one with the fuel and bounds tests taken out, and its 14% in
+the table is where the code fell, not the guard. Timed again on the same machine, both versions placed at every even byte offset
+from a 64-byte boundary (0 to 62), each runs at one of two speeds by its place: 0.093 s or 0.104 to 0.121 s. The guarded code is at
+the fast one in 26 of the 32 places (median 0.094 s), the code without guards in 9 (median 0.120 s), and the best of each is the
+same. In the table above the code without guards fell at a fast place and the guarded code at a slow one.
 
 In the same run, CPython 3.13.18, Lua 5.4.6 and LuaJIT 2.1 (2.1.1703358377), with how many times faster the x86-64 code is:
 
