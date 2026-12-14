@@ -723,13 +723,42 @@ fun elab_in (ctx : pctx) g line expected e = elab_expr (goal_env ctx g) line exp
 
 fun hol_msg e = Feedback.exn_to_string e
 
-(* A tactic that must close its goal; if it does not, the error names the line and shows what is left. *)
+(* A method that could not run here, said in the prover's words rather than in HOL4's. *)
+exception Leaf of string
+
+(* What a failed step was missing, as far as the simplifier can tell: the goal it leaves, and the fact that goal needs. Asked
+   only when a step has failed, so it costs nothing on a proof that goes through. *)
+fun missing (orig : goal) (asl, w) =
+  if aconv w F then
+    let val ow = snd orig in
+      if aconv ow F then "this needs the facts here to contradict each other, and they were not found to"
+      else if null asl then "this is false: " ^ show_term ow ^ " simplifies to false"
+      else "with the facts here, " ^ show_term ow ^ " simplifies to false: it does not follow from them"
+    end
+  else "this needs " ^ show_term w ^ ", which is not among the facts here"
+
+fun explain g =
+  let val left = (fst (gvs [] g) handle Interrupt => raise Interrupt | _ => [g])
+  in case left of
+       [] => "\n    The goal was:\n" ^ show_goal g
+     | h :: rest => ".\n    " ^ missing g h ^
+                    (if null rest then "" else " (and " ^ Int.toString (length rest) ^ " more goals are left)") ^
+                    (if aconv (snd h) F then ".\n    The goal was:\n" ^ show_goal g
+                     else ".\n    What is left, simplified:\n" ^ show_goal h)
+  end
+
+(* A tactic that must close its goal; if it does not, the error names the line, says what is missing, and shows what is left. *)
 fun closing line what (tac : tactic) : tactic = fn g =>
   let val (gs, v) = tac g handle e as Elab _ => raise e
+                               | Interrupt => raise Interrupt
+                               | Leaf msg => err line (what ^ " failed: " ^ msg ^ explain g)
+                               | HOL_ERR _ => err line (what ^ " failed: no proof was found" ^ explain g)
                                | e => err line (what ^ " failed (" ^ hol_msg e ^ ").\n    The goal was:\n" ^ show_goal g)
   in if null gs then (say ("      closed at line " ^ Int.toString line ^ "\n");
                       (gs, fn ths => let val th = v ths in say ("      built line " ^ Int.toString line ^ "\n"); th end))
-     else err line (what ^ " did not finish. What is left:\n" ^ show_goal (hd gs)) end
+     else err line (what ^ " did not finish" ^
+                    (if length gs > 1 then ", and leaves " ^ Int.toString (length gs) ^ " goals; the first" else "") ^
+                    ".\n    " ^ missing g (hd gs) ^ ".\n    What is left:\n" ^ show_goal (hd gs)) end
 
 val builtin_methods = ["simplify", "rewrite", "use", "apply", "forward", "cases", "split_case", "split_ifs", "split_pairs", "strip",
                        "arith", "algebra", "by_contradiction", "bits", "compute", "at", "substitute", "split_cases", "opposites"]
@@ -748,7 +777,32 @@ fun add_method name f =
 fun all_methods () = builtin_methods @ map #1 (!library_methods)
 fun is_method n = mem n (all_methods ())
 
+(* Why a method failed, when HOL4's tactic under it raised an error. *)
+fun leaf_failure line name args shared =
+  let fun named () = String.concatWith ", " (map (fn a => S.print_expr 0 a) args)
+      fun conclusion a = (show_term (snd (strip_imp_only (snd (strip_forall (concl (find_fact line (fact_name line a))))))))
+                         handle Elab _ => S.print_expr 0 a
+  in
+    case (name, args) of
+      ("use", _) => "use found no proof from the facts here" ^
+                    (if null args andalso null shared then "" else " and those named")
+    | ("apply", [a]) => "apply " ^ S.print_expr 0 a ^ ": what it concludes, " ^ conclusion a ^ ", does not match what is to be shown"
+    | ("forward", [a]) => "forward " ^ S.print_expr 0 a ^ ": no facts here meet what it requires"
+    | ("cases", [a]) => "cases " ^ S.print_expr 0 a ^ ": it cannot be split into cases"
+    | ("compute", _) => "compute could not evaluate what is to be shown"
+    | ("bits", _) => "bits found it false for some bits, or it is not about words of a fixed size"
+    | ("split_case", _) => "split_case found no case or match to split"
+    | ("split_cases", _) => "split_cases found no case or match to split"
+    | ("simplify", _) => "simplify made no progress" ^ (if null args then "" else " with " ^ named ())
+    | ("rewrite", _) => "rewrite made no progress" ^ (if null args then "" else " with " ^ named ())
+    | _ => name ^ " could not be applied here"
+  end
+
 fun method ctx line shared (name, args) : tactic =
+  fn g => method0 ctx line shared (name, args) g
+          handle HOL_ERR _ => raise Leaf (leaf_failure line name args shared)
+
+and method0 ctx line shared (name, args) : tactic =
   let fun facts () = map (find_fact line o fact_name line) args @ shared
       fun one () = case args of [a] => a | _ => err line (name ^ " takes one argument")
   in
@@ -1049,7 +1103,7 @@ fun block (ctx : pctx) (ss : S.stmt list) : tactic =
 
 and block' (ctx : pctx) (ss : S.stmt list) : tactic =
   case ss of
-    [] => closing (#line ctx) "the end of this block, where the goal should follow from the facts" default_tac
+    [] => closing (#line ctx) "the end of this block" default_tac
   | S.St (line, s) :: rest =>
       let val ctx = {thm = #thm ctx, line = line, lets = #lets ctx, ih = #ih ctx, params = #params ctx}
           fun last what = if null rest then () else err line ("nothing can follow " ^ what ^ ": it closes the goal")
