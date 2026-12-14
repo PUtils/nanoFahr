@@ -208,12 +208,21 @@ In `hol/tr/ia32/`, in backend B's layers, after `ia32ModelScript.sml`, which loa
 9. `ia32EmitScript.sml`: `ia32_image p`, the function's bytes and then the `jr` table's words, which is what `ia32_run_correct`
    asks to be in memory from the function's start. `ia32_image_eval` is the same with the blocks' offsets computed once.
    `emit/ia32EmitLib.sml` evaluates it in the logic for a .nfb file: the bytes it writes are the right side of a theorem
-   `ia32_image (loaded_prog f im) = [...]`, where `parse` accepts f as im. Backend B's nftr is a program compiled in the logic; this
-   evaluation is not one, and takes from seconds to about a minute for each file of `bench/programs`.
+   `ia32_image (loaded_prog f im) = [...]`, where `parse` accepts f as im. It takes from seconds to about a minute for each file of
+   `bench/programs`.
+10. `nftr/`: `nftr-ia32 < program.nfb > program.bin`, a CakeML program that writes the same bytes, as backend B's `nftr` writes its
+   code. `ia32NftrScript.sml` is the HOL function: it decodes the file, lays out the blocks with their offsets computed once, and
+   writes the image. `f_image_thm`: from the decoded instructions it gives `ia32_image p`. `nftr_thm`: when it writes, the machine's
+   `parse` accepts the file, and the bytes written are `ia32_image (loaded_prog f im)`; `nftr_accepts`: it writes for every file
+   `parse` accepts. `ia32NftrProgScript.sml` translates it into CakeML (`nftr_semantics`: run on standard input, it writes what the
+   HOL function says, or an error on standard error), and `compiled/` compiles it to Arm64 in the logic with CakeML's compiler
+   (`nftr_compiled`). `nftr_compiled_correct` joins them: the Arm64 machine code, given on standard input a file `parse` accepts,
+   terminates (or stops early for lack of stack or heap) with standard output holding exactly the bytes `ia32_run_correct` asks to be
+   in memory. What is assumed is how the loader and CakeML's start-up code set up the machine, as in every CakeML end-to-end theorem.
 
 ## Running it
 
-`bench/ia32/run.sh` writes the code for `bench/a64`'s tests and `bench/programs` and runs it in a qemu-system-i386 guest. The guest,
+`bench/ia32/run.sh` writes the code for `bench/a64`'s tests and `bench/programs` (with `nftr-ia32` when `NFTR` names it, otherwise with the evaluation in the logic) and runs it in a qemu-system-i386 guest. The guest,
 `bench/ia32/guest.c`, is a freestanding multiboot kernel. It calls the image's start with a control block, registers and memory laid
 out as `nf_vm.c` lays them out, and a step that sends the state to the host over the serial line. On the host, `bench/ia32/run.c`
 does each step with `nf_step`, which is `vm.pnk`'s step: the step that `ia32_run_correct` takes as given. When the function returns,
@@ -226,6 +235,7 @@ Every program matches at every fuel from 0 to 59. Each of `bench/programs` also 
 |---|---|---|
 | mem, div, jrbad, end | MemFault, DivZero, BadPc, BadPc | 5 at fuel 59 |
 | jrmid, loop, host | halted | 5, 6, 5 at fuel 59 |
+| sel | halted | 1 at fuel 59 |
 | fib | halted, 9227465 | 1 |
 | sieve | halted, 6542 | 1 |
 | hash | halted | 1 |
