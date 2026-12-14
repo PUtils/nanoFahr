@@ -14,6 +14,8 @@ usage:
   chain.py SPEC --goals         lists the assumptions no earlier article proves, the ones a bridge must prove
 
 SPEC is a file of lines, each one of the following, where $VARIABLES in paths are read from the environment:
+  include SPEC                  read SPEC's lines here, as if pasted: the renaming so far is in force for them and theirs
+                                stays in force after; its paths resolve against its own directory. So one spec extends another
   package DIR NAME              the articles of OpenTheory package NAME, from DIR/NAME/NAME.thy, in its order
   interpretation FILE           translate names by FILE from here on
   interpretation? FILE          the same, if FILE exists: certificates/bridge.py writes it
@@ -113,16 +115,21 @@ def rounds(d):
     return [p for _, p in sorted(found, reverse=True)]
 
 
-def spec(path):
-    """The articles a SPEC names, each with the renaming in force for it."""
-    items, rename = [], {}
+def spec(path, items=None, rename=None):
+    """The articles a SPEC names, each with the renaming in force for it. A later SPEC may `include` an earlier one: its
+    lines are read in place, with the renaming so far in force and left in force after, as if pasted here; its own paths are
+    resolved against its own directory."""
+    if items is None:
+        items, rename = [], {}
     base = os.path.dirname(os.path.abspath(path))
     for line in open(path, encoding="utf8"):
         w = line.split()
         if not w or w[0].startswith("#"):
             continue
         p = lambda s: os.path.join(base, os.path.expanduser(os.path.expandvars(s)))
-        if w[0] == "package":
+        if w[0] == "include":
+            spec(p(w[1]), items, rename)
+        elif w[0] == "package":
             items += [(a, dict(rename)) for a in package_articles(p(w[1]), w[2])]
         elif w[0] == "interpretation":
             rename.update(article.interpretation(p(w[1])))
