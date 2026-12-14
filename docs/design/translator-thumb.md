@@ -205,8 +205,11 @@ changed. `trel` is the relation: the register file at r7, `mem_ok`, the fuel in 
 after it apart from the register file and the instance's memory, so a store never writes code. `block_correct`: from a block's
 start with `trel`, the block either runs one VM step and arrives at the next pc's block with `trel` again, or reaches the exit with
 the pc in r0 and the VM's state as it was. `li`, `mov`, the extensions, every `NAlu` operation, loads, stores, `jmp`, `bnz` and `jal`
-run natively (`bnz` tests the register for zero into the carry and a `bcs` picks one of two far jumps); `jr` hands over until its
-block is proved, and every other operation hands over.
+run natively (`bnz` tests the register for zero into the carry and a `bcs` picks one of two far jumps). `jr` is the test and the
+charge of a load's block, then the index again into r0 and the jump into the table, whose distance is loaded by the long form so
+that the block's length does not depend on where the table is; `jr_tab` says the table holds every block's distance and is apart
+from the register file and the instance's memory, and `tab_keep` that a block's writes leave it so. Every other operation hands
+over.
 
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 

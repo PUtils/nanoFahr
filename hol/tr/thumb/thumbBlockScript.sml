@@ -844,6 +844,250 @@ Proof
   qexists_tac `Bnz a t` >> qexists_tac `hc + 5` >> qexists_tac `s''` >> qexists_tac `t3` >> fs []
 QED
 
+(* ---- jr: the test and the charge of a guarded block, then a jump through the table ---- *)
+
+Theorem low_w[local]:
+  w2n (X : word64) < 2 ** 32 ==> (31 >< 0) X = n2w (w2n X) : word32
+Proof
+  strip_tac >> `(31 >< 0) X = w2w X : word32` by BBLAST_TAC >> asm_rewrite_tac [wordsTheory.w2w_def]
+QED
+
+Theorem entry_al[local]:
+  aligned 2 (t : word32) ==> (t + n2w (8 * i)) && ~1w = t + n2w (8 * i) /\ aligned 2 (t + n2w (8 * i))
+Proof
+  rewrite_tac [alignmentTheory.aligned_extract, GSYM wordsTheory.word_mul_n2w] >> BBLAST_TAC
+QED
+
+Definition jr_disp7_def:
+  jr_disp7 (off : word32) = [TLslI 0w 0w 3w] ++ li7_ops 3w off ++ [TAdds 0w 0w 3w; TAddPc 0w]
+End
+
+(* The jump into the table with the index in r0: its distance by the long form, so that its length does not depend on it. *)
+Theorem jr_disp7_block:
+  code_at ts.mem ts.pc (jr_disp7 off) /\ ts.r 0w = n2w k ==>
+  truns (jr_disp7 off) ts /\
+  (trun (jr_disp7 off) ts).pc = (ts.pc + 22w + off + n2w (8 * k)) && ~1w /\
+  (trun (jr_disp7 off) ts).r 6w = ts.r 6w /\ (trun (jr_disp7 off) ts).r 7w = ts.r 7w /\
+  (trun (jr_disp7 off) ts).h = ts.h /\ (trun (jr_disp7 off) ts).mem = ts.mem
+Proof
+  strip_tac >>
+  qpat_x_assum `code_at _ _ _` (strip_assume_tac o SIMP_RULE run_ss [jr_disp7_def, code_at_append, code_at_def,
+    listTheory.LENGTH, listTheory.LENGTH_APPEND, li7_len, addr_norm, wordsTheory.word_add_n2w]) >>
+  rewrite_tac [jr_disp7_def, trun_append, truns_append] >>
+  `truns [TLslI 0w 0w 3w] ts /\ (trun [TLslI 0w 0w 3w] ts).r = (0w =+ n2w (8 * k)) ts.r /\
+   (trun [TLslI 0w 0w 3w] ts).pc = ts.pc + 2w /\ (trun [TLslI 0w 0w 3w] ts).mem = ts.mem /\
+   (trun [TLslI 0w 0w 3w] ts).h = ts.h /\ (trun [TLslI 0w 0w 3w] ts).r12 = ts.r12`
+    by (run_tac >> full_simp_tac run_ss (wordsTheory.n2w_11 :: run_rws) >>
+        simp_tac (srw_ss()) [wordsTheory.WORD_MUL_LSL, wordsTheory.word_mul_n2w]) >>
+  qabbrev_tac `t0 = trun [TLslI 0w 0w 3w] ts` >>
+  `code_at t0.mem t0.pc (li7_ops 3w off)` by asm_rewrite_tac [] >>
+  drule li7_block >> strip_tac >> qabbrev_tac `t1 = trun (li7_ops 3w off) t0` >>
+  `t1.pc = ts.pc + 16w` by (asm_rewrite_tac [] >> simp_tac (srw_ss() ++ wordsLib.WORD_ARITH_ss) []) >>
+  `t1.mem = ts.mem /\ t1.h = ts.h /\ t1.r 0w = n2w (8 * k) /\ t1.r 3w = off /\ t1.r 6w = ts.r 6w /\ t1.r 7w = ts.r 7w`
+    by (asm_rewrite_tac [] >> simp [combinTheory.APPLY_UPDATE_THM]) >>
+  `half_at t1.mem t1.pc (tenc (TAdds 0w 0w 3w)) /\ half_at t1.mem (t1.pc + 2w) (tenc (TAddPc 0w))`
+    by (qpat_x_assum `t1.pc = t0.pc + _` kall_tac >> asm_rewrite_tac [] >> fs [wordsTheory.WORD_ADD_ASSOC]) >>
+  `truns [TLslI 0w 0w 3w] ts /\ truns (li7_ops 3w off) t0` by asm_rewrite_tac [] >> asm_rewrite_tac [] >>
+  qpat_x_assum `t1.pc = t0.pc + _` kall_tac >> qpat_x_assum `Abbrev (t1 = _)` kall_tac >>
+  run_tac >> simp_tac std_ss awc_rws >> simp_tac (srw_ss()) [combinTheory.APPLY_UPDATE_THM] >> fs [] >>
+  simp_tac (srw_ss() ++ wordsLib.WORD_ARITH_ss) [] >> full_simp_tac run_ss (wordsTheory.n2w_11 :: run_rws)
+QED
+
+Theorem ldr_reg:
+  a < 16 /\ thumb_regs s ts /\ aligned 2 (ts.r 7w) /\ code_at ts.mem ts.pc [TLdr 0w 7w (n2w (2 * a))] ==>
+  truns [TLdr 0w 7w (n2w (2 * a))] ts /\ (trun [TLdr 0w 7w (n2w (2 * a))] ts).r 0w = (31 >< 0) (s.regs a) /\
+  (trun [TLdr 0w 7w (n2w (2 * a))] ts).r 6w = ts.r 6w /\ (trun [TLdr 0w 7w (n2w (2 * a))] ts).r 7w = ts.r 7w /\
+  (trun [TLdr 0w 7w (n2w (2 * a))] ts).h = ts.h /\ (trun [TLdr 0w 7w (n2w (2 * a))] ts).mem = ts.mem /\
+  (trun [TLdr 0w 7w (n2w (2 * a))] ts).pc = ts.pc + 2w
+Proof
+  strip_tac >>
+  `mword ts.mem (ts.r 7w + n2w (8 * a)) = (31 >< 0) (s.regs a) /\ aligned 2 (ts.r 7w + n2w (8 * a))`
+    by (rpt conj_tac >> TRY (full_simp_tac std_ss [thumb_regs_def] >> NO_TAC) >> metis_tac [reg_aligned]) >>
+  qpat_x_assum `code_at _ _ _` (strip_assume_tac o SIMP_RULE run_ss [code_at_def]) >>
+  run_tac >> full_simp_tac run_ss (wordsTheory.n2w_11 :: run_rws) >> simp_tac std_ss awc_rws >> fs []
+QED
+
+Definition jr_q_def:
+  jr_q h i x a n = h + LENGTH (guarded h i x (jr_chk_ops a n) [] 0)
+End
+
+Theorem guarded_len_t:
+  LENGTH (guarded h i x test body t) = LENGTH (guarded h i x test body 0)
+Proof
+  simp [guarded_def, simple_def, far_to_def, li7_len]
+QED
+
+(* jr: the test and the charge of a guarded block whose far jump goes to the next instruction, then the index again into r0
+   and the jump into the table, at tb. *)
+Definition jr_blk_def:
+  jr_blk h i x tb a n =
+    guarded h i x (jr_chk_ops a n) [] (jr_q h i x a n) ++ [TLdr 0w 7w (n2w (2 * a))] ++
+    jr_disp7 (n2w (2 * tb) - n2w (2 * jr_q h i x a n + 24))
+End
+
+(* The table: an entry for each pc, 8 bytes, aligned, apart from the register file and the VM's memory. *)
+Definition jr_tab_def:
+  jr_tab p base loc tb ts <=>
+    p.code_len < 2 ** 32 /\ aligned 2 (base + n2w (2 * tb)) /\ tsafe p ts (base + n2w (2 * tb)) (8 * p.code_len) /\
+    table_at ts.mem (base + n2w (2 * tb)) (GENLIST (\j. n2w (2 * loc j) - n2w (2 * tb + 8 * j + 6)) p.code_len)
+End
+
+Theorem mem_keep[local]:
+  tsafe p ts a len /\ twrites p ts ts' /\ j < len ==> ts'.mem (a + n2w j) = ts.mem (a + n2w j)
+Proof
+  rpt strip_tac >> CCONTR_TAC >>
+  qpat_x_assum `twrites _ _ _` (strip_assume_tac o REWRITE_RULE [twrites_def]) >>
+  qpat_x_assum `tsafe _ _ _ _` (qspec_then `j` mp_tac o REWRITE_RULE [tsafe_def]) >>
+  impl_tac >- decide_tac >> strip_tac >>
+  qpat_x_assum `!y. ts'.mem y <> _ ==> _` drule >> strip_tac >> metis_tac []
+QED
+
+Theorem tab_keep:
+  jr_tab p base loc tb ts /\ twrites p ts ts' ==> jr_tab p base loc tb ts'
+Proof
+  rewrite_tac [jr_tab_def, table_at_def] >> strip_tac >>
+  `tsafe p ts' (base + n2w (2 * tb)) (8 * p.code_len)` by fs [tsafe_def, twrites_def] >>
+  asm_rewrite_tac [] >> rpt gen_tac >> strip_tac >> first_x_assum drule >> strip_tac >>
+  `!d. d < 8 ==> ts'.mem (base + n2w (2 * tb) + n2w (8 * i + d)) = ts.mem (base + n2w (2 * tb) + n2w (8 * i + d))`
+    by (rpt strip_tac >> irule mem_keep >> qexists_tac `8 * p.code_len` >> qexists_tac `p` >>
+        fs [listTheory.LENGTH_GENLIST]) >>
+  conj_tac
+  >- (qpat_x_assum `code_at _ _ entry_ops` mp_tac >> match_mp_tac (DECIDE ``(a <=> b) ==> b ==> a``) >>
+      irule code_at_keep >> rw [entry_ops_def] >>
+      first_x_assum (qspec_then `y` mp_tac) >> simp [GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]) >>
+  qpat_x_assum `mword ts.mem _ = _` (SUBST1_TAC o SYM) >> rewrite_tac [mword_def] >>
+  qabbrev_tac `X = base + n2w (2 * tb) + n2w (8 * i)` >>
+  `!d. d < 8 ==> ts'.mem (X + n2w d) = ts.mem (X + n2w d)`
+    by (rpt strip_tac >> first_x_assum drule >> simp [Abbr `X`, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]) >>
+  pop_assum (fn th => map_every (fn n => assume_tac (SIMP_RULE (srw_ss()) [] (SPEC (numSyntax.term_of_int n) th))) [4, 5, 6, 7]) >>
+  `X + 4w + 1w = X + 5w /\ X + 4w + 2w = X + 6w /\ X + 4w + 3w = X + 7w`
+    by simp_tac (srw_ss() ++ wordsLib.WORD_ARITH_ss) [] >>
+  asm_rewrite_tac []
+QED
+
+Theorem tab_addr[local]:
+  (base:word32) + n2w (2 * q) + 2w + 22w + (n2w (2 * tb) - n2w (2 * q + 24)) + n2w (8 * k) = base + n2w (2 * tb) + n2w (8 * k)
+Proof
+  rewrite_tac [GSYM wordsTheory.word_add_n2w] >>
+  SPEC_TAC (``n2w (2 * q) : word32``, ``Q : word32``) >> SPEC_TAC (``n2w (2 * tb) : word32``, ``T0 : word32``) >>
+  SPEC_TAC (``n2w (8 * k) : word32``, ``K0 : word32``) >> rpt gen_tac >>
+  rewrite_tac [wordsTheory.WORD_SUB_PLUS] >> simp_tac (srw_ss() ++ wordsLib.WORD_ss) []
+QED
+
+
+Theorem tab_tgt[local]:
+  (base:word32) + n2w (2 * tb) + n2w (8 * k) + 6w + (n2w (2 * l) - n2w (2 * tb + 8 * k + 6)) = base + n2w (2 * l)
+Proof
+  rewrite_tac [GSYM wordsTheory.word_add_n2w] >>
+  SPEC_TAC (``n2w (2 * l) : word32``, ``L0 : word32``) >> SPEC_TAC (``n2w (2 * tb) : word32``, ``T0 : word32``) >>
+  SPEC_TAC (``n2w (8 * k) : word32``, ``K0 : word32``) >> rpt gen_tac >>
+  rewrite_tac [wordsTheory.WORD_SUB_PLUS] >> simp_tac (srw_ss() ++ wordsLib.WORD_ss) []
+QED
+
+
+Theorem jr_post:
+  fetch p s.pc = SOME (Jr a) /\ a < 16 /\ jr_tab p base loc tb ts /\
+  blk_pre p base loc s ts (jr_blk (loc s.pc) s.pc x tb a p.code_len) ==> tpost fo host p base loc x s w ts
+Proof
+  rw [blk_pre_def] >>
+  `p.code_len < 2 ** 32` by fs [jr_tab_def] >>
+  qabbrev_tac `q = jr_q (loc s.pc) s.pc x a p.code_len` >>
+  qabbrev_tac `g = guarded (loc s.pc) s.pc x (jr_chk_ops a p.code_len) [] q` >>
+  `q = loc s.pc + LENGTH g` by (simp [Abbr `q`, Abbr `g`, jr_q_def] >> once_rewrite_tac [guarded_len_t] >> rewrite_tac []) >>
+  `code_at ts.mem ts.pc g /\ code_at ts.mem (base + n2w (2 * q)) [TLdr 0w 7w (n2w (2 * a))] /\
+   code_at ts.mem (base + n2w (2 * (q + 1))) (jr_disp7 (n2w (2 * tb) - n2w (2 * q + 24)))`
+    by (qpat_x_assum `code_at _ _ (jr_blk _ _ _ _ _ _)` mp_tac >>
+        rewrite_tac [jr_blk_def, code_at_append, listTheory.LENGTH_APPEND, listTheory.LENGTH] >>
+        qpat_x_assum `Abbrev (q = _)` (fn th => rewrite_tac [GSYM (REWRITE_RULE [markerTheory.Abbrev_def] th)] >> assume_tac th) >>
+        qpat_x_assum `Abbrev (g = _)` (fn th => rewrite_tac [GSYM (REWRITE_RULE [markerTheory.Abbrev_def] th)] >> assume_tac th) >>
+        qpat_x_assum `q = _` (fn th => rewrite_tac [th] >> assume_tac th) >> qpat_x_assum `ts.pc = _` SUBST1_TAC >>
+        simp_tac (srw_ss()) [arithmeticTheory.LEFT_ADD_DISTRIB, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]) >>
+  `thumb_regs s ts /\ aligned 2 (ts.r 7w)` by fs [trel_def] >>
+  `code_at ts.mem ts.pc (jr_chk_ops a p.code_len)`
+    by (qpat_x_assum `code_at _ _ g` mp_tac >> simp [Abbr `g`, guarded_def, code_at_append] >> metis_tac []) >>
+  qspecl_then [`a`, `p.code_len`, `s`, `ts`] mp_tac (Q.GENL [`a`, `n`, `s`, `ts`] jr_check) >>
+  impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+  `LENGTH (jr_blk (loc s.pc) s.pc x tb a p.code_len) = LENGTH g + 11`
+    by simp [Abbr `g`, Abbr `q`, jr_blk_def, jr_disp7_def, li7_len] >>
+  qspecl_then [`p`, `s`, `ts`, `base`, `loc s.pc`, `s.pc`, `x`, `jr_chk_ops a p.code_len`, `[]`, `q`,
+               `w2n (s.regs a) < p.code_len`, `s`]
+    mp_tac (Q.GENL [`p`, `s`, `ts`, `base`, `h`, `i`, `x`, `test`, `body`, `t`, `ok`, `s'`] guarded_correct) >>
+  impl_tac
+  >- (rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> TRY (fs [Abbr `g`] >> NO_TAC) >> TRY (rw [body_nil] >> NO_TAC) >>
+      irule tsafe_mono >> qexists_tac `2 * LENGTH (jr_blk (loc s.pc) s.pc x tb a p.code_len) + 512` >>
+      conj_tac >> TRY (first_assum ACCEPT_TAC >> NO_TAC) >>
+      qpat_x_assum `LENGTH (jr_blk _ _ _ _ _ _) = _` SUBST1_TAC >> qunabbrev_tac `g` >> decide_tac) >>
+  strip_tac >> reverse (Cases_on `w2n (s.regs a) < p.code_len /\ 1 <= s.fuel`) >>
+  qpat_x_assum `if _ then _ else _` mp_tac >> asm_rewrite_tac [] >> strip_tac
+  >- (irule post_hand >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> qexists_tac `ts'` >> asm_rewrite_tac []) >>
+  qabbrev_tac `off = n2w (2 * tb) - n2w (2 * q + 24) : word32` >>
+  `ts.pc + n2w (2 * LENGTH g) = base + n2w (2 * q)`
+    by (asm_rewrite_tac [] >> simp_tac (srw_ss()) [arithmeticTheory.LEFT_ADD_DISTRIB, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]) >>
+  `tsafe p ts (base + n2w (2 * q)) (22 + 512)`
+    by (qpat_x_assum `_ = base + n2w (2 * q)` (SUBST1_TAC o SYM) >> irule tsafe_mono >>
+        qexists_tac `2 * LENGTH (jr_blk (loc s.pc) s.pc x tb a p.code_len) + 512 - 2 * LENGTH g` >>
+        conj_tac >- (asm_rewrite_tac [] >> decide_tac) >>
+        irule tsafe_sub >> conj_tac >- (asm_rewrite_tac [] >> decide_tac) >> qexists_tac `ts` >> asm_rewrite_tac []) >>
+  `code_at ts.mem (base + n2w (2 * q)) ([TLdr 0w 7w (n2w (2 * a))] ++ jr_disp7 off)`
+    by (rewrite_tac [code_at_append, listTheory.LENGTH] >> conj_tac >- first_assum ACCEPT_TAC >>
+        qpat_x_assum `code_at _ (base + n2w (2 * (q + 1))) _` mp_tac >>
+        simp_tac (srw_ss()) [arithmeticTheory.LEFT_ADD_DISTRIB, GSYM wordsTheory.word_add_n2w, wordsTheory.WORD_ADD_ASSOC]) >>
+  `code_at ts'.mem ts'.pc ([TLdr 0w 7w (n2w (2 * a))] ++ jr_disp7 off)`
+    by (qpat_x_assum `ts'.pc = _` SUBST1_TAC >> qpat_x_assum `code_at ts.mem (base + n2w (2 * q)) (_ ++ _)` mp_tac >>
+        qpat_x_assum `q = _` (fn th => rewrite_tac [GSYM th] >> assume_tac th) >>
+        match_mp_tac (DECIDE ``(a <=> b) ==> b ==> a``) >> irule tsafe_keep >> qexists_tac `22 + 512` >>
+        asm_rewrite_tac [listTheory.LENGTH_APPEND, listTheory.LENGTH, jr_disp7_def, li7_len] >> simp [] >>
+        qexists_tac `p` >> conj_tac >- first_assum ACCEPT_TAC >>
+        qpat_x_assum `q = _` (fn th => rewrite_tac [GSYM th] >> assume_tac th) >>
+        qpat_x_assum `tsafe _ _ (base + _) _` mp_tac >> simp_tac arith_ss []) >>
+  `thumb_regs (s with fuel := s.fuel - 1) ts' /\ aligned 2 (ts'.r 7w)` by fs [trel_def] >>
+  `code_at ts'.mem ts'.pc [TLdr 0w 7w (n2w (2 * a))] /\ code_at ts'.mem (ts'.pc + 2w) (jr_disp7 off)`
+    by (qpat_x_assum `code_at ts'.mem ts'.pc (_ ++ _)` mp_tac >> rewrite_tac [code_at_append, listTheory.LENGTH] >> simp []) >>
+  qspecl_then [`a`, `s with fuel := s.fuel - 1`, `ts'`] mp_tac (Q.GENL [`a`, `s`, `ts`] ldr_reg) >>
+  impl_tac >- (rpt conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+  qabbrev_tac `t4 = trun [TLdr 0w 7w (n2w (2 * a))] ts'` >>
+  `t4.r 0w = n2w (w2n (s.regs a))` by (asm_rewrite_tac [] >> simp [] >> irule low_w >> fs []) >>
+  `code_at t4.mem t4.pc (jr_disp7 off)` by (qpat_x_assum `code_at ts'.mem (ts'.pc + 2w) _` mp_tac >> asm_rewrite_tac []) >>
+  qspecl_then [`t4`, `off`, `w2n (s.regs a)`] mp_tac (Q.GENL [`ts`, `off`, `k`] jr_disp7_block) >>
+  impl_tac >- (conj_tac >> first_assum ACCEPT_TAC) >> strip_tac >>
+  qabbrev_tac `t5 = trun (jr_disp7 off) t4` >>
+  qabbrev_tac `k = w2n (s.regs a)` >>
+  `t5.pc = base + n2w (2 * tb) + n2w (8 * k)`
+    by (asm_rewrite_tac [] >> qunabbrev_tac `off` >>
+        qpat_x_assum `q = _` (fn th => rewrite_tac [GSYM th] >> assume_tac th) >>
+        rewrite_tac [tab_addr] >> irule (CONJUNCT1 (UNDISCH entry_al) |> DISCH_ALL) >> fs [jr_tab_def]) >>
+  `jr_tab p base loc tb ts'` by metis_tac [tab_keep] >>
+  `k < p.code_len` by fs [Abbr `k`] >>
+  qpat_x_assum `jr_tab p base loc tb ts'` (strip_assume_tac o REWRITE_RULE [jr_tab_def, table_at_def]) >>
+  pop_assum (qspec_then `k` mp_tac) >> impl_tac >- simp [] >> strip_tac >>
+  `t5.mem = ts'.mem` by asm_rewrite_tac [] >>
+  qspecl_then [`t5`, `EL k (GENLIST (\j. n2w (2 * loc j) - n2w (2 * tb + 8 * j + 6)) p.code_len) : word32`]
+    mp_tac (Q.GENL [`ts`, `e`] jr_entry) >>
+  impl_tac >- (asm_rewrite_tac [] >> metis_tac [entry_al]) >> strip_tac >>
+  qabbrev_tac `t6 = trun entry_ops t5` >>
+  `t6.pc = base + n2w (2 * loc k)`
+    by (`t5.pc + 6w + EL k (GENLIST (\j. n2w (2 * loc j) - n2w (2 * tb + 8 * j + 6)) p.code_len) = base + n2w (2 * loc k)`
+          by (qpat_x_assum `t5.pc = _` SUBST1_TAC >> asm_simp_tac std_ss [listTheory.EL_GENLIST, tab_tgt]) >>
+        asm_rewrite_tac [] >> irule even_and >> first_assum ACCEPT_TAC) >>
+`?s''. exec fo host p (s with fuel := s.fuel - 1) w (Jr a) = (s'', w) /\ s''.regs = s.regs /\ s''.mem = s.mem /\
+         s''.fuel = s.fuel - 1 /\ s''.pc = k /\ s''.stat = Running`
+    by (qunabbrev_tac `k` >> rw [exec_def, goto_def, LET_THM]) >>
+  `t6.mem = ts'.mem /\ t6.r 6w = ts'.r 6w /\ t6.r 7w = ts'.r 7w /\ t6.h = ts'.h` by asm_rewrite_tac [] >>
+  `treach ts t6`
+    by (irule treach_trans >> qexists_tac `ts'` >> asm_rewrite_tac [] >>
+        irule treach_trans >> qexists_tac `t4` >> conj_tac >- (qunabbrev_tac `t4` >> irule truns_reach >> first_assum ACCEPT_TAC) >>
+        irule treach_trans >> qexists_tac `t5` >> conj_tac >- (qunabbrev_tac `t5` >> irule truns_reach >> first_assum ACCEPT_TAC) >>
+        qunabbrev_tac `t6` >> irule truns_reach >> first_assum ACCEPT_TAC) >>
+  `twrites p ts t6` by (irule twrites_trans >> qexists_tac `ts'` >> asm_rewrite_tac [twrites_def]) >>
+  `trel p (s with fuel := s.fuel - 1) t6`
+    by (qpat_x_assum `trel _ (s with fuel := _) ts'` mp_tac >> rewrite_tac [trel_def, thumb_regs_def, mem_ok_def] >>
+        asm_rewrite_tac []) >>
+  irule post_go >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> TRY (fs [] >> NO_TAC) >>
+  qexists_tac `Jr a` >> qexists_tac `s''` >> qexists_tac `t6` >> asm_rewrite_tac [] >>
+  qpat_x_assum `trel _ (s with fuel := _) t6` mp_tac >> match_mp_tac (DECIDE ``(a <=> b) ==> a ==> b``) >>
+  irule trel_cong >> simp []
+QED
+
 (* ---- The block of a pc ---- *)
 
 (* The instructions the backend runs itself; the rest hand over. *)
@@ -858,13 +1102,14 @@ Definition ok_t_def:
     | Store wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
     | Bnz a t => a < 16 /\ t < n /\ i + 1 < n
+    | Jr a => a < 16
     | Jal a t => a < 16 /\ t < n /\ i + 1 < 2 ** 31
     | _ => F
 End
 
 (* loc: each pc's place in halfwords from the code's base; x: the exit's. *)
 Definition tblk_def:
-  tblk loc x h i ins =
+  tblk loc x tb n h i ins =
     case ins of
     | Li a imm => simple h i x (li_tcode a imm) (loc (i + 1))
     | Mov a b => simple h i x (mov_tcode a b) (loc (i + 1))
@@ -874,26 +1119,27 @@ Definition tblk_def:
     | Store wd a b imm => guarded h i x (check_ops b imm (width_bytes wd)) (store_tcode wd a b imm) (loc (i + 1))
     | Jmp t => simple h i x [] (loc t)
     | Bnz a t => bnz_blk h i x a (loc t) (loc (i + 1))
+    | Jr a => jr_blk h i x tb a n
     | Jal a t => simple h i x (li_tcode a (n2w (i + 1))) (loc t)
     | _ => hand_to h i x
 End
 
 Definition tblock_def:
-  tblock loc x p i =
+  tblock loc x tb p i =
     case fetch p i of
-    | SOME ins => if ok_t p.code_len i ins then tblk loc x (loc i) i ins else hand_to (loc i) i x
+    | SOME ins => if ok_t p.code_len i ins then tblk loc x tb p.code_len (loc i) i ins else hand_to (loc i) i x
     | NONE => hand_to (loc i) i x
 End
 
 (* Each block runs its pc's instruction and arrives at the next block, or hands over with the VM's state as it was. *)
 Theorem block_correct:
-  blk_pre p base loc s ts (tblock loc x p s.pc) ==> tpost fo host p base loc x s w ts
+  blk_pre p base loc s ts (tblock loc x tb p s.pc) /\ jr_tab p base loc tb ts ==> tpost fo host p base loc x s w ts
 Proof
   strip_tac >> Cases_on `fetch p s.pc` >- (fs [tblock_def] >> metis_tac [hand_post]) >>
   rename1 `fetch p s.pc = SOME ins` >>
   reverse (Cases_on `ok_t p.code_len s.pc ins`) >- (fs [tblock_def] >> metis_tac [hand_post]) >>
-  `blk_pre p base loc s ts (tblk loc x (loc s.pc) s.pc ins)` by fs [tblock_def] >>
+  `blk_pre p base loc s ts (tblk loc x tb p.code_len (loc s.pc) s.pc ins)` by fs [tblock_def] >>
   Cases_on `ins` >> fs [ok_t_def, tblk_def] >|
   map (fn th => metis_tac [SIMP_RULE arith_ss [] th])
-    [li_post, mov_post, ext_post, alu_post, load_post, store_post, jmp_post, bnz_post, jal_post]
+    [li_post, mov_post, ext_post, alu_post, load_post, store_post, jmp_post, bnz_post, jal_post, jr_post]
 QED
