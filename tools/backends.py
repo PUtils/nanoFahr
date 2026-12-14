@@ -10,6 +10,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIERS = {"Proved and tested": "proved", "Proved, direct backend": "proved-direct",
+         "Proved through CakeML": "proved-cakeml",
          "CakeML has a backend, not built yet": "cakeml-unbuilt", "Tested, not proved": "tested", "No CakeML backend": "none"}
 
 

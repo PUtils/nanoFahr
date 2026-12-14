@@ -9,15 +9,19 @@
   fuel. Joined to CakeML's compiler theorem, that gives `tr_compiled_correct` in
   [`hol/tr/pan/compiled/trCompiledScript.sml`](../../hol/tr/pan/compiled/trCompiledScript.sml): a translated file's Arm64 machine code
   behaves as `nfrun` does on that file. Four files have been taken all the way, the benchmarks sieve, matmul, fib and hash
-  ([`trFilesScript.sml`](../../hol/tr/pan/compiled/trFilesScript.sml)), 1.5 to 2.3 times faster than `nfrun`. No tool writes and
-  compiles the translation for a file yet; the four are compiled in the logic. The proof does not depend on the target:
+  ([`trFilesScript.sml`](../../hol/tr/pan/compiled/trFilesScript.sml)), 1.5 to 2.3 times faster than `nfrun`. Any other file goes
+  through [`nftra.sh`](../../hol/tr/pan/nftra/nftra.sh), on Arm64, x86-64 or RV64: it compiles the file's translation in the logic
+  and proves that code correct for that file. The proof does not depend on the target:
   `tr_file_correct_gen` holds for any 64-bit CakeML target whose configuration meets `tr_target_ok`, and each target adds only that
   check and its own compiler equations. The four benchmarks are also taken all the way for x86-64 (`*_compiled_correct_x64` in
   [`trFilesX64Script.sml`](../../hol/tr/pan/compiled/trFilesX64Script.sml)) and for RV64 (`*_compiled_correct_riscv` in
   [`trFilesRiscvScript.sml`](../../hol/tr/pan/compiled/trFilesRiscvScript.sml)). CakeML has no cv translation of its RISC-V backend,
   so [`backend_riscv_cvScript.sml`](../../hol/vm/compiled/backend_riscv_cvScript.sml) supplies one. The code matches `nfrun` on 311
   runs per benchmark on both: the x86-64 code under Rosetta 2 (`run_x64.sh`), and the RV64 code in an Alpine Linux guest under
-  `qemu-system-riscv64` (`run_riscv.sh`).
+  `qemu-system-riscv64` (`run_riscv.sh`). Silver, CakeML's ag32, cannot take Backend A, for two reasons. It is a 32-bit machine, and
+  the route works in 64-bit words throughout: `tr_target_ok`, the `ntlPan*` theorems and `nfrun.pnk` itself. And CakeML's own theorem
+  for its Pancake compiler (`pan_to_targetProof`) assumes the target is not ag32. Silver goes through Backend B instead, a direct
+  translator, as the 32-bit targets do.
 - **Backend B**, NTL straight to Arm64: its run theorem is against the ARMv8 model (`a64_run_correct` in
   [`hol/tr/a64/a64RunScript.sml`](../../hol/tr/a64/a64RunScript.sml)), and a proved program, `nftr`, writes its code out for a file
   (`hol/tr/a64/nftr/`). That code runs on an M1 Pro as the VM does, 12 to 27 times faster than `vm_fast`, through `nf_run_native` in
@@ -621,8 +625,9 @@ Ahead of time: no writable and executable memory at run time, which some platfor
 
 - **The translator is a program**, proved: written as HOL4 functions, turned into a CakeML program by CakeML's translator, so its
   correctness theorem is about the binary that runs.
-- **For a file**, `nftr file.nfb` writes the Pancake, and CakeML's compiler (itself proved, and bootstrapped) compiles it with the
-  runtime.
+- **For a file**, `nftra.sh` writes a theory for it, in which the translation is evaluated and CakeML's compiler, run in the logic,
+  compiles it with the runtime. So HOL runs once per file, where Backend B's `nftr` is itself a proved program and runs no HOL, and the
+  theorem it gives is about the very bytes written out.
 - **The end-to-end theorem**, `tr_compiled_correct`. The translated program, `tr_decls`, is `nfrun`'s with two functions replaced:
   `vm_prep` does nothing, and `vm_fast` calls the translated code. The loader, its checks and `@done` are `nfrun`'s own. The theorem is
   for every file and every block length, and has `nfrun_compiled_correct`'s hypotheses and conclusion: the same result, the same host
@@ -637,6 +642,22 @@ Ahead of time: no writable and executable memory at run time, which some platfor
   The translated program is built for its one file. Given another, it would load that file and then run the code of the first, which is
   outside the theorem, so a tool for backend A must put the file in the program, or check it, as `nf_run_native` checks
   backend B's code.
+- **Any file**, with [`nftra.sh`](../../hol/tr/pan/nftra/nftra.sh):
+
+  ```
+  nftra.sh [-t arm8|x64|riscv] [-b BLOCK] [-o DIR] [-l] NAME FILE.nfb
+  ```
+
+  It writes `nftra<Name><Target>Script.sml` to `DIR`, which defines the file from its bytes, compiles `tr_decls BLOCK` for it with
+  `trFileLib` (Arm64) or `trTargetFileLib` (x86-64, RV64), and saves `NAME_compiled_correct`, `NAME_compiled_correct_x64` or
+  `NAME_compiled_correct_riscv`: the target's `tr_file_correct` with the compiler's result and `file_ok` put in
+  ([`nftraLib`](../../hol/tr/pan/nftra/nftraLib.sml)), the same statement as the benchmarks' theorems, with no cheat or oracle. It
+  writes the assembly of those bytes next to it, checks that the theory's copy of the file has the input's bytes, and with `-l` links
+  the code with `nfrt.c`. A file the loader refuses (`file_ok`) stops it before the compile. Holmake runs in `DIR` against the
+  built theories of `hol/tr/pan/compiled`, and does not rebuild them. [`same.sh`](../../hol/tr/pan/nftra/same.sh) compares the
+  linked code with `nfrun` on the file, as `run.sh` does for the benchmarks. On `bench/a64/loop.nfahr`, a file outside the four, each
+  target's theory takes about 85 s to build. The Arm64 code, and the x86-64 code under Rosetta 2, match `nfrun` on all 311 runs.
+  The RV64 code needs a RISC-V guest, as in `run_riscv.sh`.
 - **What it gives and what it costs.** CPU seconds for a whole run, best of 15, load 6 to 10, 2026-12-03; the machine code of the whole
   program, where `nfrun`'s, with its prepared interpreter, is 46,552 bytes; and the CPU time of evaluating the translation and compiling it
   in the logic:
