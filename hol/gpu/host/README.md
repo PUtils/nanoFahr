@@ -16,7 +16,7 @@ GPU ([graphics.md](../../../docs/design/graphics.md#how-much-a-program-trusts-th
 | [`d3d12.cpp`](d3d12.cpp) | D3D12, HLSL through dxc, shader model 6.2 |
 | [`test/host_run.c`](test/host_run.c) | A runner with `metal_run`'s job format, so the backend tests run through the host |
 | [`test/ffi_run.c`](test/ffi_run.c), [`test/ffi_check.py`](test/ffi_check.py) | The channel's calls, packed as `chan.pnk` packs them, against the definition |
-| [`test/fgtr_stub.py`](test/fgtr_stub.py) | A stand-in for fgtr through the Python ports, for testing until fgtr is built |
+| [`test/fgtr_stub.py`](test/fgtr_stub.py) | A stand-in for fgtr through the Python ports, for runs without a HOL build |
 
 **The chooser** tries the platform's APIs in [graphics.md](../../../docs/design/graphics.md#running-it)'s order, Metal on macOS, D3D12
 then Vulkan on Windows, Vulkan elsewhere, and takes the first that opens with what its backend needs and whose device passes the
@@ -58,11 +58,15 @@ python3 check_gpu.py --target spirv --ops --count 3000 --run '../../host/test/ho
 python3 fahrdraw_gpu.py --target metal --run '../../host/test/host_run metal'
 ```
 
-and the channel's calls through the host, with the stand-in translator:
+and the channel's calls through the host. fgtr itself is the HOL function `fgtr` (`../backend/fgtr`), translated to
+CakeML with a proof that the program prints what the function returns, and compiled to Arm64 inside HOL:
 
 ```
-FAHRGPU_FGTR=$PWD/test/fgtr_stub.py python3 test/ffi_check.py --run 'test/ffi_run metal' --floats
+cd ../backend/fgtr/compiled && Holmake fgtr && cd -
+FAHRGPU_FGTR=$PWD/../backend/fgtr/compiled/fgtr python3 test/ffi_check.py --run 'test/ffi_run metal' --floats
 ```
+
+`test/fgtr_stub.py` stands in for it where HOL is not built.
 
 They pass on this Mac's GPU through Metal, on MoltenVK and lavapipe through Vulkan, and on WARP through D3D12. CI runs the
 Vulkan backend on lavapipe on every change to `hol/gpu`, and the D3D12 backend on WARP when started.
