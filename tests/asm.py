@@ -196,7 +196,9 @@ def check_refusals(t):
 
 def check_examples(t):
     for name, stdout, status in [("hello", b"Hello from nanoFahr\n", 0),
-                                 ("sieve", "".join(f"{p}\n" for p in PRIMES).encode(), len(PRIMES))]:
+                                 ("sieve", "".join(f"{p}\n" for p in PRIMES).encode(), len(PRIMES)),
+                                 ("gcd", b"21\n", 21),
+                                 ("factorial", b"3628800\n", 0)]:
         with open(os.path.join(ROOT, "examples", name + ".nfahr")) as f:
             rc, err, out = t.assemble(f.read())
         if rc != 0:
@@ -221,6 +223,30 @@ def check_examples(t):
         done = t.run_file(path, "--allow", "1", "--fuel", "3")
         if done.returncode != 126 or b"out of fuel" not in done.stderr:
             raise SystemExit(f"FAIL example {name} did not stop on fuel: exit {done.returncode}")
+
+
+def check_echo(t):
+    """echo copies stdin to stdout in chunks, exactly, and needs the read capability too."""
+    with open(os.path.join(ROOT, "examples", "echo.nfahr")) as f:
+        rc, err, out = t.assemble(f.read())
+    if rc != 0:
+        raise SystemExit(f"FAIL example echo: {err}")
+    path = os.path.join(t.work, "echo.nfb")
+    with open(path, "wb") as f:
+        f.write(out)
+    # Every byte, several times over, so the copy crosses the io buffer repeatedly.
+    data = bytes(range(256)) * 3
+    done = t.run_file(path, "--allow", "1", "--allow", "2", stdin=data)
+    if done.returncode != 0 or done.stdout != data:
+        raise SystemExit(f"FAIL example echo: exit {done.returncode}, {len(done.stdout)} bytes out")
+    # Empty input: it halts at once and prints nothing.
+    done = t.run_file(path, "--allow", "1", "--allow", "2", stdin=b"")
+    if done.returncode != 0 or done.stdout != b"":
+        raise SystemExit(f"FAIL example echo on empty input: exit {done.returncode}")
+    # It asks for the read capability as well, so the write one alone will not start it.
+    done = t.run_file(path, "--allow", "1", stdin=b"hi\n")
+    if done.returncode != 125 or b"not allowed" not in done.stderr:
+        raise SystemExit(f"FAIL example echo ran without the read capability: exit {done.returncode}")
 
 
 def check_floats(t):
@@ -304,9 +330,10 @@ def main():
             check_layout(t)
             check_refusals(t)
             check_examples(t)
+            check_echo(t)
             check_floats(t)
             check_hostile_files(t)
-    print(f"PASS asm: encoding, layout, {len(BAD_SOURCE)} refusals, 2 examples and damaged files, on {len(args.nfas)} builds")
+    print(f"PASS asm: encoding, layout, {len(BAD_SOURCE)} refusals, 4 examples, echo and damaged files, on {len(args.nfas)} builds")
     return 0
 
 

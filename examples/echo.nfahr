@@ -1,0 +1,25 @@
+; Copies stdin to stdout, in chunks, and halts with 0 at end of input.
+;   nfrun --allow 1 --allow 2 echo.nfb
+;
+; Capability 2 reads up to the output limit from stdin into memory and returns the
+; count in r0; capability 1 writes that many bytes back out. The buffer is at address 0.
+
+.mem 256
+.io 64
+
+.code
+loop:   li r1, 0            ; input address (unused by the read)
+        li r2, 0            ; input length: the read sends nothing
+        li r3, 0            ; output address: the buffer
+        li r4, 64           ; output limit: at most .io bytes
+        li r5, 0            ; argument word, unused
+        hostio 2            ; r0 := bytes read into [0, r0)
+        bnz r0, out
+        halt r0             ; end of input: halt 0
+out:    mov r2, r0          ; input length: the bytes just read
+        li r1, 0            ; input address: the buffer
+        li r3, 0            ; output address, unused
+        li r4, 0            ; output limit: returns nothing
+        li r5, 0
+        hostio 1            ; write them to stdout
+        jmp loop
