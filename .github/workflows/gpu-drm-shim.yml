@@ -22,7 +22,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/mesa
-          key: mesa-drm-shim-${{ env.MESA }}-2
+          key: mesa-drm-shim-${{ env.MESA }}-3
       - name: Build Mesa's RADV and ANV with drm-shim
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -35,10 +35,10 @@ jobs:
           git clone -q --depth 1 --branch "$MESA" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa-src
           cd /tmp/mesa-src
           meson setup build --prefix="$HOME/mesa" --libdir=lib -Dbuildtype=release -Dgallium-drivers= -Dvulkan-drivers=amd,intel \
-            -Dtools=drm-shim -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dintel-rt=disabled \
+            -Dtools=drm-shim,intel -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dintel-rt=disabled \
             -Dvideo-codecs= -Dallow-fallback-for=libdrm
           ninja -C build install
-          find build -name 'lib*_noop_drm_shim.so' -exec cp -n {} "$HOME/mesa/lib/" \;   # Intel's is not installed
+          find build -name 'lib*_noop_drm_shim.so' -exec cp -n {} "$HOME/mesa/lib/" \;   # not installed by Mesa
           ls "$HOME/mesa/lib"/*shim*
       - name: Build the compile tool
         run: |
