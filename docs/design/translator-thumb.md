@@ -211,6 +211,12 @@ that the block's length does not depend on where the table is; `jr_tab` says the
 from the register file and the instance's memory, and `tab_keep` that a block's writes leave it so. Every other operation hands
 over.
 
+The sixth, proved, is runs of blocks (`thumbRun`). `blen` is a block's length, which depends only on the program and the pc
+(`tblock_len`), so the layout can be computed before the code is placed. `tlay` says where everything is: the block of every pc at
+`base + 2 * loc pc`, each apart from the register file and the instance's memory, and the table. `blocks_run`: from the start of any
+pc's block with `trel`, the blocks run, each one VM step, until one reaches the exit with the pc in r0 and the VM's state as it
+is after those steps; every block costs one unit of fuel, so the run ends.
+
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 
 ## Open decisions
