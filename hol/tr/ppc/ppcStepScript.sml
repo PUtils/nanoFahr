@@ -258,6 +258,13 @@ Proof
   ex
 QED
 
+Theorem exec_bl:
+  ppc_exec_instr ii (Pbl li) (r, st, m) =
+  SOME ((), ((PPC_LR =+ r PPC_PC + 4w) ((PPC_PC =+ r PPC_PC + sw2sw li * 4w) r), st, m))
+Proof
+  ex
+QED
+
 Theorem exec_blr:
   ppc_exec_instr ii Pblr (r, st, m) = SOME ((), ((PPC_PC =+ r PPC_LR) r, st, m))
 Proof

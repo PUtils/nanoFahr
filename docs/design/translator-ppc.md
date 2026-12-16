@@ -103,35 +103,35 @@ none used yet:
 ## Registers
 
 NTL has 16 registers of 64 bits; Broadway has 32 general registers of 32. The SysV PowerPC ABI (and the EABI devkitPPC uses on the
-Wii) reserves r1 (the stack), r2 and r13 (small-data anchors). That leaves 29. So not every NTL register can live in registers, as on
-Arm64. A pair is written hi:lo below, hi the most significant word.
+Wii) reserves r1 (the stack), r2 and r13 (small-data anchors). A pair is written hi:lo below, hi the most significant word.
 
-| What | PowerPC | Why there |
+The VM's registers stay in their block in memory, the one the control block points to: register j is a native big-endian 64-bit
+word, hi at r + 8j and lo at r + 8j + 4, which is how the C side (`nf_state`) already reads it on a big-endian host. A block loads
+the registers its instruction reads into staging pairs, computes in scratch registers, and stores the one it writes: two `lwz` per
+read, two `stw` per write. Keeping some of them in registers is a later choice per program; the operation lemmas are stated for any
+registers, so nothing in them depends on it.
+
+| What | PowerPC | |
 |---|---|---|
-| r0 to r6 | r14:r15, r16:r17, ... r26:r27 | callee-saved: they survive a call out |
-| r7 | r3:r4 | caller-saved; written back at every call out anyway |
-| r8 to r15 | the instance's register block, 8 bytes each | loaded into the staging pairs when an operation reads them |
-| staging, b and the destination | r5:r6 | |
-| staging, c | r7:r8 | |
-| scratch | r0, r9 to r12 | never live across an operation |
-| control block k | r31 | the first argument (r3) on entry, moved here |
-| memory base | r30 | |
-| fuel | r29 | see below |
-| memory size | r28 | the bounds check |
+| control block k | r31 | from r3 on entry |
+| the register block | r30 | from k + 36, the low word of its address at k + 32 |
+| `vm_step` | r29 | from r4 on entry |
+| fuel | r27:r28 | |
+| the table of blocks | r26 | the address of the body's word 3, from `bl` and `mflr` |
+| staging b, c and the destination a | r14:r15, r16:r17, r18:r19 | |
+| scratch t0 to t4 | r20 to r24 | |
 | reserved | r1, r2, r13 | ABI |
 
-Which eight NTL registers are resident is a choice per program, by use count, once the emitter exists; the operation lemmas below are
-stated for any registers, so nothing in them depends on it. A register in memory costs two `lwz` per read and two `stw` per write: at
-k's register block, an NTL register is a native big-endian 64-bit word, hi at the lower address, which is how the C side (`nf_state`)
-already reads it on a big-endian host.
+Every register the body uses is callee-saved, so they survive the call of `vm_step`, and the prologue saves them for the caller. r0 is
+not used: in `addi` and as an address base it reads as 0.
 
-**Fuel.** The machine's fuel is 64-bit. The code keeps up to 2^31 − 1 of it in r29 and the rest in the control block; a charge that the
-register does not cover adds them back and hands over, so the hand-over sees the machine's fuel exactly, and the next entry splits it
-again.
+**Fuel.** The machine's fuel, all 64 bits, is in r27:r28. A block's first six instructions compare it with the block's cost and
+subtract it, or hand the instruction over when it does not cover it. The shared code loads it from k + 8 before the first block and
+stores it back at a hand-over, so the hand-over sees the machine's fuel exactly.
 
-**Bounds.** Memory is under 2^31 bytes on the Wii (24 MiB of MEM1, 64 MiB of MEM2), so an effective address is in bounds only if its
-high word is 0: `cmpwi` on it, then `cmplw` of the low word against the size less the width, kept in r28 for each width as it is
-needed.
+**Bounds.** Loads and stores of the VM's memory are handed over for now. When they are native: memory is under 2^31 bytes on the
+Wii (24 MiB of MEM1, 64 MiB of MEM2), so an effective address is in bounds only if its high word is 0: `cmpwi` on it, then `cmplw`
+of the low word against the size less the width.
 
 ## The ABI, and 64-bit values in register pairs
 
@@ -194,6 +194,31 @@ The control block keeps its layout: pc at k, fuel at k + 8, status at k + 16 (0 
 block, memory and memory size at k + 32, k + 40 and k + 48, each a 64-bit word. Big-endian, a 64-bit word's low half is the second
 word, so the 32-bit pointers the code loads are at k + 36, k + 44 and k + 52, and the high halves must be 0.
 
+## The body
+
+`ppc_words p` is the body of the function for program p, in 32-bit words:
+
+| Words | What |
+|---|---|
+| 0 to 3 | k and `vm_step` to r31 and r29; `bl` to word 3 and `mflr`, for r26 |
+| 4 to 9 | out, by a branch to the word after the body, when the status at k + 16 is not 0 (`Running`) |
+| 10 to 20 | the register block and the fuel from the control block, and the pc; a pc in the code goes on to 21, any other to 33 |
+| 21 to 27 | the table entry for the pc, an offset from word 3, to CTR, and `bctr` to the pc's block |
+| 28 to 32 | the hand-over: the pc in t0 and the fuel to k and k + 8 |
+| 33 to 36 | the call of `vm_step` with k in r3, through CTR; then back to 4 |
+| 37 on | the table, a word for each pc; then the block of each pc |
+
+A block's branches reach 2^23 words. A program whose body would be longer gets the shared code alone, with no pc in the code, so
+every instruction is handed over.
+
+`ppc_run_correct` (`ppcRunTheory`): from word 0 with k in r3 and `vm_step` in r4, on a control block that holds a machine state and
+memory laid out as `lay_ok` says (the body, the control block, the register block and the VM's memory apart and inside the address
+space), the model's steps, with the calls of `vm_step` between them, reach the word after the body. The control block then holds
+the state `run` stops in with fuel + 1 steps, the world is the one that run leaves, the body is unchanged, and r1, r2 and r13 are as
+they were. It holds for every program and every fuel. The one assumption is `vm_call_ok`: a call of `vm_step` runs one machine step
+on the control block, returns to LR, keeps what the ABI says a callee keeps, and leaves the body alone. The steps between are
+`PPC_NEXT`'s, and a call is a step of its own (`sys`), as in backend B.
+
 ## Layers
 
 As in `hol/tr/a64`:
@@ -204,7 +229,11 @@ As in `hol/tr/a64`:
 | `ppcEnc` | `enc`, the encoding of each instruction used, and `dec_ok_thms`: the model's decoder gives each one back, for any registers and immediates | done |
 | `ppcStep` | `alu`: what each register-to-register instruction computes; `exec_alu` (the model's semantics agrees), `step_alu` (`PPC_NEXT` runs one from its encoding), `nexts_alus` (a list of them, placed one after another) | done |
 | `ppcOps` | the code of each integer operation on register pairs, and its lemma | done |
-| Block, Emit, Run, Check, `nftr` | loads, stores, branches, fuel, the hand-over; a block and a run lemma; the emitter | next |
+| `ppcSl` | `run_sl`: straight-line code with `lwz` and `stw`, as a function, and `nexts_sl`: `PPC_NEXT` runs it from its encoding | done |
+| `ppcBlock` | the register plan, the register block (`regs_in`), the fuel check, an instruction's body on the in-memory registers | done |
+| `ppcCode` | `block`: the code for a pc, the fuel check, the body and a hand-over stub; `block_correct`, its run | done |
+| `ppcRun` | `ppc_words`: the body of the function for a program; `ppc_run_correct`, a run of it for any program and fuel | done |
+| Emit, Check, `nftr` | the bytes of the function, a check of them against `ppc_words`, and the `nftr` target | next |
 
 ## The integer operations
 

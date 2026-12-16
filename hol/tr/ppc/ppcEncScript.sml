@@ -237,7 +237,7 @@ fun dec_thm tm = let
 val dec_tms = [``Padd d a b``, ``Paddi d a k``, ``Paddis d a k``, ``Pand_ a s b``, ``Pandc a s b``, ``Pandi_ a s k``,
   ``Peqv a s b``, ``Pextsb a s``, ``Pextsh a s``, ``Pmullw d a b``, ``Pnor a s b``, ``Por a s b``, ``Pori a s k``,
   ``Pslw a s b``, ``Psraw a s b``, ``Psrawi a s n``, ``Psrw a s b``, ``Psubfc d a b``, ``Psubfic d a k``, ``Pxor a s b``,
-  ``Pxori a s k``, ``Plwz d k a``, ``Pstw s k a``, ``Plbz d k a``, ``Pstb s k a``, ``Pb li``, ``Pbc bo bi bd``, ``Pblr``, ``Pbctr``,
+  ``Pxori a s k``, ``Plwz d k a``, ``Pstw s k a``, ``Plbz d k a``, ``Pstb s k a``, ``Pb li``, ``Pbl li``, ``Pbc bo bi bd``, ``Pblr``, ``Pbctr``,
   ``Pbctrl``, ``Pmflr d``, ``Pmtlr s``, ``Pmtctr s``, ``Pcmpwi a k``, ``Pcmplw a b``, ``Pcmplwi a k``];
 
 val dec_ok_thms = save_thm ("dec_ok_thms",
