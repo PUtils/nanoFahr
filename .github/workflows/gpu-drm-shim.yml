@@ -29,13 +29,13 @@ jobs:
           sudo apt-get update -qq
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential ninja-build pkg-config bison flex \
             python3-pip python3-mako python3-yaml python3-packaging python3-ply glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
-            libudev-dev libvulkan-dev libpciaccess-dev
+            libudev-dev libvulkan-dev libpciaccess-dev libdrm-dev
           pip install --user -q --break-system-packages 'meson>=1.5'
           git clone -q --depth 1 --branch "$MESA" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa-src
           cd /tmp/mesa-src
           meson setup build --prefix="$HOME/mesa" --libdir=lib -Dbuildtype=release -Dgallium-drivers= -Dvulkan-drivers=amd,intel \
             -Dtools=drm-shim -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dintel-rt=disabled \
-            -Dvideo-codecs= --force-fallback-for=libdrm
+            -Dvideo-codecs= -Dallow-fallback-for=libdrm
           ninja -C build install
       - name: Build the compile tool
         run: |
