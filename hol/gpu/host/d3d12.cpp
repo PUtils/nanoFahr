@@ -276,4 +276,10 @@ const char *d_key(void *st) { return static_cast<DState *>(st)->key; }
 
 }  // namespace
 
-extern "C" const fg_ops fg_d3d12_ops = {"d3d12", FG_HLSL, d_open, d_close, d_compile, d_release, d_run, d_key};
+/* Direct3D 12's fixed limits for compute shaders. */
+static void d_limits(void *, uint32_t *gs, uint32_t *groups, uint32_t *shared) {
+    *gs = D3D12_CS_THREAD_GROUP_MAX_THREADS_PER_GROUP, *groups = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION,
+    *shared = D3D12_CS_TGSM_REGISTER_COUNT;
+}
+
+extern "C" const fg_ops fg_d3d12_ops = {"d3d12", FG_HLSL, d_open, d_close, d_compile, d_release, d_run, d_key, d_limits};

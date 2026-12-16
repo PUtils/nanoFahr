@@ -3,7 +3,7 @@
 # Needs the vendor's Vulkan driver installed (on Ubuntu: Mesa's radv for AMD and anv for Intel come with mesa-vulkan-drivers;
 # NVIDIA's comes with its own driver package, for example nvidia-driver-580, not with the CUDA-only one).
 # Installs the build tools and Mesa's drivers (vk_run still prefers a real GPU to lavapipe), prints the device and what it
-# promises, then runs spirv-val, the Python port's kernels, the kernels HOL printed, and fahrdraw's two kernels, each compared
+# promises, then runs spirv-val, the Python port's kernels, the kernels HOL printed, fahrdraw's two kernels and the wide set (wide.py), each compared
 # with FahrGPU's definition. Writes everything to vendor-results.txt.
 set -e
 B=$(mktemp -d)
@@ -29,4 +29,5 @@ cc -O2 -o "$B/fahrdraw/build/fdinterp" "$B/fahrdraw/build/fdinterp.S" "$B/hol/gp
   echo "== HOL: random with floats";        python3 check_gpu.py --target spirv --floats --count 60 --seed 7 --code "$B/code/fl-spirv" --run "$B/vk_run" 2>&1 | tail -1
   echo "== HOL: integer kernels";           python3 check_gpu.py --target spirv --count 300 --seed 7 --code "$B/code/spirv" --run "$B/vk_run" 2>&1 | tail -1
   echo "== HOL: fahrdraw";                  python3 fahrdraw_gpu.py --fahrdraw "$B/fahrdraw" --target spirv --count 40 --code "$B/code/fd-spirv" --run "$B/vk_run" 2>&1 | tail -4
+  echo "== HOL: wide set";                  python3 check_gpu.py --target spirv --wide --fahrdraw "$B/fahrdraw" --code "$B/code/wide-spirv" --run "$B/vk_run" 2>&1 | tail -2
 } 2>&1 | tee "$OUT"

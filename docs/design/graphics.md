@@ -356,7 +356,8 @@ macOS has no Vulkan fallback through MoltenVK: where Metal is not used, the inte
   interpreter. So whatever the host does, a program reaches only its own buffers.
 - **Translation at the first dispatch.** A kernel's code depends on how many buffers a dispatch binds, so the host translates at the
   first dispatch, with fgtr, the proved lowering and printer compiled with CakeML, and keeps the code for the next.
-- **The self-test** is a fixed suite of about fifty dispatches, every float operation on edge values among them, with the
+- **The self-test** is a fixed suite of about fifty dispatches, every float operation on edge values and every atomic contended
+  in both memory spaces among them, with the
   definition's results built in. It runs in seconds. A device that fails it does not use that backend until its driver or OS, the
   host or the translator changes, and the interpreter takes over.
 - **Verdicts** are kept in the user's cache folder (`~/Library/Caches`, `$XDG_CACHE_HOME`, `%LOCALAPPDATA%`), keyed by the device,

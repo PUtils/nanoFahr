@@ -15,7 +15,7 @@
 #include "selftest.h"
 
 /* What a kept verdict depends on beyond the device and its driver: this file's code and the translator's. */
-#define FG_HOST_VERSION "1"
+#define FG_HOST_VERSION "2"
 
 /* graphics.md's order, fastest first; the interpreter, last everywhere, is the caller's. macOS uses Metal alone, Windows D3D12 and
    then Vulkan, Linux Vulkan. A backend built in but not in its platform's order (Vulkan on macOS) is used only when named. */
@@ -226,8 +226,16 @@ static entry *keep(fg_host *h, const uint8_t *key, size_t len) {
     return e;
 }
 
+/* Whether a dispatch of ngroups workgroups of gs threads, with shared words of workgroup memory, is within what the device promises. */
+static int within(fg_host *h, uint32_t ngroups, uint32_t gs, uint32_t shared) {
+    uint32_t mg, mn, ms;
+    h->ops->limits(h->st, &mg, &mn, &ms);
+    return gs <= mg && ngroups <= mn && shared <= ms;
+}
+
 int fg_dispatch_code(fg_host *h, const void *code, size_t code_len, uint32_t ngroups, uint32_t gs, uint32_t nb, uint32_t *const *bufs,
                      const uint32_t *lens, const uint32_t *info, uint32_t ninfo, double *gpu_seconds) {
+    if (!within(h, ngroups, gs, 0)) return FG_TOO_LARGE;
     uint8_t *key = malloc(code_len + 8);
     if (!key) return FG_DEVICE_ERROR;
     memcpy(key, &gs, 4);
@@ -301,6 +309,8 @@ static int run_fgtr(const uint32_t *in, size_t in_words, uint8_t **out, size_t *
 
 int fg_dispatch(fg_host *h, const uint32_t *kernel, size_t kernel_words, uint32_t ngroups, uint32_t gs, uint32_t nb,
                 uint32_t *const *bufs, const uint32_t *lens, const uint32_t *bounds, uint32_t nbounds, double *gpu_seconds) {
+    /* The kernel's first word is its workgroup memory's size in words. */
+    if (!within(h, ngroups, gs, kernel_words ? kernel[0] : 0)) return FG_TOO_LARGE;
     size_t in_words = kernel_words + 4;
     uint32_t *in = malloc(in_words * 4);
     if (!in) return FG_DEVICE_ERROR;

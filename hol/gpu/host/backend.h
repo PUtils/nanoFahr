@@ -21,6 +21,9 @@ typedef struct fg_ops {
                const uint32_t *info, uint32_t ninfo, double *gpu_seconds);
     /* What names the device and what its results may depend on: its name and IDs, and its driver's or the OS's version. */
     const char *(*device_key)(void *st);
+    /* What the device promises: the most threads in a workgroup, workgroups in a dispatch, and words of workgroup memory. A dispatch
+       past them is refused (FG_TOO_LARGE) before anything runs: past them, an API's behaviour is undefined, not an error. */
+    void (*limits)(void *st, uint32_t *max_gs, uint32_t *max_groups, uint32_t *max_shared);
 } fg_ops;
 
 /* Kept verdicts (host.c): 1 pass, 0 fail, -1 none kept for the key. */
