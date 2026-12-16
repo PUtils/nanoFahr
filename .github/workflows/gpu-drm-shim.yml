@@ -22,20 +22,24 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/mesa
-          key: mesa-drm-shim-${{ env.MESA }}-1
+          key: mesa-drm-shim-${{ env.MESA }}-3
       - name: Build Mesa's RADV and ANV with drm-shim
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential meson ninja-build pkg-config bison flex \
-            python3-mako python3-yaml python3-packaging glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
-            libudev-dev libvulkan-dev libpciaccess-dev
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential ninja-build pkg-config bison flex \
+            python3-pip python3-mako python3-yaml python3-packaging python3-ply glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
+            libudev-dev libvulkan-dev libpciaccess-dev libdrm-dev \
+            llvm-18-dev libclang-18-dev libclang-cpp18-dev libclc-18-dev libllvmspirvlib-18-dev spirv-tools clang-18 libpolly-18-dev
+          pip install --user -q --break-system-packages 'meson>=1.5'
           git clone -q --depth 1 --branch "$MESA" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa-src
           cd /tmp/mesa-src
           meson setup build --prefix="$HOME/mesa" --libdir=lib -Dbuildtype=release -Dgallium-drivers= -Dvulkan-drivers=amd,intel \
-            -Dtools=drm-shim -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dintel-rt=disabled \
-            -Dvideo-codecs= --force-fallback-for=libdrm
+            -Dtools=drm-shim,intel -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dintel-rt=disabled \
+            -Dvideo-codecs= -Dallow-fallback-for=libdrm
           ninja -C build install
+          find build -name 'lib*_noop_drm_shim.so' -exec cp -n {} "$HOME/mesa/lib/" \;   # not installed by Mesa
+          ls "$HOME/mesa/lib"/*shim*
       - name: Build the compile tool
         run: |
           sudo apt-get install -y -qq libvulkan-dev
