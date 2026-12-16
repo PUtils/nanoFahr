@@ -27,9 +27,10 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential meson ninja-build pkg-config bison flex \
-            python3-mako python3-yaml python3-packaging glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential ninja-build pkg-config bison flex \
+            python3-pip python3-mako python3-yaml python3-packaging python3-ply glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
             libudev-dev libvulkan-dev libpciaccess-dev
+          pip install --user -q --break-system-packages 'meson>=1.5'
           git clone -q --depth 1 --branch "$MESA" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa-src
           cd /tmp/mesa-src
           meson setup build --prefix="$HOME/mesa" --libdir=lib -Dbuildtype=release -Dgallium-drivers= -Dvulkan-drivers=amd,intel \
