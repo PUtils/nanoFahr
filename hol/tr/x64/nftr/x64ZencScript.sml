@@ -230,6 +230,13 @@ Proof
   strip_tac >> Cases_on `f` >> simp [alu_out_def, st_thm]
 QED
 
+(* cmovne rax, location j. *)
+Theorem cmov_thm:
+  j < 16 ==> encode (Zmov (Z_NE, Z64, Zr_rm (RAX, loc_rm (x64_vloc j)))) = zop [15w] 69w 0 j
+Proof
+  strip_tac >> J16_TAC
+QED
+
 (* mov to a location, the immediate sign-extended: mov r, imm64 for a register, mov qword [rsp + 8j], imm32 for a slot. *)
 Definition zli_def:
   zli j k =
@@ -285,6 +292,12 @@ Proof
   Cases_on `f` >> Cases_on `wd` >> EVAL_TAC
 QED
 
+Theorem test_thm:
+  encode (Zbinop (Ztest, Z64, Zrm_r (Zr RAX, RAX))) = [72w; 133w; 192w]
+Proof
+  EVAL_TAC
+QED
+
 Theorem enc_nil:
   enc_all [] = []
 Proof
@@ -338,6 +351,7 @@ Definition z_ins_def:
     | Mov a b => zop [] 139w 0 b ++ zop [] 137w 0 a
     | Ext f a b => zop [] 139w 0 b ++ z_ext f ++ zop [] 137w 0 a
     | Alu f a b d => z_alu f a b d
+    | Sel a b c d => zop [] 139w 0 b ++ [72w; 133w; 192w] ++ zop [] 139w 0 d ++ zop [15w] 69w 0 c ++ zop [] 137w 0 a
     | Load wd a b imm => z_guard h c wd b imm ++ z_ldi wd ++ zop [] 137w 0 a
     | Store wd a b imm => z_guard h c wd b imm ++ zop [] 139w 1 a ++ z_sti wd
     | Jal a t => zli a (n2w (i + 1))
@@ -348,8 +362,8 @@ Theorem z_ins_thm:
   ok_ins n i ins ==> z_ins h c i ins = ins_code x64_vloc h c i ins
 Proof
   Cases_on `ins` >> simp [ok_ins_def, z_ins_def, ins_code_def] >> strip_tac >>
-  simp ([li_code_def, mov_code_def, ext_code_def, alu_code_def, load_code_def, store_code_def, z_alu_def, ld_thm, st_thm, st_out,
-         li_thm, mid_thm, tab_thm, guard_thm] @ enc_rw)
+  simp ([li_code_def, mov_code_def, ext_code_def, alu_code_def, sel_code_def, sel_mid_def, load_code_def, store_code_def, z_alu_def,
+         ld_thm, st_thm, st_out, li_thm, mid_thm, cmov_thm, test_thm, tab_thm, guard_thm] @ enc_rw)
 QED
 
 (* ---- A block's end ---- *)
