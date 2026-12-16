@@ -118,10 +118,13 @@ def groups_k(ng, gs, r):
 
 
 def tests(r, full=True):
-    """The set. full=False is the self-test's share: each atomic in both spaces, small."""
+    """The set. full=False is the self-test's share: each atomic in both spaces, and a reduction and a rotation over 128 threads."""
     out = []
     if not full:
         for op in range(8): out.append(atomic_k(op, 64, 2, r))
+        # Barriers across subgroups at the size every API promises: a reduction and a rotation over 128 threads.
+        out.append(reduce_k(128, 2, r))
+        out.append(rotate_k(128, 2, 5, r))
         return out
     for gs in (32, 64, 128, 256, 512, 1024):
         out.append(reduce_k(gs, 3, r))

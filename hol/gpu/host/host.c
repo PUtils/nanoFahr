@@ -15,7 +15,7 @@
 #include "selftest.h"
 
 /* What a kept verdict depends on beyond the device and its driver: this file's code and the translator's. */
-#define FG_HOST_VERSION "2"
+#define FG_HOST_VERSION "3"
 
 /* graphics.md's order, fastest first; the interpreter, last everywhere, is the caller's. macOS uses Metal alone, Windows D3D12 and
    then Vulkan, Linux Vulkan. A backend built in but not in its platform's order (Vulkan on macOS) is used only when named. */
