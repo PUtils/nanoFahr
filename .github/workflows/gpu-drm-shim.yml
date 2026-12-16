@@ -22,7 +22,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/mesa
-          key: mesa-drm-shim-${{ env.MESA }}-1
+          key: mesa-drm-shim-${{ env.MESA }}-2
       - name: Build Mesa's RADV and ANV with drm-shim
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
@@ -38,6 +38,8 @@ jobs:
             -Dtools=drm-shim -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dintel-rt=disabled \
             -Dvideo-codecs= -Dallow-fallback-for=libdrm
           ninja -C build install
+          find build -name 'lib*_noop_drm_shim.so' -exec cp -n {} "$HOME/mesa/lib/" \;   # Intel's is not installed
+          ls "$HOME/mesa/lib"/*shim*
       - name: Build the compile tool
         run: |
           sudo apt-get install -y -qq libvulkan-dev
