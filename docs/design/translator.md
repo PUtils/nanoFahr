@@ -562,6 +562,15 @@ count positions in bytes, since an instruction is 1 to 15 of them, and Emit writ
 8. `x64EmitScript.sml`: `x64_bytes_eval`, `x64_bytes` with the places of the blocks computed once, and `x64_vloc`, the first ten VM
    registers in the pool and the other six in slots, with `x64_vloc_ok`. `emit/x64EmitLib.sml` evaluates `x64_bytes x64_vloc (K cov)`
    for a `.nfb` file in the logic and writes the bytes, so the bytes run are the right side of a theorem about `x64_bytes`.
+9. `nftr/`: `nftr-x64 < program.nfb > program.bin`, the program that writes the bytes, as Arm64's `nftr` is made.
+   `x64FbytesScript.sml` reads the file and lays out the blocks from its instructions; `f_bytes_thm` says they give `x64_bytes`.
+   The model's `encode` works on 2- to 4-bit words, which CakeML's translator does not take, so `x64ZencScript.sml` writes each
+   instruction the code uses as its bytes, from the register's number, the slot and the immediate's bytes, and proves each is the
+   model's `encode` of it; `z_bytes_thm` says the result is `f_bytes` for `x64_vloc`. `x64NftrScript.sml`: `nftr_thm`, for a file
+   the machine's `parse` accepts with no limits set and the float module allowed, the output is `x64_bytes x64_vloc (K 32)` for the
+   file's program, and `nftr_accepts`, every such file gets one. `x64NftrProgScript.sml` is the CakeML program and
+   `nftr_semantics`; `compiled/` compiles it to Arm64 in the logic and gives `nftr_compiled_correct`: the binary, run on such a file,
+   writes those bytes on standard output, or stops early for lack of stack or heap, with the same assumptions as Arm64's.
 
 `CAKE=path/to/cake bench/run_x64.sh [COV]` emits the code for the seven programs in `bench/a64/` (`mem`, `div`, `jrbad`, `jrmid`,
 `end`, `loop` and `host`) with `cov` 32, links it with the VM built for x86-64 and the `nf_pk_step` CakeML compiles for x86-64, and
