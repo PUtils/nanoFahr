@@ -1,0 +1,61 @@
+# FahrGPU's SPIR-V through the shader compilers of AMD's and Intel's Vulkan drivers in Mesa (RADV, ANV), with no GPU: Mesa's
+# drm-shim stands in for the kernel driver, so each compiler builds every module as it would for the GPU named, and nothing runs.
+# This shows the vendor's compiler takes every module FahrGPU emits, neither refusing nor crashing; it cannot show their results,
+# which only a run on the GPU does. The modules are those HOL printed (test/spirv-modules.tar.gz: the operations, float, integer,
+# fahrdraw and wide sets, as vendor_bundle.sh packs them).
+name: gpu-drm-shim
+on:
+  push:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-drm-shim.yml']
+  pull_request:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-drm-shim.yml']
+  workflow_dispatch:
+env:
+  MESA: mesa-26.3.2
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache Mesa
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/mesa
+          key: mesa-drm-shim-${{ env.MESA }}-1
+      - name: Build Mesa's RADV and ANV with drm-shim
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential meson ninja-build pkg-config bison flex \
+            python3-mako python3-yaml python3-packaging glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
+            libudev-dev libvulkan-dev libpciaccess-dev
+          git clone -q --depth 1 --branch "$MESA" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa-src
+          cd /tmp/mesa-src
+          meson setup build --prefix="$HOME/mesa" --libdir=lib -Dbuildtype=release -Dgallium-drivers= -Dvulkan-drivers=amd,intel \
+            -Dtools=drm-shim -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dllvm=disabled -Dintel-rt=disabled \
+            -Dvideo-codecs= --force-fallback-for=libdrm
+          ninja -C build install
+      - name: Build the compile tool
+        run: |
+          sudo apt-get install -y -qq libvulkan-dev
+          cd hol/gpu/backend/test
+          cc -O2 vk_compile.c -lvulkan -o /tmp/vk_compile
+          mkdir /tmp/m && tar -xzf spirv-modules.tar.gz -C /tmp/m
+          ls "$HOME/mesa/lib" "$HOME/mesa/share/vulkan/icd.d"
+      - name: AMD, RADV
+        run: |
+          M=$HOME/mesa
+          for g in navi33 navi31 navi21 navi10 vega10 polaris10 gfx1201; do
+            echo "== $g"
+            LD_PRELOAD=$M/lib/libamdgpu_noop_drm_shim.so AMDGPU_GPU_ID=$g LD_LIBRARY_PATH=$M/lib \
+              VK_DRIVER_FILES=$(ls $M/share/vulkan/icd.d/radeon_icd.*.json) /tmp/vk_compile /tmp/m/*/*.spirv
+          done
+      - name: Intel, ANV
+        run: |
+          M=$HOME/mesa
+          for p in tgl adl dg2 mtl lnl bmg; do
+            echo "== $p"
+            LD_PRELOAD=$M/lib/libintel_noop_drm_shim.so INTEL_STUB_GPU_PLATFORM=$p LD_LIBRARY_PATH=$M/lib \
+              VK_DRIVER_FILES=$(ls $M/share/vulkan/icd.d/intel_icd.*.json) /tmp/vk_compile /tmp/m/*/*.spirv
+          done
