@@ -20,6 +20,7 @@ typedef struct {
     VkCommandPool pool;
     VkPhysicalDeviceMemoryProperties mp;
     int rte32;
+    uint32_t max_gs, max_groups, max_shared;
     char key[512]; /* the device's name and IDs, its driver's version and the API's */
 } vstate;
 
@@ -54,6 +55,10 @@ static int v_open(void **st, int *hw) {
     vkGetPhysicalDeviceProperties(s->pd, &pp);
     snprintf(s->key, sizeof s->key, "%s %04x:%04x|driver %u|api %u", pp.deviceName, pp.vendorID, pp.deviceID, pp.driverVersion,
              pp.apiVersion);
+    s->max_gs = pp.limits.maxComputeWorkGroupSize[0] < pp.limits.maxComputeWorkGroupInvocations ? pp.limits.maxComputeWorkGroupSize[0]
+                                                                                                   : pp.limits.maxComputeWorkGroupInvocations;
+    s->max_groups = pp.limits.maxComputeWorkGroupCount[0];
+    s->max_shared = pp.limits.maxComputeSharedMemorySize / 4;
     if (pp.apiVersion < VK_API_VERSION_1_1) { vkDestroyInstance(s->inst, 0); free(s); return FG_NO_BACKEND; }
     vkGetPhysicalDeviceMemoryProperties(s->pd, &s->mp);
     uint32_t nq = 16, qf;
@@ -232,4 +237,9 @@ out:
 
 static const char *v_key(void *st) { return ((vstate *)st)->key; }
 
-const fg_ops fg_vulkan_ops = {"vulkan", FG_SPIRV, v_open, v_close, v_compile, v_release, v_run, v_key};
+static void v_limits(void *st, uint32_t *gs, uint32_t *groups, uint32_t *shared) {
+    vstate *s = st;
+    *gs = s->max_gs, *groups = s->max_groups, *shared = s->max_shared;
+}
+
+const fg_ops fg_vulkan_ops = {"vulkan", FG_SPIRV, v_open, v_close, v_compile, v_release, v_run, v_key, v_limits};

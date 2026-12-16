@@ -14,6 +14,14 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
 - **Float operations:** a kernel for each of the 14, on every pair of edge values and 3,000 random pairs (`--ops --count 3000`), and 60
   random kernels with float operations among the integer ones (`--floats --count 60 --seed 7`). The expected values are numpy's.
 - **fahrdraw's** two rendering kernels, on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`).
+- **The wide set** (`check_gpu.py --wide`, `wide.py`): 47 kernels shaped as workloads are, past the one subgroup the random kernels
+  fit in. Workgroups of 32 to 1024 threads; a reduction and a rotation with barriers inside loops, workgroup memory crossing
+  subgroups; each of the 8 atomics contended by every thread on a workgroup word and on buffer words; 16 KiB of workgroup memory,
+  the size every API promises; buffers of 2^17 and 2^22 words, read past their end; and 65,535 workgroups. The words due come from
+  FahrGPU's interpreter, compiled by CakeML and proved against the definition, but for the 2^22-word buffers, which are past its
+  harness's memory and whose threads share nothing, so each thread's words are worked out alone. A dispatch past the device's
+  limits is refused, and only one past what every API promises (128 threads, 16 KiB) may be. Its SPIR-V and MSL are written by
+  fgtr, the translator compiled from HOL.
 
 The SPIR-V modules and the HLSL and MSL kernels use the GPU's own float addition, subtraction and multiplication where their result
 is exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. WGSL uses the integer code
@@ -31,6 +39,10 @@ throughout.
 | HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Equal, with debug names stripped |
 | HLSL | D3D12 on WARP, on a Windows runner | Equal (the 40 random kernels with floats) | Equal | Not run |
+
+**The wide set** is equal through Metal (MSL 4.0, Apple M1 Pro, macOS 26.3), through MoltenVK on the same GPU, and on NVIDIA's T4
+([below](#other-vendors)): 47 of 47 each, none refused. `test/vendor_mac.sh` runs on this Mac what `vendor_linux.sh` runs on Linux,
+the wide set included, through Metal; every set is equal.
 
 Every SPIR-V module also passes `spirv-val`. glslang keeps HLSL's `precise` as `NoContraction`, but declares no rounding mode, so
 the HLSL rows above rest on the drivers rounding to nearest even by default, which all three do; Direct3D itself promises it. What testing found that the proofs do not cover:
@@ -109,6 +121,7 @@ extracted and not installed, points the Vulkan loader at it alone, and runs `ven
 | Integer kernels, HOL's (300) and the Python port's (1000, seed 7) | Equal |
 | Every integer operation and atomic, on 3228 pairs each | Equal |
 | fahrdraw, raster and tiled, 40 scenes each and the full scene | Equal; 0.78 ms and 0.24 ms per dispatch |
+| The wide set, 47 kernels | Equal, none refused |
 
 **NVIDIA's signed remainder.** Before the change below, one of the Python port's 1000 kernels differed on every run. Its only
 signed operation was a remainder, 1 by -1, and the T4 gave 1. A test of every integer operation and atomic, on 3228 pairs each,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes selftest.h, the suite a device runs the first time it uses a backend (host.c, fg_open): each float operation on every pair
-of edge values and on random ones, random kernels with and without floats, a reduction through workgroup memory, and dispatches that
-name a buffer in two slots, with the buffers FahrGPU's definition (check.py, checkops.py) gives. Usage: gen_selftest.py > selftest.h.
+of edge values and on random ones, random kernels with and without floats, a reduction through workgroup memory, dispatches that
+name a buffer in two slots, and each atomic contended in both memory spaces, with the buffers FahrGPU's definition (check.py, checkops.py) gives. Usage: gen_selftest.py > selftest.h.
 Test code only; the header it writes is what the host carries."""
 import os
 import random
@@ -33,6 +33,12 @@ def cases():
     for gs, ng in ((64, 4), (32, 2)):
         t = dict(body=check.reduction(gs), wsize=gs, bufs=[[r.getrandbits(16) for _ in range(gs * ng)], [0]], handles=[0, 1], bounds=[],
                  ngroups=ng, gs=gs)
+        want, ok = cg.traced(t['body'], t['wsize'], t['bufs'], t['handles'], t['bounds'], t['ngroups'], t['gs'])
+        assert ok
+        yield t, want
+    # Each atomic, contended by every thread of two 64-thread workgroups, on a workgroup word and on buffer words (wide.py).
+    import wide
+    for t in wide.tests(r, full=False):
         want, ok = cg.traced(t['body'], t['wsize'], t['bufs'], t['handles'], t['bounds'], t['ngroups'], t['gs'])
         assert ok
         yield t, want

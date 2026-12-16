@@ -18,6 +18,9 @@ static uint32_t qf;
 static VkCommandPool pool;
 static int rte32;   // the device rounds binary32 to nearest even where a module asks (shaderRoundingModeRTEFloat32)
 
+// A workgroup size or count past what the device promises is invalid usage, not an error Vulkan reports: refuse the dispatch instead.
+static VkPhysicalDeviceLimits lim;
+
 static uint32_t memtype(uint32_t bits) {
     VkPhysicalDeviceMemoryProperties mp;
     vkGetPhysicalDeviceMemoryProperties(pd, &mp);
@@ -47,6 +50,7 @@ static void init(void) {
     }
     vkGetPhysicalDeviceProperties(pd, &pp);
     fprintf(stderr, "device: %s\n", pp.deviceName);
+    lim = pp.limits;
     uint32_t nq = 16;
     VkQueueFamilyProperties qp[16];
     vkGetPhysicalDeviceQueueFamilyProperties(pd, &nq, qp);
@@ -101,12 +105,17 @@ static char *tok(char **s) {
 
 int main(void) {
     init();
-    static char line[1 << 24];
+    static char line[1 << 28];
     while (fgets(line, sizeof line, stdin)) {
         char *s = line;
         char *path = tok(&s);
         if (!*path) continue;
         uint32_t gs = atoi(tok(&s)), ng = atoi(tok(&s)), nb = atoi(tok(&s)), reps = atoi(tok(&s));
+        if (gs > lim.maxComputeWorkGroupSize[0] || gs > lim.maxComputeWorkGroupInvocations || ng > lim.maxComputeWorkGroupCount[0]) {
+            printf("refused: past the device's limits\ntime 0\n");
+            fflush(stdout);
+            continue;
+        }
         uint32_t nbuf = nb + 1;
         uint32_t *lens = calloc(nbuf, 4), **words = calloc(nbuf, sizeof(uint32_t *));
         for (uint32_t i = 0; i < nbuf; i++) {

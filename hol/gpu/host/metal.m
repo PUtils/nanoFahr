@@ -37,13 +37,23 @@ static const uint32_t probe_cases[][4] = {
 enum { NPROBE = sizeof probe_cases / sizeof probe_cases[0] };
 
 /* 1 if every case rounds to nearest even, 0 if one does not, -1 if the probe could not run. */
+/* The language and the math mode are pinned rather than left to the OS's defaults: MSL 4.0, the version every Metal result in
+   docs/design/gpu-testing.md was taken under, and safe math, which the source's `#pragma METAL fp math_mode(safe)` also asks for.
+   A device whose compiler lacks MSL 4.0 refuses the kernel, and the dispatch falls back to the interpreter. */
+static MTLCompileOptions *compile_options(void) {
+    MTLCompileOptions *o = [MTLCompileOptions new];
+    o.languageVersion = (MTLLanguageVersion)0x40000;
+    o.mathMode = MTLMathModeSafe;
+    return o;
+}
+
 static int probe(mstate *s) {
     NSString *src = [float_head stringByAppendingString:
         @"kernel void probe(device uint* io [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
          "  uint op = io[4 * i], a = io[4 * i + 1], b = io[4 * i + 2];\n"
          "  io[4 * i + 3] = op == 0u ? fadd(a, b) : op == 1u ? fsub(a, b) : fmul(a, b);\n}\n"];
     NSError *err = nil;
-    id<MTLLibrary> lib = [s->dev newLibraryWithSource:src options:nil error:&err];
+    id<MTLLibrary> lib = [s->dev newLibraryWithSource:src options:compile_options() error:&err];
     id<MTLFunction> f = [lib newFunctionWithName:@"probe"];
     id<MTLComputePipelineState> p = f ? [s->dev newComputePipelineStateWithFunction:f error:&err] : nil;
     if (!p) return -1;
@@ -106,7 +116,7 @@ static int m_compile(void *st, const void *code, size_t len, uint32_t gs, uint32
         NSString *src = [[NSString alloc] initWithBytes:code length:len encoding:NSUTF8StringEncoding];
         if (!src) return FG_REFUSED;
         NSError *err = nil;
-        id<MTLLibrary> lib = [s->dev newLibraryWithSource:src options:nil error:&err];
+        id<MTLLibrary> lib = [s->dev newLibraryWithSource:src options:compile_options() error:&err];
         id<MTLFunction> f = [lib newFunctionWithName:@"fahr"];
         id<MTLComputePipelineState> p = f ? [s->dev newComputePipelineStateWithFunction:f error:&err] : nil;
         if (!p) return FG_REFUSED;
@@ -155,4 +165,10 @@ static int m_run(void *st, void *pipe, uint32_t ngroups, uint32_t gs, uint32_t n
 
 static const char *m_key(void *st) { return ((mstate *)st)->key; }
 
-const fg_ops fg_metal_ops = {"metal", FG_MSL, m_open, m_close, m_compile, m_release, m_run, m_key};
+/* The device's; a pipeline may allow fewer threads, which m_run checks. */
+static void m_limits(void *st, uint32_t *gs, uint32_t *groups, uint32_t *shared) {
+    id<MTLDevice> d = ((mstate *)st)->dev;
+    *gs = (uint32_t)d.maxThreadsPerThreadgroup.width, *groups = UINT32_MAX, *shared = (uint32_t)(d.maxThreadgroupMemoryLength / 4);
+}
+
+const fg_ops fg_metal_ops = {"metal", FG_MSL, m_open, m_close, m_compile, m_release, m_run, m_key, m_limits};

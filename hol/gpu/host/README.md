@@ -28,6 +28,10 @@ definition's results. Its verdict is kept, in the user's cache folder (`FAHRGPU_
 its driver or OS version, the floats chosen, and the host's and the translator's versions: a new one of any is tested again, and a
 failure keeps the device off that backend until then. `FAHRGPU_SELFTEST=skip` skips it, for tests of a backend's dispatches alone.
 
+**Limits.** A dispatch past what the device promises, in threads per workgroup, workgroups or workgroup memory, is refused
+(`FG_TOO_LARGE`) before anything runs: past them an API's behaviour is undefined rather than an error. Metal's code is compiled as
+MSL 4.0 with safe math, pinned rather than left to the OS's defaults.
+
 **Hardware floats.** Each backend says whether its code is to use the GPU's own float addition, subtraction and multiplication
 where exact (`lower_kh T`) or the integer code (`lower_kh F`):
 

@@ -10,6 +10,13 @@ import Metal
 import Foundation
 
 let dev = MTLCreateSystemDefaultDevice()!
+// Pinned as the host pins them (host/metal.m): MSL 4.0 and safe math.
+let compileOptions: MTLCompileOptions = {
+    let o = MTLCompileOptions()
+    o.languageVersion = MTLLanguageVersion(rawValue: 0x40000)!
+    o.mathMode = .safe
+    return o
+}()
 let queue = dev.makeCommandQueue()!
 var cache: [String: MTLComputePipelineState] = [:]
 
@@ -39,7 +46,7 @@ func roundsToNearestEven() -> Bool {
         io[4 * i + 3] = op == 0u ? fadd(a, b) : op == 1u ? fsub(a, b) : fmul(a, b);
     }
     """
-    let lib = try! dev.makeLibrary(source: src, options: nil)
+    let lib = try! dev.makeLibrary(source: src, options: compileOptions)
     let p = try! dev.makeComputePipelineState(function: lib.makeFunction(name: "probe")!)
     var w: [UInt32] = []
     for c in probeCases { w += [c.0, c.1, c.2, 0] }
@@ -72,24 +79,28 @@ func pipeline(_ path: String) -> MTLComputePipelineState {
         FileHandle.standardError.write("refused \(path): it uses the hardware's floats, and the device does not round to nearest even\n".data(using: .utf8)!)
         exit(1)
     }
-    let lib = try! dev.makeLibrary(source: src, options: nil)
+    let lib = try! dev.makeLibrary(source: src, options: compileOptions)
     let p = try! dev.makeComputePipelineState(function: lib.makeFunction(name: "fahr")!)
     cache[path] = p
     return p
 }
 
 while let line = readLine() {
-    var f = line.split(separator: " ").map(String.init)
+    // An index, not removeFirst: a job line of a large buffer has millions of words.
+    let f = line.split(separator: " ")
     if f.isEmpty { continue }
-    let path = f.removeFirst()
-    let gs = Int(f.removeFirst())!, ng = Int(f.removeFirst())!, nb = Int(f.removeFirst())!, reps = Int(f.removeFirst())!
+    var at = 0
+    func next() -> Substring { at += 1; return f[at - 1] }
+    let path = String(next())
+    let gs = Int(next())!, ng = Int(next())!, nb = Int(next())!, reps = Int(next())!
     var bufs: [MTLBuffer] = []
     var lens: [Int] = []
     var initw: [[UInt32]] = []
     for _ in 0...nb {
-        let n = Int(f.removeFirst())!
+        let n = Int(next())!
         var w: [UInt32] = []
-        for _ in 0..<n { w.append(UInt32(f.removeFirst(), radix: 16)!) }
+        w.reserveCapacity(n)
+        for _ in 0..<n { w.append(UInt32(next(), radix: 16)!) }
         initw.append(w)
         lens.append(n)
         let b = dev.makeBuffer(length: max(n, 1) * 4, options: .storageModeShared)!
@@ -97,6 +108,11 @@ while let line = readLine() {
         bufs.append(b)
     }
     let p = pipeline(path)
+    if gs > p.maxTotalThreadsPerThreadgroup {
+        print("refused: past the device's limits")
+        print("time 0")
+        continue
+    }
     var total = 0.0
     for r in 0..<reps {
         if r > 0 { for i in 0..<nb where lens[i] > 0 { memcpy(bufs[i].contents(), initw[i], lens[i] * 4) } }
