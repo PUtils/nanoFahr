@@ -253,8 +253,8 @@ overflows. There is no new state.
 | 120 `qround` | The closest fraction with a denominator up to `rC`. **Rounds**, on request only |
 
 **`qround` is the one inexact instruction, and only a program that names it gets rounding.** It is
-what lets a loop with drag run forever, and its results are no longer exact. Its tie rule is not
-decided.
+what lets a loop with drag run forever, and its results are no longer exact. A tie rounds to the
+fraction whose numerator is even, as `f64`'s round-to-nearest ties to even.
 
 **Non-canonical inputs.** A program can write 2/4 into a register pair. Checking every input would
 cost a `gcd` per operand. So only denominator 0 and numerator -2^63 are checked, and every input has
