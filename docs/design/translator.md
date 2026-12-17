@@ -655,9 +655,11 @@ Ahead of time: no writable and executable memory at run time, which some platfor
   writes the assembly of those bytes next to it, checks that the theory's copy of the file has the input's bytes, and with `-l` links
   the code with `nfrt.c`. A file the loader refuses (`file_ok`) stops it before the compile. Holmake runs in `DIR` against the
   built theories of `hol/tr/pan/compiled`, and does not rebuild them. [`same.sh`](../../hol/tr/pan/nftra/same.sh) compares the
-  linked code with `nfrun` on the file, as `run.sh` does for the benchmarks. On `bench/a64/loop.nfahr`, a file outside the four, each
-  target's theory takes about 85 s to build. The Arm64 code, and the x86-64 code under Rosetta 2, match `nfrun` on all 311 runs.
-  The RV64 code needs a RISC-V guest, as in `run_riscv.sh`.
+  linked code with `nfrun` on the file, as `run.sh` does for the benchmarks, and
+  [`same_riscv.sh`](../../hol/tr/pan/nftra/same_riscv.sh) does the same for RV64 code in the Alpine RISC-V guest of `run_riscv.sh`.
+  It was run on `bench/a64/loop.nfahr`, `host.nfahr` and `div.nfahr`, three files outside the four. All nine theories build, each in
+  about 3 minutes. On all 311 runs of each file, `nfrun` is matched by the Arm64 code, the x86-64 code under Rosetta 2 and the RV64
+  code in the guest.
 - **What it gives and what it costs.** CPU seconds for a whole run, best of 15, load 6 to 10, 2026-12-03; the machine code of the whole
   program, where `nfrun`'s, with its prepared interpreter, is 46,552 bytes; and the CPU time of evaluating the translation and compiling it
   in the logic:
