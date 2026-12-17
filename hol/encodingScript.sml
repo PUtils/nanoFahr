@@ -228,7 +228,7 @@ Proof
   TRY (Cases_on `a'` >> simp[alu_opcode_def, alu_of_opcode_def] >> NO_TAC) >>
   imp_res_tac vint_ok_n >> imp_res_tac vmov_ok_n >>
   simp([vdecode_def, viop_of_code, lane_of_code, vfop_of_code, flane_of_code, vbop_of_code, vmop_of_code] @ imm_bytes_forms) >>
-  gvs[vflt_ok_def]
+  gvs[vflt_ok_def, is_reg_def]
 QED
 
 Theorem decode_op:
