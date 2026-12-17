@@ -17,7 +17,7 @@ HOLJ     = -j2
 # A clang with the WebAssembly target and linker: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 
-.PHONY: all proofs tools lib trust test clean web web-test debug
+.PHONY: all proofs tools lib trust test clean web web-test debug keygen-test reverse-test
 
 all: proofs tools lib test
 
@@ -30,11 +30,16 @@ proofs:
 hol/vm/compiled/nfrun_compiled.S:
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)
 
-tools: $(BUILD)/nfas $(BUILD)/nfrun
+tools: $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/nfkeygen
 
-$(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h
+$(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h tools/nf_crypto.c tools/nf_crypto.h
 	mkdir -p $(BUILD)
-	$(CC) -O2 -std=c11 -Wall -Wextra -Itools -o $@ tools/nfas.c tools/nf_file.c
+	$(CC) -O2 -std=c11 -Wall -Wextra -Itools -o $@ tools/nfas.c tools/nf_file.c tools/nf_crypto.c
+
+# reverse{}'s key generator: the one auditable entropy step, kept out of the pure compiler. See docs/design/reverse-runtime.md.
+$(BUILD)/nfkeygen: tools/nfkeygen.c
+	mkdir -p $(BUILD)
+	$(CC) -O2 -std=c11 -Wall -Wextra -o $@ tools/nfkeygen.c
 
 # The bytes nfrun_compiled_correct is about, with the C side that moves bytes for them.
 $(BUILD)/nfrun: hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
@@ -70,6 +75,12 @@ $(BUILD)/web/nfweb.wasm: $(WEB_SRC) web/nf_vm.h tools/nf_file.h
 
 web-test:
 	web/test/run.sh
+
+keygen-test: $(BUILD)/nfkeygen
+	tests/keygen/run.sh
+
+reverse-test: $(BUILD)/nfas
+	tests/reverse/run.sh
 
 BUILT ?= $(CURDIR)/hol
 

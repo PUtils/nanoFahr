@@ -30,7 +30,8 @@ cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk
 cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -o $B/api_test $B/nf_vm_pk.S hol/vm/rt/nf_vm.c $T/api_test.c
 cc -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -o $B/api_vectors $B/nf_vm_pk.S hol/vm/rt/nf_vm.c $T/api_harness.c
 rm -f $B/api_sys_vectors && cp $B/api_vectors $B/api_sys_vectors
-cc -O2 -std=c11 -Wall -Wextra -Itools -o $B/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Wall -Wextra -Itools -o $B/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
+python3 tests/reverse/check.py --nfas $B/nfas
 python3 $R/compare.py --ref tests/oracle/nf_ref --hol $NFHOL_REF
 python3 tests/file.py --ref tests/oracle/nf_ref --vm $R/file_mode
 python3 $T/compare.py --ref $R/nf_ref --vm $T/vmtest

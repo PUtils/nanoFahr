@@ -31,9 +31,13 @@ A source file is `.nfahr`, and what `nfas` writes is a `.nfb` file. One statemen
 | `.quad a` | Little-endian 64-bit values, in `.data` |
 | `.ascii "text"` | Bytes of a string, in `.data`. Escapes: `\n \t \0 \\ \"` |
 | `.zero N` | N zero bytes, in `.data` |
+| `.keyslot S, literal, SRC` | Declares key slot `S` (slots count up from 0). `SRC` is `hex:` and 64 hex digits, or the path of a 32-byte key file. The runtime reads the key from the data section |
+| `.reverse S, START, END` | Instructions `[START, END)` are a region, encrypted under slot `S`. `START` and `END` are `.code` labels or instruction indices. Regions may not overlap |
 
 A label in `.code` names an instruction index, and a label in `.data` names a byte address.
 The data section loads at address 0, and the rest of memory starts as zeros.
+
+With at least one `.reverse`, nfas writes the version-2 file (see [the reverse runtime](design/reverse-runtime.md)): it encrypts each region with ChaCha20 and tags the ciphertext with Poly1305, so the file holds the regions and keys but not the plaintext of any region.
 
 | Instructions | Meaning |
 |---|---|
