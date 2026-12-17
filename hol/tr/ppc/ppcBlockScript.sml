@@ -161,6 +161,11 @@ Definition ext_mc_def:
     | Zext32 => zext32_code sah sal sbl t0
 End
 
+(* Sel: b in sbh, sbl, c in sch, scl, d in sah, sal, the result in sah, sal. *)
+Definition sel_mc_def:
+  sel_mc = sel_code sah sal sbh sbl sch scl t0 t1 t2
+End
+
 (* The straight-line part of an instruction done natively: load its operands from the block, compute, store the result. *)
 Definition body_def:
   body ins =
@@ -169,6 +174,7 @@ Definition body_def:
     | Mov a b => SOME (ld2 sbh sbl b ++ sd2 sbh sbl a)
     | Ext f a b => SOME (ld2 sbh sbl b ++ ext_mc f ++ sd2 sah sal a)
     | Alu f a b c => if native f then SOME (ld4 b c ++ alu_mc f ++ sd2 sah sal a) else NONE
+    | Sel a b c d => SOME (ld4 b c ++ ld2 sah sal d ++ sel_mc ++ sd2 sah sal a)
     | _ => NONE
 End
 
@@ -180,6 +186,7 @@ Definition body_regs_def:
     | Mov a b => set_reg rg a (rg b)
     | Ext f a b => set_reg rg a (ext_eval f (rg b))
     | Alu f a b c => set_reg rg a (alu_eval f (rg b) (rg c))
+    | Sel a b c d => set_reg rg a (if rg b <> 0w then rg c else rg d)
     | _ => rg
 End
 
@@ -756,6 +763,20 @@ Proof
   irule keeps_mono >> first_assum (irule_at Any) >> rw [scratch_def]
 QED
 
+Theorem sel_mc_ok:
+  EVERY alu_ok sel_mc /\
+  !G. pv (run_alu sel_mc G) sah sal = (if pv G sbh sbl <> 0w then pv G sch scl else pv G sah sal) /\
+      keeps scratch G (run_alu sel_mc G)
+Proof
+  `fresh sah sal [sbh; sbl; sch; scl] [t0; t1; t2]` by EVAL_TAC >> `sah <> scl /\ scl <> sah` by EVAL_TAC >>
+  simp [sel_mc_def, codes_ok] >> gen_tac >>
+  qpat_x_assum `fresh _ _ _ _` (fn th =>
+    mp_tac (Q.INST [`g` |-> `G : ppc_reg -> word32`]
+              (SIMP_RULE std_ss [LET_THM] (MATCH_MP (REWRITE_RULE [GSYM AND_IMP_INTRO] sel_ok) th)))) >>
+  asm_rewrite_tac [] >> strip_tac >> simp [] >>
+  irule keeps_mono >> first_assum (irule_at Any) >> rw [scratch_def]
+QED
+
 Theorem put_out_block:
   (!q. q < 128 ==> x <> r + n2w q) /\ off + 3 < 128 ==> put_word m (r + n2w off) v x = m x
 Proof
@@ -853,6 +874,47 @@ Proof
   simp [listTheory.APPEND_ASSOC] >> disch_then irule >> simp ([Abbr `G1`, keeps_upd4] @ upd_ss)
 QED
 
+Theorem sel_regs[local]:
+  sah <> rr /\ sal <> rr /\ sah <> sbh /\ sah <> sbl /\ sah <> sch /\ sah <> scl /\ sal <> sbh /\ sal <> sbl /\ sal <> sch /\
+  sal <> scl /\ sah <> sal /\ sbh <> sah /\ sbl <> sah /\ sch <> sah /\ scl <> sah /\ sbh <> sal /\ sbl <> sal /\ sch <> sal /\
+  scl <> sal /\ sal <> sah /\ MEM sah scratch /\ MEM sal scratch
+Proof
+  EVAL_TAC
+QED
+
+Theorem keeps_upd6[local]:
+  MEM h ds /\ MEM l ds /\ MEM h' ds /\ MEM l' ds /\ MEM h'' ds /\ MEM l'' ds ==>
+  keeps ds g ((PPC_IR l'' =+ x'') ((PPC_IR h'' =+ y'') ((PPC_IR l' =+ x') ((PPC_IR h' =+ y') ((PPC_IR l =+ x) ((PPC_IR h =+ y) g))))))
+Proof
+  rw [keeps_def, combinTheory.APPLY_UPDATE_THM] >> metis_tac []
+QED
+
+Theorem sel_body:
+  a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ g (PPC_IR rr) = r /\ rblock_ok prot r /\ regs_in m r rg ==>
+  ?g' m'. run_sl prot (ld4 b c ++ ld2 sah sal d ++ sel_mc ++ sd2 sah sal a) (g, m) = SOME (g', m') /\
+          regs_in m' r (set_reg rg a (if rg b <> 0w then rg c else rg d)) /\
+          keeps scratch g g' /\ !x. (!q. q < 128 ==> x <> r + n2w q) ==> m' x = m x
+Proof
+  strip_tac >>
+  mp_tac (Q.INST [`h` |-> `sbh`, `l` |-> `sbl`, `j` |-> `b`] ld2_run) >> impl_tac >- simp [regs_apart] >> strip_tac >>
+  qabbrev_tac `G1 = (PPC_IR sbl =+ (31 >< 0) (rg b)) ((PPC_IR sbh =+ (63 >< 32) (rg b)) g)` >>
+  `G1 (PPC_IR rr) = r` by simp ([Abbr `G1`] @ upd_ss) >>
+  mp_tac (Q.INST [`h` |-> `sch`, `l` |-> `scl`, `j` |-> `c`, `g` |-> `G1 : ppc_reg -> word32`] ld2_run) >>
+  impl_tac >- simp [regs_apart] >> strip_tac >>
+  qabbrev_tac `G2 = (PPC_IR scl =+ (31 >< 0) (rg c)) ((PPC_IR sch =+ (63 >< 32) (rg c)) G1)` >>
+  `G2 (PPC_IR rr) = r` by simp ([Abbr `G2`] @ upd_ss) >>
+  mp_tac (Q.INST [`h` |-> `sah`, `l` |-> `sal`, `j` |-> `d`, `g` |-> `G2 : ppc_reg -> word32`] ld2_run) >>
+  impl_tac >- simp [sel_regs] >> strip_tac >>
+  `run_sl prot (ld4 b c ++ ld2 sah sal d) (g, m) =
+   SOME ((PPC_IR sal =+ (31 >< 0) (rg d)) ((PPC_IR sah =+ (63 >< 32) (rg d)) G2), m)`
+    by simp [ld4_def, run_sl_append] >>
+  mp_tac (Q.INST [`lds` |-> `ld4 b c ++ ld2 sah sal d`,
+                  `G` |-> `(PPC_IR sal =+ (31 >< 0) (rg d)) ((PPC_IR sah =+ (63 >< 32) (rg d)) G2)`,
+                  `mc` |-> `sel_mc`, `ah` |-> `sah`, `al` |-> `sal`, `v` |-> `if rg b <> 0w then rg c else rg d`] body_run) >>
+  simp [listTheory.APPEND_ASSOC] >> disch_then irule >>
+  simp ([Abbr `G1`, Abbr `G2`, keeps_upd6, sel_mc_ok, SIMP_RULE std_ss [pv_def] sel_mc_ok, sel_regs] @ upd_ss)
+QED
+
 Definition body_vars_def:
   body_vars ins <=>
     case ins of
@@ -860,6 +922,7 @@ Definition body_vars_def:
     | Mov a b => a < 16 /\ b < 16
     | Ext f a b => a < 16 /\ b < 16
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16
     | _ => T
 End
 
@@ -868,6 +931,11 @@ Theorem body_correct:
   ?g' m'. run_sl prot code (g, m) = SOME (g', m') /\ regs_in m' r (body_regs ins rg) /\ keeps scratch g g' /\
           !x. (!q. q < 128 ==> x <> r + n2w q) ==> m' x = m x
 Proof
-  Cases_on `ins` >> simp [body_def, body_vars_def, body_regs_def] >> rw [] >>
+  Cases_on `?a b c d. ins = Sel a b c d`
+  >- (rpt strip_tac >> fs [] >> rpt BasicProvers.VAR_EQ_TAC >>
+      fs [body_def, body_vars_def] >> rpt BasicProvers.VAR_EQ_TAC >> PURE_REWRITE_TAC [body_regs_def] >>
+      simp_tac std_ss [TypeBase.case_def_of ``:instr``] >>
+      FIRST [irule sel_body, irule (SIMP_RULE (srw_ss ()) [] sel_body)] >> simp []) >>
+  Cases_on `ins` >> fs [] >> simp [body_def, body_vars_def, body_regs_def] >> rw [] >>
   FIRST [irule li_body, irule mov_body, irule ext_body, irule alu_body] >> simp []
 QED

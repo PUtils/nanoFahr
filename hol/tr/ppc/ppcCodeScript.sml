@@ -24,6 +24,7 @@ Definition nat_ok_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => native f /\ a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Jmp t => t < n
     | Jal a t => a < 16 /\ t < n /\ i + 1 < 2 ** 31
     | _ => F
@@ -112,7 +113,7 @@ Theorem body_sl:
   body ins = SOME c ==> EVERY sl_ok c
 Proof
   Cases_on `ins` >> rw [body_def] >> rw [listTheory.EVERY_APPEND, ld4_def, lds_sl] >>
-  metis_tac [alus_sl, li_mc_ok, ext_mc_ok, alu_mc_ok]
+  metis_tac [alus_sl, li_mc_ok, ext_mc_ok, alu_mc_ok, sel_mc_ok]
 QED
 
 Theorem prot_rng_app:

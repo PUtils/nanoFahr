@@ -151,6 +151,10 @@ The model has no `stwu` and no `mfcr`/`mtcrf`, so the prologue and epilogue (fra
 proved, as is the call itself: the proof is about the function's body from the state the prologue makes, and the call is a step
 outside the model, as in backend B.
 
+The prologue is `mflr r0; stwu r1,-80(r1); stw r0,84(r1); stmw r14,8(r1)`, and the epilogue `lmw r14,8(r1); lwz r0,84(r1); mtlr r0;
+addi r1,r1,80; blr`. The frame keeps r14 to r31 at 8 to 79, and LR in the caller's frame. Neither touches r3 or r4, so the body starts
+with k and the hand-over where the caller put them, and it leaves by a branch to the word after it, the epilogue's first.
+
 ## Endianness
 
 NTL's memory is little-endian: `load_le` and `mem_write` in `hol/machineScript.sml` put the least significant byte at the lowest
@@ -233,7 +237,8 @@ As in `hol/tr/a64`:
 | `ppcBlock` | the register plan, the register block (`regs_in`), the fuel check, an instruction's body on the in-memory registers | done |
 | `ppcCode` | `block`: the code for a pc, the fuel check, the body and a hand-over stub; `block_correct`, its run | done |
 | `ppcRun` | `ppc_words`: the body of the function for a program; `ppc_run_correct`, a run of it for any program and fuel | done |
-| Emit, Check, `nftr` | the bytes of the function, a check of them against `ppc_words`, and the `nftr` target | next |
+| `ppcEmit` | `ppc_bytes`: the function's bytes, each word big-endian: the prologue, `ppc_words`, the epilogue | done |
+| `nftr/` | `nftr-ppc`: `ppcFbytes` (the bytes from the file's instructions, where blocks start computed once; `f_bytes_thm`), `ppcNftr` (`nftr_thm`, `nftr_accepts`), `ppcNftrProg` (the CakeML program and `nftr_semantics`), `compiled/` (`nftr_compiled_correct`: the program compiled to Arm64 in the logic writes `ppc_bytes`) | done |
 
 ## The integer operations
 
@@ -257,6 +262,7 @@ none reads CR0 or CA, so the model's unknown bits do not matter. With `nexts_alu
 | `sra` | 14 | as `shr`, with the sign part masked off below 32 |
 | `sext8`, `sext16`, `sext32` | 4 | `extsb`/`extsh`/`mr`, then `srawi 31` for the high word |
 | `zext32` | 3 | |
+| `sel` | 10 | t0 = −1 when b ≠ 0, else 0, as in `eq`; then `(c && t0) \|\| (d && ~t0)` on each word, d loaded into the destination pair first |
 | `mul` | handed over | natively ~30 instructions in the model's set, 7 with `mulhwu` |
 | `mulhu`, `divu`, `remu`, `divs`, `rems` | handed over | no 64-bit multiply-high or divide on a 32-bit PowerPC |
 | `cadd`, `csub`, `cmul` | handed over | as in backend B |

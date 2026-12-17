@@ -120,6 +120,13 @@ Definition mov_code_def:
   mov_code ah al bh bl t0 t1 = [mr t0 bh; mr t1 bl; mr ah t0; mr al t1]
 End
 
+(* Sel: t0 is -1 when b is not 0, else 0, as eq_code works it out; then (c && t0) || (d && ~t0), d in ah, al, word by word. *)
+Definition sel_code_def:
+  sel_code ah al bh bl ch cl t0 t1 t2 =
+    [Por t0 bh bl; Psubfic t1 t0 0w; Por t0 t0 t1; sign t0 t0; Pand_ t1 ch t0; Pandc t2 ah t0; Por ah t1 t2; Pand_ t1 cl t0;
+     Pandc t2 al t0; Por al t1 t2]
+End
+
 (* li: the immediate sign-extended to 64 bits. lis then ori for the low word, 0 or -1 for the high one. *)
 Definition li_code_def:
   li_code ah al (k : word32) =
@@ -200,13 +207,15 @@ QED
 
 val run_rws = [fresh_def, keeps_def, pv_def, run_alu_def, alu_upd_def, alu_def, mr_def, li_def, sign_def, rz_def,
   add_code_def, sub_code_def, logic_code_def, borrow_code_def, ltu_code_def, slt_code_def, eq_code_def, shl_code_def, shr_code_def,
-  sra_code_def, sext_code_def, zext32_code_def, mov_code_def, li_code_def, combinTheory.APPLY_UPDATE_THM, listTheory.APPEND];
+  sra_code_def, sext_code_def, zext32_code_def, mov_code_def, li_code_def, sel_code_def, combinTheory.APPLY_UPDATE_THM,
+  listTheory.APPEND];
 
 val ev_ss = std_ss ++ boolSimps.LET_ss;
 val ev_rws = run_rws @ [TypeBase.case_def_of ``:instruction``, TypeBase.one_one_of ``:ppc_reg``, TypeBase.distinct_of ``:ppc_reg``,
   pairTheory.pair_case_thm, optionTheory.option_case_def];
 val code_defs = [add_code_def, sub_code_def, logic_code_def, borrow_code_def, ltu_code_def, slt_code_def, eq_code_def, shl_code_def,
-  shr_code_def, sra_code_def, sext_code_def, zext32_code_def, mov_code_def, li_code_def, mr_def, li_def, sign_def, listTheory.APPEND];
+  shr_code_def, sra_code_def, sext_code_def, zext32_code_def, mov_code_def, li_code_def, sel_code_def, mr_def, li_def, sign_def,
+  listTheory.APPEND];
 
 val (run_nil, run_cons) = CONJ_PAIR run_alu_def;
 
@@ -363,6 +372,14 @@ Proof
   ops_tac
 QED
 
+Theorem sel_ok:
+  fresh ah al [bh; bl; ch; cl] [t0; t1; t2] /\ ah <> cl /\ cl <> ah ==>
+  let g' = run_alu (sel_code ah al bh bl ch cl t0 t1 t2) g in
+  pv g' ah al = (if pv g bh bl <> 0w then pv g ch cl else pv g ah al) /\ keeps [ah; al; t0; t1; t2] g g'
+Proof
+  ops_tac
+QED
+
 (* Every instruction these use is one the model decodes and the step lemmas cover. *)
 Theorem codes_ok:
   EVERY alu_ok (add_code ah al bh bl ch cl t0 t1 t2) /\ EVERY alu_ok (sub_code ah al bh bl ch cl t0 t1 t2) /\
@@ -372,7 +389,8 @@ Theorem codes_ok:
   EVERY alu_ok (shl_code ah al bh bl ch cl t0 t1 t2) /\ EVERY alu_ok (shr_code ah al bh bl ch cl t0 t1 t2) /\
   EVERY alu_ok (sra_code ah al bh bl ch cl t0 t1 t2 t3) /\ EVERY alu_ok (sext_code Pextsb ah al bl t0 t1) /\
   EVERY alu_ok (sext_code Pextsh ah al bl t0 t1) /\ EVERY alu_ok (sext_code (\d s. mr d s) ah al bl t0 t1) /\
-  EVERY alu_ok (zext32_code ah al bl t0) /\ EVERY alu_ok (mov_code ah al bh bl t0 t1) /\ EVERY alu_ok (li_code ah al k)
+  EVERY alu_ok (zext32_code ah al bl t0) /\ EVERY alu_ok (mov_code ah al bh bl t0 t1) /\ EVERY alu_ok (li_code ah al k) /\
+  EVERY alu_ok (sel_code ah al bh bl ch cl t0 t1 t2)
 Proof
   simp (alu_ok_def :: ppcEncTheory.dec_ok_thms :: run_rws)
 QED
