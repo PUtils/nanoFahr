@@ -1,0 +1,5 @@
+INCLUDES = .. ../.. ../../.. ../model $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point \
+           $(HOLDIR)/examples/machine-code/instruction-set-models/common \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/basis/basis-heap
+OPTIONS = QUIT_ON_FAILURE
