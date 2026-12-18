@@ -55,7 +55,21 @@ A reader maps a pc to a source span by taking the last `line` record whose `<ins
 `<type>` is a short tag the adapter renders by: `i8 i16 i32 i64 u8 u16 u32 u64` for integers, `f64`
 for a float, `ptr` for an address, and `@<name>` for a named struct or enum the producer defines
 elsewhere (type detail beyond rendering width is the producer's concern, not the engine's). The
-`<name…>` is the rest of the line, so it may contain spaces. A variable's location holds it only
+`<name…>` is the rest of the line, so it may contain spaces.
+
+**An array** is a `mem` variable whose `<type>` is its element's tag: `<size>` is the whole array in bytes, so the
+count is `<size>` divided by the element's width. **What a variable points at** is told in the same tag, as `ptr`
+joined to an element's tag and a count, with no new tag:
+
+```
+type  = scalar | "ptr" | "ptr:" elem [ "*" count ] | "@" name
+elem  = scalar | "@" name
+count = digits | "?"
+```
+
+`ptr:i64*16` is an address of 16 `i64`s, `ptr:@Point` the address of one `Point`, and `ptr:u8*?` an address of
+`u8`s whose count the producer does not know. The variable's own location holds the address, a word, as for `ptr`.
+A tag is one token with no spaces, at most 63 bytes. A reader that knows only `ptr` takes the part before `:`. A variable's location holds it only
 within `[lo, hi)`; a register or slot reused for another variable appears as a second `var` record
 over a disjoint range.
 
