@@ -54,6 +54,25 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
 - **Assumed:** that a host function does not call the API (it is refused if it does), keeps no pointer to its buffers, and writes no
   more than its output limit.
 
+## What threads have, and do not have
+
+`build/threads/libnfthreads.a` runs instances as threads on separate cores, with channels, shared blocks and hand-over
+(`hol/vm/rt/nf_threads.h`, [simd-and-threads.md](docs/design/simd-and-threads.md#what-is-built)).
+
+- **Proved,** in `hol/threadsScript.sml`, of threads built on `step`: steps of different threads commute (`tstep_commute`), so every
+  schedule that reaches an ending reaches the same one, deadlocks included (`kahn_determinism`). A shared block nobody holds, whose
+  name no thread can still make, is never held again (`unheld_stays_unheld_run`), so the last holder may free it. A handed-over block
+  reads as the Undefined word to its sender (`move_poisons`, `move_reads_undefined`). A thread that does no thread operation steps as
+  the machine does (`tstep_plain`).
+- **Assumed:** that compiled sequential code on disjoint memory runs correctly on separate cores. Neither CakeML nor CompCert has a
+  notion of threads, so no theorem covers it. It is what every C program with threads and no shared data relies on. Each core runs
+  its own copy of the compiled VM, on its own threads' memory, and enters no other copy.
+- **Not proved:** `nf_threads.c`, about 900 lines that do the thread operations as `op_eff` says: channels, counts, the refcount
+  of a shared block, and which thread runs next. `tests/threads.py` checks it, as `hol/vm/README.md` says: the same ending under eight
+  schedules for 400 random systems, and the expected results for ten directed ones. The C API's gaps above apply to it too.
+- **Hosts.** Each thread's host answers from that thread's own world, split from its parent's. A host that shares state between
+  threads is a channel `kahn_determinism` does not cover, as for `non_interference`.
+
 ## What a web page has, and does not have
 
 CakeML has no WebAssembly backend, so a web page cannot run the proved runner. `make web` builds `build/web/nfweb.wasm` from

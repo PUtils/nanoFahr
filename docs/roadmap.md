@@ -57,7 +57,8 @@ slower than C on the four benchmarks; `vm_run`, which it replaced, took 45 to 49
       to 200x faster than `vm_run`, measured on code translated by hand
 - [ ] A proved validator for shipped native Fahr code, outside ENOUGH!, so it needs no compiler on the user's
       machine and no trust in who built it. Research-level, one architecture first
-- [ ] [SIMD, as a module, and threads as instances with messages](design/simd-and-threads.md). Proposed, not built
+- [ ] [SIMD, as a module, and threads as instances with messages](design/simd-and-threads.md). Threads,
+      levels 1 to 3, built and proved in `hol/threadsScript.sml`; SIMD proposed, not built
 
 ### Costs
 
