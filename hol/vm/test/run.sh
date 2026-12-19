@@ -1,9 +1,9 @@
 #!/bin/sh
 # Builds the Pancake VM, the runner and the C API with cake, and tests each against the HOL4 reference, machineScript.sml and
 # fileScript.sml translated to CakeML (hol/ref), which hol/ref/oracle.py checks against the retired Rocq and C oracles' recorded answers
-# (tests/golden.py): the conformance vectors, whole files, and tests/system.py for several instances. Then the runner as compiled in
-# the logic, the bytes nfrun_compiled_correct is about, when hol/vm/compiled has been built: on whole files, and as nfrun, with nfas,
-# on tests/asm.py. From the repository root: CAKE=path/to/cake-arm8-64 hol/vm/test/run.sh
+# (tests/golden.py): the conformance vectors, whole files, and tests/system.py for several instances; and the threads runtime, on
+# tests/threads.py. Then the runner as compiled in the logic, the bytes nfrun_compiled_correct is about, when hol/vm/compiled has
+# been built: on whole files, and as nfrun, with nfas, on tests/asm.py. From the repository root: CAKE=path/to/cake-arm8-64 hol/vm/test/run.sh
 set -e
 : "${CAKE:?set CAKE to the directory holding cake and basis_ffi.c}"
 T=hol/vm/test
@@ -40,6 +40,8 @@ python3 tests/system.py --ref $R/nf_ref --vm $T/systest
 $B/api_test
 python3 $T/compare.py --ref $R/nf_ref --vm $B/api_vectors
 python3 tests/system.py --ref $R/nf_ref --vm $B/api_sys_vectors
+hol/vm/test/threads_build.sh
+python3 tests/threads.py --bin build/threads/threads_harness
 if [ -f hol/vm/compiled/nfrun_compiled.S ]; then
   cc -O2 -o $T/nfrunlogic hol/vm/compiled/nfrun_compiled.S $T/nfrun_ffi.c "$CAKE/basis_ffi.c" -lm
   python3 $T/files.py --ref $R/file_ref --vm $T/nfrunlogic --count 6000

@@ -1,0 +1,23 @@
+// The entry points rt/nf_threads.c calls, one compiled copy per core. vm.pnk's vm_step, and fast.pnk's vm_prep and vm_fast, as in
+// api.pnk. vm_prep is called once, when a thread is made: the code never changes after that, and vm_fast writes nothing outside the
+// control block, registers, memory and scratch buffers (vm_run's frame), so the table stays what tbl asks for call_vm_fast.
+
+fun main() {
+  @nfbase(0, 0, @base, 0);
+  return 0;
+}
+
+export fun nft_pk_step(1 k) {
+  var 1 z = vm_step(k);
+  return 0;
+}
+
+export fun nft_pk_prep(1 k, 1 pt) {
+  var 1 z = vm_prep(k, pt);
+  return 0;
+}
+
+export fun nft_pk_fast(1 k, 1 pt) {
+  var 1 s = vm_fast(k, pt);
+  return 0;
+}
