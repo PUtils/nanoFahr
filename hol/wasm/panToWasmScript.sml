@@ -164,8 +164,8 @@ Definition compile_prog_def:
      | (SOME is, SOME (body, n1)) =>
          SOME ([Block BlkNil [Loop BlkNil (is ++ [Numeric (N_eqz W64); BrIf 1w] ++ body ++ [Br 0w])]], n1)
      | _ => NONE) ∧
-  (compile_prog c (SOME (b, k)) n Break = SOME ([Br (n2w b)], n)) ∧
-  (compile_prog c (SOME (b, k)) n Continue = SOME ([Br (n2w k)], n)) ∧
+  (compile_prog c (SOME (b, k)) n Break = if b < dimword (:32) then SOME ([Br (n2w b)], n) else NONE) ∧
+  (compile_prog c (SOME (b, k)) n Continue = if k < dimword (:32) then SOME ([Br (n2w k)], n) else NONE) ∧
   (compile_prog c l n (Return e) =
      case compile_exp c e of
      | SOME is => SOME (is ++ [Return], n)
@@ -195,4 +195,14 @@ Definition compile_prog_def:
                ip2 ++ to_addr c.base ++ il2 ++ [Numeric (N_convert WrapI64)] ++ [Call (n2w fi)], n)
      | _ => NONE) ∧
   (compile_prog c l n _ = NONE)
+End
+
+(* A function of words that returns a word. Its parameters are its first locals, in order; its type is the module's type number
+   LENGTH ps, that many i64 to one i64. Pancake's functions end with a return, so the end of the body is never reached. *)
+Definition compile_func_def:
+  compile_func c ps body =
+    case compile_prog (c with vars := FEMPTY |++ ZIP (ps, GENLIST I (LENGTH ps))) NONE (LENGTH ps) body of
+    | SOME (is, n) => SOME <| ftype := n2w (LENGTH ps); locals := REPLICATE (n - LENGTH ps) (Tnum Int W64);
+                              body := is ++ [Unreachable] |>
+    | NONE => NONE
 End
