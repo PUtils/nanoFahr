@@ -1,7 +1,8 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly</h1>
 
-**Status: 2026-12-03. A tested, unproved route is built: `web/`, used by microFahr's `mfc --target web`. The proved route chosen is
-(d), below, and it is in progress in `hol/wasm`: the compiler is proved, and so is the runner compiled by it, as a module in the logic. Its bytes are not written yet, so no page runs proved code.**
+**Status: 2026-12-06. The proved route chosen, (d), below, is built in `hol/wasm`: the runner is compiled to a `.wasm` file, and
+the file's bytes are proved to do what the native runner does. microFahr's `mfc --target web` uses it. The tested route, (a),
+`web/`, stays as `mfc --web c`.**
 
 The proved runner is Arm64 code, and CakeML has no WebAssembly backend, so nothing proved runs in a web page. This page records what
 was measured, the routes to a page, what each costs, and which is recommended for a proved one. [TRUST.md](../../TRUST.md#what-a-web-page-has-and-does-not-have)
@@ -86,9 +87,24 @@ take a clock tick for a call and for each pass of a loop, Pancake's `While` befo
 
 It is built in [hol/wasm](../../hol/wasm/README.md): CakeML's WebAssembly semantics from its `wasm` branch, with imported
 functions added as Pancake's `ExtCall`, and `pan_to_wasm`, proved correct by `compile_prog_correct`. The semantics agrees with
-node's engine on random programs, by `hol/wasm/test`. The runner is compiled by it in the logic, and `nfrun_wasm_correct` is
-`main_correct` for the resulting module. Left to do, in order: the module's binary encoding, and the page loading it in place of
-`web/`'s. What stays trusted is the semantics, as WebAssembly's, and the browser's engine, as the CPU is on Arm64.
+node's engine on random programs, by `hol/wasm/test`. The runner is compiled by it in the logic, and `nfrun_file_correct` is
+`main_correct` for the bytes of the resulting file, 16 KB, read by a decoder of the binary format. Under node the file gives the
+HOL4 reference's answer on 12,037 whole files. What stays trusted is the semantics and the decoder, as WebAssembly's, and the
+browser's engine, as the CPU is on Arm64.
+
+It is faster than the C VM, since it runs the prepared interpreter. Seconds under node 22, the best of 3 on an Apple M1 Pro with
+other work running, the two in turn in one process:
+
+| `bench/programs` | Proved module | C VM, `web/` |
+|---|---|---|
+| sieve | 1.16 | 2.33 |
+| matmul | 1.42 | 2.45 |
+| fib | 1.84 | 2.97 |
+| hash | 1.00 | 2.71 |
+
+microFahr's `mfc --target web` loads it, with `--web worker`, the default, or `--web jspi`, for how a page runs a call that has to
+wait for the screen: in a web worker, which needs the page to be cross-origin isolated, or through JavaScript Promise Integration,
+where a browser has it. `--web c` keeps the C runner of (a). A proved page never falls back to the C one.
 
 ## Recommendation
 

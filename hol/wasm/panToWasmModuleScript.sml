@@ -1,6 +1,6 @@
 (* A whole program compiled by pan_to_wasm, as a WebAssembly module, and the state the module starts in. Its memory is nb bytes, all 0 as
-   WebAssembly starts it, and is all of Pancake's: base is 0 and top is nb. Its imports are the program's host calls, its types are 0, 1,
-   ... words to a word, and its functions are the program's in order. module_call: calling a function of it does what the Pancake does. *)
+   WebAssembly starts it, and is all of Pancake's: base is 0 and top is nb. Its imports are the program's host calls, its types start with
+   0, 1, ... words to a word, and its functions are the program's in order. module_call: calling a function of it does what the Pancake does. *)
 Theory panToWasmModule
 Ancestors
   panSem panLang panToWasm panToWasmProof panToWasmMem panToWasmStmt wasmSem wasmLang wasm_sem_common ffi finite_map byte alignment
@@ -28,8 +28,8 @@ Definition word_type_def:
 End
 
 Definition wasm_start_def:
-  wasm_start imports funcs nt nb ck (ffi : 'ffi ffi_state) =
-    <| clock := ck; stack := []; locals := []; globals := []; memory := REPLICATE nb 0w; types := GENLIST word_type nt;
+  wasm_start imports types funcs nb ck (ffi : 'ffi ffi_state) =
+    <| clock := ck; stack := []; locals := []; globals := []; memory := REPLICATE nb 0w; types := types;
        funcs := funcs; func_table := []; imports := imports; ffi := ffi |> : 'ffi wasmSem$state
 End
 
@@ -83,7 +83,7 @@ Theorem module_code_rel:
   compile_module imports fs nb = SOME funcs ∧ ALL_DISTINCT (MAP FST fs) ∧ LENGTH imports + LENGTH fs < dimword (:32) ∧
   EVERY (λ(f,ps,body,sh). LENGTH ps < nt) fs ∧ EVERY (λf. nt + LENGTH f.locals < dimword (:32)) funcs ∧
   (∀f e. ALOOKUP fs f = SOME e ⇒ FLOOKUP (s : (64, 'ffi) panSem$state).code f = SOME e) ∧
-  t.imports = imports ∧ t.funcs = funcs ∧ t.types = GENLIST word_type nt ⇒
+  t.imports = imports ∧ t.funcs = funcs ∧ (∀k. k < nt ⇒ oEL k t.types = SOME (word_type k)) ⇒
   code_rel (module_ctxt imports (MAP FST fs) nb) s t
 Proof
   strip_tac \\ rw [code_rel_def]
@@ -121,17 +121,18 @@ QED
 Theorem module_call:
   compile_module imports fs nb = SOME funcs ∧ ALL_DISTINCT (MAP FST fs) ∧ LENGTH imports + LENGTH fs < dimword (:32) ∧
   EVERY (λ(f,ps,body,sh). LENGTH ps < nt) fs ∧ EVERY (λf. nt + LENGTH f.locals < dimword (:32)) funcs ∧
+  (∀k. k < nt ⇒ oEL k types = SOME (word_type k)) ∧
   (∀f e. ALOOKUP fs f = SOME e ⇒ FLOOKUP (s : (64, 'ffi) panSem$state).code f = SOME e) ∧
   nb < dimword (:32) ∧ nb MOD 8 = 0 ∧ pan_start s nb ∧ s.clock < ck ∧
   i < LENGTH fs ∧ EL i fs = (main, [], body, One) ∧
   evaluate (body, s) = (res, s1) ∧ (res = SOME (Return v) ∨ res = SOME (FinalFFI fe)) ⇒
-  ∃r t1. exec (Call (n2w (LENGTH imports + i))) (wasm_start imports funcs nt nb ck s.ffi) = (r, t1) ∧ t1.ffi = s1.ffi ∧
+  ∃r t1. exec (Call (n2w (LENGTH imports + i))) (wasm_start imports types funcs nb ck s.ffi) = (r, t1) ∧ t1.ffi = s1.ffi ∧
          (res = SOME (Return v) ⇒ ∃w. v = ValWord w ∧ r = RNormal ∧ t1.stack = [I64 w]) ∧
          (res = SOME (FinalFFI fe) ⇒ r = RFinal fe)
 Proof
   strip_tac
   \\ (qabbrev_tac ‘c = module_ctxt imports (MAP FST fs) nb’
-  \\ qabbrev_tac ‘t = wasm_start imports funcs nt nb ck s.ffi’
+  \\ qabbrev_tac ‘t = wasm_start imports types funcs nb ck s.ffi’
   \\ qabbrev_tac ‘s0 = s with clock := SUC s.clock’
   \\ ‘code_rel c s0 t’ by
        (qunabbrev_tac ‘c’ \\ mp_tac (Q.INST [‘s’ |-> ‘s0’] module_code_rel) \\ impl_tac \\ simp []

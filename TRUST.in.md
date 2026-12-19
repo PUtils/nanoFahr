@@ -51,19 +51,31 @@ These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-comp
 
 ## What a web page has, and does not have
 
-CakeML has no WebAssembly backend, so a web page cannot run the proved runner. `make web` builds `build/web/nfweb.wasm` from
-`web/`: the C VM of the retired Rocq version, `web/nf_vm.c`, unchanged from the tag `rocq-c-final`, with `web/nfweb.c`, `nfrun.pnk`'s
-`main` written again in C, and the parse in `tools/nf_file.c`. [webassembly.md](docs/design/webassembly.md) gives the routes to a
-proved one and which is recommended.
+A web page can run the proved runner. `hol/wasm` compiles `nfrun.pnk`, with the VM and the prepared interpreter, to WebAssembly in
+the logic, with `pan_to_wasm`, and writes the result as `hol/wasm/runner/nfrun.wasm`, 16 KB. microFahr's `mfc --target web` uses
+it, in a web worker by default or through JavaScript Promise Integration. [webassembly.md](docs/design/webassembly.md) says how it
+was built.
 
-- **Proved:** nothing about the code that runs. VST once proved `nf_step` against the Rocq model, at `rocq-c-final`, and that model and
-  proof are retired; none of the theorems above is about this C, its compiled WebAssembly, or the page.
-- **Tested:** `web/test/run.sh` runs the 20,571 conformance vectors through `nf_vm.c` natively, and compiled to WebAssembly under node,
-  whose engine is Chrome's, against the HOL4 reference and against the proved Pancake VM; and 12,037 whole files through `nfweb.c`
-  natively, and through `build/web/nfweb.wasm` itself under node, against the HOL4 reference. Every answer agreed.
-- **Trusted:** the C, clang's compile of it to WebAssembly, and the browser's WebAssembly engine. The page's script, the host, is
-  trusted as `nfrt.c` is. The browser's own sandbox is around all of it, so a bug in the VM reaches at most what the page can reach.
+- **Proved:** `nfrun_file_correct`, in `hol/wasm/runner/nfrunWasmScript.sml`: the bytes of `nfrun.wasm`, for every size of memory
+  from 0 to 65,535 pages and with any custom sections after them, decode to a module whose exported `main` does what `main_correct`
+  says of `nfrun.pnk`. So `nfrun_out_safe` holds of a page's runner as of the native one. It rests on `compile_prog_correct`,
+  `pan_to_wasm`'s theorem, and on the same hypotheses about the host as `nfrun_compiled_correct`.
+- **Tested:** `hol/wasm/test/semantics.py` runs the WebAssembly semantics and node's engine, which is Chrome's, on 6,000 random
+  programs, and they agree; `hol/wasm/test/run.sh` runs `nfrun.wasm` under node on 12,037 whole files, against the HOL4 reference,
+  and every answer agrees. microFahr's `tests/web.py` runs pages of each mode in Chrome.
+- **Trusted:** that `hol/wasm`'s semantics, from CakeML's `wasm` branch with the corrections its README lists, is WebAssembly's on
+  the instructions the runner uses; that `dec_module` reads the binary format as a browser does; and the browser's engine. The
+  page's script, the host, is trusted as `nfrt.c` is. The browser's own sandbox is around all of it.
 
+`make web` still builds `build/web/nfweb.wasm` from `web/`: the C VM of the retired Rocq version, `web/nf_vm.c`, with
+`web/nfweb.c`, `nfrun.pnk`'s `main` written again in C. A page built with `mfc --web c` runs it.
+
+- **Proved:** nothing about that code. VST once proved `nf_step` against the Rocq model, at `rocq-c-final`, and that model and proof
+  are retired.
+- **Tested:** `web/test/run.sh` runs the 20,571 conformance vectors through `nf_vm.c` natively, and compiled to WebAssembly under
+  node, against the HOL4 reference and against the proved Pancake VM; and 12,037 whole files through `nfweb.c` natively, and through
+  `build/web/nfweb.wasm` itself under node, against the HOL4 reference. Every answer agreed.
+- **Trusted:** the C, clang's compile of it to WebAssembly, and the browser's WebAssembly engine.
 
 | Component | Why it matters |
 |---|---|
@@ -72,7 +84,8 @@ proved one and which is recommended.
 | CakeML's assembly printer and start-up code (`export_arm8`) | They turn the bytes into `nfrun_compiled.S`, as in all of CakeML |
 | The system assembler and linker | They turn the assembly into a binary |
 | `hol/vm/rt/nfrt.c`, `nf_vm.c` and your host functions | The C side, as above |
-| `web/`, clang's WebAssembly backend and the browser | Everything a web page runs, as above. Tested, not proved |
+| `hol/wasm`'s WebAssembly semantics and decoder, and the browser's engine | What a proved web page runs on, as above. Tested against Chrome's engine |
+| `web/`, clang's WebAssembly backend | A page built with `mfc --web c`. Tested, not proved |
 | The CPU and OS | Below the line this project draws |
 
 ## Evidence, not proof

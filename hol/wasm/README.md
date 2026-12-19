@@ -1,10 +1,10 @@
 <h1><img src="../../docs/logo/nanofahr-mark.svg" alt="" height="32"> WebAssembly, in HOL4</h1>
 
-**In progress. Proved: `compile_prog_correct`, that code `pan_to_wasm` compiles runs as its Pancake does, and `nfrun_wasm_correct`, that the
-runner it compiles does what `main_correct` says of `nfrun.pnk`.
-Not done: the module's bytes, and the page. No page runs code this is about.** The aim, as
-[webassembly.md](../../docs/design/webassembly.md) says: compile the Pancake the runner is written in to WebAssembly, and prove the
-result runs as the Pancake does, so a web page runs the proved runner and not the tested C in `web/`.
+**Built. Proved: `compile_prog_correct`, that code `pan_to_wasm` compiles runs as its Pancake does; and `nfrun_file_correct`, that
+the bytes of `runner/nfrun.wasm` decode to a module that does what `main_correct` says of `nfrun.pnk`. microFahr's `mfc --target
+web` runs it in a page.** The aim, as [webassembly.md](../../docs/design/webassembly.md) says, was to compile the Pancake the
+runner is written in to WebAssembly, and prove the result runs as the Pancake does, so a web page runs the proved runner and not
+the tested C in `web/`.
 
 | File | What it is |
 |---|---|
@@ -13,10 +13,11 @@ result runs as the Pancake does, so a web page runs the proved runner and not th
 | `panToWasmProofScript.sml` | Expressions: `compile_exp_correct`, the code for an expression pushes the word Pancake's `eval` gives |
 | `panToWasmMemScript.sml` | Memory: Pancake's words and WebAssembly's bytes stay the same memory through stores and host calls |
 | `panToWasmStmtScript.sml` | Statements: `compile_prog_correct`. Where Pancake's `evaluate` ends without an error and without running out of clock, the compiled code ends the same way, with the same memory, variables and host state, and at least as much clock left |
+| `wasmDecodeScript.sml` | The binary format, as a decoder: the module that a file's bytes are, and the state an instance of it starts in |
 | `panToWasmModuleScript.sml` | A whole program as a module: its functions, its imports, and its starting state, whose memory is all 0. `module_call`: calling a function of the module does what the Pancake does |
 | `panToWasmChecksScript.sml` | Fails the build if any theorem here rests on a cheat, an oracle or an axiom |
-| `runner/` | The runner's module. `nfrunWasmCodeScript.sml` compiles `nfrun.pnk`, the VM, the f64 module and the prepared interpreter, 48 functions, by evaluation. `nfrunWasmScript.sml` proves `nfrun_wasm_correct` |
-| `test/` | The semantics run against node's engine on random programs: `test/semantics.py` |
+| `runner/` | The runner's module. `nfrunWasmCodeScript.sml` compiles `nfrun.pnk`, the VM, the f64 module and the prepared interpreter, 48 functions, by evaluation. `nfrunWasmBytesScript.sml` writes its bytes and proves what they decode to. `nfrunWasmScript.sml` proves `nfrun_wasm_correct` and `nfrun_file_correct` |
+| `test/` | The semantics run against node's engine on random programs: `test/semantics.py`. The module run by node on whole files: `test/run.sh` |
 
 `compile_prog_correct` starts from related states: `glob` (memory, host and code match, Pancake's addresses in memory are
 multiples of 8, and WebAssembly's memory is under 4 GiB) and `locs` (every variable is a word, in a local of its own).
@@ -26,8 +27,16 @@ multiples of 8, and WebAssembly's memory is under 4 GiB) and `locs` (every varia
 function 10, called, it calls `done` with the outcome `nfrun_out` gives for the file, then returns 0 or ends as the host ends it.
 So the same `nfrun_out_safe` holds of it as of the native runner. It assumes what `nfrun_compiled_correct` assumes of the host,
 that the file and what it asks for fit in the memory, and that the memory is under 4 GiB. The clock it asks for is finite, since a
-program's fuel is, and an engine has none. `nw` is a constant in the code, as `TopAddr` is compiled to it, so a module is for one
-size of memory. The theorem is about the module as a term in the logic: it has no binary encoding yet, so no engine has run it.
+program's fuel is, and an engine has none.
+
+**The file.** `nfrun_file_correct` says the same of the bytes of a `.wasm` file: `dec_module` decodes them to the module, for
+every size of memory from 0 to 65,535 pages of 64 KiB, and with any custom sections after them, such as the one that holds a
+program. The size is in the bytes in three places of a fixed length, twice as the memory's size and once as the address `TopAddr`
+is compiled to, and `runner/nfrun_wasm.h` says where, so a file for another size is this one with those bytes changed.
+`runner/nfrun.wasm`, for one page, is 16,478 bytes. What writes the bytes is not trusted, since the theorem is about what it
+wrote. What is trusted is that `dec_module` reads the format as a browser does, and that the bytes in the file are the ones in the
+theorem. `test/run.sh` runs the module under node, with the size set for each file, on 12,037 whole files, and every answer is the
+HOL4 reference's.
 
 **Changes to the semantics.** The original has no imported functions. Here a function index below the number of imports is a host
 call with Pancake's `ExtCall` behaviour: four i32 arguments, two byte arrays read from memory, `call_FFI`, the second array written

@@ -2,7 +2,7 @@
    of words of memory the module has: it is in the code, as what TopAddr is compiled to. *)
 Theory nfrunWasmCode
 Ancestors
-  panSem panLang panToWasm panToWasmModule wasmLang vmProg vmFloatProg fastProg nfrunProg
+  panSem panLang panToWasm panToWasmModule wasmLang wasmDecode vmProg vmFloatProg fastProg nfrunProg
 Libs
   preamble wordsLib
 
@@ -75,7 +75,19 @@ Proof
   rewrite_tac code_defs \\ EVAL_TAC
 QED
 
+(* The module's types: 0 to 7 words to a word, then the host calls': two arrays, each a pointer and a length. *)
+Definition nfrun_types_def:
+  nfrun_types = GENLIST word_type 8 ++ [host_type]
+End
+
+Theorem nfrun_types_words:
+  k < 8 ⇒ oEL k nfrun_types = SOME (word_type k)
+Proof
+  strip_tac \\ ‘k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3 ∨ k = 4 ∨ k = 5 ∨ k = 6 ∨ k = 7’ by decide_tac
+  \\ simp [nfrun_types_def, oEL_THM]
+QED
+
 (* The module when a page has instantiated it: nw words of memory, all 0. *)
 Definition nfrun_start_def:
-  nfrun_start nw ck (ffi : 'ffi ffi_state) = wasm_start nfrun_imports (nfrun_wasm (8 * nw)) 8 (8 * nw) ck ffi
+  nfrun_start nw ck (ffi : 'ffi ffi_state) = wasm_start nfrun_imports nfrun_types (nfrun_wasm (8 * nw)) (8 * nw) ck ffi
 End
