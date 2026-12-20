@@ -74,9 +74,18 @@ them is touched. That leaves 27:
 - Loads and stores: as RV32, the address and its bounds check in scratch registers, then the byte sequence above.
 - Branches: `bne`/`beq` with a `nop` in the delay slot; `jr` through the jump table with `jr t` and a `nop`.
 
-`cadd`, `csub`, `cmul`, host calls, floats and every stop hand over, as on RV32: there is no interpreter on the board, so a hand-over
-writes the status, the pc and the registers to the control block and returns. Floats are refused for MIPS64 until they have a route
-(the model has COP1, which a later step can use).
+**What runs natively, and the hand-over.** A block runs its instruction natively when `nat_ok` takes it: `li`, `mov`, `ext`,
+the alu operations above, `sel`, loads and stores whose bounds check passes, `jmp`, `bnz`, `jal`, and `jr` to a pc of the code.
+`nat_ok` is a whitelist that ends in `_ => F`, so anything else hands over: division, `cadd`, `csub`, `cmul`, floats, host calls,
+halts, an access out of bounds, a `jr` out of the code, a block whose fuel check fails, and any instruction added to the machine
+later. A hand-over is one step of the C runtime's `vm_step`, as on PowerPC: the block puts its pc in a scratch register and jumps
+to the shared code, which writes the pc, the fuel and r0 to r15 to the control block, calls `vm_step` with the control block, then
+reloads them, leaves if the status is not running, and otherwise jumps to the block of the new pc through the table. Because the
+whitelist names only what is native, a new instruction needs no case of its own here. The run theorem assumes `vm_call_ok`: that
+such a call runs one machine step on the control block under n64.
+
+The driver's parse keeps `allow_modules := 1w`, so a program that asks for a module the backend has not been checked against is
+refused before translation.
 
 ## Layers
 
