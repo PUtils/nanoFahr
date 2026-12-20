@@ -90,7 +90,7 @@ Definition nz_def:
     | _ => F
 End
 
-Theorem ex_fields[local]:
+Theorem ex_fields:
   ex i s = SOME s' ==>
   s'.MEM = s.MEM /\ s'.PC = s.PC + 4w /\ s'.BranchDelay = s.BranchDelay /\ s'.BranchTo = s.BranchTo /\
   s'.CP0.Config = s.CP0.Config /\ s'.CP0.Status = s.CP0.Status /\ s'.exception = s.exception /\
