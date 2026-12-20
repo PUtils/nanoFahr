@@ -49,6 +49,24 @@ Definition set_mem_def:
   set_mem s m = tick s with <| MEM := m; LLbit := NONE |>
 End
 
+(* The eight bytes at a, most significant first, as ld reads them; and memory with v written there, as sd writes it. *)
+Definition rd64_def:
+  rd64 (m : word64 -> word8) a : word64 =
+    m a @@ ((m (a + 1w) @@ ((m (a + 2w) @@ ((m (a + 3w) @@ ((m (a + 4w) @@ ((m (a + 5w) @@
+      ((m (a + 6w) @@ m (a + 7w)) : 16 word)) : 24 word)) : 32 word)) : 40 word)) : 48 word)) : 56 word)
+End
+
+Definition wr64_def:
+  wr64 (m : word64 -> word8) a (v : word64) =
+    (a + 7w =+ (7 >< 0) v) ((a + 6w =+ (15 >< 8) v) ((a + 5w =+ (23 >< 16) v) ((a + 4w =+ (31 >< 24) v)
+    ((a + 3w =+ (39 >< 32) v) ((a + 2w =+ (47 >< 40) v) ((a + 1w =+ (55 >< 48) v) ((a =+ (63 >< 56) v) m)))))))
+End
+
+(* The four bytes at a, as lwu reads them. *)
+Definition rd32_def:
+  rd32 (m : word64 -> word8) a : word32 = m a @@ ((m (a + 1w) @@ ((m (a + 2w) @@ m (a + 3w)) : 16 word)) : 24 word)
+End
+
 Definition enc_def:
   enc i = Encode i
 End
@@ -333,6 +351,30 @@ Theorem sb_step:
   NextStateMIPS s = SOME (set_mem s ((sw2sw imm + s.gpr rs =+ (7 >< 0) (s.gpr rt)) s.MEM))
 Proof
   step_tac "SB" ``Store (SB (rs, rt, imm))``
+QED
+
+Theorem ld_step:
+  m64_ok s /\ word_at s.MEM s.PC (enc (Load (LD (rs, rt, imm)))) /\ rs <> 0w /\ rt <> 0w /\
+  aligned 3 (sw2sw imm + s.gpr rs) ==>
+  NextStateMIPS s = SOME (set_ld s rt (rd64 s.MEM (sw2sw imm + s.gpr rs)))
+Proof
+  step_tac "LD" ``Load (LD (rs, rt, imm))`` >> simp [rd64_def]
+QED
+
+Theorem lwu_step:
+  m64_ok s /\ word_at s.MEM s.PC (enc (Load (LWU (rs, rt, imm)))) /\ rs <> 0w /\ rt <> 0w /\
+  aligned 2 (sw2sw imm + s.gpr rs) ==>
+  NextStateMIPS s = SOME (set_ld s rt (w2w (rd32 s.MEM (sw2sw imm + s.gpr rs))))
+Proof
+  step_tac "LWU" ``Load (LWU (rs, rt, imm))`` >> simp [rd32_def]
+QED
+
+Theorem sd_step:
+  m64_ok s /\ word_at s.MEM s.PC (enc (Store (SD (rs, rt, imm)))) /\ rs <> 0w /\ rt <> 0w /\
+  aligned 3 (sw2sw imm + s.gpr rs) ==>
+  NextStateMIPS s = SOME (set_mem s (wr64 s.MEM (sw2sw imm + s.gpr rs) (s.gpr rt)))
+Proof
+  step_tac "SD" ``Store (SD (rs, rt, imm))`` >> simp [wr64_def]
 QED
 
 (* ---- Branches: the branch, then the nop in its delay slot ---- *)
