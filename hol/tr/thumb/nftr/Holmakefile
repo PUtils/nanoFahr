@@ -1,0 +1,5 @@
+L3 = $(HOLDIR)/examples/l3-machine-code
+INCLUDES = .. ../.. ../../.. $(L3)/common $(L3)/m0/model $(L3)/m0/step $(HOLDIR)/src/integer \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/basis/basis-heap
+OPTIONS = QUIT_ON_FAILURE
