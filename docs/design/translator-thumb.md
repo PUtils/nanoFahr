@@ -118,6 +118,7 @@ Each NTL operation has a fixed lowering, as in backend B. Every one starts with 
 | `cadd`, `csub` | branch-free, 33 instructions: the sum, whether x or y is 2^63 (the test of `eq`, kept in r12) and the overflow bit, then a mask from them that gives 2^63 |
 | `cmul` | branch-free, inline, 200 instructions: `mulhu`, then the high half corrected for signed operands (minus y when x < 0, minus x when y < 0); whether it is the sign extension of the low product goes to r12, then `mul`, then a mask that gives 2^63 on overflow or when x or y is 2^63 |
 | `NExt` | `sxtb`, `sxth`, then `asrs r1, r0, #31`; `movs r1, #0` for `zext32` |
+| `sel` | branch-free: `orrs` of the condition's two words, `rsbs` (the carry set exactly when they are 0) and `sbcs r2, r2` give all ones when the condition holds and 0 when not; each word of the result is d ^ ((c ^ d) & r2) |
 | `NCheck`, `NLoad`, `NStore` | the check is branch-free: the base register's two words, the offset as a constant, then 15 instructions: the 64-bit sum of the base register and the offset, the carry of adding the width, and a compare against r10, gathered into one word that `rsbs` turns into the carry, set exactly when the access is in bounds. The access computes r4 = r8 + the low word of the base + the offset, then goes byte by byte (`ldrb`/`strb`, offsets 0 to 7 from r4): ARMv6-M faults on an unaligned `ldr` or `ldrh`, and a VM address can be any address |
 | `NZero`, divisions | the zero test inline, the division a helper (shift and subtract, 64 rounds) |
 | `XGoto`, `XBranch` | `b`, `bne`/`beq` within ±256 bytes, `b` within ±2 KB, else `bl` used as a long jump |
@@ -172,7 +173,7 @@ state:
 | `a64Lower` | `thumbLower`, `thumbArith`, `thumbCmp`, `thumbShift`, `thumbMul`, `thumbChecked`, `thumbCmul`, `thumbAlu` | where the VM's state lives (`thumb_regs`), the code of each integer operation, and its lemma |
 | `a64Data`, `a64Check`, `a64Ops` | `thumbData`, `thumbJump`, `thumbOps` | constants, memory and checks; `jr`; divisions |
 | `a64Ins`, `a64Block` | `thumbExit`, `thumbBlock` | far jumps, the hand-over and the fuel charge; one lemma for every operation, and blocks |
-| `a64Emit`, `a64Run` | `thumbEmit`, `thumbRun` | the bytes, and the run theorem |
+| `a64Emit`, `a64Run` | `thumbRun`, `thumbStack`, `thumbCall`, `thumbEmit` | runs of blocks, the shared code and the call, the bytes |
 | `nftr/` | `nftr/` | the program that writes the code out, proved |
 
 The first step, proved, is the integer operations: `mov`, the extensions and every `NAlu` operation.
@@ -204,7 +205,7 @@ a load or a store first tests its bounds, and a `bcc` takes a failed test to the
 changed. `trel` is the relation: the register file at r7, `mem_ok`, the fuel in r9:r6. `tsafe` keeps the code and the 512 bytes
 after it apart from the register file and the instance's memory, so a store never writes code. `block_correct`: from a block's
 start with `trel`, the block either runs one VM step and arrives at the next pc's block with `trel` again, or reaches the exit with
-the pc in r0 and the VM's state as it was. `li`, `mov`, the extensions, every `NAlu` operation, loads, stores, `jmp`, `bnz` and `jal`
+the pc in r0 and the VM's state as it was. `li`, `mov`, the extensions, every `NAlu` operation, loads, stores, `jmp`, `bnz` `jal` and `sel`
 run natively (`bnz` tests the register for zero into the carry and a `bcs` picks one of two far jumps). `jr` is the test and the
 charge of a load's block, then the index again into r0 and the jump into the table, whose distance is loaded by the long form so
 that the block's length does not depend on where the table is; `jr_tab` says the table holds every block's distance and is apart
@@ -216,6 +217,21 @@ The sixth, proved, is runs of blocks (`thumbRun`). `blen` is a block's length, w
 `base + 2 * loc pc`, each apart from the register file and the instance's memory, and the table. `blocks_run`: from the start of any
 pc's block with `trel`, the blocks run, each one VM step, until one reaches the exit with the pc in r0 and the VM's state as it
 is after those steps; every block costs one unit of fuel, so the run ends.
+
+The seventh, proved, is the shared code and the call (`thumbStack`, `thumbCall`). The code starts with 54 halfwords that every
+program shares: the entry pushes r4 to r7 and lr, then r8 to r11 through the low registers; the loads put the control block's
+fuel, memory base and size in r6, r8, r9 and r10 and point r7 at the register file; the dispatch tests the pc against `code_len`
+and jumps through the table; the exit stores the pc and the fuel back; the leave pops everything and returns. A halfword of padding
+puts the table, at halfword 54, on a word. `kcb` says what the control block at k holds for a VM state, and `call_lay` where the
+code, the control block, the instance's memory and the 36 bytes of stack are, apart from each other. `thumb_call_correct`: called
+by AAPCS with k in r0, the code runs the VM some number of steps, as `run` does, and returns to lr with the stack pointer, lr and
+r4 to r11 as they were and the control block holding the VM's state after those steps; it writes only the register file, the
+instance's memory, the control block's first 16 bytes and the 36 bytes below the stack pointer.
+
+The eighth, proved, is the bytes (`thumbEmit`). `thumb_bytes p` is the shared code, the table (one 8-byte entry per pc, each the
+distance to its block) and the blocks, little-endian; `tloc` puts each block after the ones before it. `thumb_lay`: the bytes at
+`base`, with the code and 512 bytes after it apart from the control block, the instance's memory and the stack (`img_ok`), give
+`call_lay`, so `thumb_call_correct` applies to them.
 
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 
