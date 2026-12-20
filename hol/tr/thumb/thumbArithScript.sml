@@ -11,6 +11,17 @@ Proof
   op_tac [``a : num``, ``b : num``]
 QED
 
+Theorem sel_correct:
+  a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\
+  op_pre s ts (ld2 b 0w 1w ++ [TOrrs 0w 1w; TRsbs 2w 0w; TSbcs 2w 2w] ++ ld2 c 0w 1w ++ ld2 d 3w 4w ++
+               [TEors 0w 3w; TAnds 0w 2w; TEors 0w 3w; TEors 1w 4w; TAnds 1w 2w; TEors 1w 4w] ++ st2 a) ==>
+  op_post s a (if s.regs b <> 0w then s.regs c else s.regs d) ts
+    (ld2 b 0w 1w ++ [TOrrs 0w 1w; TRsbs 2w 0w; TSbcs 2w 2w] ++ ld2 c 0w 1w ++ ld2 d 3w 4w ++
+     [TEors 0w 3w; TAnds 0w 2w; TEors 0w 3w; TEors 1w 4w; TAnds 1w 2w; TEors 1w 4w] ++ st2 a)
+Proof
+  op_tac [``a : num``, ``b : num``, ``c : num``, ``d : num``]
+QED
+
 Theorem add_correct:
   a < 16 /\ b < 16 /\ c < 16 /\ op_pre s ts (bin a b c [TAdds 0w 0w 2w; TAdcs 1w 3w]) ==>
   op_post s a (alu_eval Add (s.regs b) (s.regs c)) ts (bin a b c [TAdds 0w 0w 2w; TAdcs 1w 3w])

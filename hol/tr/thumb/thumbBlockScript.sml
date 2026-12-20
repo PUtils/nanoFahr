@@ -42,6 +42,12 @@ Proof
   rw []
 QED
 
+Theorem sel_no_hi:
+  no_hi (sel_tcode a b c d)
+Proof
+  simp_tac (srw_ss()) [no_hi_def, sel_tcode_def, ld2_def, st2_def]
+QED
+
 (* ---- Code that stays in place ---- *)
 
 Theorem code_at_keep:
@@ -668,6 +674,20 @@ Proof
   irule body_op >> metis_tac [alu_tcode_correct, tcode_no_hi]
 QED
 
+Theorem sel_post:
+  fetch p s.pc = SOME (Sel a b c d) /\ a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ s.pc + 1 < p.code_len /\
+  blk_pre p base loc s ts (simple (loc s.pc) s.pc x (sel_tcode a b c d) (loc (s.pc + 1))) ==>
+  tpost fo host p base loc x s w ts
+Proof
+  rw [blk_pre_def] >> irule simple_post >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >>
+  qexists_tac `sel_tcode a b c d` >> qexists_tac `Sel a b c d` >>
+  qexists_tac `set_r s a (if s.regs b <> 0w then s.regs c else s.regs d)` >> qexists_tac `s.pc + 1` >>
+  rpt conj_tac >> TRY (fs [] >> NO_TAC) >> TRY (strip_tac >> simp [exec_def, LET_THM, op_step, set_r_def] >> NO_TAC) >>
+  irule body_op >> TRY (rewrite_tac [sel_no_hi] >> NO_TAC) >> rpt conj_tac >> TRY (rewrite_tac [sel_no_hi] >> NO_TAC) >>
+  rpt strip_tac >> pop_assum mp_tac >> rewrite_tac [sel_tcode_def] >> strip_tac >> match_mp_tac sel_correct >>
+  asm_rewrite_tac []
+QED
+
 Theorem jmp_post:
   fetch p s.pc = SOME (Jmp t) /\ t < p.code_len /\
   blk_pre p base loc s ts (simple (loc s.pc) s.pc x [] (loc t)) ==>
@@ -1098,6 +1118,7 @@ Definition ok_t_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Load wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
@@ -1115,6 +1136,7 @@ Definition tblk_def:
     | Mov a b => simple h i x (mov_tcode a b) (loc (i + 1))
     | Ext f a b => simple h i x (ext_tcode f a b) (loc (i + 1))
     | Alu f a b c => simple h i x (THE (alu_tcode f a b c)) (loc (i + 1))
+    | Sel a b c d => simple h i x (sel_tcode a b c d) (loc (i + 1))
     | Load wd a b imm => guarded h i x (check_ops b imm (width_bytes wd)) (load_tcode wd a b imm) (loc (i + 1))
     | Store wd a b imm => guarded h i x (check_ops b imm (width_bytes wd)) (store_tcode wd a b imm) (loc (i + 1))
     | Jmp t => simple h i x [] (loc t)
@@ -1141,5 +1163,5 @@ Proof
   `blk_pre p base loc s ts (tblk loc x tb p.code_len (loc s.pc) s.pc ins)` by fs [tblock_def] >>
   Cases_on `ins` >> fs [ok_t_def, tblk_def] >|
   map (fn th => metis_tac [SIMP_RULE arith_ss [] th])
-    [li_post, mov_post, ext_post, alu_post, load_post, store_post, jmp_post, bnz_post, jal_post, jr_post]
+    [li_post, mov_post, ext_post, alu_post, sel_post, load_post, store_post, jmp_post, bnz_post, jal_post, jr_post]
 QED

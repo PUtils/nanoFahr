@@ -267,6 +267,14 @@ Definition mov_tcode_def:
   mov_tcode a b = ld2 b 0w 1w ++ st2 a
 End
 
+(* Sel a b c d, without a branch: r2 := all ones if register b is not 0, else 0 (rsbs sets the carry when its operand is 0, and
+   sbcs r2, r2 is the carry less one); then each half of c and d is chosen by d ^ ((c ^ d) & r2). *)
+Definition sel_tcode_def:
+  sel_tcode a b c d =
+    ld2 b 0w 1w ++ [TOrrs 0w 1w; TRsbs 2w 0w; TSbcs 2w 2w] ++ ld2 c 0w 1w ++ ld2 d 3w 4w ++
+    [TEors 0w 3w; TAnds 0w 2w; TEors 0w 3w; TEors 1w 4w; TAnds 1w 2w; TEors 1w 4w] ++ st2 a
+End
+
 (* NAlu f a b c. *)
 Definition alu_tcode_def:
   alu_tcode f a b c =
