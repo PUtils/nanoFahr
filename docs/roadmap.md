@@ -171,17 +171,24 @@ implemented. What is claimed differs by target:
 | Tier | Targets | What is claimed today |
 |---|---|---|
 | Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
-| Proved, direct backend | RISC-V 32, 32-bit Arm, x86-64, IA-32 | A direct backend writes the machine code, proved against the target's L3 hardware model, and the code runs as the VM does on the machine under emulation |
+| Proved, direct backend | RISC-V 32, 32-bit Arm, x86-64, IA-32, PowerPC, WebAssembly | A direct backend writes the target's code, proved against the target's model — its L3 hardware model, or for WebAssembly the WebAssembly semantics — and the code runs as the VM does under emulation or a WebAssembly runtime |
 | Proved through CakeML | RISC-V 64 | Backend A: a file's translation, compiled by CakeML's compiler in the logic, behaves as `nfrun` does on that file (`tr_file_correct_riscv`, for any file through `nftra.sh`), and the benchmarks' code runs as `nfrun` does under emulation |
 | CakeML has a backend, not built yet | MIPS 64, Silver | MIPS 64 is to get a direct translator of its own. Silver is 32-bit and ag32, which Backend A cannot take ([translator.md](design/translator.md)), so it goes through a direct translator too |
-| Tested, not proved | WebAssembly | `web/`: the retired C VM, compiled to WebAssembly and tested against the machine. See [webassembly.md](design/webassembly.md) for the proved routes |
 | No CakeML backend | native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
 
 [`backends.txt`](../backends.txt) has this table as data, for tools such as `frc version`, and `tools/backends.py`, run by `make test`,
 checks that the two agree: a target that changes tier changes in both.
 
 The branch-free `sel` instruction (opcode 40) is lowered and proved against every Backend B target it reaches — Arm64, x86-64,
-IA-32, WebAssembly, RISC-V 32 and 32-bit Arm — and the prepared interpreter takes it on its fast path.
+IA-32, PowerPC, WebAssembly, RISC-V 32 and 32-bit Arm — and the prepared interpreter takes it on its fast path.
+
+WebAssembly has two routes: the proved Backend W (`wasm_run_correct` against the WebAssembly semantics, and `nfrun` as a `.wasm`
+file proved to decode to that module for any memory size, `nfrun_file_correct`), and the retired C VM compiled to WebAssembly in
+`web/`, tested against the machine. See [webassembly.md](design/webassembly.md).
+
+For FahrGPU, the channel and the VM side of the GPU capability (`gpuSys` and the `chan` theories) are proved. The vendor backends
+(SPIR-V, WGSL, Metal, HLSL) are conformance-tested: HOL-printed kernels run on NVIDIA (T4) and Apple (M1) hardware and agree with
+the machine. That is conformance testing of the vendor stack, kept separate from the proofs, not a proof of it.
 
 The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 

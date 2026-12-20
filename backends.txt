@@ -15,10 +15,11 @@ target riscv32 proved-direct - RISC-V 32
 target arm32 proved-direct - 32-bit Arm
 target x86-64 proved-direct - x86-64
 target ia32 proved-direct - IA-32
+target powerpc proved-direct - PowerPC
+target wasm proved-direct build/web/nfweb.wasm WebAssembly
 target riscv64 proved-cakeml - RISC-V 64
 target mips64 cakeml-unbuilt - MIPS 64
 target silver cakeml-unbuilt - Silver
-target wasm tested build/web/nfweb.wasm WebAssembly
 target windows none - native Windows
 target templeos none - TempleOS/HolyC
 target plan9 none - Plan 9
