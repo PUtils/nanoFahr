@@ -233,6 +233,14 @@ distance to its block) and the blocks, little-endian; `tloc` puts each block aft
 `base`, with the code and 512 bytes after it apart from the control block, the instance's memory and the stack (`img_ok`), give
 `call_lay`, so `thumb_call_correct` applies to them.
 
+The ninth, proved, is the program that writes the code (`nftr/`). `nftr-thumb < program.nfb > program.bin` writes the bytes of
+`thumb_bytes` for the program in the file, or says on standard error why the file cannot be translated. `thumbFbytesScript.sml`
+computes the bytes from a fetch function and the program's length (`f_bytes_thm`: with the machine's `fetch`, they are
+`thumb_bytes`) and reads the file as backend B does. `thumbNftrScript.sml` is the HOL function: `nftr_thm` says the bytes it writes
+are `thumb_bytes` of the program the machine loads from the file. `thumbNftrProgScript.sml` is the CakeML program, and
+`nftr_semantics` says that run on a file it writes what the HOL function says. `compiled/` compiles it to Arm64 in the logic with
+CakeML's compiler, so it runs on the machine that builds the code, and `nftr_compiled_correct` joins the two theorems.
+
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
 
 ## Open decisions
