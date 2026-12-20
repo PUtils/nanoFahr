@@ -84,7 +84,8 @@ End
    the pc on a halfword. *)
 Definition thumb_ok_def:
   thumb_ok (ms : m0_state) <=>
-    ms.exception = NoException /\ ~ms.AIRCR.ENDIANNESS /\ ~ms.CONTROL.SPSEL /\ aligned 1 (ms.REG RName_PC)
+    ms.exception = NoException /\ ~ms.AIRCR.ENDIANNESS /\ ~ms.CONTROL.SPSEL /\ ms.CurrentMode <> Mode_Handler /\
+    aligned 1 (ms.REG RName_PC)
 End
 
 (* Every register but the low ones, r12 and the pc is as it was. *)

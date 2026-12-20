@@ -89,7 +89,7 @@ Definition charge_to_def:
     charge_ops 1w i (n2w (2 * x) - n2w (2 * h + 12 + 2 * LENGTH (li_ops 0w (n2w i : word32)) + 18))
 End
 
-Theorem even_and[local]:
+Theorem even_and:
   aligned 1 (base : word32) ==> (base + n2w (2 * t)) && ~1w = base + n2w (2 * t)
 Proof
   rewrite_tac [alignmentTheory.aligned_extract, GSYM wordsTheory.word_mul_n2w] >> BBLAST_TAC
@@ -852,7 +852,7 @@ Proof
   strip_tac >> `(31 >< 0) X = w2w X : word32` by BBLAST_TAC >> asm_rewrite_tac [wordsTheory.w2w_def]
 QED
 
-Theorem entry_al[local]:
+Theorem entry_al:
   aligned 2 (t : word32) ==> (t + n2w (8 * i)) && ~1w = t + n2w (8 * i) /\ aligned 2 (t + n2w (8 * i))
 Proof
   rewrite_tac [alignmentTheory.aligned_extract, GSYM wordsTheory.word_mul_n2w] >> BBLAST_TAC
@@ -965,7 +965,7 @@ Proof
   asm_rewrite_tac []
 QED
 
-Theorem tab_addr[local]:
+Theorem tab_addr:
   (base:word32) + n2w (2 * q) + 2w + 22w + (n2w (2 * tb) - n2w (2 * q + 24)) + n2w (8 * k) = base + n2w (2 * tb) + n2w (8 * k)
 Proof
   rewrite_tac [GSYM wordsTheory.word_add_n2w] >>
@@ -975,7 +975,7 @@ Proof
 QED
 
 
-Theorem tab_tgt[local]:
+Theorem tab_tgt:
   (base:word32) + n2w (2 * tb) + n2w (8 * k) + 6w + (n2w (2 * l) - n2w (2 * tb + 8 * k + 6)) = base + n2w (2 * l)
 Proof
   rewrite_tac [GSYM wordsTheory.word_add_n2w] >>
