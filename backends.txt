@@ -17,8 +17,9 @@ target x86-64 proved-direct - x86-64
 target ia32 proved-direct - IA-32
 target powerpc proved-direct - PowerPC
 target wasm proved-direct build/web/nfweb.wasm WebAssembly
+target mips64 proved-direct - MIPS 64
+target thumb proved-direct - Thumb (ARMv6-M)
 target riscv64 proved-cakeml - RISC-V 64
-target mips64 cakeml-unbuilt - MIPS 64
 target silver cakeml-unbuilt - Silver
 target windows none - native Windows
 target templeos none - TempleOS/HolyC
