@@ -176,14 +176,20 @@ Proof
   simp [li_code_def] >> conj_tac >> BBLAST_TAC
 QED
 
-Theorem vreg_ml:
-  vreg j =
+(* vreg, total: the same below 16, which is all nat_ok lets through. *)
+Definition f_vreg_def:
+  f_vreg (j : num) : word5 =
     if j = 0 then 16w else if j = 1 then 17w else if j = 2 then 18w else if j = 3 then 19w else
     if j = 4 then 20w else if j = 5 then 21w else if j = 6 then 22w else if j = 7 then 23w else
     if j = 8 then 30w else if j = 9 then 2w else if j = 10 then 3w else if j = 11 then 8w else
-    if j = 12 then 9w else if j = 13 then 10w else if j = 14 then 11w else if j = 15 then 12w else EL j vregs
+    if j = 12 then 9w else if j = 13 then 10w else if j = 14 then 11w else 12w
+End
+
+Theorem f_vreg_eq:
+  j < 16 ==> f_vreg j = vreg j
 Proof
-  rw [vreg_def, vregs_def]
+  strip_tac >> `j = 0 \/ j = 1 \/ j = 2 \/ j = 3 \/ j = 4 \/ j = 5 \/ j = 6 \/ j = 7 \/ j = 8 \/ j = 9 \/ j = 10 \/ j = 11 \/
+                 j = 12 \/ j = 13 \/ j = 14 \/ j = 15` by decide_tac >> gvs [f_vreg_def, vreg_def, vregs_def]
 QED
 
 Definition lds_r_def:
@@ -206,11 +212,11 @@ QED
 Definition f_body_def:
   f_body ins =
     case ins of
-    | Li a imm => SOME (li_code (vreg a) imm)
-    | Mov a b => SOME (mov_code (vreg a) (vreg b))
-    | Ext f a b => SOME (ext_code f (vreg a) (vreg b))
-    | Alu f a b c => alu_code f (vreg a) (vreg b) (vreg c)
-    | Sel a b c d => SOME (sel_code (vreg a) (vreg b) (vreg c) (vreg d))
+    | Li a imm => SOME (li_code (f_vreg a) imm)
+    | Mov a b => SOME (mov_code (f_vreg a) (f_vreg b))
+    | Ext f a b => SOME (ext_code f (f_vreg a) (f_vreg b))
+    | Alu f a b c => alu_code f (f_vreg a) (f_vreg b) (f_vreg c)
+    | Sel a b c d => SOME (sel_code (f_vreg a) (f_vreg b) (f_vreg c) (f_vreg d))
     | _ => NONE
 End
 
@@ -218,7 +224,7 @@ Definition f_ins_def:
   f_ins loc (h : num) (i : num) ins =
     case ins of
     | Jmp t => [b_to h (loc t); nop]
-    | Jal a t => li_code (vreg a) (n2w (i + 1)) ++ [b_to (h + 2) (loc t); nop]
+    | Jal a t => li_code (f_vreg a) (n2w (i + 1)) ++ [b_to (h + 2) (loc t); nop]
     | _ => case f_body ins of SOME c => c ++ [b_to (h + LENGTH c) (loc (i + 1)); nop] | NONE => []
 End
 
@@ -247,7 +253,7 @@ End
 Theorem f_ins_eq[local]:
   nat_ok n i ins /\ (!u. u < n ==> l1 u = l2 u) ==> f_ins l1 h i ins = ins_code l2 h i ins
 Proof
-  Cases_on `ins` >> simp [nat_ok_def, f_ins_def, ins_code_def, f_body_def, body_def]
+  Cases_on `ins` >> rw [nat_ok_def, f_ins_def, ins_code_def, f_body_def, body_def, f_vreg_eq]
 QED
 
 Theorem block_eq[local]:
