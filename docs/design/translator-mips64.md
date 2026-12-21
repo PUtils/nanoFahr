@@ -8,8 +8,8 @@ It follows backend RV32 (`hol/tr/rv32`, [translator-rv32.md](translator-rv32.md)
 to instructions, there is one lemma per lowering, then a block lemma and a run theorem, an `nftr` tool and its compiled-correctness
 theorem. It differs from RV32 in three ways:
 
-- MIPS64's registers are 64 bits wide, as NTL's are, so each VM register is one machine register, and all sixteen fit: nothing is
-  spilled.
+- MIPS64's registers are 64 bits wide, as NTL's are, so each VM register is one machine register, and all sixteen fit: none
+  lives in memory between native blocks.
 - Memory is big-endian, and NTL's is little-endian (below).
 - Every branch and jump has a delay slot. The backend fills each with a `nop`.
 
@@ -34,8 +34,8 @@ its encoding. Address translation in the model is the identity.
 - the code's words are placed big-endian (`word_at`);
 - the control block's words are the C runtime's own: it writes them natively, and the code reads and writes them with `ld` and
   `sd`, so both sides agree whatever the byte order;
-- NTL's memory is little-endian, so `NLoad` and `NStore` go a byte at a time: `lbu`, then shifts and `or`s, for a load; `dsrl`s and
-  `sb`, for a store. Byte accesses mean nothing about alignment, which NTL does not ask for anyway.
+- NTL's memory is little-endian, so the load and store sequences in `m64Data` go a byte at a time: `lbu`, then shifts and `or`s, for
+  a load; `dsrl`s and `sb`, for a store. Byte accesses ask nothing about alignment, which NTL does not ask for either.
 
 A later step can load a whole word with `ld` (or `ldl`/`ldr` when it is not aligned) and swap its bytes in registers. The byte
 sequence is what is proved first.
@@ -53,43 +53,70 @@ them is touched. That leaves 27:
 | control block k | a0 ($4) | the argument |
 | memory base | a1 ($5) | |
 | fuel | a2 ($6) | the whole 64 bits |
-| memory size | a3 ($7) | the bounds check compares with it |
-| scratch | at, t1 to t3, t8, t9 ($1, $13 to $15, $24, $25) | never live across an operation |
-| return address | ra ($31) | saved on entry; `jal` to the shim writes it |
+| memory size | a3 ($7) | for the bounds check, once loads and stores are native |
+| scratch | at, t1 to t3, t8, t9 ($1, $13 to $15, $24, $25) | never live across an operation; t9 carries the pc to the shared code |
+| return address | ra ($31) | saved on entry; the call of `vm_step` writes it |
 
 ## The lowering
 
-- `li`: `lui` and `ori` (or one `addiu`/`ori` when the value fits), sign-extended by `lui`'s own sign extension.
-- `mov`: `or a, b, $0`. `ext`: `sll a, b, 0` sign-extends 32 bits; `dsll32`/`dsra32` pairs or `dsll`/`dsra` by 56 and 48 the
-  others; `zext32` is `dsll32` then `dsrl32`.
+What runs natively:
+
+- `li`: `lui` and `ori`, sign-extended by `lui`'s own sign extension.
+- `mov`: `daddiu a, b, 0`. `ext`: `sll a, b, 0` sign-extends 32 bits; `dsll32` then `dsra32` by 24 and 16 sign-extend 8 and 16;
+  `zext32` is `dsll32` then `dsrl32`.
 - `add`, `sub`, `and`, `or`, `xor`, `ltu`, `slt`: `daddu`, `dsubu`, `and`, `or`, `xor`, `sltu`, `slt`. `eq`: `xor` then
   `sltiu 1`.
 - `shl`, `shr`, `sra`: `dsllv`, `dsrlv`, `dsrav`, which take the amount mod 64, as NTL does.
 - `mul`, `mulhu`: `dmultu`, then `mflo` or `mfhi`.
-- `divu`, `remu`, `divs`, `rems`: a branch to the stop on a zero divisor, then `ddivu`/`ddiv` and `mflo`/`mfhi`. For `divs` and
-  `rems` the model's result for the most negative value divided by -1 is checked against NTL's (`i2w` of the truncated quotient):
-  if they differ, that case goes to the stop as well, as RV32's `div` does.
-- `sel a b c d`: `or t, d, $0`, `movn t, c, b`, `or a, t, $0`. It has no branch, and every source is read before `a` is written,
-  so `a` may be any of `b`, `c` and `d`.
-- Loads and stores: as RV32, the address and its bounds check in scratch registers, then the byte sequence above.
-- Branches: `bne`/`beq` with a `nop` in the delay slot; `jr` through the jump table with `jr t` and a `nop`.
+- `sel a b c d`: d to a scratch register, `movn` of c into it when b is not zero, then the scratch register to a. It has no branch,
+  and every source is read before `a` is written, so `a` may be any of `b`, `c` and `d`.
+- `jmp` and `jal`: `beq` of a register with itself, and a `nop`.
 
-**What runs natively, and the hand-over.** A block runs its instruction natively when `nat_ok` takes it: `li`, `mov`, `ext`,
-the alu operations above, `sel`, loads and stores whose bounds check passes, `jmp`, `bnz`, `jal`, and `jr` to a pc of the code.
-`nat_ok` is a whitelist that ends in `_ => F`, so anything else hands over: division, `cadd`, `csub`, `cmul`, floats, host calls,
-halts, an access out of bounds, a `jr` out of the code, a block whose fuel check fails, and any instruction added to the machine
-later. A hand-over is one step of the C runtime's `vm_step`, as on PowerPC: the block puts its pc in a scratch register and jumps
-to the shared code, which writes the pc, the fuel and r0 to r15 to the control block, calls `vm_step` with the control block, then
-reloads them, leaves if the status is not running, and otherwise jumps to the block of the new pc through the table. Because the
-whitelist names only what is native, a new instruction needs no case of its own here. The run theorem assumes `vm_call_ok`: that
-such a call runs one machine step on the control block under n64.
+A block starts with the fuel check, runs the instruction, and branches to the next block.
 
-The driver's parse keeps `allow_modules := 1w`, so a program that asks for a module the backend has not been checked against is
-refused before translation.
+**The hand-over.** `nat_ok` is a whitelist of the above that ends in `_ => F`. Anything else hands over: loads, stores, `bnz`, `jr`,
+division, `cadd`, `csub`, `cmul`, floats, host calls, halts, a block whose fuel check fails, and any instruction added to the machine
+later. It is the set backend PPC takes. A hand-over is one step of the C runtime's `vm_step`: the block puts its pc in t9 and
+branches to the shared code, which writes the pc, the fuel and r0 to r15 to the control block, calls `vm_step`, then reloads them,
+leaves if the status is not running, and otherwise jumps to the block of the new pc through the table. The run theorem assumes
+`vm_call_ok`: that such a call runs one machine step on the control block under n64.
+
+**What that costs.** A hand-over writes and reads back every VM register, so code made mostly of loads, stores and conditional
+branches gains little or nothing. Taking those four natively is the next step. `m64Data` already holds the byte sequences and their
+lemmas (`load_correct`, `store_correct`); what is missing is the bounds check, the conditional branch and the indirect jump in a
+block, and a `block_correct` in which a block may write memory.
+
+**How long the code may be.** A branch reaches 32768 instructions either way, and the theorem asks for the whole function to be under
+16384. For a longer program `m64_words` is the shared code with no blocks, so every step is a hand-over: still correct, never faster.
+
+## The function
+
+It is called with the control block in a0, `vm_step` in a1 and its own address in t9, as n64 calls do. Its frame is 112 bytes:
+s0 to s7, s8 and ra, then the addresses of the control block, `vm_step` and the function. The shared code is the first 92 words
+(enter, the status check, the reload, the dispatch, the hand-over and the return); then the table, one word per pc, each the
+distance of its block; then the blocks.
+
+`m64_run_correct`: called on a control block that holds any machine state, for any program, the function returns with the control
+block holding the state `run` stops in, the world `run` leaves, and the caller's registers and stack pointer as they were.
+
+## The program that writes the code
+
+`nftr-mips64 NAME < program.nfb > name.S` (`nftr/`) writes the assembly of the function. Every file that parses is taken. The driver's
+parse keeps `allow_modules := 1w`, so a program that asks for a module the backend has not been checked against is refused.
+
+The words of the code go out as `.long`, which a big-endian assembler places as `word_at` asks. Before the function come the file's
+bytecode, its length, its modules and the mark `nftr-m64`. The runtime compares the bytecode and the mark byte for byte, so those are
+written as bytes; it reads the length and the modules as native 64-bit words, so those are `.quad`.
+
+`nftr_thm`: the words are `m64_words` of the program the machine loads from the file. `nftr_semantics`: run on a file, the CakeML
+program writes what the HOL function says. `compiled/` compiles it to Arm64 in the logic, and `nftr_compiled_correct` joins them.
+
+Not done: the C runtime (`hol/vm/rt/nf_vm.c`) accepts only the Arm64 mark, so it does not call these functions yet, and the assembly
+has not been run on a MIPS64 machine or an emulator.
 
 ## Layers
 
 `m64Step` (one lemma per instruction, through `mips_stepLib`), `m64Ops` (the operations as instruction lists, each against
-`alu_eval` and friends), `m64Data` (the control block and the register map), `m64Ins` (one lemma per NTL instruction), `m64Block`
-(exits, jump table, `block_correct`), `m64Run` (the function, the control block and `m64_run_correct`), `m64Emit` (the image in the
-translator's operations), then `nftr` (`nftr-m64`, `nftr_thm`, the program translated and compiled, `nftr_compiled_correct`).
+`alu_eval` and friends), `m64Data` (the registers and memory, loads and stores), `m64Ins` (the body of each NTL instruction),
+`m64Block` (branches and the fuel check), `m64Code` (the whitelist, the stub and `block_correct`), `m64Run` (the function, the
+control block and `m64_run_correct`), `m64Emit` (the image in the translator's operations), then `nftr/` and `nftr/compiled/`.
