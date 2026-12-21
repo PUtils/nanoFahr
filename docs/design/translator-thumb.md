@@ -1,7 +1,8 @@
 # Backend T: NTL to Thumb, for microcontrollers
 
-**Status: proposed; the first step is proved.** `mov`, the extensions and every integer `NAlu` operation are proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`). Nothing is built yet. The
-decisions at the end are open.
+**Proved and built.** Every operation the backend lowers is proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`), up to
+`nftr_compiled_correct` for the `nftr-thumb` program, which CakeML compiles to Arm64 in the logic. The Thumb code has not been
+run, on a Cortex-M or under an emulator. The decisions at the end are future choices.
 
 Backend B ([translator.md](translator.md)) takes NTL straight to Arm64 and is proved against the L3 ARMv8 model. Backend T does
 the same for the Cortex-M processors that small spacecraft fly. CakeML has no backend for them: its 32-bit Arm backend writes
@@ -34,10 +35,10 @@ Nothing a program can observe changes: NTL, `.nfb`, fuel, traps and host calls a
 3. **`vm.pnk` assumes 64-bit words.** Pancake's word is the target's, so on a 32-bit target its register and memory layout would
    all change.
 
-So there is no `nf_pk_step` on a microcontroller, and backend T cannot hand over to the VM. The proposal is that it hands over to
+So there is no `nf_pk_step` on a microcontroller, and backend T cannot hand over to the VM. Instead it hands over to
 nothing: **backend T translates every instruction itself**, except the ones below, and its run theorem covers the whole run.
 
-| What | Backend B | Backend T, proposed |
+| What | Backend B | Backend T |
 |---|---|---|
 | integer, memory, control flow | native | native, proved |
 | fuel out, traps, `halt` | hand-over to `nf_pk_step` | native: the code writes the stop into the control block and returns, proved |
@@ -245,9 +246,9 @@ The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with 
 
 ## Open decisions
 
-1. **Floats on the chip:** off, as proposed, or a proved soft-float later.
-2. **The host step:** trusted C, as proposed, or the tests in Thumb first.
-3. **Where translation happens:** only ahead of time on the host, as proposed, or also on the chip (the translator would then have
+1. **Floats on the chip:** off, as built, or a proved soft-float later.
+2. **The host step:** trusted C, as built, or the tests in Thumb first.
+3. **Where translation happens:** only ahead of time on the host, as built, or also on the chip (the translator would then have
    to run there, which needs a proved Thumb translator, or a CakeML one, which cannot be had).
-4. **Fast aligned accesses:** byte by byte always, as proposed, or a test for an aligned address and `ldr`/`str` when it is, which
+4. **Fast aligned accesses:** byte by byte always, as built, or a test for an aligned address and `ldr`/`str` when it is, which
    is faster on the M3 and M4 but adds code.
