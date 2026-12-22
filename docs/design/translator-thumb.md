@@ -1,8 +1,8 @@
 # Backend T: NTL to Thumb, for microcontrollers
 
 **Proved and built.** Every operation the backend lowers is proved against HOL4's L3 model of ARMv6-M (`hol/tr/thumb/`), up to
-`nftr_compiled_correct` for the `nftr-thumb` program, which CakeML compiles to Arm64 in the logic. The Thumb code has not been
-run, on a Cortex-M or under an emulator. The decisions at the end are future choices.
+`nftr_compiled_correct` for the `nftr-thumb` program, which CakeML compiles to Arm64 in the logic. The Thumb code runs as the VM does on
+an emulated Cortex-M0 (below); it has not been run on a chip. The decisions at the end are future choices.
 
 Backend B ([translator.md](translator.md)) takes NTL straight to Arm64 and is proved against the L3 ARMv8 model. Backend T does
 the same for the Cortex-M processors that small spacecraft fly. CakeML has no backend for them: its 32-bit Arm backend writes
@@ -243,6 +243,15 @@ are `thumb_bytes` of the program the machine loads from the file. `thumbNftrProg
 CakeML's compiler, so it runs on the machine that builds the code, and `nftr_compiled_correct` joins the two theorems.
 
 The model is run little-endian (`AIRCR.ENDIANNESS` false), in thread mode, with no exception pending, as a FreeRTOS task runs.
+
+**Running it.** `bench/run_thumb.sh` writes the code for the eight programs of `bench/a64/`, `sel.nfahr` among them, with
+`nftr-thumb` and runs each in Unicorn (QEMU's CPU) as a Cortex-M0 (ARMv6-M), in thread mode, from the program's start with every
+fuel from 0 to 59. The code is called as `thumb_call_correct` has it, by AAPCS with the control block in r0; when it returns, the
+operation it left is one step of the VM (`nf_step` on a native instance holding the same state), and the code is called again until
+the VM stops. The whole final state (pc, fuel, status, halt value, registers, memory and the host's calls) is compared with
+`nf_run_slow`, and after each call the code must have returned to lr with sp, lr and r4 to r11 as they were and written nothing but
+the control block's first 16 bytes, the register file, the instance's memory and the 36 bytes below sp. All agree. A run is not a
+proof: the check is that the emitted bytes, the emulator and the theorem's assumptions about the call fit together.
 
 ## Open decisions
 
