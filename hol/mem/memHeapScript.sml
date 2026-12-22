@@ -21,13 +21,19 @@ Libs
 Datatype: field = Ptr num | Word 'w
 End
 
-(* A cell: n words of free space, or an object with its fields and a one-word header holding its type tag. *)
+(* A cell: n words of free space, or an object with its fields and its one semantic header word `hdr` — the generation,
+   flags and size word (frc's w0). *)
 Datatype: cell = Free num | Obj (('w field) list) 'w
 End
 
+(* The word size of a cell. An object's serialised block is a four-word header (w0 = the semantic `hdr`, then three
+   bridge-level words w1/w2/w3 carrying count/type_id and arena links) followed by the field payload, so an object of
+   LENGTH fs fields occupies LENGTH fs + 4 words. The extra three header words are not part of the abstract object — the
+   byte bridge supplies them and preserves them verbatim — but the word count must account for them so the abstract
+   word-offsets line up with the concrete layout. *)
 Definition cell_words_def:
   cell_words (Free n) = n /\
-  cell_words (Obj fs hdr) = LENGTH fs + 1
+  cell_words (Obj fs hdr) = LENGTH fs + 4
 End
 
 (* The total size of a heap, in words. *)

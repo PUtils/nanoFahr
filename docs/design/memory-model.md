@@ -46,7 +46,7 @@ field  = Ptr num          a pointer: the word-offset of the object it points at
 
 cell   = Free num          n words of free space
        | Obj (field list) word64
-                           an object: its fields, then a one-word header holding its type tag
+                           an object: its fields and its semantic header word `hdr` (frc's w0: generation, flags, size)
 ```
 
 The **fields carry the precise pointer map in the representation itself**: a field is a `Ptr` or a `Word`, and nothing
@@ -54,12 +54,16 @@ else. This is the whole reason the crux is provable — the collector reads whic
 object, and cannot miss one or mistake a word for a pointer. frc emits this map (a per-type bitmap in the header); the
 model takes it as given, tagged into the fields.
 
-A cell's size in words:
+A cell's size in words, matching frc's shipped block layout — a four-word (32-byte) header, then the fields:
 
 ```
 cell_size (Free n)     = n
-cell_size (Obj fs hdr) = LENGTH fs + 1          the +1 is the header
+cell_size (Obj fs hdr) = LENGTH fs + 4          the +4 is frc's four-word header
 ```
+
+The abstract `Obj` keeps only the one semantic header word `hdr` (frc's w0); the other three header words are
+bridge-level bookkeeping the collector never reads as references. The stride is `+ 4` so an object's abstract word
+offsets line up with the concrete block layout the byte bridge writes.
 
 An **address** is a word-offset into the heap. `heap_lookup a heap` walks the list, subtracting each cell's size, and
 returns the cell that starts exactly at `a` (`NONE` if `a` falls inside a cell or past the end). `heap_len heap` is the
@@ -220,8 +224,9 @@ Proved, in HOL4, over the heap and node model and nothing trusted beyond the mac
 
 Assumed, as the honest boundary:
 
-- **frc's emitted memory code matches the serialisation.** The byte bridge lays an abstract heap into a node's bytes by
-  a definite serialisation — each field and header one little-endian 64-bit word, a pointer carrying its word-offset —
+- **frc's emitted memory code matches the serialisation.** The byte bridge lays an abstract heap into a node's bytes in
+  frc's shipped layout — a four-word (32-byte) header (w0 the semantic header word) then one little-endian 64-bit word
+  per field, a pointer field carrying its target's payload byte-address with the target's generation in the high bits —
   and proves, at that serialisation, round-trip and byte-level invisibility of a collection (the analog of CakeML's
   `word_heap`/`memory_rel`). What remains outside HOL4 is that the frc-emitted runtime code reads and writes objects in
   exactly this layout, and that the gc node's own bump allocator behaves as modelled. The abstract crux does not depend
