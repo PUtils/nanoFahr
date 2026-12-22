@@ -245,7 +245,13 @@ Assumed, as the honest boundary:
 5. **The byte bridge** — `hol/mem/memBridgeScript.sml`: the serialisation of the abstract heap into a node's flat bytes
    (`heap_slots`, `write_heap`) over the machine's own `load_le`/`mem_write`, the read-back and frame lemmas, and the
    capstone `collect_bridge_related` — the crux, theorem 3, carried down to `mem`. (Proved, tag-clean.)
-6. **frc** — precise pointer maps and ownership types on the Fahr side. (Later, not nanoFahr.)
+6. **The `ngc` byte bridge** — `hol/mem/memNgcBridgeScript.sml`: the manual allocator's side of the same bridge. Each
+   live `ngc` block gets an object content (`ngc_content`, tied to the arena by `ngc_ok`), serialised with the *same*
+   `Obj`/field layout as the gc side — not a second layout. The capstone `arena_alloc_ngc_repr`: an allocation laid into
+   the bytes reads back bit-for-bit, preserves every other live block (it fills a gap disjoint from them), and extends
+   the representation; the write stays in the `ngc` node and leaves the gc node — the collector's heap — untouched, so
+   the machine's isolation theorems are undisturbed. (Proved, tag-clean.)
+7. **frc** — precise pointer maps and ownership types on the Fahr side. (Later, not nanoFahr.)
 
 Every script ends with the same oracle-and-axiom audit as [isolationScript.sml](../../hol/isolationScript.sml) and
 [checksScript.sml](../../hol/checksScript.sml): no `cheat`, no `mk_thm`, no `new_axiom`, or the build fails.
