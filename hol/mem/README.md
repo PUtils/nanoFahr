@@ -5,15 +5,15 @@ The formal companion to [docs/design/memory-model.md](../../docs/design/memory-m
 on nanoFahr's flat memory. It changes nothing in the machine — the sandbox and escape-safety theorems of
 [`machineScript.sml`](../machineScript.sml), [`theoremsScript.sml`](../theoremsScript.sml) and
 [`isolationScript.sml`](../isolationScript.sml) hold for this runtime as for any program. What is proved here is
-functional: allocation hands out disjoint in-bounds blocks, a dead pointer reads as Undefined, and (next) a collection
-is invisible to a correct program.
+functional: allocation hands out disjoint in-bounds blocks, a dead pointer reads as Undefined, and a collection is
+invisible to a correct program and leaves its free space defragmented.
 
 | File | What it is | Status |
 |---|---|---|
 | [`memNodeScript.sml`](memNodeScript.sml) | **The node partition:** the four typed nodes (imaginary-stack, service, gc, ngc), disjoint, ordered, in-bounds, covering the block; volatile boundaries | proved, tag-clean |
 | [`memHeapScript.sml`](memHeapScript.sml) | **The abstract heap:** cells, objects with precise pointer maps (fields tagged `Ptr`/`Word`), `heap_ok`, `roots_ok`, reachability — ported from CakeML's `gc_shared` | proved, tag-clean |
 | [`memArenaScript.sml`](memArenaScript.sml) | **The `ngc` arena:** `alloc` returns a disjoint in-bounds block or fails cleanly; a generation-mismatched `deref` is Undefined (use-after-free / double-free / stale-after-transfer detection) | proved, tag-clean |
-| `memCompactScript.sml` | **The sliding mark-compact collector and `defrag()`:** the crux — pointer rewriting across a move — plus observational invisibility, GC soundness and the fragmentation metric | scoped next |
+| [`memCompactScript.sml`](memCompactScript.sml) | **The sliding mark-compact collector and `defrag()`:** the crux `collect_related` — pointer rewriting across a move is value- and reference-preserving — plus invariant preservation (`collect_heap_ok`), GC soundness (`collect_sound`, only live data kept) and the defragmentation payoff (`defrag_frag_zero`, free space coalesced to one block) | proved, tag-clean |
 
 Every script ends with the same oracle-and-axiom audit as [`isolationScript.sml`](../isolationScript.sml): the build
 fails if any listed theorem rests on `cheat`, an oracle or an axiom.
@@ -24,7 +24,7 @@ The heap representation is ported from CakeML's own HOL4-verified collector
 (`compiler/backend/gc/gc_sharedScript.sml`, Myreen et al.), which nanoFahr already rides through CakeML's verified
 compiler. Theirs is two-space copying and ours is one-space sliding (mark-compact, Lisp2-style), but the invariants —
 heap well-formedness, reachability, pointer forwarding — are the same, so the shape is reused. The crux theorem
-`collect_related` will be the analog of CakeML's `full_gc_related`.
+`collect_related` is the analog of CakeML's `full_gc_related`.
 
 ## Building
 
