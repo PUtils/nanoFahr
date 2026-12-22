@@ -12,7 +12,7 @@ case "$(uname -m)" in
   arm64) RUN="arch -x86_64"; arch -x86_64 /usr/bin/true || { echo "FAIL: this arm64 machine cannot run x86-64 code (Rosetta)"; exit 1; } ;;
   *) echo "FAIL: no way to run x86-64 code on $(uname -m)"; exit 1 ;;
 esac
-cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cc -O2 -std=c11 -o $B/nfrun hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
 same() {
   a=0; $B/nfrun "$@" $B/$p.nfb > $B/a.out 2>&1 || a=$?

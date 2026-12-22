@@ -15,7 +15,7 @@ case "$(uname -m)" in
   *) echo "FAIL: no way to run x86-64 code on $(uname -m)"; exit 1 ;;
 esac
 case "$(uname -s)" in Darwin) ARCH="-arch x86_64" ;; *) ARCH= ;; esac
-cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=x64 --main_return=true < $B/api.pnk > $B/api.S
 T="mem div jrbad jrmid end loop host"
