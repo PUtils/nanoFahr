@@ -52,6 +52,33 @@ Definition field_word_def:
   field_word base heap (Ptr a) = n2w (base + 8 * a + 32) || (gen_at heap a << 48)
 End
 
+(* Pointer sentinels. frc encodes null / not-a-pointer as the word 0 and `Undefined` as 1 << 63 (bit 63 set). Both are
+   NON-edges: a payload word that frc's per-type pointer map classifies as a pointer slot but that holds a sentinel is
+   not a reachable reference. In this model a sentinel is simply a `Word` field (field_word (Word w) = w serialises it
+   verbatim, including 0 and 1 << 63, and relocate_field leaves a Word untouched, so a collection never forwards it) —
+   the `Ptr a` constructor is reserved for a LIVE pointer to the object at offset a. The two are disjoint by
+   construction: a live pointer's serialised word has bit 63 clear and is non-zero, so it is never mistaken for a
+   sentinel. The address bound below is frc's: a payload address fits in the 48 address bits. *)
+Theorem ptr_word_live_not_sentinel_aux:
+  !p g:word64. p <> 0w /\ ~word_bit 63 p /\ g && 0xFFFFFFFFFFFF8000w = 0w ==>
+    p || (g << 48) <> 0w /\ ~word_bit 63 (p || (g << 48))
+Proof
+  blastLib.FULL_BBLAST_TAC
+QED
+
+Theorem field_word_Ptr_live_not_sentinel:
+  !base heap a. base + 8 * a + 32 < 2 ** 48 ==>
+    field_word base heap (Ptr a) <> 0w /\ ~word_bit 63 (field_word base heap (Ptr a))
+Proof
+  rw[field_word_def] >>
+  `(n2w (base + 8 * a + 32) : word64) <> 0w` by simp[wordsTheory.n2w_11] >>
+  `~word_bit 63 (n2w (base + 8 * a + 32) : word64)`
+     by (simp[wordsTheory.word_bit_n2w] >> irule bitTheory.NOT_BIT_GT_TWOEXP >> simp[]) >>
+  `gen_at heap a && 0xFFFFFFFFFFFF8000w = 0w`
+     by (rw[gen_at_def] >> BasicProvers.EVERY_CASE_TAC >> blastLib.FULL_BBLAST_TAC) >>
+  mp_tac (Q.SPECL [`n2w (base + 8 * a + 32)`, `gen_at heap a`] ptr_word_live_not_sentinel_aux) >> simp[]
+QED
+
 (* A cell's slots. An object is its four-word header then its field payload: slot 0 = the semantic header `hdr` (w0,
    generation | flags | size); slots 1..3 = w1/w2/w3 (count|type_id and the arena-chain links) — frc-internal
    bookkeeping, NOT object-graph edges (the collector never reads them as references and never rewrites them), so the
@@ -279,4 +306,6 @@ val _ = List.app (fn (n, th) =>
            ("write_slots_read", write_slots_read), ("heap_repr_write_heap", heap_repr_write_heap),
            ("write_heap_read", write_heap_read),
            ("write_heap_frame", write_heap_frame), ("write_heap_in_gc", write_heap_in_gc),
-           ("heap_slots_obj", heap_slots_obj), ("collect_bridge_related", collect_bridge_related)];
+           ("heap_slots_obj", heap_slots_obj), ("collect_bridge_related", collect_bridge_related),
+           ("ptr_word_live_not_sentinel_aux", ptr_word_live_not_sentinel_aux),
+           ("field_word_Ptr_live_not_sentinel", field_word_Ptr_live_not_sentinel)];

@@ -190,7 +190,14 @@ QED
        them (alloc_disjoint), so the write misses their bytes.
    Together with write_ngc_preserves_gc_repr (the gc node is untouched) and write_ngc_in_ngc (the write stays in the ngc
    node), an allocation is a byte-level extension of the ngc representation that disturbs nothing — live blocks, the
-   collector's heap, or the machine's isolation. *)
+   collector's heap, or the machine's isolation.
+
+   SCOPE. This theorem covers allocation and the automatic, alloc-triggered collection, which is mark-SWEEP: it relocates
+   nothing and frees only gc blocks, so it never moves an ngc block and never rewrites an arena-chain link. That is why
+   w2/w3 are carried through verbatim (opaque, never forwarded) and why the content map is preserved by disjointness
+   alone. Explicit defrag is a SEPARATE operation that DOES relocate an unpinned ngc block and forward both its payload
+   pointers and its w2/w3 arena-chain links; that case — defrag-driven ngc relocation with link-forwarding — is a real,
+   still-open follow-on theorem, deferred here, not covered by this one. *)
 Theorem arena_alloc_ngc_repr:
   !bse H ar ct l fs hdr h ar' m.
     arena_wf ar /\ ngc_ok ar ct /\ ngc_repr bse H l ct m /\
