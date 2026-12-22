@@ -13,7 +13,7 @@ if [ -n "$NFTR" ]; then D=-DNFTR; else D=; fi
 emit() {  # FILE.nfb NAME OUT
   if [ -n "$NFTR" ]; then "$NFTR" "$2" < "$1" > "$3.S"; else python3 bench/ntl_a64.py "$1" "$2" > "$3.s"; fi
 }
-cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 for p in sieve matmul fib hash; do

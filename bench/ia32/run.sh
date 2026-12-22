@@ -9,7 +9,7 @@ set -e
 : "${CAKE:?set CAKE to the directory holding cake}"
 R=$(pwd); B=$R/build/bench/ia32
 mkdir -p $B/bin
-cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 for t in mem div jrbad jrmid end loop host sel; do $B/nfas bench/a64/$t.nfahr -o $B/$t.nfb; done
 for p in sieve matmul fib hash; do $B/nfas bench/programs/$p.nfahr -o $B/$p.nfb; done
 if [ -n "$NFTR" ]; then
