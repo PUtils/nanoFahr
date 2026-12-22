@@ -171,7 +171,7 @@ implemented. What is claimed differs by target:
 | Tier | Targets | What is claimed today |
 |---|---|---|
 | Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
-| Proved, direct backend | RISC-V 32, 32-bit Arm, x86-64, IA-32, PowerPC, WebAssembly, MIPS 64, Thumb (ARMv6-M) | A direct backend writes the target's code, proved against the target's model — its L3 hardware model, or for WebAssembly the WebAssembly semantics. For RISC-V 32, 32-bit Arm, x86-64, IA-32, PowerPC and WebAssembly the code runs as the VM does under emulation or a WebAssembly runtime; MIPS 64 and Thumb are proved but have not been run, on hardware or under emulation |
+| Proved, direct backend | RISC-V 32, 32-bit Arm, x86-64, IA-32, PowerPC, WebAssembly, MIPS 64, Thumb (ARMv6-M) | A direct backend writes the target's code, proved against the target's model — its L3 hardware model, or for WebAssembly the WebAssembly semantics — and the code runs as the VM does under emulation or a WebAssembly runtime |
 | Proved through CakeML | RISC-V 64 | Backend A: a file's translation, compiled by CakeML's compiler in the logic, behaves as `nfrun` does on that file (`tr_file_correct_riscv`, for any file through `nftra.sh`), and the benchmarks' code runs as `nfrun` does under emulation |
 | CakeML has a backend, not built yet | Silver | Silver is 32-bit and ag32, which Backend A cannot take ([translator.md](design/translator.md)), so it goes through a direct translator |
 | No CakeML backend | native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
