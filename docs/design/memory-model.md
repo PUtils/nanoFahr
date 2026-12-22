@@ -231,7 +231,7 @@ Assumed, as the honest boundary:
 3. **`ngc` arena** — `hol/mem/memArenaScript.sml`: `alloc`, `free`, `deref`, generations, and theorems
    `alloc_disjoint`, `alloc_in_bounds`, `alloc_fails_cleanly`, `dead_pointer_undefined`. (This PR.)
 4. **Mark-compact** — `hol/mem/memCompactScript.sml`: `mark`, `fwd`, `collect`, `defrag`, the fragmentation metric, and
-   theorems 1–5 above, with the crux `collect_related`. (Scoped next; the crux underway.)
+   theorems 1–5 above, with the crux `collect_related`. (Proved, tag-clean.)
 5. **The byte bridge** — the layout predicate carried to `mem`, joining this model to the machine. (Later.)
 6. **frc** — precise pointer maps and ownership types on the Fahr side. (Later, not nanoFahr.)
 
