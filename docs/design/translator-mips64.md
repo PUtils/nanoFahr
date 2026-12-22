@@ -111,8 +111,21 @@ written as bytes; it reads the length and the modules as native 64-bit words, so
 `nftr_thm`: the words are `m64_words` of the program the machine loads from the file. `nftr_semantics`: run on a file, the CakeML
 program writes what the HOL function says. `compiled/` compiles it to Arm64 in the logic, and `nftr_compiled_correct` joins them.
 
-Not done: the C runtime (`hol/vm/rt/nf_vm.c`) accepts only the Arm64 mark, so it does not call these functions yet, and the assembly
-has not been run on a MIPS64 machine or an emulator.
+**Running it.** `bench/run_mips64.sh` writes the code for the eight programs of `bench/a64/` with `nftr-mips64`, and for a ninth,
+`long`, which it generates: 1,602 instructions, too long for the blocks' branches, so its code is the shared code alone and every
+step is handed over. Each `.S` goes through a MIPS64 assembler to check that it assembles: clang when it has a mips64 target, else
+`zig cc -target mips64-linux-gnuabi64` (`MIPS_CC` names another). The code then runs big-endian in Unicorn (QEMU's CPU), as a 5Kc
+(MIPS64) and as a MIPS64R2-generic, from the program's start with every fuel from 0 to 59. It is called as n64 calls a function:
+the control block in a0, the step's address in a1, its own address in t9. `vm_step` is the VM's own: where the code calls the
+step's address, the harness copies the control block, the register block and the memory to a native instance, runs `nf_step` on
+it, copies them back, and overwrites every register n64 lets a call change (at, v0, v1, a0 to a7, t0 to t3, t8, t9, hi and lo).
+The control block's words are written and read most significant byte first. The whole final state (pc, fuel, status, halt value,
+registers, memory and the host's calls) is compared with `nf_run_slow`, and the code must return to ra with s0 to s8, gp and sp as
+they were. All agree on both CPUs. A run is not a proof: the check is that the emitted words, the emulator and the theorem's
+assumptions about the call fit together.
+
+Not done: the code has not run on MIPS64 hardware, and the C runtime (`hol/vm/rt/nf_vm.c`) accepts only the Arm64 mark, so it does
+not call these functions yet.
 
 ## Layers
 
