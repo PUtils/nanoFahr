@@ -385,6 +385,40 @@ Proof
   qexistsl_tac [`a`, `fso`] >> fs[Abbr`L`]
 QED
 
+(* GC COMPLETENESS (the FDOM = reachable analog). The objects that survive a collection are EXACTLY the relocated
+   reachable source objects: an object is a member of heap' iff some reachable source object relocates to it. The two
+   directions are compact_lookup_live (every reachable object survives) and compact_cells_MEM (nothing survives that was
+   not a reachable source). CakeML states this as FDOM f = reachable_addresses; our forwarding map is a total function,
+   not a finite map, so there is no FDOM to equate — the faithful statement is this membership equivalence, which needs
+   no injectivity of f and says precisely what CakeML's does: the live set kept is the reachable set, no more, no less. *)
+Theorem collect_fdom_reachable:
+  roots_ok roots heap /\ heap_ok heap limit /\ collect roots heap = (roots', heap', f) ==>
+  (MEM (Obj gs ghdr) heap' <=>
+   ?a fso. reachable roots heap a /\ heap_lookup a heap = SOME (Obj fso ghdr) /\
+           gs = MAP (relocate_field f) fso)
+Proof
+  rw[collect_def] >>
+  qabbrev_tac `L = (\a. reachable roots heap a)` >>
+  qabbrev_tac `h1 = compact_cells (fwd L heap) L 0 heap` >>
+  `cells_pos heap` by fs[heap_ok_def] >>
+  `!gs0 ghdr0. MEM (Obj gs0 ghdr0) h1 <=>
+     ?a fso. reachable roots heap a /\ heap_lookup a heap = SOME (Obj fso ghdr0) /\
+             gs0 = MAP (relocate_field (fwd L heap)) fso` by
+    (rpt gen_tac >> eq_tac
+     >- (strip_tac >>
+         `?a cc. heap_lookup a heap = SOME cc /\ L (0 + a) /\ Obj gs0 ghdr0 = relocate (fwd L heap) cc`
+            by (irule compact_cells_MEM >> fs[Abbr`h1`] >> metis_tac[]) >>
+         `?fso. cc = Obj fso ghdr0 /\ gs0 = MAP (relocate_field (fwd L heap)) fso` by metis_tac[relocate_eq_Obj] >>
+         qexistsl_tac [`a`, `fso`] >> fs[Abbr`L`])
+     >- (strip_tac >>
+         `L a` by fs[Abbr`L`] >>
+         `heap_lookup (fwd L heap a) h1 = SOME (relocate (fwd L heap) (Obj fso ghdr0))`
+            by (fs[Abbr`h1`] >> irule compact_lookup_live >> fs[]) >>
+         `MEM (relocate (fwd L heap) (Obj fso ghdr0)) h1` by metis_tac[MEM_heap_lookup] >>
+         `relocate (fwd L heap) (Obj fso ghdr0) = Obj gs0 ghdr0` by simp[relocate_def] >> fs[])) >>
+  rw[] >> fs[MEM_APPEND]
+QED
+
 (* The compacted part is nothing but objects: a kept cell sits at a reachable offset, which is an object. *)
 Theorem compact_cells_all_obj:
   roots_ok roots heap /\ heap_ok heap limit /\
@@ -429,6 +463,20 @@ Proof
   fs[frag_permille_def, total_free_def, largest_free_def, MAX_0, MULT_DIV]
 QED
 
+(* DEFRAG UNBLOCKS A FITTING ALLOC. After a collection the free space is one block, so any request that fits in the
+   total free space fits in the largest (single) free block: fragmentation never blocks an allocation that the node has
+   room for. This is the abstract-heap form of memory-model.md's "if total free >= requested, an alloc succeeds after
+   defrag()" — stated in the program-visible fragmentation API (largest_free), since the gc node's own bump pointer is
+   the byte-bridge layer's to carve. *)
+Theorem defrag_then_alloc:
+  roots_ok roots heap /\ heap_ok heap limit /\ collect roots heap = (roots', heap', f) /\
+  n <= total_free heap' ==> n <= largest_free heap'
+Proof
+  rw[] >>
+  `free_sizes heap' = [] \/ ?m. free_sizes heap' = [m] /\ 0 < m` by metis_tac[collect_free_single] >>
+  fs[total_free_def, largest_free_def] >> rw[MAX_DEF] >> fs[]
+QED
+
 (* ---- No cheat and no oracle ---- *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
@@ -444,5 +492,6 @@ val _ = List.app (fn (n, th) =>
            ("compact_pointers_ok", compact_pointers_ok), ("collect_heap_ok", collect_heap_ok),
            ("MEM_heap_lookup", MEM_heap_lookup), ("free_sizes_APPEND", free_sizes_APPEND),
            ("free_sizes_NIL_obj", free_sizes_NIL_obj), ("collect_sound", collect_sound),
+           ("collect_fdom_reachable", collect_fdom_reachable),
            ("compact_cells_all_obj", compact_cells_all_obj), ("collect_free_single", collect_free_single),
-           ("defrag_frag_zero", defrag_frag_zero)];
+           ("defrag_frag_zero", defrag_frag_zero), ("defrag_then_alloc", defrag_then_alloc)];

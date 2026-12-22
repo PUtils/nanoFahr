@@ -175,9 +175,11 @@ Mirrored on CakeML's `full_gc_related` and on the machine's own `agree`/confinem
 1. **Invariant preservation.** Every operation — `alloc`, `free`, transfer, `collect` — takes a well-formed heap and
    layout to a well-formed heap and layout. (`collect_heap_ok`, `alloc_wf`, …)
 
-2. **GC soundness — never reclaim a reachable object.** The domain of `fwd` is exactly the reachable set:
-   every live object has a forwarding address, and only live objects do. So no reachable object is dropped, and all
-   garbage is reclaimed. (`collect_fdom_reachable`, the analog of CakeML's `FDOM f = reachable_addresses roots heap`.)
+2. **GC soundness — never reclaim a reachable object.** The objects surviving a collection are *exactly* the relocated
+   reachable objects: every reachable object survives and nothing else does. So no reachable object is dropped, and all
+   garbage is reclaimed. (`collect_fdom_reachable`, a membership equivalence — the total-function analog of CakeML's
+   `FDOM f = reachable_addresses roots heap`, our `fwd` being a total map rather than a finite one — with `collect_sound`
+   its per-lookup half.)
 
 3. **Observational invisibility — the crux.** After `collect`, the heap viewed through `fwd` is the same graph as
    before: for every reachable object, its collected fields are its old fields with each `Ptr` sent through `fwd`, and
@@ -189,12 +191,14 @@ Mirrored on CakeML's `full_gc_related` and on the machine's own `agree`/confinem
 
 4. **Progress and termination.** `collect` terminates (it is structural over a finite heap). `defrag()` strictly reduces
    the fragmentation metric unless it is already 0 — afterwards the node's free space is one block, so the metric reads
-   0 — and if total free `>=` requested, an `alloc` of that size succeeds after `defrag()`. (`defrag_frag_zero`,
-   `defrag_then_alloc`.)
+   0 — and a request that fits in the total free space fits in that single block, so fragmentation never blocks an
+   allocation the node has room for. (`defrag_frag_zero`, `defrag_then_alloc`.)
 
 5. **Refinement.** A program running with the collector behaves as the same program on an unbounded heap, up to a genuine
    out-of-memory: collections are invisible (theorem 3), so the only observable difference from an idealised infinite
-   heap is that the finite one can report OOM where the infinite one would not. (`collect_refines`.)
+   heap is that the finite one can report OOM where the infinite one would not. The byte bridge makes this concrete:
+   `collect_bridge_related` shows a program reading the collected bytes through the forwarding map sees every reachable
+   object bit-for-bit as before, which is theorem 3 — and so this refinement — carried all the way to the machine's `mem`.
 
 The **fragmentation metric** is the program-visible API of [fahr-memory.md](fahr-memory.md): `frag = 1 - largest_free /
 total_free` per node, with the free-range count beside it. It is a defined function of the heap here, 0 when free space
@@ -206,16 +210,22 @@ Proved, in HOL4, over the heap and node model and nothing trusted beyond the mac
 
 - the node partition is disjoint, ordered, in-bounds and covering, and every move preserves that;
 - `alloc` returns a disjoint in-bounds block or fails cleanly; a mismatched-generation `deref` is `Undefined`;
-- `collect` preserves well-formedness, reclaims exactly the garbage, and is observationally invisible on the reachable
-  state; `defrag()` drives fragmentation to 0 and unblocks an `alloc` that fits.
+- `collect` preserves well-formedness, reclaims exactly the garbage (the surviving objects are exactly the relocated
+  reachable ones), and is observationally invisible on the reachable state; `defrag()` drives fragmentation to 0 and a
+  request that fits in the free space fits in the single free block.
+- the abstract heap serialises into a node's flat bytes and reads back unchanged; a collection rewrites only that node's
+  bytes, leaving every other byte — and so the machine's escape-safety theorems — untouched; and read back through the
+  forwarding map, the collected bytes reproduce every reachable object's fields and header bit-for-bit. This is the crux
+  carried down to the machine's `mem : num -> word8`, reusing its own `load_le`/`mem_write` and layout.
 
 Assumed, as the honest boundary:
 
-- **The layout predicate is the bridge to bytes.** The crux theorems are proved at the abstract heap-list level. The
-  predicate that lays an abstract heap into a node's flat bytes, and the frc-emitted code that reads and writes it, is
-  the seam between this model and the running `mem : num -> word8`. Carrying the abstract theorems down to the byte level
-  — the analog of CakeML's `word_heap`/`memory_rel` — is the next layer, and until it is done the byte-level faithfulness
-  of the runtime library is tested, not proved. The abstract theorems do not depend on it.
+- **frc's emitted memory code matches the serialisation.** The byte bridge lays an abstract heap into a node's bytes by
+  a definite serialisation — each field and header one little-endian 64-bit word, a pointer carrying its word-offset —
+  and proves, at that serialisation, round-trip and byte-level invisibility of a collection (the analog of CakeML's
+  `word_heap`/`memory_rel`). What remains outside HOL4 is that the frc-emitted runtime code reads and writes objects in
+  exactly this layout, and that the gc node's own bump allocator behaves as modelled. The abstract crux does not depend
+  on the bridge; the bridge makes the dependence on frc's code explicit and narrow.
 - **frc emits correct pointer maps and respects ownership types.** The model takes the `Ptr`/`Word` tagging as given.
   That the compiler tags every field correctly, and that its ownership types rule out a mismatched generation, are
   frc-side obligations, stated here and proved there.
@@ -232,7 +242,9 @@ Assumed, as the honest boundary:
    `alloc_disjoint`, `alloc_in_bounds`, `alloc_fails_cleanly`, `dead_pointer_undefined`. (This PR.)
 4. **Mark-compact** — `hol/mem/memCompactScript.sml`: `mark`, `fwd`, `collect`, `defrag`, the fragmentation metric, and
    theorems 1–5 above, with the crux `collect_related`. (Proved, tag-clean.)
-5. **The byte bridge** — the layout predicate carried to `mem`, joining this model to the machine. (Later.)
+5. **The byte bridge** — `hol/mem/memBridgeScript.sml`: the serialisation of the abstract heap into a node's flat bytes
+   (`heap_slots`, `write_heap`) over the machine's own `load_le`/`mem_write`, the read-back and frame lemmas, and the
+   capstone `collect_bridge_related` — the crux, theorem 3, carried down to `mem`. (Proved, tag-clean.)
 6. **frc** — precise pointer maps and ownership types on the Fahr side. (Later, not nanoFahr.)
 
 Every script ends with the same oracle-and-axiom audit as [isolationScript.sml](../../hol/isolationScript.sml) and
