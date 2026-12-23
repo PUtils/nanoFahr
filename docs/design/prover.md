@@ -9,7 +9,9 @@ print, and are not elaborated. On 2026-11-20, microFahr's `mfc --proofs` began w
 `spec`, `theorem` and `example` items, with its functions as data of its semantics' slice, for this elaborator; `sum_to.mfahr`,
 a loop, is proved there with a while rule and an invariant (step 7, by way of microFahr's semantics, not yet Fahr's). Step 4 has
 begun: an arm of a proof's `match` may name several cases, so automation closes one group of cases at a time and the source says
-which facts close each, as `exec_agree` now does, and a fact a `by` names is refused unless the step fails without it. The first VM
+which facts close each, as `exec_agree` now does, and a fact a `by` names is refused unless the step fails without it. A step that
+does not close says what is missing in the prover's syntax: the fact the goal still needs once simplified, that it simplifies to
+false, or why its method could not apply. The first VM
 theory, `vmStepScript.sml`, is ported as [`prover/vmStep.fp`](../../prover/vmStep.fp), checked statement for statement, and so is
 `vmHostScript.sml`, as [`prover/vmHost.fp`](../../prover/vmHost.fp), and `vmHostIoScript.sml`, as
 [`prover/vmHostIo.fp`](../../prover/vmHostIo.fp). So are all 55 per-instruction theories, `vmOpT<n>Script.sml` and
