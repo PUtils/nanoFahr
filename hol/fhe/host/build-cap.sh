@@ -1,10 +1,10 @@
-#!/bin/sh
+#!/usr/bin/env bash
 # Build the FHE host capability (src/lib.rs) as a staticlib, build + run its
 # decrypt-checked test, and — when the runner compiled in the logic is present —
 # link an FHE-enabled runner build/nfrun-fhe (-DNF_FHE). The default build/nfrun
 # (test/run.sh) is unchanged and links no FHE: this is an opt-in, trusted/measured
 # binding (TRUST.md), separate from anything proved.
-set -e
+set -eo pipefail                          # pipefail: a cargo failure in the native-static-libs pipe must not be swallowed
 HERE=$(cd "$(dirname "$0")" && pwd)       # hol/fhe/host
 ROOT=$(cd "$HERE/../../.." && pwd)         # repo root
 cd "$HERE"

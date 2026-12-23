@@ -19,6 +19,19 @@
 //!   r1: bits 56-63 opcode | 48-55 out-width code | 40-47 binop/table | 0-31 handle a
 //!   r2: second handle / immediate; for SELECT = (then_handle<<32) | else_handle
 //! width codes: 1=u8 2=u16 4=u32 8=u64.
+//!
+//! Faults and limits:
+//! - A call that cannot be served returns ERR (u64::MAX) and sets a last-call fault flag read
+//!   out of band via `nf_fhe_fault`. This is needed because REVEAL returns a plaintext that may
+//!   itself be u64::MAX, so ERR alone cannot be told from a real all-ones result; a caller
+//!   disambiguates a REVEAL by reading `nf_fhe_fault` after it.
+//! - Width casts are WIDEN-ONLY: narrowing a wider ciphertext to a smaller width faults rather
+//!   than truncating, so comparing/operating on an out-of-range value at a too-small width ERRs
+//!   instead of silently truncating.
+//! - `OP_PBS` with sub != 0 is the deferred base-4 digit path and returns the same ERR as a
+//!   malformed call.
+//! - STATE (handles + keys) is thread-local: the capability is single-threaded — a call from
+//!   another thread sees freshly generated keys and an empty handle table.
 
 use std::cell::RefCell;
 use tfhe::prelude::*;
@@ -39,6 +52,7 @@ enum Ct {
 struct State {
     cks: ClientKey,
     handles: Vec<Ct>,
+    last_fault: bool,
 }
 
 thread_local! {
@@ -71,28 +85,26 @@ fn ensure_init() {
             *s.borrow_mut() = Some(State {
                 cks,
                 handles: Vec::new(),
+                last_fault: false,
             });
         }
     });
 }
 
-// ---- width casts (the cert-bound widening the lowered circuit carries) ----
+// ---- width casts: WIDEN-ONLY (the cert-bound widening the lowered circuit carries) ----
+// Narrowing a wider ciphertext to a smaller target returns None (-> ERR): a silent cast_into
+// truncation would change the computed value, so it faults instead.
 fn as_u8(c: &Ct) -> Option<FheUint8> {
-    Some(match c {
-        Ct::U8(v) => v.clone(),
-        Ct::U16(v) => v.clone().cast_into(),
-        Ct::U32(v) => v.clone().cast_into(),
-        Ct::U64(v) => v.clone().cast_into(),
-        Ct::Bool(_) => return None,
-    })
+    match c {
+        Ct::U8(v) => Some(v.clone()),
+        _ => None,
+    }
 }
 fn as_u16(c: &Ct) -> Option<FheUint16> {
     Some(match c {
         Ct::U8(v) => v.clone().cast_into(),
         Ct::U16(v) => v.clone(),
-        Ct::U32(v) => v.clone().cast_into(),
-        Ct::U64(v) => v.clone().cast_into(),
-        Ct::Bool(_) => return None,
+        _ => return None,
     })
 }
 fn as_u32(c: &Ct) -> Option<FheUint32> {
@@ -100,8 +112,7 @@ fn as_u32(c: &Ct) -> Option<FheUint32> {
         Ct::U8(v) => v.clone().cast_into(),
         Ct::U16(v) => v.clone().cast_into(),
         Ct::U32(v) => v.clone(),
-        Ct::U64(v) => v.clone().cast_into(),
-        Ct::Bool(_) => return None,
+        _ => return None,
     })
 }
 fn as_u64(c: &Ct) -> Option<FheUint64> {
@@ -233,9 +244,20 @@ pub extern "C" fn nf_fhe_reset() -> u64 {
     STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
             st.handles.clear();
+            st.last_fault = false;
         }
     });
     0
+}
+
+/// Out-of-band fault status of the most recent `nf_fhe_host` call: 1 if that call could not be
+/// served, else 0. A caller uses this to tell a faulting REVEAL from a real u64::MAX plaintext.
+#[no_mangle]
+pub extern "C" fn nf_fhe_fault() -> u64 {
+    STATE.with(|s| match s.borrow().as_ref() {
+        Some(st) => st.last_fault as u64,
+        None => 1,
+    })
 }
 
 /// One lowered-circuit gate. Returns a handle, a revealed plaintext, or ERR.
@@ -258,12 +280,25 @@ pub extern "C" fn nf_fhe_host(r1: u64, r2: u64) -> u64 {
         // REVEAL returns a plaintext, not a handle.
         if op == OP_REVEAL {
             return match h(a1, st) {
-                Some(c) => reveal(&c, &st.cks),
-                None => ERR,
+                Some(c) => {
+                    st.last_fault = false;
+                    reveal(&c, &st.cks)
+                }
+                None => {
+                    st.last_fault = true;
+                    ERR
+                }
             };
         }
-        if op == OP_REGION_BEGIN || op == OP_REGION_END {
+        // Clear the table only when a region starts; REGION_END leaves handles in place (so a
+        // REVEAL may follow it), and they are cleared at the next REGION_BEGIN.
+        if op == OP_REGION_BEGIN {
+            st.last_fault = false;
             st.handles.clear();
+            return 0;
+        }
+        if op == OP_REGION_END {
+            st.last_fault = false;
             return 0;
         }
 
@@ -308,10 +343,14 @@ pub extern "C" fn nf_fhe_host(r1: u64, r2: u64) -> u64 {
 
         match produced {
             Some(ct) => {
+                st.last_fault = false;
                 st.handles.push(ct);
                 (st.handles.len() - 1) as u64
             }
-            None => ERR,
+            None => {
+                st.last_fault = true;
+                ERR
+            }
         }
     })
 }
