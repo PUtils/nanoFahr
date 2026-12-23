@@ -5,17 +5,25 @@ structure vmParseLib =
 struct
 open HolKernel Parse boolLib bossLib;
 
+(* The parse and the field lookups are evaluated untraced: only the terms they compute are used, no theorem rests on them, and
+   under the logging kernel a traced evaluation of millions of inferences keeps every proof in memory. *)
+fun untraced f x =
+  let val m = !TraceMode.mode
+      val _ = TraceMode.mode := TraceMode.NoTrace
+      val r = f x handle e => (TraceMode.mode := m; raise e)
+  in TraceMode.mode := m; r end;
+
 fun define_code file =
   let
     val src = let val f = TextIO.openIn file val s = TextIO.inputAll f in TextIO.closeIn f; s end
-    val parsed = EVAL “panPtreeConversion$parse_topdecs_to_ast ^(stringSyntax.fromMLstring src)”
+    val parsed = untraced EVAL “panPtreeConversion$parse_topdecs_to_ast ^(stringSyntax.fromMLstring src)”
     val decls = rhs (concl parsed) |> sumSyntax.dest_inl |> fst |> listSyntax.dest_list |> fst
     fun field fd d =
       let val sel = case fd of "name" => “\d. case d of panLang$Function fi => fi.name | _ => ARB”
                              | "body" => “\d. case d of panLang$Function fi => fi.body | _ => ARB”
                              | _ => “\d. case d of panLang$Function fi => fi.params | _ => ARB”
-      in rhs (concl (EVAL (mk_comb (inst [alpha |-> (hd (snd (dest_type (type_of d))))] sel, d)))) end
-    val funs = map (fn d => (stringSyntax.fromHOLstring (rhs (concl (EVAL “mlstring$explode ^(field "name" d)”))), d)) decls
+      in rhs (concl (untraced EVAL (mk_comb (inst [alpha |-> (hd (snd (dest_type (type_of d))))] sel, d)))) end
+    val funs = map (fn d => (stringSyntax.fromHOLstring (rhs (concl (untraced EVAL “mlstring$explode ^(field "name" d)”))), d)) decls
     val thy = current_theory ()
     val _ = List.app (fn (n, d) =>
       let val body = inst [alpha |-> “:64”] (field "body" d)

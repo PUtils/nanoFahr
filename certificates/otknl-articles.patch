@@ -1,0 +1,635 @@
+diff --git a/examples/data-structures/balanced_bst/Holmakefile b/examples/data-structures/balanced_bst/Holmakefile
+index f9e078b..ccb8163 100644
+--- a/examples/data-structures/balanced_bst/Holmakefile
++++ b/examples/data-structures/balanced_bst/Holmakefile
+@@ -3,3 +3,7 @@ INCLUDES =  \
+   $(HOLDIR)/src/string \
+   $(HOLDIR)/src/integer \
+   $(HOLDIR)/src/real
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: balanced_map.art
++.PHONY: nanofahr_vm_articles
+diff --git a/examples/formal-languages/context-free/Holmakefile b/examples/formal-languages/context-free/Holmakefile
+index 3d2ea0d..f74d3d0 100644
+--- a/examples/formal-languages/context-free/Holmakefile
++++ b/examples/formal-languages/context-free/Holmakefile
+@@ -15,3 +15,7 @@ context-free-test.log: selftest.exe
+ endif
+ 
+ EXTRA_CLEANS = selftest.exe context-free-test.log
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: location.art grammar.art peg.art pegexec.art
++.PHONY: nanofahr_vm_articles
+diff --git a/examples/machine-code/hoare-triple/Holmakefile b/examples/machine-code/hoare-triple/Holmakefile
+index 6174310..2e90442 100644
+--- a/examples/machine-code/hoare-triple/Holmakefile
++++ b/examples/machine-code/hoare-triple/Holmakefile
+@@ -14,3 +14,7 @@ machine-code-hoare-logic-unint.art: machine-code-hoare-logic-unint.thy $(ARTFILE
+ machine-code-hoare-logic.art: machine-code-hoare-logic.thy machine-code-hoare-logic-unint.art
+ 	opentheory info --article -o $@ $<
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: tailrec.art address.art set_sep.art prog.art temporal.art
++.PHONY: nanofahr_vm_articles
+diff --git a/examples/pl-semantics/lprefix_lub/Holmakefile b/examples/pl-semantics/lprefix_lub/Holmakefile
+index cdec583..d822aaa 100644
+--- a/examples/pl-semantics/lprefix_lub/Holmakefile
++++ b/examples/pl-semantics/lprefix_lub/Holmakefile
+@@ -1 +1,5 @@
+ INCLUDES = $(dprot $(HOLDIR)/src/coalgebras)
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: lprefix_lub.art
++.PHONY: nanofahr_vm_articles
+diff --git a/src/HolSat/Holmakefile b/src/HolSat/Holmakefile
+index 037b8a2..3af7f7f 100644
+--- a/src/HolSat/Holmakefile
++++ b/src/HolSat/Holmakefile
+@@ -3,7 +3,7 @@ HOLHEAP = $(HOLDIR)/bin/hol.state0
+ all: $(DEFAULT_TARGETS) selftest.exe
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ endif
+ 
+ selftest.exe: selftest.uo
+@@ -17,3 +17,7 @@ holsat-selftest.log: selftest.exe
+ endif
+ 
+ EXTRA_CLEANS = selftest.exe holsat-selftest.log
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: sat.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/bag/Holmakefile b/src/bag/Holmakefile
+index 6a6c613..fa78a6e 100644
+--- a/src/bag/Holmakefile
++++ b/src/bag/Holmakefile
+@@ -25,7 +25,7 @@ endif
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: $(ARTFILES) hol4-bag.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-bag.art
+ 
+ hol4-bag-unint.art: hol4-bag-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+@@ -37,3 +37,7 @@ install: hol4-bag.thy hol4-bag.art
+ 	opentheory install --reinstall $<
+ 
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: bag.art
++.PHONY: nanofahr_vm_articles
+diff --git a/src/boss/Holmakefile b/src/boss/Holmakefile
+index f640fa6..7feadfd 100644
+--- a/src/boss/Holmakefile
++++ b/src/boss/Holmakefile
+@@ -80,7 +80,7 @@ hol4-base.art: hol4-base.thy hol4-base-unint.art ../opentheory/hol4.int \
+ install: hol4-base.thy hol4-base.art
+ 	opentheory install --reinstall $<
+ 
+-all: hol4-base.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: hol4-base.art
+ 
+ endif
+ 
+@@ -91,3 +91,7 @@ boss-selftest.log: selftest.exe
+ 	$(tee ./$<, $@)
+ 
+ endif
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: hol.art
++.PHONY: nanofahr_articles
+diff --git a/src/coalgebras/Holmakefile b/src/coalgebras/Holmakefile
+index fc09bf8..4aba08f 100644
+--- a/src/coalgebras/Holmakefile
++++ b/src/coalgebras/Holmakefile
+@@ -6,7 +6,7 @@ all: $(DEFAULT_TARGETS) selftest.exe
+ ifeq ($(KERNELID),otknl)
+ BARE_THYS = llist lbtree path itree # ltree has problems
+ 
+-all: hol4-coalgebras.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: hol4-coalgebras.art
+ 
+ hol4-coalgebras-unint.art: hol4-coalgebras-unint.thy $(patsubst %,%.ot.art,$(BARE_THYS))
+ 	opentheory info --article -o $@ $<
+@@ -42,3 +42,7 @@ all: link-to-sigobj
+ link-to-sigobj: $(DEFAULT_TARGETS)
+ 	$(HOL_LNSIGOBJ)
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: llist.art path.art
++.PHONY: nanofahr_vm_articles
+diff --git a/src/combin/Holmakefile b/src/combin/Holmakefile
+index 46a015b..5e6966f 100644
+--- a/src/combin/Holmakefile
++++ b/src/combin/Holmakefile
+@@ -3,7 +3,7 @@ all: $(DEFAULT_TARGETS) selftest.exe
+ .PHONY: all
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ combin.art: combin.otd
+ 
+@@ -21,3 +21,7 @@ combin-selftest.log: selftest.exe
+ 	$(tee ./selftest.exe, $@)
+ 
+ endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: combin.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/coretypes/Holmakefile b/src/coretypes/Holmakefile
+index 2a916e2..79d68fe 100644
+--- a/src/coretypes/Holmakefile
++++ b/src/coretypes/Holmakefile
+@@ -6,7 +6,7 @@ selftest.exe: selftest.uo
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ one.art: one.otd
+ sum.art: sum.otd
+@@ -24,3 +24,7 @@ all: selftest.log
+ endif
+ 
+ EXTRA_CLEANS = selftest.log selftest.exe
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: one.ot.art pair.ot.art poset.ot.art sum.ot.art option.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/datatype/Holmakefile b/src/datatype/Holmakefile
+index d56d252..80ad18f 100644
+--- a/src/datatype/Holmakefile
++++ b/src/datatype/Holmakefile
+@@ -11,7 +11,7 @@ selftest.exe: selftest.uo ind_types.uo Datatype.uo $(dprot $(SIGOBJ)/ParseDataty
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ endif
+ 
+@@ -21,3 +21,7 @@ all: datatype-selftest.log
+ datatype-selftest.log: selftest.exe
+ 	$(tee ./selftest.exe 2>&1, $@)
+ endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: ind_type.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/finite_maps/Holmakefile b/src/finite_maps/Holmakefile
+index 6e7dd81..8eecf1e 100644
+--- a/src/finite_maps/Holmakefile
++++ b/src/finite_maps/Holmakefile
+@@ -25,7 +25,7 @@ endif
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: $(ARTFILES) hol4-finite-maps.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-finite-maps.art
+ 
+ hol4-finite-maps-unint.art: hol4-finite-maps-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+@@ -37,3 +37,7 @@ install: hol4-finite-maps.thy hol4-finite-maps.art
+ 	opentheory install --reinstall $<
+ 
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: toto.art comparison.art alist.art finite_map.art container.art sptree.art
++.PHONY: nanofahr_vm_articles
+diff --git a/src/floating-point/Holmakefile b/src/floating-point/Holmakefile
+index 08bd18a..fab418d 100644
+--- a/src/floating-point/Holmakefile
++++ b/src/floating-point/Holmakefile
+@@ -43,7 +43,7 @@ endif
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: $(ARTFILES) hol4-floating-point.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-floating-point.art
+ 
+ hol4-floating-point-unint.art: hol4-floating-point-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+@@ -58,3 +58,7 @@ binary_ieee.art: binary_ieee.otd
+ endif
+ 
+ EXTRA_CLEANS = selftest.exe floating-point-selftest.log
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: binary_ieee.art machine_ieee.art
++.PHONY: nanofahr_articles
+diff --git a/src/integer/Holmakefile b/src/integer/Holmakefile
+index 1bc5e1f..c241789 100644
+--- a/src/integer/Holmakefile
++++ b/src/integer/Holmakefile
+@@ -13,7 +13,7 @@ selftest.exe: selftest.uo intLib.uo
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: $(ARTFILES) hol4-integer.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-integer.art
+ 
+ DeepSyntax.art: DeepSyntax.otd
+ 
+@@ -42,3 +42,7 @@ all: link-to-sigobj
+ link-to-sigobj: $(DEFAULT_TARGETS)
+ 	$(HOL_LNSIGOBJ)
+ endif
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: integer.art intReduce.art int_arith.art cooper.art Omega.art integer_word.art
++.PHONY: nanofahr_articles
+diff --git a/src/list/src/Holmakefile b/src/list/src/Holmakefile
+index e8b95d2..30e2a18 100644
+--- a/src/list/src/Holmakefile
++++ b/src/list/src/Holmakefile
+@@ -10,9 +10,9 @@ all: $(DEFAULT_TARGETS) selftest.exe
+ selftest.exe: selftest.uo rich_listTheory.uo
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+-ifeq($(KERNELID),otknl)
++ifeq ($(KERNELID),otknl)
+ 
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *.sml))
+ 
+ list.art: list.otd
+ 
+@@ -25,3 +25,7 @@ list-selftest.log: selftest.exe
+ 	$(tee ./selftest.exe 2>&1, $@)
+ 
+ endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: list.ot.art rich_list.ot.art indexedLists.ot.art numposrep.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/marker/Holmakefile b/src/marker/Holmakefile
+index ce5a2b0..67e3682 100644
+--- a/src/marker/Holmakefile
++++ b/src/marker/Holmakefile
+@@ -5,7 +5,7 @@ all: $(DEFAULT_TARGETS) selftest.exe
+ TABLE_UID = $(dprot $(SIGOBJ)/Table.ui)
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ endif
+ 
+@@ -29,3 +29,7 @@ marker-selftest.log: selftest.exe
+ endif
+ 
+ EXTRA_CLEANS = selftest.exe marker-selftest.log
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: marker.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/metis/Holmakefile b/src/metis/Holmakefile
+index 64cfe74..7a766e6 100644
+--- a/src/metis/Holmakefile
++++ b/src/metis/Holmakefile
+@@ -6,7 +6,7 @@ selftest.exe: selftest.uo normalForms.uo
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ endif
+ 
+ EXTRA_CLEANS = metis-selftest.log selftest.exe
+@@ -17,3 +17,7 @@ all: metis-selftest.log
+ metis-selftest.log: selftest.exe
+ 	$(tee ./$<, $@)
+ endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: normalForms.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/monad/more_monads/Holmakefile b/src/monad/more_monads/Holmakefile
+index 179b8aa..2c09a4a 100644
+--- a/src/monad/more_monads/Holmakefile
++++ b/src/monad/more_monads/Holmakefile
+@@ -9,9 +9,9 @@ all: $(TARGETS) selftest.exe
+ selftest.exe: selftest.uo $(dprot $(SIGOBJ)/term_pp.uo) state_transformerTheory.uo state_monadLib.uo
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+-ifeq($(KERNELID),otknl)
++ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+-all: $(ARTFILES) hol4-monad.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-monad.art
+ 
+ hol4-monad-unint.art: hol4-monad-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+diff --git a/src/n-bit/Holmakefile b/src/n-bit/Holmakefile
+index 24e1e38..10841d4 100644
+--- a/src/n-bit/Holmakefile
++++ b/src/n-bit/Holmakefile
+@@ -11,7 +11,7 @@ EXTRA_CLEANS = selftest.exe n-bit-selftest.log
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: $(ARTFILES) hol4-words.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-words.art
+ 
+ hol4-words-unint.art: hol4-words-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+@@ -40,3 +40,11 @@ all: n-bit-selftest.log
+ n-bit-selftest.log: selftest.exe
+ 	$(tee ./selftest.exe,$@)
+ endif
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: sum_num.art fcp.art words.art blast.art bitstring.art
++.PHONY: nanofahr_articles
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: alignment.art byte.art
++.PHONY: nanofahr_vm_articles
+diff --git a/src/num/extra_theories/Holmakefile b/src/num/extra_theories/Holmakefile
+index 6f1699e..384cf36 100644
+--- a/src/num/extra_theories/Holmakefile
++++ b/src/num/extra_theories/Holmakefile
+@@ -6,7 +6,7 @@ all: $(DEFAULT_TARGETS) selftest.exe
+ .PHONY: all
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ endif
+ 
+@@ -21,3 +21,7 @@ num-extra-theories-selftest.log: selftest.exe
+ endif
+ 
+ EXTRA_CLEANS = selftest.exe num-extra-theories-selftest.log
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: numpair.ot.art divides.ot.art logroot.ot.art gcd.ot.art bit.ot.art numeral_bit.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/num/reduce/src/Holmakefile b/src/num/reduce/src/Holmakefile
+index 03e4bb7..8709f06 100644
+--- a/src/num/reduce/src/Holmakefile
++++ b/src/num/reduce/src/Holmakefile
+@@ -3,7 +3,7 @@ all: $(DEFAULT_TARGETS) selftest.exe
+ .PHONY: all
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ endif
+ 
+@@ -18,3 +18,7 @@ all: reduce-selftest.log
+ reduce-selftest.log: selftest.exe
+ 	$(tee ./$<,$@)
+ endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: normalizer.ot.art reduce.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/num/theories/Holmakefile b/src/num/theories/Holmakefile
+index 644e577..f5a7aba 100644
+--- a/src/num/theories/Holmakefile
++++ b/src/num/theories/Holmakefile
+@@ -10,7 +10,7 @@ selftest.exe: selftest.uo
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %,%.ot.art,$(THYCORES))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %,%.ot.art,$(THYCORES))
+ 
+ num.art: num.otd
+ prim_rec.art: prim_rec.otd
+@@ -24,3 +24,7 @@ all: num-selftest.log
+ num-selftest.log: selftest.exe
+ 	$(tee ./$<,$@)
+ endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: num.ot.art prim_rec.ot.art arithmetic.ot.art numeral.ot.art basicSize.ot.art While.ot.art cv.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/pattern_matches/Holmakefile b/src/pattern_matches/Holmakefile
+index 98d244d..2816e26 100644
+--- a/src/pattern_matches/Holmakefile
++++ b/src/pattern_matches/Holmakefile
+@@ -18,3 +18,7 @@ pattern-selftest.log: selftest.exe
+ 	$(tee ./selftest.exe 2>&1, $@)
+ 
+ endif
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: patternMatches.art
++.PHONY: nanofahr_articles
+diff --git a/src/pred_set/src/Holmakefile b/src/pred_set/src/Holmakefile
+index 3cbce5f..c776168 100644
+--- a/src/pred_set/src/Holmakefile
++++ b/src/pred_set/src/Holmakefile
+@@ -11,7 +11,7 @@ selftest.exe: selftest.uo PFset_conv.uo pred_setTheory.uo
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ endif
+ 
+@@ -21,3 +21,11 @@ all: pred_set-selftest.log
+ pred_set-selftest.log: selftest.exe
+ 	$(tee ./selftest.exe 2>&1, $@)
+ endif
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: fixedPoint.art
++.PHONY: nanofahr_vm_articles
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: pred_set.ot.art set_relation.ot.art permutes.ot.art iterate.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/pred_set/src/more_theories/Holmakefile b/src/pred_set/src/more_theories/Holmakefile
+index 675449c..e6d0b87 100644
+--- a/src/pred_set/src/more_theories/Holmakefile
++++ b/src/pred_set/src/more_theories/Holmakefile
+@@ -20,7 +20,7 @@ endif
+ ifeq ($(KERNELID),otknl)
+ BARE_THYS = cardinal ordinal topology wellorder
+ 
+-all: hol4-set.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: hol4-set.art
+ 
+ hol4-set-unint.art: hol4-set-unint.thy $(patsubst %,%.ot.art,$(BARE_THYS))
+ 	opentheory info --article -o $@ $<
+diff --git a/src/probability/Holmakefile b/src/probability/Holmakefile
+index 3ea7728..dc99b88 100644
+--- a/src/probability/Holmakefile
++++ b/src/probability/Holmakefile
+@@ -16,7 +16,7 @@ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ # Each "opentheory" process consumes about 25GB memory. (Using OpenTheory built
+ # by PolyML, the memory consumption may be doubled to 50GB and thus only "-j 1"
+ # is possible on a computer with 64GB memory.  -- Chun Tian, Apr 7, 2022
+-all: hol4-extreal.art hol4-probability.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: hol4-extreal.art hol4-probability.art
+ 
+ hol4-extreal-unint.art: hol4-extreal-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+diff --git a/src/quantHeuristics/Holmakefile b/src/quantHeuristics/Holmakefile
+index e995c4e..4253b31 100644
+--- a/src/quantHeuristics/Holmakefile
++++ b/src/quantHeuristics/Holmakefile
+@@ -17,3 +17,7 @@ selftest.log: selftest.exe
+ 	./selftest.exe > $@ 2>&1
+ 
+ endif
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: ConseqConv.art quantHeuristics.art
++.PHONY: nanofahr_articles
+diff --git a/src/quotient/src/Holmakefile b/src/quotient/src/Holmakefile
+index 19e6bf5..512c83a 100644
+--- a/src/quotient/src/Holmakefile
++++ b/src/quotient/src/Holmakefile
+@@ -18,3 +18,7 @@ EXTRA_CLEANS = quotientTheory.html
+ 
+ # .PHONY: link-to-sigobj
+ # endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: quotient.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/real/Holmakefile b/src/real/Holmakefile
+index ebfeb1c..0af7d13 100644
+--- a/src/real/Holmakefile
++++ b/src/real/Holmakefile
+@@ -50,7 +50,7 @@ install: hol4-real.thy hol4-real.art
+ 
+ extreal_base.art: extreal_base.otd
+ 
+-all: hol4-real.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: hol4-real.art
+ endif
+ 
+ ifdef HOLSELFTESTLEVEL
+@@ -63,3 +63,7 @@ sos-selftest.log: selftest_sos.exe
+ 	$(tee ./$<, $@)
+ 
+ endif
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: hrat.art hreal.art realax.art real_arith.art real.art intreal.art
++.PHONY: nanofahr_articles
+diff --git a/src/real/analysis/Holmakefile b/src/real/analysis/Holmakefile
+index c2ee647..3c4981d 100644
+--- a/src/real/analysis/Holmakefile
++++ b/src/real/analysis/Holmakefile
+@@ -29,7 +29,7 @@ endif
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: hol4-analysis.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: hol4-analysis.art
+ 
+ hol4-analysis-unint.art: hol4-analysis-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+diff --git a/src/relation/Holmakefile b/src/relation/Holmakefile
+index 05a228d..f115d0f 100644
+--- a/src/relation/Holmakefile
++++ b/src/relation/Holmakefile
+@@ -11,7 +11,7 @@ selftest.exe: selftest.uo
+ 	$(HOLMOSMLC) -o $@ $<
+ 
+ ifeq ($(KERNELID),otknl)
+-all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+ relation.art: relation.otd
+ 
+@@ -23,3 +23,7 @@ all: relation-selftest.log
+ relation-selftest.log: selftest.exe
+ 	$(tee ./$<,$@)
+ endif
++
++# nanoFahr certificates: the base library's articles
++nanofahr_articles: relation.ot.art
++.PHONY: nanofahr_articles
+diff --git a/src/res_quan/src/Holmakefile b/src/res_quan/src/Holmakefile
+index 8695a73..da01603 100644
+--- a/src/res_quan/src/Holmakefile
++++ b/src/res_quan/src/Holmakefile
+@@ -7,7 +7,7 @@ all: $(DEFAULT_TARGETS)
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: $(ARTFILES) hol4-res-quan.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-res-quan.art
+ 
+ hol4-res-quan.art: hol4-res-quan.thy $(ARTFILES) ../../opentheory/hol4.int
+ 	opentheory info --article -o $@ $<
+@@ -26,3 +26,7 @@ link-to-sigobj: $(DEFAULT_TARGETS)
+ endif
+ 
+ .PHONY: all
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: res_quan.art
++.PHONY: nanofahr_vm_articles
+diff --git a/src/sort/Holmakefile b/src/sort/Holmakefile
+index 2e171fe..a2f799c 100644
+--- a/src/sort/Holmakefile
++++ b/src/sort/Holmakefile
+@@ -13,7 +13,7 @@ endif
+ 
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+-all: $(ARTFILES) hol4-sort.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-sort.art
+ 
+ ternaryComparisons.art: ternaryComparisons.otd
+ 
+@@ -36,3 +36,11 @@ all: sort-selftest.log
+ sort-selftest.log: selftest.exe
+ 	$(tee ./$<, $@)
+ endif
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: ternaryComparisons.art sorting.art
++.PHONY: nanofahr_articles
++
++# nanoFahr certificates: raw articles of what hol/vm rests on
++nanofahr_vm_articles: mergesort.art
++.PHONY: nanofahr_vm_articles
+diff --git a/src/string/Holmakefile b/src/string/Holmakefile
+index 05a0f76..0569086 100644
+--- a/src/string/Holmakefile
++++ b/src/string/Holmakefile
+@@ -17,7 +17,7 @@ selftest.exe: selftest.uo stringSyntax.uo stringLib.uo stringTheory.uo $(dprot $
+ ifeq ($(KERNELID),otknl)
+ ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
+ 
+-all: $(ARTFILES) hol4-string.art
++# nanoFahr: packaging skipped, the raw articles are what certificates read: all: $(ARTFILES) hol4-string.art
+ 
+ hol4-string-unint.art: hol4-string-unint.thy $(ARTFILES)
+ 	opentheory info --article -o $@ $<
+@@ -41,3 +41,7 @@ string-selftest.log: ./selftest.exe
+ endif
+ 
+ EXTRA_CLEANS += string-selftest.log selftest.exe
++
++# nanoFahr certificates: raw articles
++nanofahr_articles: string.art ASCIInumbers.art
++.PHONY: nanofahr_articles

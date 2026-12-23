@@ -1,0 +1,5 @@
+$CAKEMLOTDIR/pancake/semantics/pan_commonProps.art
+$CAKEMLOTDIR/pancake/semantics/panProps.art
+$CAKEMLOTDIR/pancake/parser/panLexer.art
+$CAKEMLOTDIR/pancake/parser/panPEG.art
+$CAKEMLOTDIR/pancake/parser/panPtreeConversion.art

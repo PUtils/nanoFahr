@@ -6,6 +6,8 @@
 #   make lib        build/libnfvm.a, the VM for embedding, with hol/vm/rt/nf_vm.h
 #   make threads    build/threads/libnfthreads.a, threads as instances on separate cores, with hol/vm/rt/nf_threads.h
 #   make trust      TRUST.md, from TRUST.in.md and the built theories: needs make proofs done here, or BUILT=/a/checkout/hol
+#   make certificates   the proofs of hol/ and of Pancake's semantics written out and checked again, by CakeML's proved reader:
+#                   certificates/certify.sh, which says what it needs (a day, once)
 #   make test       that backends.txt agrees with the roadmap, that TRUST.md is generated and every theorem it cites is proved (no HOL
 #                   needed), then hol/vm/test/run.sh
 #   make web        build/web/nfweb.wasm, the VM for a web page: the C VM in web/, not proved, tested by make web-test (web/README.md)
@@ -18,7 +20,7 @@ HOLJ     = -j2
 # A clang with the WebAssembly target and linker: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 
-.PHONY: all proofs tools lib threads trust test clean web web-test debug keygen-test reverse-test
+.PHONY: all proofs tools lib threads trust certificates test clean web web-test debug keygen-test reverse-test
 
 all: proofs tools lib test
 
@@ -92,6 +94,9 @@ trust:
 	python3 tools/trust.py cited
 	cd tools/trust && BUILT="$(BUILT)" $(HOLMAKE) -j1 --no_prereqs trustReportTheory
 	python3 tools/trust.py render
+
+certificates:
+	certificates/certify.sh
 
 test:
 	python3 tools/backends.py

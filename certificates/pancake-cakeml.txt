@@ -1,0 +1,14 @@
+$CAKEMLOTDIR/misc/misc.art
+$CAKEMLOTDIR/basis/pure/mlstring.art
+$CAKEMLOTDIR/basis/pure/mllist.art
+$CAKEMLOTDIR/basis/pure/mlint.art
+$CAKEMLOTDIR/basis/pure/mlmap.art
+$CAKEMLOTDIR/semantics/ffi/ffi.art
+$CAKEMLOTDIR/semantics/namespace.art
+$CAKEMLOTDIR/semantics/ast.art
+$CAKEMLOTDIR/compiler/encoders/asm/asm.art
+$CAKEMLOTDIR/compiler/backend/backend_common.art
+$CAKEMLOTDIR/compiler/backend/wordLang.art
+$CAKEMLOTDIR/compiler/backend/stackLang.art
+$CAKEMLOTDIR/pancake/pan_common.art
+$CAKEMLOTDIR/pancake/panLang.art

@@ -9,12 +9,14 @@ set -eo pipefail
 : "${HOLOTDIR:?set HOLOTDIR to a HOL4 built with --otknl}"
 spec=$1 dir=$2
 here=$(cd "$(dirname "$0")" && pwd)
+mkdir -p "$dir"
 for _ in 1 2 3 4 5 6 7 8; do
   python3 "$here/bridge.py" "$spec" "$HOLOTDIR/src/opentheory/hol4.int" "$dir" | tee "$dir/goals.txt"
   grep -q ' 0 goals' "$dir/goals.txt" && break
   n=$(( $(ls "$dir" | grep -c "^round-[0-9]*\.art$" || true) + 1 ))
   cp "$here/bridge-proofs.sml" "$here/bridge-reals.sml" "$dir/"
-  (cd "$dir" && $HOL_RUN "$HOLOTDIR/bin/hol" --maxheap "${HOL_MAXHEAP:-7000M}" < "$here/bridge.sml" > "round-$n.log" 2>&1)
+  rm -f "$dir/round.raw.art"   # one a stopped round left would be taken for this round's
+  (cd "$dir" && $HOL_RUN sh -c 'exec "$0" --maxheap "$1" < "$2"' "$HOLOTDIR/bin/hol" "${HOL_MAXHEAP:-7000M}" "$here/bridge.sml" > "round-$n.log" 2>&1)
   tail -1 "$dir/round-$n.log"
   grep -q '^0 of ' "$dir/round-$n.log" && { rm -f "$dir/round.raw.art"; break; }
   # Kept raw, as HOL4 writes it: the articles it bridges to are raw too, numeral markers and all (chain.py defines them).

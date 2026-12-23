@@ -29,11 +29,42 @@ THY = "nanofahr_bridge"
 
 
 def statements_article(stmts):
-    """Articles, one after another, each assuming and exporting one (hypotheses, conclusion)."""
+    """Articles, one after another, each assuming and exporting one (hypotheses, conclusion), each sharing its repeated types and
+    terms through the article's dictionary (a statement written out in full can be thousands of times its size)."""
     out = []
     for hyps, concl in stmts:
-        hs = "".join(chain.emit_term(h) for h in hyps) + "nil\n" + "cons\n" * len(hyps)
-        out.append("6\nversion\n" + hs + chain.emit_term(concl) + "axiom\n" + hs + chain.emit_term(concl) + "thm\n")
+        memo, keep = {}, []
+
+        def shared(x, body):
+            k = memo.get(id(x))
+            if k is not None:
+                return "%d\nref\n" % k
+            text = body(x)
+            memo[id(x)] = k = len(memo)
+            keep.append(x)
+            return text + "%d\ndef\n" % k
+
+        def ty(x):
+            return shared(x, lambda x: "%s\nvarType\n" % chain.quote_name(x[1]) if x[0] == "v" else
+                          "%s\ntypeOp\n%snil\n%sopType\n" % (chain.quote_name(x[1]), "".join(ty(a) for a in x[2]),
+                                                             "cons\n" * len(x[2])))
+
+        def tm(t):
+            def body(t):
+                k = t[0]
+                if k == "V":
+                    return "%s\n%svar\nvarTerm\n" % (chain.quote_name(t[1]), ty(t[2]))
+                if k == "C":
+                    return "%s\nconst\n%sconstTerm\n" % (chain.quote_name(t[1]), ty(t[2]))
+                if k == "A":
+                    return tm(t[1]) + tm(t[2]) + "appTerm\n"
+                return "%s\n%svar\n%sabsTerm\n" % (chain.quote_name(t[1][0]), ty(t[1][1]), tm(t[2]))
+            return shared(t, body)
+
+        hs = "".join(tm(h) for h in hyps) + "nil\n" + "cons\n" * len(hyps)
+        c = tm(concl)
+        out.append("6\nversion\n" + hs + c + "axiom\n" + "".join(tm(h) for h in hyps) + "nil\n" + "cons\n" * len(hyps)
+                   + tm(concl) + "thm\n")
     return "".join(out)
 
 
@@ -56,6 +87,52 @@ def walk_names(t, consts, types):
     else:
         ty(t[1][1])
         walk_names(t[2], consts, types)
+
+
+def term_consts(stmt):
+    consts = {}
+    for t in stmt[0] + [stmt[1]]:
+        walk_names(t, consts, {})
+    return set(consts)
+
+
+def relevant(base, goals, depth=3):
+    """The theorems of base the provers can use for these goals: those whose constants all occur in a goal, or in base's
+    definitions of a goal's constants, `depth` levels down, and those stated in OpenTheory's names alone. bridge.sml's provers
+    cite nothing else, and reading every theorem of a large base takes hours."""
+    names = set(CONNECTIVES).union(*(term_consts(g) for g in goals))
+    defs, eqdefs = {}, {}
+    for s in base:
+        c = s[1]
+        if not s[0] and c[0] == "A" and c[1][0] == "A" and c[1][1][:2] == ("C", "=") and c[1][2][0] == "C":
+            defs.setdefault(c[1][2][1], set()).update(term_consts(s))
+        elif not s[0]:
+            for h in equation_heads(c):
+                eqdefs.setdefault(h, set()).update(term_consts(s))
+    # and, for a goal's own constants of HOL4's, the equations stating what each is at each constructor (a size function's, auxiliaries
+    # and all): one level only, as most of base is stated so
+    names |= set().union(*(eqdefs.get(n, set()) for n in set().union(*(term_consts(g) for g in goals)) if n.startswith("HOL4.")))
+    for _ in range(depth):
+        names |= set().union(*(defs.get(n, set()) for n in names)) if names else set()
+    # and every theorem in OpenTheory's own names: bridge-proofs.sml's tactics cite those by statement
+    return [s for s in base if term_consts(s) <= names or not any(n.startswith("HOL4.") for n in term_consts(s))]
+
+
+def equation_heads(t):
+    """The constants a conjunction of universally quantified equations, f x1 .. xn = ..., states: each f."""
+    while t[0] == "A" and t[1][0] == "C" and t[1][1] == "Data.Bool.!" and t[2][0] == "L":
+        t = t[2][2]
+    if t[0] == "A" and t[1][0] == "A" and t[1][1][:2] == ("C", "Data.Bool./\\"):
+        a, b = equation_heads(t[1][2]), equation_heads(t[2])
+        return a | b if a and b else set()
+    if t[0] == "A" and t[1][0] == "A" and t[1][1][:2] == ("C", "="):
+        h = chain.head(t[1][2])
+        return {h} if h != "?" and t[1][2][0] == "A" else set()
+    return set()
+
+
+CONNECTIVES = {"=", "select", "Data.Bool.T", "Data.Bool.F", "Data.Bool.~", "Data.Bool./\\", "Data.Bool.\\/",
+               "Data.Bool.==>", "Data.Bool.!", "Data.Bool.?", "Data.Bool.?!", "Data.Bool.cond"}
 
 
 def lgg(tys):
@@ -84,6 +161,8 @@ def sml_type(ty):
 
 
 def sml(s):
+    """An SML string: a name as HOL4's reader keys it, its namespace joined by dots, a component's own dots among them."""
+    s = s.replace(article.ESC_DOT, ".")
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
@@ -98,6 +177,7 @@ NAMES = {"Data.List.::": "Data_List_cons", "Data.List.[]": "Data_List_nil", "Dat
 
 def mangle(n):
     """The name a base constant or type has in the bridge's theory: HOL4's prove_base_assums's names where it has one."""
+    n = n.replace(article.ESC_DOT, ".")
     if n in NAMES:
         return NAMES[n]
     return re.sub(r"[^A-Za-z0-9]", lambda m: "_%02x" % ord(m.group(0)) if m.group(0) != "." else "_", n)
@@ -137,6 +217,11 @@ def main():
             seen.add(s)
             goals.append((hyps, concl))
             sources.append(os.path.basename(p))
+    if not goals:
+        # Done: the files stay as the last round read them, its interpretation above all, which reads its names back.
+        print("%d theorems of base, 0 goals" % len(base))
+        return 0
+    base = relevant(base, goals)
     open(os.path.join(out, "base-thms.art"), "w").write(statements_article(base))
     open(os.path.join(out, "goals.art"), "w").write(statements_article(goals))
     open(os.path.join(out, "goals.from"), "w").write("".join("%d %s\n" % (i, a) for i, a in enumerate(sources)))
@@ -190,12 +275,12 @@ def main():
     with open(os.path.join(out, "bridge.int"), "w") as f:
         f.write("# Written by certificates/bridge.py: bridge.sml's own names, read as base's.\n")
         for n, m, _ in own_c:
-            f.write('const "HOL4.%s.%s" as "%s"\n' % (THY, m, n.replace("\\", "\\\\").replace('"', '\\"')))
+            f.write('const "HOL4.%s.%s" as %s\n' % (THY, m, chain.quote_name(n)))
         for n, m, _ in own_t:
-            f.write('type "HOL4.%s.%s" as "%s"\n' % (THY, m, n.replace("\\", "\\\\").replace('"', '\\"')))
+            f.write('type "HOL4.%s.%s" as %s\n' % (THY, m, chain.quote_name(n)))
     print("%d theorems of base, %d goals, %d of base's names HOL4 lacks" % (len(base), len(goals), len(own_c) + len(own_t)))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(article.deep(main))
