@@ -172,3 +172,101 @@ Theorem lower_cblock_oblivious:
 Proof
   rw [fheHostTheory.run_trace_const]
 QED
+
+(* ---- Functional correctness of the carry-aware lowering: deferred obligation (a) of decision 7 ---- *)
+
+(* The recursive carry-aware lowering computes exactly the straight-line block's registers, for EVERY placement policy pol:
+   the handle map it returns agrees with alu_block's register state after the whole block, under fheCircuit's run. This lifts
+   eval_norm_snoc's gate-level value preservation through lower_cblock's register->handle bookkeeping -- the step deferred
+   when the three levers landed. Only values enter: the certificate bounds (SND of each handle) play no part in agreement, so
+   the result is the same wherever the policy places its carry-cleans. It specialises to stage 4's lower_correct when pol is
+   the constant-false policy (no normalisations), and is the fheCircuit-level companion of stage 2's cert_check_sound for the
+   carry-aware lowering. *)
+Theorem lower_cblock_correct:
+  !ops cert pol rmap len env regs inp.
+    EVERY is_nalu ops /\ agree rmap env regs /\ LENGTH env = len ==>
+    agree (SND (lower_cblock cert pol rmap len ops))
+          (run inp env (FST (lower_cblock cert pol rmap len ops)))
+          (alu_block ops regs)
+Proof
+  Induct
+  >- rw [lower_cblock_def, alu_block_def, fheCircuitTheory.run_def]
+  \\ rpt strip_tac
+  \\ fs [is_nalu_def]
+  \\ Cases_on ‘pol a’
+  >- (
+    Cases_on ‘lower_cblock cert pol ((a =+ (len + 1)) rmap) (len + 2) ops’
+    \\ simp [lower_cblock_def, alu_block_def]
+    \\ ‘gate_val inp env (lower_alu f (rmap b) (rmap c) (cert a)) = alu_eval f (regs b) (regs c)’ by
+         (simp [fheLowerTheory.lower_alu_correct] \\ fs [agree_def])
+    \\ ‘run inp env (lower_alu f (rmap b) (rmap c) (cert a) :: norm_gate len (cert a) :: q) =
+        run inp (env ++ [(alu_eval f (regs b) (regs c),
+                          gate_bound env (lower_alu f (rmap b) (rmap c) (cert a)));
+                         (alu_eval f (regs b) (regs c), cert a)]) q’ by
+         (simp [fheCircuitTheory.run_def, fheCircuitTheory.step_def, norm_gate_val,
+                norm_gate_bound, EL_APPEND_EQN] \\ fs [])
+    \\ pop_assum SUBST1_TAC
+    \\ first_x_assum (qspecl_then
+         [‘cert’, ‘pol’, ‘(a =+ (len + 1)) rmap’,
+          ‘env ++ [(alu_eval f (regs b) (regs c),
+                    gate_bound env (lower_alu f (rmap b) (rmap c) (cert a)));
+                   (alu_eval f (regs b) (regs c), cert a)]’,
+          ‘(a =+ alu_eval f (regs b) (regs c)) regs’, ‘inp’] mp_tac)
+    \\ impl_tac
+    >- (simp [agree_def] \\ gen_tac
+        \\ ‘rmap k < LENGTH env /\ FST (EL (rmap k) env) = regs k’ by fs [agree_def]
+        \\ Cases_on ‘k = a’
+        \\ fs [combinTheory.APPLY_UPDATE_THM, EL_APPEND_EQN])
+    \\ fs [])
+  \\ Cases_on ‘lower_cblock cert pol ((a =+ len) rmap) (len + 1) ops’
+  \\ simp [lower_cblock_def, alu_block_def]
+  \\ simp [fheCircuitTheory.run_def, fheCircuitTheory.step_def]
+  \\ ‘gate_val inp env (lower_alu f (rmap b) (rmap c) (cert a)) = alu_eval f (regs b) (regs c)’ by
+       (simp [fheLowerTheory.lower_alu_correct] \\ fs [agree_def])
+  \\ first_x_assum (qspecl_then
+       [‘cert’, ‘pol’, ‘(a =+ len) rmap’,
+        ‘env ++ [(gate_val inp env (lower_alu f (rmap b) (rmap c) (cert a)),
+                  gate_bound env (lower_alu f (rmap b) (rmap c) (cert a)))]’,
+        ‘(a =+ alu_eval f (regs b) (regs c)) regs’, ‘inp’] mp_tac)
+  \\ impl_tac
+  >- (simp [agree_def] \\ gen_tac
+      \\ ‘rmap k < LENGTH env /\ FST (EL (rmap k) env) = regs k’ by fs [agree_def]
+      \\ Cases_on ‘k = a’
+      \\ fs [combinTheory.APPLY_UPDATE_THM, EL_APPEND_EQN])
+  \\ fs []
+QED
+
+(* ---- Combined value + noise soundness of the carry-aware lowering: deferred obligation (b) of decision 7 ---- *)
+
+(* The paired soundness. For ANY placement policy pol whose emitted circuit passes the decidable noise plan check
+   (noise_plan_ok: every handle's noise stays under the threshold, the blind-rotate count is within the cost budget, the
+   decryptable-output count within the failure budget), the carry-aware lowering is at once:
+     - value-correct  -- its handle map agrees with alu_block (lower_cblock_correct, the value backbone);
+     - noise-safe     -- every handle's noise is strictly below the threshold, so in the model no bootstrap input and no
+                         output decrypts wrongly (noise_plan_sound);
+     - within budget  -- blind-rotate cost <= br_budget and the run's failure bound <= out_budget * pfail.
+   A SPARSE policy emits fewer normalisations, hence a smaller circuit and a lower blind_rotate_count: whenever it still
+   passes noise_plan_ok it keeps both correctness and noise-safety, which is the lever's licence to drop carries the bound
+   makes unnecessary. The noise induction itself is already discharged in fheNoise; this composes it with the value backbone
+   over one lowering. (The value half is lower_cblock_correct; the noise half noise_plan_sound; a range/bound well-formedness
+   half, fheCircuit's eval_in_bounds lifted through the lowering, is a separate obligation and not folded in here.) *)
+Theorem lower_cblock_sound:
+  !ops cert pol rmap len env regs inp p.
+    EVERY is_nalu ops /\ agree rmap env regs /\ LENGTH env = len /\
+    noise_plan_ok p (FST (lower_cblock cert pol rmap len ops)) ==>
+    agree (SND (lower_cblock cert pol rmap len ops))
+          (run inp env (FST (lower_cblock cert pol rmap len ops)))
+          (alu_block ops regs) /\
+    EVERY (\x. x < p.thr) (nrun p [] (FST (lower_cblock cert pol rmap len ops))) /\
+    run_fail p (FST (lower_cblock cert pol rmap len ops)) <= p.out_budget * p.pfail /\
+    blind_rotate_count (FST (lower_cblock cert pol rmap len ops)) <= p.br_budget
+Proof
+  rpt gen_tac \\ strip_tac
+  \\ ‘EVERY (\x. x < p.thr) (nrun p [] (FST (lower_cblock cert pol rmap len ops))) /\
+      run_fail p (FST (lower_cblock cert pol rmap len ops)) <= p.out_budget * p.pfail /\
+      blind_rotate_count (FST (lower_cblock cert pol rmap len ops)) <= p.br_budget’
+       by (irule fheNoiseTheory.noise_plan_sound \\ fs [])
+  \\ conj_tac
+  >- (irule lower_cblock_correct \\ fs [])
+  \\ fs []
+QED
