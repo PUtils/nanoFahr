@@ -112,8 +112,8 @@ nfkeygen 32 -o k.key   the same, to a file
 ```
 
 It reads `getentropy` (present on macOS and Linux), in 256-byte chunks, and writes the bytes with no header: a key file is its bytes and nothing else, so
-`file("k.key")` reads it straight. The theorem about it is only that it writes the number of bytes asked, each from the entropy source; randomness is an
-input to the system, never to a proof. A passphrase form, `nfkeygen --from-phrase`, which runs Argon2id over a phrase to bytes with no OS randomness, is
+`file("k.key")` reads it straight. The property checked of it (by `tests/keygen/run.sh`, not a HOL4 theorem) is only that it writes the number of bytes
+asked, each from the entropy source; randomness is an input to the system, never to a proof. A passphrase form, `nfkeygen --from-phrase`, which runs Argon2id over a phrase to bytes with no OS randomness, is
 deferred until the KDF is in the logic; it is pure and will be testable without an entropy source.
 
 ## New capabilities
@@ -125,7 +125,7 @@ is out of scope here.
 
 ## What is proved, and what is assumed
 
-The theorems, in HOL4, over `machineScript.sml` and the file parse:
+Theorems 1–4 are in HOL4, over `machineScript.sml` and the file parse:
 
 1. **Plain programs are untouched.** With `region_count = 0`, `vm_step` version 2 equals `vm_step` version 1, instruction for instruction. Every existing
    VM proof carries over by this equality; this is why the change is additive.
@@ -135,7 +135,11 @@ The theorems, in HOL4, over `machineScript.sml` and the file parse:
    code section in memory is ciphertext throughout. This follows from the step never storing the decrypted bytes.
 4. **The tag is sound.** If the installed key is not the one the region was encrypted and MAC'd under, the status becomes 10 and no instruction of the
    region runs. (Poly1305's security — that a wrong key cannot forge the tag — is assumed, not proved.)
-5. **keygen is faithful.** `nfkeygen N` writes exactly `N` bytes, each delivered from the entropy source.
+
+keygen is not one of these: `nfkeygen` is a C tool in the untrusted/host tier, with no CakeML path to HOL4. Its **functional byte-count property** —
+`nfkeygen N` writes exactly `N` bytes, each drawn from the entropy source — is established by `tests/keygen/run.sh`, not by a HOL4 theorem. The
+**randomness** of those bytes is an assumption (`getentropy` is good), never a proof; it cannot be, since a random output is by construction not a function
+of the input.
 
 Assumed, as the small standard boundary: ChaCha20 and Poly1305 are what their specs say and are cryptographically secure; `getentropy` is good; the CPU,
 the OS, and the unverified runtime are honest. HOL4 proves the cipher's and the MAC's *functional* behaviour — that decrypt undoes encrypt, that the tag

@@ -194,3 +194,46 @@ Proof
   pairarg_tac >>
   asm_simp_tac std_ss []
 QED
+
+(* nfas's encryption as a function: each code byte XORed with its region keystream byte, zero outside every region. This is
+   exactly the ciphertext nfas writes, and - since XOR is its own inverse - also the decryption the version-2 fetch applies. *)
+Definition rev_enc_def:
+  rev_enc rv p = p with code_byte := (\j. p.code_byte j ?? ksbyte rv (j DIV 8) (j MOD 8))
+End
+
+(* Theorem 2, in the doc's exact form: for every key (rv, hence rv.rkey, is a free variable), running the version-2 machine on
+   the encryption of a plain program takes exactly the steps machineScript's machine takes on the plaintext - same registers,
+   memory, status and output, for every fuel n and host. Decrypt undoes encrypt. A direct instance of run2_transparent. *)
+Theorem reverse_transparent:
+  run2 rv fo host n (rev_enc rv p) s w = run fo host n p s w
+Proof
+  simp[rev_enc_def] >>
+  irule run2_transparent >>
+  rpt strip_tac >>
+  `(i * 8 + k) DIV 8 = i` by (irule arithmeticTheory.DIV_MULT >> simp[]) >>
+  `(i * 8 + k) MOD 8 = k` by (irule arithmeticTheory.MOD_MULT >> simp[]) >>
+  simp[]
+QED
+
+(* ---- Theorem 3: one instruction's plaintext ---- *)
+(* The region's plaintext is never in the machine's state; it exists only as the instruction fetch2 returns. Three facts:
+   every running code byte is ciphertext (plaintext XORed with its keystream byte - the identity outside a region, where the
+   keystream is zero); the state after any number of steps is byte-identical to the plaintext machine's, so it carries no
+   decrypted code; and the fetch of an encrypted instruction is exactly the plaintext decode, which exec consumes and stores
+   nowhere. The code lives in the immutable p.code_byte and exec never reads it (exec_code_byte), so nothing writes plaintext
+   back. *)
+Theorem reverse_plaintext_ephemeral:
+  ((rev_enc rv p).code_byte j = p.code_byte j ?? ksbyte rv (j DIV 8) (j MOD 8)) /\
+  (FST (run2 rv fo host n (rev_enc rv p) s w) = FST (run fo host n p s w)) /\
+  (fetch2 rv (rev_enc rv p) pc = fetch p pc)
+Proof
+  rpt conj_tac
+  >- simp[rev_enc_def]
+  >- simp[reverse_transparent]
+  >- (simp[rev_enc_def] >>
+      irule fetch2_transparent >>
+      rpt strip_tac >>
+      `(i * 8 + k) DIV 8 = i` by (irule arithmeticTheory.DIV_MULT >> simp[]) >>
+      `(i * 8 + k) MOD 8 = k` by (irule arithmeticTheory.MOD_MULT >> simp[]) >>
+      simp[])
+QED
