@@ -182,7 +182,7 @@ implemented. What is claimed differs by target:
 checks that the two agree: a target that changes tier changes in both.
 
 The branch-free `sel` instruction (opcode 40) is lowered and proved against every Backend B target it reaches — Arm64, x86-64,
-IA-32, PowerPC, WebAssembly, RISC-V 32 and 32-bit Arm — and the prepared interpreter takes it on its fast path.
+IA-32, PowerPC, WebAssembly, RISC-V 32, 32-bit Arm, MIPS 64 and Thumb (ARMv6-M) — and the prepared interpreter takes it on its fast path.
 
 WebAssembly has two routes: the proved Backend W (`wasm_run_correct` against the WebAssembly semantics, and `nfrun` as a `.wasm`
 file proved to decode to that module for any memory size, `nfrun_file_correct`), and the retired C VM compiled to WebAssembly in
