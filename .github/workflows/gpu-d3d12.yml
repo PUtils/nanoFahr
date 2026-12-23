@@ -1,8 +1,13 @@
 # FahrGPU's HLSL backend on D3D12: the kernels in hol/gpu/backend/test/hlsl (written by the HOL printer, gpuHlsl) run on WARP, through
 # test/d3d12_run.cpp and through the host's D3D12 backend (hol/gpu/host), and are compared word for word with FahrGPU's definition.
-# Started by hand.
+# Runs on every change to hol/gpu.
 name: GPU backend on D3D12
-on: workflow_dispatch
+on:
+  push:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-d3d12.yml']
+  pull_request:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-d3d12.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
