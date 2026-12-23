@@ -20,11 +20,14 @@
  * for the loop/index lowerings. Those depend on the concrete emit convention (how a public operand
  * or scalar is carried), to be pinned with the emitter.
  *
- * Input:  nanoFahr assembly with the comment-staged cert (`;`/`#` comments nfas ignores):
- *           ; .crypt region=N
- *           ; .secret rK LO..HI        (per-register range; width = ceil(log2(HI)) bits)
+ * Input:  nanoFahr assembly with the comment-staged cert in the `#@` metadata channel (nfas
+ *         ignores `#` and `;` comments). Range bounds are exclusive-upper (LO..HI, so 0..256 = u8):
+ *           #@crypt region=N
+ *           #@secret rK LO..HI         (per-register range; width = ceil(log2(HI)) bits)
  *           ...ops...
- *           ; .endcrypt result=rK
+ *           #@endcrypt result=rK
+ *         The exact token spelling finalises with the emitter; we match the keyword cores
+ *         (crypt/secret/endcrypt) on comment lines only, so the prefix can still move.
  * Output: nanoFahr assembly ready for nfas, secret ops rewritten to host calls.
  *
  * Usage:  nfcrypt [input.nfahr]   (stdin if no file) -> stdout.
@@ -168,34 +171,48 @@ static int reg_of(const char *t) {
 /* Lowercase, strip leading ws. */
 static char *lstrip(char *s) { while (*s == ' ' || *s == '\t') s++; return s; }
 
-/* The cert markers live in comment text; find them whether or not the line is pure-comment. */
+/* The cert markers live in the `#@` metadata channel. We match the keyword CORES (so the exact
+ * prefix spelling can still finalise with the emitter) but only on comment lines, so a keyword in
+ * code is never mistaken for a marker. `endcrypt` is checked before `crypt` because "crypt" is a
+ * substring of "endcrypt". */
+#define TOK_CRYPT    "crypt"
+#define TOK_SECRET   "secret"
+#define TOK_ENDCRYPT "endcrypt"
+
+static int is_comment_line(const char *s) {
+    while (*s == ' ' || *s == '\t') s++;
+    return *s == '#' || *s == ';';
+}
+
 static int handle_cert_marker(const char *line) {
     const char *p;
-    if ((p = strstr(line, ".crypt")) != NULL) {
+    if (!is_comment_line(line)) return 0;
+    if ((p = strstr(line, TOK_ENDCRYPT)) != NULL) {
+        if (sscanf(p, TOK_ENDCRYPT " result=r%d", &result_reg) != 1) result_reg = -1;
+        printf("%s", line);                 /* keep the marker as a comment for traceability */
+        if (result_reg >= 0) emit_reveal(result_reg);
+        emit_region(OP_REGION_END);
+        in_region = 0;
+        return 1;
+    }
+    if ((p = strstr(line, TOK_CRYPT)) != NULL && strstr(p, "region") != NULL) {
         in_region = 1; result_reg = -1; input_secret_count = 0;
         memset(is_secret, 0, sizeof is_secret);
         memset(width_bits, 0, sizeof width_bits);
         memset(is_handle, 0, sizeof is_handle);
-        if (sscanf(p, ".crypt region=%d", &region_id) != 1) region_id = -1;
-        printf("%s", line);                 /* keep the marker as a comment for traceability */
+        if (sscanf(p, TOK_CRYPT " region=%d", &region_id) != 1) region_id = -1;
+        printf("%s", line);
         emit_region(OP_REGION_BEGIN);
         return 1;
     }
-    if ((p = strstr(line, ".secret")) != NULL) {
+    if ((p = strstr(line, TOK_SECRET)) != NULL) {
         int rk, lo, hi;
-        if (sscanf(p, ".secret r%d %d..%d", &rk, &lo, &hi) == 3 && rk >= 0 && rk < 16) {
-            int bits = 0; while ((1 << bits) < hi) bits++;   /* ceil(log2(hi)) */
+        if (sscanf(p, TOK_SECRET " r%d %d..%d", &rk, &lo, &hi) == 3 && rk >= 0 && rk < 16) {
+            int bits = 0; while ((1 << bits) < hi) bits++;   /* ceil(log2(hi)), hi exclusive */
+            (void)lo;
             is_secret[rk] = 1; width_bits[rk] = bits ? bits : 1;
         }
         printf("%s", line);
-        return 1;
-    }
-    if ((p = strstr(line, ".endcrypt")) != NULL) {
-        if (sscanf(p, ".endcrypt result=r%d", &result_reg) != 1) result_reg = -1;
-        printf("%s", line);
-        if (result_reg >= 0) emit_reveal(result_reg);
-        emit_region(OP_REGION_END);
-        in_region = 0;
         return 1;
     }
     return 0;
