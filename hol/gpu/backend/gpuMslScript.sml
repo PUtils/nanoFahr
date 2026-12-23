@@ -17,13 +17,21 @@
    - an access through a device pointer outside the buffer, or outside the threadgroup array, is undefined;
    - threadgroup memory is undefined until written;
    - threadgroup_barrier must be reached by every thread of the threadgroup, and orders threadgroup memory among them;
-   - relaxed atomics on one word are each indivisible.
+   - relaxed atomics on one word are each indivisible;
+   - float addition, subtraction and multiplication of binary32 are correctly rounded (8.4, Table 8.2), in the device's rounding
+     mode, which may be round to nearest even or round toward zero (8.2), with no way to query or set it; a denormalized operand or
+     result may be flushed to zero (8.1). The printed source starts with `#pragma METAL fp math_mode(safe)`, which forbids any
+     transformation that may change a result, and `#pragma METAL fp contract(off)`, which forbids fusing (1.6.3). The model's
+     MFAdd, MFSub and MFMul, each an `as_type<float>` of both operands, the operation and an `as_type<uint>` back (in fadd, fsub
+     and fmul), are read as rounded to nearest even where the operands and the result are normal, and undefined otherwise
+     (gpuHw's rte). Nearest even is the device's, not the specification's: the host uses a module with them only on a device
+     whose rounding probe (test/metal_run.swift) finds nearest even, and the integer-only module elsewhere.
    Undefined is a step to `mub`. What the model does not say, and the proofs assume: that the Metal compiler, driver and GPU do what
    this reading says, and that for dispatches that keep FahrGPU's rules, Metal's memory model gives the results of interleaving
    these steps. Those are checked by the self-test against the interpreter, not proved. *)
 Theory gpuMsl
 Ancestors
-  gpuMachine gpuLir words string
+  gpuMachine gpuLir gpuHw machine_ieee words string
 Libs
   wordsLib
 
@@ -46,6 +54,10 @@ End
 Datatype: mcmp = MEq | MNe | MLt | MLe
 End
 
+(* fadd(a, b), fsub(a, b), fmul(a, b): as_type<uint>(as_type<float>(a) op as_type<float>(b)) *)
+Datatype: mfop = MFAdd | MFSub | MFMul
+End
+
 Datatype:
   mexp = MLit word32                     (* 5u *)
        | MVar num                        (* v3 *)
@@ -57,6 +69,7 @@ Datatype:
        | MCmp mcmp mexp mexp             (* uint(a op b) *)
        | MSCmp mcmp mexp mexp            (* uint(as_type<int>(a) op as_type<int>(b)) *)
        | MSelect mexp mexp mexp          (* select(a, b, c != 0u) *)
+       | MFBin mfop mexp mexp            (* fadd(a, b), fsub(a, b), fmul(a, b) *)
 End
 
 Datatype: mplace = MDev num | MTg
@@ -134,6 +147,12 @@ Definition mscmpv_def:
   mscmpv MNe x y = (x <> y)
 End
 
+Definition mfopv_def:
+  mfopv MFAdd x y = rte fp32_add x y /\
+  mfopv MFSub x y = rte fp32_sub x y /\
+  mfopv MFMul x y = rte fp32_mul x y
+End
+
 Definition meval_def:
   meval env th (MLit w) = SOME w /\
   meval env th (MVar v) = SOME (th.mv v) /\
@@ -152,7 +171,9 @@ Definition meval_def:
   meval env th (MSelect a b c) =
     (case (meval env th a, meval env th b, meval env th c) of
        (SOME x, SOME y, SOME z) => SOME (if z <> 0w then y else x)
-     | _ => NONE)
+     | _ => NONE) /\
+  meval env th (MFBin op a b) =
+    (case (meval env th a, meval env th b) of (SOME x, SOME y) => mfopv op x y | _ => NONE)
 End
 
 (* Element i of a place: buffer b is the handles' b-th, of mlens words; the threadgroup array is the workgroup's, of tg words. *)
@@ -234,7 +255,7 @@ Definition msl_e_def:
      | LDivU => MBin MDiv x y | LRemU => MBin MMod x y | LDivS => MSBin MSDiv x y | LRemS => MSBin MSMod x y
      | LEq => MCmp MEq x y | LNe => MCmp MNe x y | LLtU => MCmp MLt x y | LLeU => MCmp MLe x y
      | LLtS => MSCmp MLt x y | LLeS => MSCmp MLe x y
-     | LFAdd => MBin MPlus x y | LFSub => MBin MPlus x y | LFMul => MBin MPlus x y) /\  (* never: lenok, msl_correct *)
+     | LFAdd => MFBin MFAdd x y | LFSub => MFBin MFSub x y | LFMul => MFBin MFMul x y) /\
   msl_e nh (LSel c a b) = MSelect (msl_e nh b) (msl_e nh a) (msl_e nh c)
 End
 
@@ -288,7 +309,8 @@ Definition pexp_def:
   pexp (MSCmp op a b) =
     "uint(as_type<int>(" ++ pexp a ++ ")" ++ (case op of MEq => " == " | MNe => " != " | MLt => " < " | MLe => " <= ") ++
     "as_type<int>(" ++ pexp b ++ "))" /\
-  pexp (MSelect a b c) = "select(" ++ pexp a ++ ", " ++ pexp b ++ ", " ++ pexp c ++ " != 0u)"
+  pexp (MSelect a b c) = "select(" ++ pexp a ++ ", " ++ pexp b ++ ", " ++ pexp c ++ " != 0u)" /\
+  pexp (MFBin op a b) = (case op of MFAdd => "fadd(" | MFSub => "fsub(" | MFMul => "fmul(") ++ pexp a ++ ", " ++ pexp b ++ ")"
 End
 
 Definition pplace_def:
@@ -331,6 +353,7 @@ Definition mevars_def:
   mevars (MCmp op a b) = mevars a ++ mevars b /\
   mevars (MSCmp op a b) = mevars a ++ mevars b /\
   mevars (MSelect a b c) = mevars a ++ mevars b ++ mevars c /\
+  mevars (MFBin op a b) = mevars a ++ mevars b /\
   mevars _ = []
 End
 
@@ -347,7 +370,12 @@ End
 
 Definition pkernel_def:
   pkernel mk =
-    "#include <metal_stdlib>\nusing namespace metal;\n\nkernel void fahr(\n" ++
+    "#include <metal_stdlib>\nusing namespace metal;\n\n" ++
+    "#pragma METAL fp math_mode(safe)\n#pragma METAL fp contract(off)\n" ++
+    "static uint fadd(uint a, uint b) { float r = as_type<float>(a) + as_type<float>(b); return as_type<uint>(r); }\n" ++
+    "static uint fsub(uint a, uint b) { float r = as_type<float>(a) - as_type<float>(b); return as_type<uint>(r); }\n" ++
+    "static uint fmul(uint a, uint b) { float r = as_type<float>(a) * as_type<float>(b); return as_type<uint>(r); }\n\n" ++
+    "kernel void fahr(\n" ++
     CONCAT (GENLIST (\b. "device uint* b" ++ num_str b ++ " [[buffer(" ++ num_str b ++ ")]],\n") mk.mbufs) ++
     "constant uint* info [[buffer(" ++ num_str mk.mbufs ++ ")]],\n" ++
     "uint lid [[thread_position_in_threadgroup]], uint gid [[threadgroup_position_in_grid]],\n" ++

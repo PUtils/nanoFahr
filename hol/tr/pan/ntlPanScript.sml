@@ -92,6 +92,9 @@ Definition op_code_def:
     | NLi a imm => if a < 16 then SOME (Assign Local (reg_nm a) (Const (sw2sw imm))) else NONE
     | NMov a b => if a < 16 /\ b < 16 then SOME (Assign Local (reg_nm a) (rv b)) else NONE
     | NAlu f a b c => if a < 16 /\ b < 16 /\ c < 16 then OPTION_MAP (Assign Local (reg_nm a)) (alu_exp f (rv b) (rv c)) else NONE
+    | NSel a b c d => if a < 16 /\ b < 16 /\ c < 16 /\ d < 16 then
+                        SOME (If (Cmp Equal (rv b) (Const 0w)) (Assign Local (reg_nm a) (rv d)) (Assign Local (reg_nm a) (rv c)))
+                      else NONE
     | NSetReg a v => if a < 16 then SOME (Assign Local (reg_nm a) (Const v)) else NONE
     | _ => NONE
 End

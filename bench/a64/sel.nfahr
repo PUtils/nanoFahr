@@ -1,0 +1,22 @@
+; sel on each kind of condition, with the destination aliasing each source, in a loop.
+.code
+        li r1, 0
+        li r2, 5
+        li r3, -9
+        li r4, 1
+        li r5, 32
+        shl r4, r4, r5          ; r4 = 2^32: the low half is 0, the word is not
+        sel r6, r1, r2, r3      ; 0: else
+        sel r7, r4, r2, r3      ; 2^32: then
+        sel r8, r3, r3, r2      ; dest = then
+        sel r2, r1, r1, r2      ; dest = else
+        li r9, 4
+        li r10, 1
+loop:   sel r11, r9, r6, r7
+        add r12, r12, r11
+        sub r9, r9, r10
+        sel r1, r9, r1, r9      ; r1 stays 0, then takes r9 = 0
+        bnz r9, loop
+        sel r1, r1, r1, r1
+        sel r12, r12, r12, r0
+        halt r12

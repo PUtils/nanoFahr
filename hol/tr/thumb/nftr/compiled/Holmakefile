@@ -1,0 +1,18 @@
+# nftr-thumb, compiled to Arm64 (the machine it runs on) in the logic: Holmake nftr-thumb builds the program, and Holmake
+# thumbNftrCompiledTheory its theorem.
+L3 = $(HOLDIR)/examples/l3-machine-code
+INCLUDES = .. ../.. ../../.. ../../../.. $(L3)/common $(L3)/m0/model $(L3)/m0/step $(HOLDIR)/src/integer \
+           $(CAKEMLDIR)/compiler/backend/arm8 $(CAKEMLDIR)/compiler/backend/arm8/proofs \
+           $(CAKEMLDIR)/cv_translator $(CAKEMLDIR)/compiler/backend/cv_compute \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+
+CFLAGS += -O2
+LDLIBS += -lm
+
+nftr-thumb.S: thumbNftrCompileTheory.uo
+
+nftr-thumb: nftr-thumb.S thumbNftrCompileTheory.uo $(CAKEMLDIR)/basis/basis_ffi.o
+	$(CC) $(CFLAGS) -o $@ $< $(protect $(CAKEMLDIR)/basis/basis_ffi.o) $(LDLIBS)
+
+EXTRA_CLEANS = nftr-thumb nftr-thumb.S

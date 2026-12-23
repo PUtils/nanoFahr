@@ -8,7 +8,7 @@ set -e
 RUNS=${1:-3}
 B=build/bench
 mkdir -p $B
-cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 for p in sieve matmul fib hash; do build/nfas bench/programs/$p.nfahr -o $B/$p.nfb; done
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S

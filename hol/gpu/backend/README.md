@@ -25,14 +25,18 @@ and the workgroup size to add up to at most 2^32.
 **Not proved:** that each model reads its language's specification rightly, that a language's memory model gives the results of
 interleavings for dispatches that keep the rules, and the three text printers.
 
-**Floats are integer code, but for SPIR-V's and HLSL's addition, subtraction and multiplication.** The integer code means a GPU that flushes
+**Floats are integer code, but for SPIR-V's, HLSL's and MSL's addition, subtraction and multiplication.** The integer code means a GPU that flushes
 subnormals, fuses `a * b + c`, divides inexactly or makes its own NaNs computes the same bits. The SPIR-V backend (`lower_kh T`) uses
 OpFAdd, OpFSub and OpFMul where both operands' exponents keep the result normal; its model reads them as rounded to nearest even
 there and undefined elsewhere ([`../float/gpuHwScript.sml`](../float/gpuHwScript.sml): `rte_add`, `rte_sub`, `rte_mul`), and the
 module declares `RoundingModeRTE` and decorates them `NoContraction`, so it needs a device with `shaderRoundingModeRTEFloat32`. HLSL
 (`lower_kh T` too) writes each into a `precise` float, which Direct3D rounds to nearest even; gpuTree's model reads it so, and
-`tree_correct` holds for both lowerings. MSL and WGSL (`lower_k`) stay integer code: neither specification promises the rounding,
-and the WGSL printer refuses a kernel with a hardware float operation. The cost of each is in
+`tree_correct` holds for both lowerings. MSL (`lower_kh T` too) calls `fadd`, `fsub` and `fmul`, each a float operation between
+`as_type` reinterpretations, under `#pragma METAL fp math_mode(safe)` and `fp contract(off)`. MSL lets a device round them to nearest
+even or toward zero and gives no way to ask which, so gpuMsl's model reads them as rounded to nearest even, `msl_correct` holds for
+both lowerings, and the host is to use the hardware's floats only on a device whose rounding probe (`test/metal_run.swift`) finds
+nearest even, with the `lower_kh F` module elsewhere. WGSL (`lower_k`) stays integer code: its specification promises neither the
+rounding nor unfused operations, and the WGSL printer refuses a kernel with a hardware float operation. The cost of each is in
 [graphics.md](../../../docs/design/graphics.md#what-exactness-costs-on-a-gpu).
 
 [`test`](test) runs code written by these definitions on real drivers: `check_gpu.py` on random kernels (`--floats` for float

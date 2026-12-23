@@ -16,6 +16,7 @@ and C version, which the tag `rocq-c-final` keeps; the Rocq files named below ar
 | [`floatRoundScript.sml`](floatRoundScript.sml), [`floatWordScript.sml`](floatWordScript.sml) | Rounding to nearest even and the word lemmas the float routines rest on |
 | [`floatOpsScript.sml`](floatOpsScript.sml) | **The VM's software floats on words,** each proved equal to `ieee_ops` |
 | [`endToEndScript.sml`](endToEndScript.sml) | **From a file to a finished run:** what holds of every file the loader accepts |
+| [`threadsScript.sml`](threadsScript.sml) | **Threads:** instances on separate cores with channels, shared blocks and hand-over, and Kahn's rule for them: see below |
 | [`checksScript.sml`](checksScript.sml) | Fails the build if any theorem rests on an oracle or axiom, or has a free variable named like a constant |
 | [`ref/refProgScript.sml`](ref/refProgScript.sml) | The machine made into a program by CakeML's proof-producing translator, with a test harness around it |
 | [`ref/oracle.py`](ref/oracle.py) | The reference as the tests' oracle, `ref/nf_ref` and `ref/file_ref`, each answer checked against `tests/golden` |
@@ -107,6 +108,27 @@ The invariants of `Invariants.v` that registers hold 64 bits and memory holds by
 Six more bugs were planted for these: `hostio` reading one byte past its range, a word call showing the host r3, a load reading past its
 width, `halt` accepting a non-zero field, float opcodes allowed without the module, and a jump target off by one. Each broke a theorem,
 the last two in the opcode-by-opcode encoding proof, at opcodes 1 and 48.
+
+## Threads
+
+`threadsScript.sml` models levels 1 to 3 of [threads](../docs/design/simd-and-threads.md#threads) on top of `step`, which it does not
+change. A thread is an instance with its own program, state, memory, fuel and world. A thread operation is a `host` or `hostio`
+instruction whose capability the embedder assigns to that operation, so there is no new opcode. A thread names what it makes, its
+channels, blocks and children, from its own counter, as its own name followed by the count, so no two threads ever race for a name. A
+channel is two halves, and only the thread holding an end writes its half. It proves, for any host, float functions and assignment:
+
+- `tstep_commute`: steps of two different threads that can both move commute, and neither stops the other from moving.
+- `kahn_determinism`: every schedule that reaches an ending reaches the same one, the same threads in the same states with the same
+  messages. A receive waits until a message is there and nothing can ask whether one is, so which core was faster cannot show. An
+  ending where some thread still waits is a deadlock, an ending of the whole system and not a hang.
+- `unheld_stays_unheld` and `unheld_stays_unheld_run`: a shared block that no handle and no message still to be taken holds, and whose
+  name no thread can still make, is never held again. So the last holder to let go of it may free it.
+- `move_reads_undefined` and `move_poisons`: after a block is handed over, the bytes go in the message and every aligned word of the
+  sender's copy reads as the Undefined word.
+- `tstep_plain`: a thread that does no thread operation steps as the machine does.
+
+No cheat, oracle or axiom; the script checks this for the theorems above. The runtime that does the same on real cores is
+[`vm/rt/nf_threads.c`](vm/rt/nf_threads.c); [`vm/`](vm/README.md#threads) says how it relates to this model.
 
 ## Tested against the Rocq machine
 

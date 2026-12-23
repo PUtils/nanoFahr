@@ -41,7 +41,7 @@ It is built from one theorem per case, each the loop body against `step`:
 | Theory | What it proves |
 |---|---|
 | [`vmStep`](vmStepScript.sml) | The stopped machine, no fuel, and a pc outside the code |
-| `vmOpT0` to `vmOpT108` | Each of the 53 opcodes, every trap included, and bytes 0 and 103 |
+| `vmOpT0` to `vmOpT108` | Each of the 54 opcodes, every trap included, and bytes 0 and 103 |
 | `vmOpIll8` to `vmOpIll109` | The six ranges of bytes no instruction has, which trap as illegal |
 | [`vmStepAll`](vmStepAllScript.sml) | `vm_step_correct`: every byte is one of those cases (`byte_split`, checked for all 256), so one step is always right |
 | [`vmLoop`](vmLoopScript.sml) | `vm_run_correct`: from correct steps, the loop is right, by induction on `run` |
@@ -65,7 +65,7 @@ Tested, by [`test/run.sh`](test/run.sh), on code compiled by `cake` for Arm64:
 
 - **The VM** ([`compare.py`](test/compare.py)) runs `vm.pnk` and `float.pnk` on the conformance vectors through a small harness. It
   agrees with the Rocq machine's recorded answers on all 20,571 vectors with memory a buffer can hold, floats and host calls included; the 160 asking for
-  4 GiB or more are left out. Eight bugs planted in it: seven were caught, and the eighth, a carry in the divider, was never needed and
+  4 GiB or more are left out. It also agrees with the HOL4 reference on 1,211 vectors for `sel`, which the Rocq machine never had. Eight bugs planted in it: seven were caught, and the eighth, a carry in the divider, was never needed and
   is gone.
 - **The runner** ([`files.py`](test/files.py)) runs all of `nfrun.pnk`, the loader included, on 12,037 whole files: `tests/file.py`'s
   hostile and valid files, and files made from the conformance programs, whose data fills part of memory. On each, what main hands
@@ -107,6 +107,28 @@ and it agrees with the C loader and VM on all of them.
   other, and gives the caller pointers to fill in. `test/run.sh` runs every conformance vector and `tests/system.py` through it, and
   [`api_test.c`](test/api_test.c) shows each rule of the header. CakeML proves nothing about calling an exported function from C, so
   the API has the Pancake theorems and not the machine-code one: [TRUST.md](../../TRUST.md) says what that leaves.
+
+## Threads
+
+[`rt/nf_threads.c`](rt/nf_threads.c) and [`rt/nf_threads.h`](rt/nf_threads.h), built by `make threads` into
+`build/threads/libnfthreads.a`, run the threads of [`../threadsScript.sml`](../threadsScript.sml) on real cores. Every instruction a
+thread runs is the proved VM, `vm.pnk` and `fast.pnk`, with the entry points in [`threads_api.pnk`](threads_api.pnk). The thread
+operations are not in the VM:
+
+- **Stopping at an operation.** Each thread's copy of its code has the byte that names the instruction set to 0 at every thread
+  operation, so the VM stops there with `Illegal`, the pc on the operation and its fuel paid, as `step` says. The runtime does the
+  operation as `op_eff` says and puts the thread back to running, or, if the operation must wait, gives the fuel back and tries again
+  later. So waiting never happens inside the VM, and a thread that waits spends no fuel.
+- **One VM copy per core.** CakeML's entry code lets one call in at a time, with one stack. So the library holds eight copies of the
+  compiled VM, their symbols renamed `vm0_` to `vm7_` ([`test/threads_build.sh`](test/threads_build.sh)), each with its own heap and
+  stack, and a core only ever enters its own. `vm_prep` runs on the thread's own core, before its first `vm_fast`.
+- **Hosts.** Each thread has its own host context. A child's is made from its parent's by the embedder's split function, as the
+  model's `wsplit`, and nothing else is shared, which is what `kahn_determinism` needs.
+
+What this leaves unproved is in [TRUST.md](../../TRUST.md#what-threads-have-and-do-not-have). [`tests/threads.py`](../../tests/threads.py)
+runs ten directed systems and 400 random ones, each under eight schedules: one instruction at a time in four random orders, and whole
+runs on 1, 2, 4 and 8 cores. Every system must end the same way under all eight. As a control, the same systems with one world
+shared by every thread must not all agree, or the test could pass without the schedule ever changing anything.
 
 ## Building
 

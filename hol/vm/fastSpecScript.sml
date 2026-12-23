@@ -40,6 +40,7 @@ Definition entry_of_def:
     | Bnz a t => if i + 1 < n /\ t < n then SOME (fl 24 a 0 0, n2w t) else NONE
     | Jal a t => if t < n then SOME (fl 25 a 0 0, n2w t) else NONE
     | Jr a => SOME (fl 26 a 0 0, 0w)
+    | Sel a b c d => if i + 1 < n then SOME (fl 27 a b c, n2w d << 3) else NONE
     | _ => NONE
 End
 
@@ -52,7 +53,7 @@ End
 
 (* The opcodes that can have an entry other than (0, 0). *)
 Definition fast_ops_def:
-  fast_ops = [2n; 3; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 28; 29; 32; 33; 34; 35; 36; 37; 38; 39; 48; 49; 50; 51]
+  fast_ops = [2n; 3; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 28; 29; 32; 33; 34; 35; 36; 37; 38; 39; 40; 48; 49; 50; 51]
 End
 
 Theorem alu_opcode_of:
@@ -66,7 +67,7 @@ Definition regs_ok_def:
   regs_ok ins <=>
     case ins of
     | Halt a => a < 16 | Li a _ => a < 16 | Mov a b => a < 16 /\ b < 16 | Ext _ a b => a < 16 /\ b < 16
-    | Alu _ a b c => a < 16 /\ b < 16 /\ c < 16 | Divu a b c => a < 16 /\ b < 16 /\ c < 16
+    | Alu _ a b c => a < 16 /\ b < 16 /\ c < 16 | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 | Divu a b c => a < 16 /\ b < 16 /\ c < 16
     | Remu a b c => a < 16 /\ b < 16 /\ c < 16 | Divs a b c => a < 16 /\ b < 16 /\ c < 16
     | Rems a b c => a < 16 /\ b < 16 /\ c < 16 | FBin _ a b c => a < 16 /\ b < 16 /\ c < 16
     | FCmp _ a b c => a < 16 /\ b < 16 /\ c < 16 | FUn _ a b => a < 16 /\ b < 16

@@ -90,6 +90,35 @@ Proof
   Cases_on ‘f’ \\ simp [lower_alu_def, gate_val_def, alu_eval_def]
 QED
 
+(* ---- The conditional select lowers to the encrypted-select gate ---- *)
+
+(* if-conversion replaces a branch on a secret by the sel instruction (machine: Sel, NTL: NSel), which this lowering sends to
+   one GSelect gate: condition handle c, then-handle a, else-handle b, exactly GSelect's operand order. *)
+Definition lower_sel_def:
+  lower_sel (c:num) (a:num) (b:num) = GSelect c a b
+End
+
+(* The value NSel writes, in closed form: condition register nonzero picks the then register, else the else register -- the same
+   whole-word nonzero test the GSelect gate uses. *)
+Theorem nsel_eval:
+  !fo host p a b c d s w.
+    nop_eval fo host p (NSel a b c d) s w =
+    (INL (set_r s a (if s.regs b <> 0w then s.regs c else s.regs d)), w)
+Proof
+  simp [nop_eval_def]
+QED
+
+(* The payoff: with the three operand handles holding the condition, then, and else register values, the lowered GSelect gate's
+   plaintext value is exactly the value sel writes. This closes if-conversion -> encrypted select at the plaintext level. *)
+Theorem lower_sel_correct:
+  !hc ha hb inp env cond tval eval.
+    FST (EL hc env) = cond /\ FST (EL ha env) = tval /\ FST (EL hb env) = eval ==>
+    gate_val inp env (lower_sel hc ha hb) =
+    (if cond <> 0w then tval else eval)
+Proof
+  rw [lower_sel_def, gate_val_def]
+QED
+
 (* ---- The range certificate and its checker on NTL ---- *)
 
 (* A certificate gives each register an exclusive bound: the register's value, as w2n, is proved to stay below it. *)

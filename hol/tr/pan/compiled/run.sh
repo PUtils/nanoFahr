@@ -6,7 +6,7 @@ set -e
 D=hol/tr/pan/compiled
 B=build/tr
 mkdir -p $B
-cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cc -O2 -std=c11 -o $B/nfrun hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
 same() {
   a=0; $B/nfrun "$@" $B/$p.nfb > $B/a.out 2>&1 || a=$?

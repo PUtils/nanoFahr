@@ -1,5 +1,7 @@
 <h1><img src="docs/logo/nanofahr.svg" alt="nanoFahr" height="64"></h1>
 
+> **Work in progress — not finished.** nanoFahr is under active development: the machine, its proofs, and the compilation to native code are still changing, there are real gaps (see [TRUST.md](TRUST.md)), and it is not ready for production use. It is public so the work can be followed and built on as it develops.
+
 A small bytecode machine designed to be a sandbox, with its security properties proved in [HOL4](https://hol-theorem-prover.org/). It
 is the foundation for the Fahr language and the ENOUGH! engine.
 

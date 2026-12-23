@@ -104,7 +104,7 @@ QED
 
 val ke_rw = [keeps_ebp_def, two_code_def, bit_out_def, ltu_code_def, slt_code_def, eq_code_def, mul_code_def, mulhu_code_def,
              stage_def, shl_step_def, shr_step_def, sra_step_def, ladder_def, shift_code_def, ext_code_def, li_code_def,
-             mov_code_def, load_code_def, store_code_def, ld_acc_def, st_acc_def, check_hi_def, check_lo_def, jmp_to_def,
+             mov_code_def, sel_code_def, load_code_def, store_code_def, ld_acc_def, st_acc_def, check_hi_def, check_lo_def, jmp_to_def,
              jcc_to_def, listTheory.EVERY_APPEND];
 
 Theorem ins_ebp:

@@ -62,6 +62,7 @@ Datatype:
         | Mov num num
         | Ext ext num num
         | Alu alu num num num
+        | Sel num num num num                 (* dest, condition, then-value, else-value: dest := if cond <> 0 then then else else *)
         | Divu num num num
         | Remu num num num
         | Divs num num num
@@ -116,6 +117,8 @@ Definition decode_def:
     else if op = 27 then (if r3z then SOME (Remu a b c) else NONE)
     else if op = 30 then (if r3z then SOME (Divs a b c) else NONE)
     else if op = 31 then (if r3z then SOME (Rems a b c) else NONE)
+    (* sel: three register bytes a, b, c hold dest, condition, then; the else register rides in the immediate. *)
+    else if op = 40 then (if is_reg a /\ is_reg b /\ is_reg c /\ w2n imm < 16 then SOME (Sel a b c (w2n imm)) else NONE)
     else if op = 96 then (if r3z then SOME (FBin FAdd a b c) else NONE)
     else if op = 97 then (if r3z then SOME (FBin FSub a b c) else NONE)
     else if op = 98 then (if r3z then SOME (FBin FMul a b c) else NONE)
@@ -176,7 +179,8 @@ End
 Definition encode_op_def:
   encode_op (Halt _) = 1n /\ encode_op (Li _ _) = 2 /\ encode_op (Mov _ _) = 3 /\
   encode_op (Ext Sext8 _ _) = 4 /\ encode_op (Ext Sext16 _ _) = 5 /\ encode_op (Ext Sext32 _ _) = 6 /\
-  encode_op (Ext Zext32 _ _) = 7 /\ encode_op (Alu f _ _ _) = alu_opcode f /\ encode_op (Divu _ _ _) = 26 /\
+  encode_op (Ext Zext32 _ _) = 7 /\ encode_op (Alu f _ _ _) = alu_opcode f /\ encode_op (Sel _ _ _ _) = 40 /\
+  encode_op (Divu _ _ _) = 26 /\
   encode_op (Remu _ _ _) = 27 /\ encode_op (Divs _ _ _) = 30 /\ encode_op (Rems _ _ _) = 31 /\
   encode_op (FBin FAdd _ _ _) = 96 /\ encode_op (FBin FSub _ _ _) = 97 /\ encode_op (FBin FMul _ _ _) = 98 /\
   encode_op (FBin FDiv _ _ _) = 99 /\ encode_op (FCmp FLt _ _ _) = 100 /\ encode_op (FCmp FLe _ _ _) = 101 /\
@@ -359,6 +363,8 @@ Definition exec_def:
     | Mov a b => (next a (r b), w)
     | Ext f a b => (next a (ext_eval f (r b)), w)
     | Alu f a b c => (next a (alu_eval f (r b) (r c)), w)
+    (* Branchless conditional select: reads the three source registers, writes the chosen value. The direct target of if-conversion. *)
+    | Sel a b c d => (next a (if r b <> 0w then r c else r d), w)
     | Divu a b c => if r c = 0w then (s with stat := Trapped DivZero, w) else (next a (r b // r c), w)
     | Remu a b c => if r c = 0w then (s with stat := Trapped DivZero, w) else (next a (word_mod (r b) (r c)), w)
     (* The most negative word divided by -1 is 2^63, which wraps back to itself. *)

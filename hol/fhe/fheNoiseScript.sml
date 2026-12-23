@@ -15,12 +15,17 @@
 
    The three deliverables of the stage:
      - the model:            ngate / nstep / nrun, the noise recurrence (fresh input, additive linear growth, scalar scaling, reset).
-     - the parameter check:  noise_plan_ok, decidable: every handle's noise lands under the threshold, and the bootstrap count is
-                             within the static budget the loop bounds give.
-     - the run's failure bound: run_fail = pbs_count * pfail, bounded by budget * pfail.
+     - the parameter check:  noise_plan_ok, decidable: every handle's noise lands under the threshold, the blind-rotate count is
+                             within the cost budget, and the decryptable-output count is within the failure budget.
+     - the run's failure bound: run_fail = decryptable_count * pfail, bounded by out_budget * pfail.
+
+   The cost/failure budget split (br_budget vs out_budget, decryptable_count vs blind_rotate_count) is stage 8's lever 3,
+   decision 7: a multi-value PBS shares one blind-rotate across k tables, so it is one blind-rotate (cost) but k decryptable
+   outputs (failure). The functional lowering of a multi-value PBS to k GPbs gates, and the counter facts (its outputs count k,
+   its blind-rotates count 1), are in fheMvpbs.
 
    noise_plan_sound ties them: a checked plan keeps every handle under the threshold (so no decryption failure in the model, at any
-   bootstrap input or output), and its run-failure bound is at most budget * pfail. *)
+   bootstrap input or output), its run-failure bound is at most out_budget * pfail, and its blind-rotate cost is within br_budget. *)
 
 Theory fheNoise
 Ancestors
@@ -31,11 +36,17 @@ Libs
 (* ---- Parameters ---- *)
 
 (* The compile-time parameters a plan is checked against. fresh: the noise of a freshly encrypted input, and of a bootstrap's
-   output. thr: the decryption/bootstrap-input threshold the noise must stay strictly below. pfail: the per-bootstrap decryption-
-   failure probability, carried as data (TFHE-rs targets 2^-128). budget: the static bound on the number of bootstraps a run
-   performs, computed from the loop bounds -- per-iteration bootstraps times the loop's proved decreasing bound. *)
+   output. thr: the decryption/bootstrap-input threshold the noise must stay strictly below. pfail: the per-OUTPUT decryption-
+   failure probability, carried as data (TFHE-rs targets 2^-128); for a multi-value PBS (lever 3, decision 7) this is pfail' >=
+   the single-PBS pfail, since a shared blind-rotate with a common factor and a larger plaintext modulus can raise the per-output
+   failure, and the model never assumes the single-PBS value. The budget is split (decision 7): br_budget bounds the blind-rotate
+   count -- the cost/speed metric, a multi-value PBS being one blind-rotate -- and out_budget bounds the decryptable-output count
+   -- the failure metric, a multi-value PBS being k, one per table. Both are computed from the loop bounds (per-iteration count
+   times the loop's proved decreasing bound). The run's failure bound sums over every decryptable output, so a multi-value PBS
+   cuts cost but not the failure budget: against an attacker who owns the machine, every output is an independent IND-CPA-D
+   opportunity. *)
 Datatype:
-  nparams = <| fresh : num ; thr : num ; pfail : num ; budget : num |>
+  nparams = <| fresh : num ; thr : num ; pfail : num ; br_budget : num ; out_budget : num |>
 End
 
 (* ---- The noise model ---- *)
@@ -103,15 +114,48 @@ Definition pbs_count_def:
   pbs_count prog = LENGTH (FILTER is_boot prog)
 End
 
-(* The run's decryption-failure bound: the bootstrap count times the per-bootstrap failure probability, a union bound over the
-   bootstraps the run performs. The count is static and bounded by the budget the loop bounds give. *)
-Definition run_fail_def:
-  run_fail (p:nparams) prog = pbs_count prog * p.pfail
+(* The bootstrap count of a cons: one more when the head is a bootstrap. *)
+Theorem pbs_count_cons:
+  !g gs. pbs_count (g::gs) = (if is_boot g then 1 else 0) + pbs_count gs
+Proof
+  rw [pbs_count_def] \\ Cases_on ‘is_boot g’ \\ fs []
+QED
+
+(* The number of decryptable outputs: every bootstrap gate produces one output ciphertext, and a multi-value PBS is modelled as
+   k consecutive GPbs gates on one input (fheMvpbs), so this counts all k of its outputs. It is the FAILURE metric -- every
+   output is a value the machine's owner can decrypt, hence an independent decryption-failure opportunity (IND-CPA-D). *)
+Definition decryptable_count_def:
+  decryptable_count prog = pbs_count prog
 End
 
-(* The whole-plan check: the noise stays under the threshold throughout, and the bootstrap count is within the budget. *)
+(* The blind-rotate count: the COST/speed metric. A programmable bootstrap's expensive part is its blind-rotate; a multi-value
+   PBS shares one blind-rotate across several tables on the same input (emitted as consecutive GPbs gates reading the same
+   handle), so they count as one. br_count_aux folds the gate list carrying the input handle of the blind-rotate in progress: a
+   GPbs on that same handle adds nothing, any other bootstrap (a GBin, or a GPbs on a new handle) starts a new blind-rotate, and
+   a non-bootstrap gate ends the run in progress. *)
+Definition br_count_aux_def:
+  br_count_aux prev [] = 0 /\
+  br_count_aux prev (g::gs) =
+    case g of
+    | GPbs f a ob => (if prev = SOME a then 0 else 1) + br_count_aux (SOME a) gs
+    | _ => (if is_boot g then 1 else 0) + br_count_aux NONE gs
+End
+
+Definition blind_rotate_count_def:
+  blind_rotate_count prog = br_count_aux NONE prog
+End
+
+(* The run's decryption-failure bound: one per decryptable output times the per-output failure probability, a union bound over
+   every output the run produces (each decryptable by the machine's owner). A multi-value PBS does not shrink it. *)
+Definition run_fail_def:
+  run_fail (p:nparams) prog = decryptable_count prog * p.pfail
+End
+
+(* The whole-plan check: the noise stays under the threshold throughout, the blind-rotate count is within the cost budget, and
+   the decryptable-output count is within the failure budget. *)
 Definition noise_plan_ok_def:
-  noise_plan_ok p prog = (nplan_ok p [] prog /\ pbs_count prog <= p.budget)
+  noise_plan_ok p prog =
+    (nplan_ok p [] prog /\ blind_rotate_count prog <= p.br_budget /\ decryptable_count prog <= p.out_budget)
 End
 
 (* ---- The threshold invariant ---- *)
@@ -147,18 +191,20 @@ QED
 (* ---- noise_plan_sound ---- *)
 
 (* A checked noise plan keeps every handle's noise strictly below the threshold -- so, in the model, every bootstrap input and every
-   output decrypts correctly -- and bounds the run's decryption-failure probability by budget * pfail, the budget being the static
-   bootstrap count the loop bounds supply. *)
+   output decrypts correctly -- bounds the run's decryption-failure probability by out_budget * pfail (a union bound over every
+   decryptable output, the out_budget being the static output count the loop bounds supply), and keeps the blind-rotate cost within
+   br_budget. The two budgets are independent: a multi-value PBS lowers the blind-rotate count but not the output count. *)
 Theorem noise_plan_sound:
   !p prog.
     noise_plan_ok p prog ==>
     EVERY (\x. x < p.thr) (nrun p [] prog) /\
-    run_fail p prog <= p.budget * p.pfail
+    run_fail p prog <= p.out_budget * p.pfail /\
+    blind_rotate_count prog <= p.br_budget
 Proof
   rw [noise_plan_ok_def]
   >- (‘ninv p (nrun p [] prog)’ by
         (irule nrun_preserves_ninv \\ fs [ninv_def])
       \\ fs [ninv_def])
-  \\ rw [run_fail_def]
-  \\ irule LESS_MONO_MULT \\ fs []
+  >- (fs [run_fail_def, decryptable_count_def] \\ irule LESS_MONO_MULT \\ fs [])
+  \\ fs []
 QED

@@ -107,6 +107,9 @@ def check_encoding(t, rng):
         code, _, out = t.assemble(f"{name} r1, r2\n")
         if code != 0 or out != expect_file(ins(op, 1, 2)):
             raise SystemExit(f"FAIL encoding of {name}")
+    code, _, out = t.assemble("sel r1, r2, r3, r15\n")
+    if code != 0 or out != expect_file(ins(40, 1, 2, 3, imm=15)):
+        raise SystemExit("FAIL encoding of sel")
     for name, op in MEM.items():
         code, _, out = t.assemble(f"{name} r1, r2, -4\n")
         if code != 0 or out != expect_file(ins(op, 1, 2, imm=-4)):
@@ -154,6 +157,8 @@ BAD_SOURCE = [
     ("mov r1", "wrong number of operands"),
     ("mov r1, r2, r3", "wrong number of operands"),
     ("halt", "wrong number of operands"),
+    ("sel r1, r2, r3", "wrong number of operands"),
+    ("sel r1, r2, r3, r16", "register"),
     ("li r1, 2147483648", "signed 32-bit"),
     ("li r1, -2147483649", "signed 32-bit"),
     ("li r1, 4294967295", "signed 32-bit"),
@@ -191,7 +196,9 @@ def check_refusals(t):
 
 def check_examples(t):
     for name, stdout, status in [("hello", b"Hello from nanoFahr\n", 0),
-                                 ("sieve", "".join(f"{p}\n" for p in PRIMES).encode(), len(PRIMES))]:
+                                 ("sieve", "".join(f"{p}\n" for p in PRIMES).encode(), len(PRIMES)),
+                                 ("gcd", b"21\n", 21),
+                                 ("factorial", b"3628800\n", 0)]:
         with open(os.path.join(ROOT, "examples", name + ".nfahr")) as f:
             rc, err, out = t.assemble(f.read())
         if rc != 0:
@@ -216,6 +223,30 @@ def check_examples(t):
         done = t.run_file(path, "--allow", "1", "--fuel", "3")
         if done.returncode != 126 or b"out of fuel" not in done.stderr:
             raise SystemExit(f"FAIL example {name} did not stop on fuel: exit {done.returncode}")
+
+
+def check_echo(t):
+    """echo copies stdin to stdout in chunks, exactly, and needs the read capability too."""
+    with open(os.path.join(ROOT, "examples", "echo.nfahr")) as f:
+        rc, err, out = t.assemble(f.read())
+    if rc != 0:
+        raise SystemExit(f"FAIL example echo: {err}")
+    path = os.path.join(t.work, "echo.nfb")
+    with open(path, "wb") as f:
+        f.write(out)
+    # Every byte, several times over, so the copy crosses the io buffer repeatedly.
+    data = bytes(range(256)) * 3
+    done = t.run_file(path, "--allow", "1", "--allow", "2", stdin=data)
+    if done.returncode != 0 or done.stdout != data:
+        raise SystemExit(f"FAIL example echo: exit {done.returncode}, {len(done.stdout)} bytes out")
+    # Empty input: it halts at once and prints nothing.
+    done = t.run_file(path, "--allow", "1", "--allow", "2", stdin=b"")
+    if done.returncode != 0 or done.stdout != b"":
+        raise SystemExit(f"FAIL example echo on empty input: exit {done.returncode}")
+    # It asks for the read capability as well, so the write one alone will not start it.
+    done = t.run_file(path, "--allow", "1", stdin=b"hi\n")
+    if done.returncode != 125 or b"not allowed" not in done.stderr:
+        raise SystemExit(f"FAIL example echo ran without the read capability: exit {done.returncode}")
 
 
 def check_floats(t):
@@ -299,9 +330,10 @@ def main():
             check_layout(t)
             check_refusals(t)
             check_examples(t)
+            check_echo(t)
             check_floats(t)
             check_hostile_files(t)
-    print(f"PASS asm: encoding, layout, {len(BAD_SOURCE)} refusals, 2 examples and damaged files, on {len(args.nfas)} builds")
+    print(f"PASS asm: encoding, layout, {len(BAD_SOURCE)} refusals, 4 examples, echo and damaged files, on {len(args.nfas)} builds")
     return 0
 
 

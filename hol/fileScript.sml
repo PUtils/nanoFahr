@@ -572,3 +572,178 @@ Proof
   simp[byte_at_def, listTheory.EL_TAKE, listTheory.EL_DROP, listTheory.LENGTH_TAKE, listTheory.LENGTH_DROP] >> rw[] >> gvs[]
 QED
 
+(* ================================================================================================================
+   Version 2: the region section, for reverse{}'s decrypting runtime (docs/design/reverse-runtime.md).
+
+   This is a parallel path. Every definition and theorem above, for version-1 files, is untouched, so every proof that
+   depends on them carries over unchanged; this is what keeps the change additive. A version-2 file has a 72-byte header
+   with two extra le64 fields (a region count and a key-slot count), then the capability table, a region section, a key
+   table, the code and the data. A version-1 file is a version-2 file with no regions: run with region_count 0 it behaves
+   exactly as before (the VM theorems in hol/vm state and prove that).
+
+   The region section and key table are new inputs to the VM; nothing here decrypts. This theory only says which version-2
+   files are well formed, and where each section sits. ================================================================ *)
+
+Definition version2_def:
+  version2 = 2n
+End
+
+Definition header2_bytes_def:
+  header2_bytes = 72n
+End
+
+Definition region_bytes_def:
+  region_bytes = 48n
+End
+
+Definition key_bytes_def:
+  key_bytes = 24n
+End
+
+(* The capability table starts at 72, not 56. *)
+Definition cap_at2_def:
+  cap_at2 f k = le32 f (header2_bytes + 4 * k)
+End
+
+Definition sorted_from2_def:
+  sorted_from2 f k 0 = T /\ sorted_from2 f k (SUC n) = (cap_at2 f k < cap_at2 f (k + 1) /\ sorted_from2 f (k + 1) n)
+End
+
+Definition caps_sorted2_def:
+  caps_sorted2 f count = sorted_from2 f 0 (count - 1)
+End
+
+(* Where each section sits in a version-2 file, from the parsed image and the two counts. *)
+Definition region_off2_def:
+  region_off2 i = header2_bytes + 4 * i.i_cap_count
+End
+
+Definition key_off2_def:
+  key_off2 i rc = region_off2 i + region_bytes * rc
+End
+
+Definition code_off2_def:
+  code_off2 i rc kc = key_off2 i rc + key_bytes * kc
+End
+
+Definition data_off2_def:
+  data_off2 i rc kc = code_off2 i rc kc + 8 * i.i_code_len
+End
+
+(* A region entry, 48 bytes at ro + 48*i: start, end (one past), key_slot, a 16-byte tag, a zero reserved word. *)
+Definition region_start_def:
+  region_start f ro i = le64 f (ro + region_bytes * i)
+End
+
+Definition region_end_def:
+  region_end f ro i = le64 f (ro + region_bytes * i + 8)
+End
+
+Definition region_slot_def:
+  region_slot f ro i = le64 f (ro + region_bytes * i + 16)
+End
+
+Definition region_tag_def:
+  region_tag f ro i j = byte_at f (ro + region_bytes * i + 24 + j)
+End
+
+Definition region_reserved_def:
+  region_reserved f ro i = le64 f (ro + region_bytes * i + 40)
+End
+
+(* A key entry, 24 bytes at ko + 24*i: the provider (a capability number), and the offset and length of its argument in data. *)
+Definition key_provider_def:
+  key_provider f ko i = le64 f (ko + key_bytes * i)
+End
+
+Definition key_arg_off_def:
+  key_arg_off f ko i = le64 f (ko + key_bytes * i + 8)
+End
+
+Definition key_arg_len_def:
+  key_arg_len f ko i = le64 f (ko + key_bytes * i + 16)
+End
+
+(* The regions, from index k, are sorted and non-overlapping (prev is the end of the one before, 0 at the start), each
+   non-empty, inside the code of n instructions, with a key slot that exists and a zero reserved field. *)
+Definition regions_ok_from_def:
+  regions_ok_from f ro prev k 0 n kc = T /\
+  regions_ok_from f ro prev k (SUC r) n kc =
+    (region_reserved f ro k = 0 /\ prev <= region_start f ro k /\
+     region_start f ro k < region_end f ro k /\ region_end f ro k <= n /\ region_slot f ro k < kc /\
+     regions_ok_from f ro (region_end f ro k) (k + 1) r n kc)
+End
+
+(* Each key's argument lies inside the data of d bytes. *)
+Definition keys_ok_from_def:
+  keys_ok_from f ko k 0 d = T /\
+  keys_ok_from f ko k (SUC r) d =
+    (key_arg_off f ko k <= d /\ key_arg_len f ko k <= d - key_arg_off f ko k /\ keys_ok_from f ko (k + 1) r d)
+End
+
+Definition regions_ok_def:
+  regions_ok f ro rc ko kc n d <=> regions_ok_from f ro 0 0 rc n kc /\ keys_ok_from f ko 0 kc d
+End
+
+Datatype: parsed2 = Bad2 file_error | BadRegions2 | Ok2 image num num
+End
+
+(* The checks run in this order; tools/nf_file.c returns the same error, and 10 for BadRegions2. *)
+Definition parse2_def:
+  parse2 l f =
+    let len = LENGTH f in
+    if len < header2_bytes then Bad2 Truncated else
+    if le32 f 0 <> magic then Bad2 BadMagic else
+    if le32 f 4 <> version2 then Bad2 BadVersion else
+    let n = le64 f 8 ; m = le64 f 16 ; io = le64 f 24 ; c = le64 f 32 ; d = le64 f 40 ; ms = le64 f 48 ;
+        rc = le64 f 56 ; kc = le64 f 64 in
+    if l.max_code < n then Bad2 TooLarge else
+    if l.max_mem < m then Bad2 TooLarge else
+    if l.max_io < io then Bad2 TooLarge else
+    if l.max_caps < c then Bad2 TooLarge else
+    if m < d then Bad2 BadData else
+    let body = len - header2_bytes in
+    if body DIV 4 < c then Bad2 BadLength else
+    let r1 = body - 4 * c in
+    if r1 DIV region_bytes < rc then Bad2 BadLength else
+    let r2 = r1 - region_bytes * rc in
+    if r2 DIV key_bytes < kc then Bad2 BadLength else
+    let r3 = r2 - key_bytes * kc in
+    if r3 DIV 8 < n then Bad2 BadLength else
+    if d <> r3 - 8 * n then Bad2 BadLength else
+    if ~caps_sorted2 f c then Bad2 BadCaps else
+    if (n2w ms && l.allow_modules) <> n2w ms then Bad2 BadModules else
+    let img = <| i_code_len := n ; i_mem_size := m ; i_io_cap := io ; i_cap_count := c ; i_data_len := d ;
+                 i_modules := n2w ms |> in
+    if ~regions_ok f (region_off2 img) rc (key_off2 img rc) kc n d then BadRegions2 else
+    Ok2 img rc kc
+End
+
+Theorem sorted_from2_spec:
+  !n f k. sorted_from2 f k n ==> !j. k <= j /\ j < k + n ==> cap_at2 f j < cap_at2 f (j + 1)
+Proof
+  Induct >> rw[sorted_from2_def] >> Cases_on `j = k` >> gvs[] >> first_x_assum (qspecl_then [`f`, `k + 1`] mp_tac) >> simp[]
+QED
+
+Theorem parse2_version:
+  parse2 l f = Ok2 i rc kc ==> le32 f 0 = magic /\ le32 f 4 = version2
+Proof
+  simp[parse2_def] >> rw[]
+QED
+
+(* What an accepted version-2 file guarantees: the sizes are within the limits, the file is exactly the sections, the
+   capabilities are strictly increasing, the modules are offered, and the region section is well formed. *)
+Theorem parse2_accepted:
+  parse2 l f = Ok2 i rc kc ==>
+  i.i_code_len <= l.max_code /\ i.i_mem_size <= l.max_mem /\ i.i_io_cap <= l.max_io /\ i.i_cap_count <= l.max_caps /\
+  i.i_data_len <= i.i_mem_size /\ LENGTH f = data_off2 i rc kc + i.i_data_len /\
+  (!k. k + 1 < i.i_cap_count ==> cap_at2 f k < cap_at2 f (k + 1)) /\
+  (i.i_modules && l.allow_modules) = i.i_modules /\
+  regions_ok f (region_off2 i) rc (key_off2 i rc) kc i.i_code_len i.i_data_len
+Proof
+  simp[parse2_def] >> rw[] >>
+  gvs[data_off2_def, code_off2_def, key_off2_def, region_off2_def, header2_bytes_def, region_bytes_def, key_bytes_def,
+      arithmeticTheory.NOT_LESS, arithmeticTheory.X_LE_DIV] >>
+  TRY (fs[caps_sorted2_def] >> drule sorted_from2_spec >> simp[] >> NO_TAC)
+QED
+

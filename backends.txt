@@ -1,0 +1,30 @@
+# nanoFahr's targets, and what is claimed of each: the Portability table of docs/roadmap.md, as data that tools read, as frc version does.
+# tools/backends.py checks that the two agree, so a target that moves to another tier is moved in both.
+#
+#   target NAME TIER BUILT LABEL
+#       NAME   a short name for the target
+#       TIER   proved (proved and tested), proved-direct (proved, direct backend),
+#              proved-cakeml (proved through CakeML), cakeml-unbuilt (CakeML has a backend, not built yet),
+#              tested (tested, not proved), or none (no CakeML backend)
+#       BUILT  the file under nanoFahr that is there when the target is built here, or - where there is none to build
+#       LABEL  the target as the Targets column of the table names it
+#   module NAME    an optional module of the machine, as docs/design/instructions.md#modules lists them
+
+target arm64-macos proved build/nfrun Arm64 (`aarch64-macos`)
+target riscv32 proved-direct - RISC-V 32
+target arm32 proved-direct - 32-bit Arm
+target x86-64 proved-direct - x86-64
+target ia32 proved-direct - IA-32
+target powerpc proved-direct - PowerPC
+target wasm proved-direct build/web/nfweb.wasm WebAssembly
+target mips64 proved-direct - MIPS 64
+target thumb proved-direct - Thumb (ARMv6-M)
+target riscv64 proved-cakeml - RISC-V 64
+target silver cakeml-unbuilt - Silver
+target windows none - native Windows
+target templeos none - TempleOS/HolyC
+target plan9 none - Plan 9
+target dos none - DOS
+
+module f64
+module q64

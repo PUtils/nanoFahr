@@ -29,7 +29,7 @@ python3 templeos/c2hc.py --check
 
 NFRUN="${NFRUN:-build/nfrun}"
 [ -x "$NFRUN" ] || fail "no nfrun at $NFRUN: make tools, or set NFRUN"
-cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 CFLAGS="-std=c11 -O2 -ffp-contract=off"
 cc $CFLAGS -Iweb -Itools -o $B/files web/test/files.c web/nfweb.c web/nf_vm.c web/nf_sqrt.c tools/nf_file.c
 cc $CFLAGS -Iweb -o $B/vectors web/test/vectors.c web/nf_vm.c web/nf_sqrt.c

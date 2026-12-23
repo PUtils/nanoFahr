@@ -16,7 +16,7 @@ val prep_concl = ``evaluate (prep_one_body, (t : (64, 'ffi) panSem$state)) = (SO
                 memory := ((e + 8w) =+ Word (SND (prep_entry p i))) ((e =+ Word (FST (prep_entry p i))) t.memory) |>)``;
 
 val prep_thms = map (fn n => DB.fetch "fastPrep" ("prep_one_op" ^ Int.toString n))
-  [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51];
+  [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 40, 48, 49, 50, 51];
 
 val byte_eq = prove(``w2n (b : word8) = n ==> b = n2w n``, rw[] >> simp[]);
 

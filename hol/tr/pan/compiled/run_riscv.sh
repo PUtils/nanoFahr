@@ -23,7 +23,7 @@ REPO=${ALPINE_REPO:-https://dl-cdn.alpinelinux.org/alpine/v$VER/main}
 RHOST=$(echo "$REPO" | sed 's#^[a-z]*://\([^/:]*\).*#\1#')
 RADDR=$(python3 -c 'import socket, sys; print(socket.gethostbyname(sys.argv[1]))' "$RHOST")
 rm -rf $R; mkdir -p $R/share/exp $R/boot
-cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o $B/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cc -O2 -std=c11 -o $B/nfrun hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
 
 # The runs, one argument list per line, as run_x64.sh makes them.

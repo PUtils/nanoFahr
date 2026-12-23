@@ -14,6 +14,8 @@ usage:
   chain.py SPEC --goals         lists the assumptions no earlier article proves, the ones a bridge must prove
 
 SPEC is a file of lines, each one of the following, where $VARIABLES in paths are read from the environment:
+  include SPEC                  read SPEC's lines here, as if pasted: the renaming so far is in force for them and theirs
+                                stays in force after; its paths resolve against its own directory. So one spec extends another
   package DIR NAME              the articles of OpenTheory package NAME, from DIR/NAME/NAME.thy, in its order
   interpretation FILE           translate names by FILE from here on
   interpretation? FILE          the same, if FILE exists: certificates/bridge.py writes it
@@ -23,7 +25,6 @@ SPEC is a file of lines, each one of the following, where $VARIABLES in paths ar
                                 but does not print
   articles FILE                 the articles FILE lists, each after the ones defining the names it uses
   reports FILE                  the same, each a report
-  include FILE                  another SPEC, in its place
   bridge DIR                    the articles certificates/bridge.sh has HOL4 write in DIR, round-N.art, proving the
                                 assumptions of what follows from what comes before
 """
