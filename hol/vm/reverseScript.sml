@@ -237,3 +237,92 @@ Proof
       `(i * 8 + k) MOD 8 = k` by (irule arithmeticTheory.MOD_MULT >> simp[]) >>
       simp[])
 QED
+
+(* ---- Theorem 4: the tag is sound (the reverse-level guard, option B) ---- *)
+(* Each region carries a 16-byte Poly1305 tag over its ciphertext under its key (the file holds it; here it is supplied as a
+   function from region index to the stored tag, the way the loader reads it). The one-time Poly1305 key is the first 32 bytes
+   of the ChaCha20 block at the reserved counter 0xFFFFFFFF, nonce = the region index - the settled cipher convention, disjoint
+   from the keystream that encrypts the instructions. The runner checks the tag when the key is installed; a region whose
+   recomputed tag does not match the stored one is refused, and none of its instructions runs.
+
+   This is modelled at the reverse level, with no change to machineScript's locked trap set: a guarded step diverts (the refused
+   status) the moment the pc sits in a region whose tag does not check out, before any exec. What is proved here is the
+   control-flow soundness - a bad-tag region's instructions never execute and leave the registers and memory untouched. That a
+   WRONG key makes the recomputed tag differ (so the check fires) is Poly1305 unforgeability, an assumption, not proved here;
+   and the Fahr-level catch(Undefined) that the refusal compiles to is a frc-side property, not the pure machine's. The final
+   divert representation pairs with 1b's tag-check implementation. *)
+
+(* The region's one-time Poly1305 key: first 32 bytes of the ChaCha20 block at the reserved counter, nonce = region index. *)
+Definition rev_otk_def:
+  rev_otk (kw:word32 list) (idx:num) : word8 list =
+    TAKE 32 (chacha_keystream kw (0xFFFFFFFFw:word32) [n2w idx; 0w; 0w])
+End
+
+(* The region's ciphertext in the program: its code bytes, instruction r_start up to (not including) r_end, eight per. *)
+Definition rev_cipher_def:
+  rev_cipher p (r:region) : word8 list =
+    GENLIST (\m. p.code_byte (r.r_start * 8 + m)) ((r.r_end - r.r_start) * 8)
+End
+
+(* The tag check: the Poly1305 MAC of the region's ciphertext under the installed key's one-time key equals the stored tag. *)
+Definition region_tag_ok_def:
+  region_tag_ok rv p (idx:num) (r:region) (tag:word8 list) <=>
+    poly1305_mac (rev_otk (rv.rkey r.r_slot) idx) (rev_cipher p r) = tag
+End
+
+(* A pc may run when it is in no region, or in a region whose tag checks out against the stored tag tg gives for its index. *)
+Definition region_live_def:
+  region_live rv p (tg:num -> word8 list) (pc:num) <=>
+    case region_at rv pc of
+      NONE => T
+    | SOME (idx, r) => region_tag_ok rv p idx r (tg idx)
+End
+
+(* The guarded step: divert (refused, as Trapped Illegal - machineScript has no bad-key trap and this adds none) the moment the
+   pc is in a region whose tag does not check out; otherwise the ordinary decrypting step. *)
+Definition step2g_def:
+  step2g rv tg fo host p s (w:'w) =
+    if s.stat = Running /\ s.pc < p.code_len /\ ~region_live rv p tg s.pc
+    then (s with stat := Trapped Illegal, w)
+    else step2 rv fo host p s w
+End
+
+Definition run2g_def:
+  run2g rv tg fo host 0 p s (w:'w) = (s, w) /\
+  run2g rv tg fo host (SUC n) p s w = let (s', w') = step2g rv tg fo host p s w in run2g rv tg fo host n p s' w'
+End
+
+(* Once stopped, the guarded run stays put - like the plain machine, it takes no step when the status is not Running. *)
+Theorem run2g_stopped[local]:
+  s.stat <> Running ==> run2g rv tg fo host n p s w = (s, w)
+Proof
+  map_every qid_spec_tac [`w`, `s`] >>
+  Induct_on `n` >>
+  simp[run2g_def] >>
+  rpt strip_tac >>
+  `step2g rv tg fo host p s w = (s, w)` by simp[step2g_def, step2_def] >>
+  simp[]
+QED
+
+(* One guarded step at a bad-tag region refuses: it diverts to the refused status and runs no instruction. *)
+Theorem region_refused:
+  s.stat = Running /\ s.pc < p.code_len /\ ~region_live rv p tg s.pc
+  ==> step2g rv tg fo host p s w = (s with stat := Trapped Illegal, w)
+Proof
+  simp[step2g_def]
+QED
+
+(* Control-flow soundness: entering a bad-tag region, the guarded machine is refused at once and never runs any of its
+   instructions - the registers and memory are exactly those on entry, the status is the refused one. *)
+Theorem bad_region_never_runs:
+  s.stat = Running /\ s.pc < p.code_len /\ ~region_live rv p tg s.pc
+  ==> ((FST (run2g rv tg fo host (SUC n) p s w)).stat = Trapped Illegal) /\
+      ((FST (run2g rv tg fo host (SUC n) p s w)).regs = s.regs) /\
+      ((FST (run2g rv tg fo host (SUC n) p s w)).mem = s.mem)
+Proof
+  strip_tac >>
+  `step2g rv tg fo host p s w = (s with stat := Trapped Illegal, w)` by simp[step2g_def] >>
+  simp[run2g_def] >>
+  `(s with stat := Trapped Illegal).stat <> Running` by simp[] >>
+  simp[run2g_stopped]
+QED
