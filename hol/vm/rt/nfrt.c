@@ -96,10 +96,30 @@ void ffidone(unsigned char *c, long clen, unsigned char *a, long alen) {
   exit(3);
 }
 
-/* @host: the capability, r1 and r2 in, the answer out. nfrun offers no word capabilities. */
+#ifdef NF_FHE
+/* The FHE word capability (13): a trusted, measured TFHE-rs binding (hol/fhe/host, a TRUST.md
+   boundary — NOT proved). It runs the proved fheHost lowering over real ciphertexts, so a crypt{}
+   region "runs with real FHE" — a claim distinct from the compile-time lowering proof. The
+   on-machine decrypt (REVEAL) and the demo INPUT_SECRET encrypt make this a single-machine demo:
+   "runs with real FHE" does NOT establish "secret key never on the untrusted machine", which is a
+   deployment property (key-holder decrypts; only public evaluation keys on the machine). Built only
+   with -DNF_FHE and linked against libnf_fhe_host.a; the default runner offers no word capability. */
+#define NF_FHE_CAP 13
+extern uint64_t nf_fhe_host(uint64_t r1, uint64_t r2);
+#endif
+
+/* @host: the capability, r1 and r2 in, the answer out. The default runner offers no word
+   capabilities; a -DNF_FHE build serves the FHE capability and no other. */
 void ffihost(unsigned char *c, long clen, unsigned char *a, long alen) {
-  (void)c; (void)clen;
   if (alen != 8) exit(2);
+#ifdef NF_FHE
+  if (clen >= 24) {
+    uint64_t cap = get64(c), r1 = get64(c + 8), r2 = get64(c + 16);
+    if (cap == NF_FHE_CAP) { put64(a, nf_fhe_host(r1, r2)); return; }
+  }
+#else
+  (void)c; (void)clen;
+#endif
   put64(a, 0);
 }
 

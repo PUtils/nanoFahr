@@ -1,0 +1,317 @@
+//! Trusted, measured FHE host capability for nfrun.
+//!
+//! TRUST.md BOUNDARY — nothing here is proved. This is the runtime binding of the
+//! proved `fheHost` lowering: it executes the lowered circuit's gate semantics over
+//! real TFHE-rs ciphertexts, so a crypt{} region "runs with real FHE". That is a
+//! DISTINCT claim from the compile-time lowering proof.
+//!
+//! Anti-piracy model, kept explicit and NOT blurred: in deployment the secret key
+//! stays with the key-holder — only the public evaluation keys live on the machine —
+//! and secret constants ship pre-encrypted. This single-process binding instead keeps
+//! the client key in memory so the first end-to-end demo can encrypt a secret constant
+//! (INPUT_SECRET) and decrypt the result (REVEAL) on one machine. So "runs with real
+//! FHE" (this) and "secret key never on the untrusted machine" (deployment) are two
+//! DISTINCT claims; this demo form does not establish the second.
+//!
+//! ABI (see side-notes pr-b-host-fhe-capability-abi.md, frc §10 sign-off): the `@host`
+//! word capability 13, one call = one op. nfrt.c passes (r1, r2); the returned word is
+//! a handle (index into a host-side ciphertext table) or, for REVEAL, a plaintext.
+//!   r1: bits 56-63 opcode | 48-55 out-width code | 40-47 binop/table | 0-31 handle a
+//!   r2: second handle / immediate; for SELECT = (then_handle<<32) | else_handle
+//! width codes: 1=u8 2=u16 4=u32 8=u64.
+
+use std::cell::RefCell;
+use tfhe::prelude::*;
+use tfhe::{
+    generate_keys, set_server_key, ClientKey, ConfigBuilder, FheBool, FheUint16, FheUint32,
+    FheUint64, FheUint8,
+};
+
+#[derive(Clone)]
+enum Ct {
+    U8(FheUint8),
+    U16(FheUint16),
+    U32(FheUint32),
+    U64(FheUint64),
+    Bool(FheBool),
+}
+
+struct State {
+    cks: ClientKey,
+    handles: Vec<Ct>,
+}
+
+thread_local! {
+    static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Returned to the VM when a call cannot be served (bad opcode, handle, width, or a
+/// Bool/arith type clash). frc's lowering never emits these; the VM may treat it as a
+/// host fault.
+const ERR: u64 = u64::MAX;
+
+// opcodes
+const OP_REGION_BEGIN: u64 = 0;
+const OP_CONST: u64 = 1;
+const OP_INPUT_SECRET: u64 = 2;
+const OP_ADD: u64 = 3;
+const OP_MULCONST: u64 = 4;
+const OP_BIN: u64 = 5;
+const OP_PBS: u64 = 6;
+const OP_SELECT: u64 = 7;
+const OP_REVEAL: u64 = 8;
+const OP_REGION_END: u64 = 9;
+
+fn ensure_init() {
+    STATE.with(|s| {
+        if s.borrow().is_none() {
+            let config = ConfigBuilder::default().build();
+            let (cks, sks) = generate_keys(config);
+            set_server_key(sks);
+            *s.borrow_mut() = Some(State {
+                cks,
+                handles: Vec::new(),
+            });
+        }
+    });
+}
+
+// ---- width casts (the cert-bound widening the lowered circuit carries) ----
+fn as_u8(c: &Ct) -> Option<FheUint8> {
+    Some(match c {
+        Ct::U8(v) => v.clone(),
+        Ct::U16(v) => v.clone().cast_into(),
+        Ct::U32(v) => v.clone().cast_into(),
+        Ct::U64(v) => v.clone().cast_into(),
+        Ct::Bool(_) => return None,
+    })
+}
+fn as_u16(c: &Ct) -> Option<FheUint16> {
+    Some(match c {
+        Ct::U8(v) => v.clone().cast_into(),
+        Ct::U16(v) => v.clone(),
+        Ct::U32(v) => v.clone().cast_into(),
+        Ct::U64(v) => v.clone().cast_into(),
+        Ct::Bool(_) => return None,
+    })
+}
+fn as_u32(c: &Ct) -> Option<FheUint32> {
+    Some(match c {
+        Ct::U8(v) => v.clone().cast_into(),
+        Ct::U16(v) => v.clone().cast_into(),
+        Ct::U32(v) => v.clone(),
+        Ct::U64(v) => v.clone().cast_into(),
+        Ct::Bool(_) => return None,
+    })
+}
+fn as_u64(c: &Ct) -> Option<FheUint64> {
+    Some(match c {
+        Ct::U8(v) => v.clone().cast_into(),
+        Ct::U16(v) => v.clone().cast_into(),
+        Ct::U32(v) => v.clone().cast_into(),
+        Ct::U64(v) => v.clone(),
+        Ct::Bool(_) => return None,
+    })
+}
+
+// op: 100=add 0=sub 1=mul 2=and 3=or 4=xor 5=shl 6=shr 7=ltu 8=eq
+macro_rules! arith {
+    ($op:expr, $x:expr, $y:expr, $wrap:path) => {
+        match $op {
+            100 => Some($wrap(&$x + &$y)),
+            0 => Some($wrap(&$x - &$y)),
+            1 => Some($wrap(&$x * &$y)),
+            2 => Some($wrap(&$x & &$y)),
+            3 => Some($wrap(&$x | &$y)),
+            4 => Some($wrap(&$x ^ &$y)),
+            5 => Some($wrap(&$x << &$y)),
+            6 => Some($wrap(&$x >> &$y)),
+            7 => Some(Ct::Bool($x.lt(&$y))),
+            8 => Some(Ct::Bool($x.eq(&$y))),
+            _ => None,
+        }
+    };
+}
+
+fn binop(op: u64, a: &Ct, b: &Ct, w: u64) -> Option<Ct> {
+    match w {
+        1 => {
+            let (x, y) = (as_u8(a)?, as_u8(b)?);
+            arith!(op, x, y, Ct::U8)
+        }
+        2 => {
+            let (x, y) = (as_u16(a)?, as_u16(b)?);
+            arith!(op, x, y, Ct::U16)
+        }
+        4 => {
+            let (x, y) = (as_u32(a)?, as_u32(b)?);
+            arith!(op, x, y, Ct::U32)
+        }
+        8 => {
+            let (x, y) = (as_u64(a)?, as_u64(b)?);
+            arith!(op, x, y, Ct::U64)
+        }
+        _ => None,
+    }
+}
+
+fn mulconst(a: &Ct, k: u64, w: u64) -> Option<Ct> {
+    Some(match w {
+        1 => Ct::U8(&as_u8(a)? * (k as u8)),
+        2 => Ct::U16(&as_u16(a)? * (k as u16)),
+        4 => Ct::U32(&as_u32(a)? * (k as u32)),
+        8 => Ct::U64(&as_u64(a)? * k),
+        _ => return None,
+    })
+}
+
+fn select(cond: &Ct, t: &Ct, e: &Ct, w: u64) -> Option<Ct> {
+    let c = match cond {
+        Ct::Bool(b) => b.clone(),
+        _ => return None,
+    };
+    Some(match w {
+        1 => Ct::U8(c.if_then_else(&as_u8(t)?, &as_u8(e)?)),
+        2 => Ct::U16(c.if_then_else(&as_u16(t)?, &as_u16(e)?)),
+        4 => Ct::U32(c.if_then_else(&as_u32(t)?, &as_u32(e)?)),
+        8 => Ct::U64(c.if_then_else(&as_u64(t)?, &as_u64(e)?)),
+        _ => return None,
+    })
+}
+
+fn enc_const(trivial: bool, v: u64, w: u64, cks: &ClientKey) -> Option<Ct> {
+    Some(if trivial {
+        match w {
+            1 => Ct::U8(FheUint8::try_encrypt_trivial(v as u8).ok()?),
+            2 => Ct::U16(FheUint16::try_encrypt_trivial(v as u16).ok()?),
+            4 => Ct::U32(FheUint32::try_encrypt_trivial(v as u32).ok()?),
+            8 => Ct::U64(FheUint64::try_encrypt_trivial(v).ok()?),
+            _ => return None,
+        }
+    } else {
+        match w {
+            1 => Ct::U8(FheUint8::encrypt(v as u8, cks)),
+            2 => Ct::U16(FheUint16::encrypt(v as u16, cks)),
+            4 => Ct::U32(FheUint32::encrypt(v as u32, cks)),
+            8 => Ct::U64(FheUint64::encrypt(v, cks)),
+            _ => return None,
+        }
+    })
+}
+
+fn reveal(c: &Ct, cks: &ClientKey) -> u64 {
+    match c {
+        Ct::U8(v) => {
+            let d: u8 = v.decrypt(cks);
+            d as u64
+        }
+        Ct::U16(v) => {
+            let d: u16 = v.decrypt(cks);
+            d as u64
+        }
+        Ct::U32(v) => {
+            let d: u32 = v.decrypt(cks);
+            d as u64
+        }
+        Ct::U64(v) => v.decrypt(cks),
+        Ct::Bool(v) => {
+            let d: bool = v.decrypt(cks);
+            d as u64
+        }
+    }
+}
+
+/// Start/clear a region's ciphertext table.
+#[no_mangle]
+pub extern "C" fn nf_fhe_init() -> u64 {
+    ensure_init();
+    nf_fhe_reset()
+}
+
+#[no_mangle]
+pub extern "C" fn nf_fhe_reset() -> u64 {
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.handles.clear();
+        }
+    });
+    0
+}
+
+/// One lowered-circuit gate. Returns a handle, a revealed plaintext, or ERR.
+#[no_mangle]
+pub extern "C" fn nf_fhe_host(r1: u64, r2: u64) -> u64 {
+    ensure_init();
+    let op = (r1 >> 56) & 0xFF;
+    let w = (r1 >> 48) & 0xFF;
+    let sub = (r1 >> 40) & 0xFF;
+    let a1 = r1 & 0xFFFF_FFFF;
+
+    STATE.with(|s| {
+        let mut borrow = s.borrow_mut();
+        let st = match borrow.as_mut() {
+            Some(st) => st,
+            None => return ERR,
+        };
+        let h = |i: u64, st: &State| -> Option<Ct> { st.handles.get(i as usize).cloned() };
+
+        // REVEAL returns a plaintext, not a handle.
+        if op == OP_REVEAL {
+            return match h(a1, st) {
+                Some(c) => reveal(&c, &st.cks),
+                None => ERR,
+            };
+        }
+        if op == OP_REGION_BEGIN || op == OP_REGION_END {
+            st.handles.clear();
+            return 0;
+        }
+
+        let produced: Option<Ct> = match op {
+            OP_CONST => enc_const(true, r2, w, &st.cks),
+            OP_INPUT_SECRET => enc_const(false, r2, w, &st.cks),
+            OP_ADD => {
+                let (a, b) = (h(a1, st), h(r2, st));
+                match (a, b) {
+                    (Some(a), Some(b)) => binop(100, &a, &b, w),
+                    _ => None,
+                }
+            }
+            OP_MULCONST => h(a1, st).and_then(|a| mulconst(&a, r2, w)),
+            OP_BIN => {
+                let (a, b) = (h(a1, st), h(r2, st));
+                match (a, b) {
+                    (Some(a), Some(b)) => binop(sub, &a, &b, w),
+                    _ => None,
+                }
+            }
+            OP_PBS => {
+                // v1 FheUintN path: only the carry-clean/identity table (sub==0) is a
+                // no-op (high-level ciphertexts stay clean). Other tables belong to the
+                // deferred base-4 digit path.
+                if sub == 0 {
+                    h(a1, st)
+                } else {
+                    None
+                }
+            }
+            OP_SELECT => {
+                let then_h = r2 >> 32;
+                let else_h = r2 & 0xFFFF_FFFF;
+                match (h(a1, st), h(then_h, st), h(else_h, st)) {
+                    (Some(c), Some(t), Some(e)) => select(&c, &t, &e, w),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+
+        match produced {
+            Some(ct) => {
+                st.handles.push(ct);
+                (st.handles.len() - 1) as u64
+            }
+            None => ERR,
+        }
+    })
+}
