@@ -97,7 +97,8 @@ void ffidone(unsigned char *c, long clen, unsigned char *a, long alen) {
 }
 
 #ifdef NF_FHE
-/* The FHE word capability (13): a trusted, measured TFHE-rs binding (hol/fhe/host, a TRUST.md
+/* The FHE word capability, CAP_FHE = 13 in the capability registry (docs/design/net.md): a
+   trusted, measured TFHE-rs binding (hol/fhe/host, a TRUST.md
    boundary — NOT proved). It runs the real TFHE-rs FHE pipeline end-to-end over the proved fheHost
    lowering — a PIPELINE property, distinct from the compile-time lowering proof. It does NOT
    establish the anti-piracy guarantee that the secret key never reaches the untrusted machine: that

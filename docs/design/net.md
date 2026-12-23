@@ -17,8 +17,10 @@ host-owned `io_buf` and the host never sees the instance's memory.
 | 12 | `CAP_NET_UDP` | datagram (UDP) |
 
 They follow the base registry (1 stdout, 2 stdin, 3–5 window, 6 entropy, 7 monotonic
-clock, 8 wall clock, 9 args) and the file capability (10), within the 16-slot allow
-table.
+clock, 8 wall clock, 9 args) and the file capability (10). Capability 13 (`CAP_FHE`) is
+the opt-in FHE host word capability, compiled only under `#ifdef NF_FHE` and absent from
+the default runner (see [homomorphic.md](homomorphic.md)). All sit within the 16-slot
+allow table (slots 14 and 15 are free).
 
 v1 is plain, unencrypted sockets: the host side does raw socket calls only — no TLS, no
 certificate validation, no record parser. The VM-side capability is agnostic to this: it
