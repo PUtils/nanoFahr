@@ -1,17 +1,17 @@
 //! Trusted, measured FHE host capability for nfrun.
 //!
-//! TRUST.md BOUNDARY — nothing here is proved. This is the runtime binding of the
-//! proved `fheHost` lowering: it executes the lowered circuit's gate semantics over
-//! real TFHE-rs ciphertexts, so a crypt{} region "runs with real FHE". That is a
-//! DISTINCT claim from the compile-time lowering proof.
+//! TRUST.md BOUNDARY — nothing here is proved. This runs the real TFHE-rs FHE pipeline
+//! end-to-end: the runtime binding of the proved `fheHost` lowering, executing the
+//! lowered circuit's gate semantics over real ciphertexts. That is a PIPELINE property,
+//! distinct from the compile-time lowering proof.
 //!
-//! Anti-piracy model, kept explicit and NOT blurred: in deployment the secret key
-//! stays with the key-holder — only the public evaluation keys live on the machine —
-//! and secret constants ship pre-encrypted. This single-process binding instead keeps
-//! the client key in memory so the first end-to-end demo can encrypt a secret constant
-//! (INPUT_SECRET) and decrypt the result (REVEAL) on one machine. So "runs with real
-//! FHE" (this) and "secret key never on the untrusted machine" (deployment) are two
-//! DISTINCT claims; this demo form does not establish the second.
+//! It does NOT establish the anti-piracy guarantee that the secret key never reaches the
+//! untrusted machine. That guarantee requires BOTH a deployment-faithful INPUT (secret
+//! constants pre-encrypted by the key-holder, never a plaintext immediate on the machine)
+//! AND a key-holder-side REVEAL (only the public evaluation keys on the machine). Both are
+//! on the v1 roadmap; NEITHER is in this demo form, which keeps the client key in memory so
+//! one machine can encrypt a secret constant (INPUT_SECRET) and decrypt a result (REVEAL).
+//! The demo form establishes the pipeline, not secrecy — keep the two strictly distinct.
 //!
 //! ABI (see side-notes pr-b-host-fhe-capability-abi.md, frc §10 sign-off): the `@host`
 //! word capability 13, one call = one op. nfrt.c passes (r1, r2); the returned word is
