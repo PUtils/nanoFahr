@@ -1,7 +1,13 @@
-# FahrGPU's HLSL backend on D3D12: the kernels in hol/gpu/backend/test/hlsl (written by the HOL printer, gpuHlsl) run on WARP and are
-# compared word for word with FahrGPU's definition. Started by hand.
+# FahrGPU's HLSL backend on D3D12: the kernels in hol/gpu/backend/test/hlsl (written by the HOL printer, gpuHlsl) run on WARP, through
+# test/d3d12_run.cpp and through the host's D3D12 backend (hol/gpu/host), and are compared word for word with FahrGPU's definition.
+# Runs on every change to hol/gpu.
 name: GPU backend on D3D12
-on: workflow_dispatch
+on:
+  push:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-d3d12.yml']
+  pull_request:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-d3d12.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -20,3 +26,15 @@ jobs:
           cl /nologo /std:c++17 /EHsc /W3 d3d12_run.cpp d3d12.lib dxgi.lib || exit /b 1
           python check_gpu.py --target hlsl --count 40 --seed 7 --floats --code hlsl --run .\d3d12_run.exe || exit /b 1
           python check_gpu.py --target hlsl --ops --count 3000 --code hlsl/ops --run .\d3d12_run.exe || exit /b 1
+      - name: Build the host and run the kernels through it
+        shell: cmd
+        working-directory: hol/gpu/host
+        env:
+          FAHRGPU_D3D12_WARP: '1'
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          cl /nologo /std:c++17 /EHsc /W3 /DFG_WITH_D3D12 /Fe:host_run.exe /Tc host.c /Tc test\host_run.c /Tp d3d12.cpp d3d12.lib dxgi.lib || exit /b 1
+          host_run.exe d3d12 --info || exit /b 1
+          cd ..\backend\test
+          python check_gpu.py --target hlsl --count 40 --seed 7 --floats --code hlsl --run "..\..\host\host_run.exe d3d12" || exit /b 1
+          python check_gpu.py --target hlsl --ops --count 3000 --code hlsl/ops --run "..\..\host\host_run.exe d3d12" || exit /b 1

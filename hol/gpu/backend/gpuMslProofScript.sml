@@ -3,8 +3,9 @@
    msl_s maps each IR construct to one MSL construct, so an MSL thread takes its IR thread's steps one for one (msl_iso). In front of
    the body, an MSL thread zeroes its stride of the threadgroup array and waits at a barrier, which is the prologue of gpuPrologue
    (mzero_iso). With lower_correct, prologue_runs and sim_dispatch these give msl_correct: whatever the threadgroup memory holds at
-   the start, no MSL thread reaches an undefined step, and a finished dispatch writes back what FahrGPU's dispatch does. What this
-   rests on below the line is the reading of MSL in gpuMsl. *)
+   the start, no MSL thread reaches an undefined step, and a finished dispatch writes back what FahrGPU's dispatch does,
+   for the integer code (lower_kh F) and for the GPU's own float add, sub and mul where exact (lower_kh T). What this rests on below
+   the line is the reading of MSL in gpuMsl, with the device rounding to nearest even for lower_kh T. *)
 Theory gpuMslProof
 Ancestors
   gpuMachine gpuSched gpuBackend gpuLir gpuSoft gpuLower gpuPrologue gpuIso gpuMsl words list arithmetic combin
@@ -20,8 +21,8 @@ Definition menv_of_def:
        mgs := ienv.lgs ; mngroups := ienv.lngroups |>
 End
 
-(* An IR expression reads only the lengths of bound buffers, and uses the float instructions only for a target trusted with them (hw):
-   MSL is not. *)
+(* An IR expression reads only the lengths of bound buffers, and uses the float instructions only for a target trusted with them (hw).
+   MSL takes every one (lenok T); gpuTreeProof's WGSL takes them only with hw. *)
 Definition lenok_def:
   (lenok hw nh (LLen b) <=> b < nh) /\
   (lenok hw nh (LUn op e) <=> lenok hw nh e) /\
@@ -56,11 +57,11 @@ End
 (* An MSL thread past its prologue and an IR thread, in step. *)
 Definition mrel_def:
   mrel nh (m : mthread) (l : lthread) <=>
-    m.mcont = MAP (mfr nh) l.lcont /\ m.mv = l.vars /\ m.mtid = l.ltid /\ m.mub = l.ub /\ EVERY (frok F nh) l.lcont
+    m.mcont = MAP (mfr nh) l.lcont /\ m.mv = l.vars /\ m.mtid = l.ltid /\ m.mub = l.ub /\ EVERY (frok T nh) l.lcont
 End
 
 Theorem msl_e_correct:
-  !e. lenok F nh e /\ m.mv = l.vars /\ m.mtid = l.ltid ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e
+  !e. lenok T nh e /\ m.mv = l.vars /\ m.mtid = l.ltid ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e
 Proof
   Induct >> rw[lenok_def] >> TRY (Cases_on `l0`) >> TRY (Cases_on `l1`) >>
   rw[msl_e_def, meval_def, leval_def] >> rfs[] >>
@@ -68,7 +69,19 @@ Proof
   TRY (Cases_on `leval ienv l e` >> simp[]) >>
   TRY (Cases_on `leval ienv l e'` >> simp[]) >>
   TRY (Cases_on `leval ienv l e''` >> simp[]) >>
-  rw[lbin_def, mopv_def, msopv_def, mcmpv_def, mscmpv_def, b2w_def, lun_def]
+  rw[lbin_def, mopv_def, msopv_def, mcmpv_def, mscmpv_def, mfopv_def, b2w_def, lun_def]
+QED
+
+Theorem lenok_T:
+  !e. lenok hw nh e ==> lenok T nh e
+Proof
+  Induct >> rw[lenok_def]
+QED
+
+Theorem slenok_T:
+  !s. slenok hw nh s ==> slenok T nh s
+Proof
+  Induct >> rw[slenok_def] >> metis_tac[lenok_T]
 QED
 
 Theorem mres_lres:
@@ -82,7 +95,7 @@ Theorem msl_iso:
   iso (lstep ienv) (mstep (menv_of ienv nh) ienv.lwsize) (\t m l. mrel nh m l)
 Proof
   rw[iso_def, mrel_def] >>
-  `!e. lenok F nh e ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e`
+  `!e. lenok T nh e ==> meval (menv_of ienv nh) m (msl_e nh e) = leval ienv l e`
      by (rpt strip_tac >> irule msl_e_correct >> asm_rewrite_tac[]) >>
   `!sp i. mres (menv_of ienv nh) ienv.lwsize m (msl_p sp) i = lres ienv l sp i`
      by (rpt strip_tac >> irule mres_lres >> asm_rewrite_tac[]) >>
@@ -222,7 +235,7 @@ Proof
 QED
 
 Theorem msl_correct:
-  lower_k k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
+  lower_kh hw k (LENGTH handles) = SOME lk /\ env = denv k bufs handles bounds ngroups gs /\ fits_ir env /\
   dispatch_ok k bufs handles bounds ngroups gs /\ n = ngroups * gs /\
   me = menv_of (lenv_of env) (LENGTH handles) /\ mk = msl_k lk (LENGTH handles) /\
   (!h i. md (G h i) = buf_mem bufs (G h i)) /\ (!g i. k.shared <= i ==> md (S g i) = 0w) /\
@@ -238,8 +251,8 @@ Proof
   `env.handles = handles /\ env.wsize = ws /\ env.gs = gs` by simp[denv_def, Abbr `ws`] >>
   `0 < gs` by (qpat_x_assum `fits_ir _` mp_tac >> simp[fits_ir_def]) >>
   `me.mgs = gs /\ (lenv_of env).lwsize = ws` by simp[menv_of_def, lenv_of_def] >>
-  `lk.lshared = ws /\ ?rb cb. lower_s F rb cb nh ws 0 k.body = SOME lk.lbody`
-    by (qpat_x_assum `lower_k _ _ = _` mp_tac >> simp[lower_k_def, lower_kh_def, LET_THM, Abbr `ws`, Abbr `nh`] >> strip_tac >> gvs[] >>
+  `lk.lshared = ws /\ ?rb cb. lower_s hw rb cb nh ws 0 k.body = SOME lk.lbody`
+    by (qpat_x_assum `lower_kh _ _ _ = _` mp_tac >> simp[lower_kh_def, LET_THM, Abbr `ws`, Abbr `nh`] >> strip_tac >> gvs[] >>
         metis_tac[]) >>
   (* the full threads, and the prologue around the threads past it *)
   qabbrev_tac `sw0 = <| ls := (\t. PZero t (t MOD gs) (mbody mk t)) ; nb := K 0 ; m := md |>` >>
@@ -279,9 +292,9 @@ Proof
     by (gen_tac >> qpat_assum `!x. ?y. _` (qspec_then `init_thread k t` strip_assume_tac) >>
         qexists_tac `y` >> asm_rewrite_tac[] >> simp[Abbr `R'`, Abbr `R`] >> qexists_tac `linit lk t` >>
         rw[mrel_def, mbody_def, msl_k_def, linit_def, mfr_def, frok_def]
-        >- (qpat_assum `lower_s _ _ _ _ _ _ _ = _` assume_tac >> drule lower_s_lenok >> simp[]) >>
+        >- (qpat_assum `lower_s _ _ _ _ _ _ _ = _` assume_tac >> drule lower_s_lenok >> metis_tac[slenok_T]) >>
         qexists_tac `init_thread k t` >> qpat_x_assum `env = _` (assume_tac o SYM) >> asm_rewrite_tac[] >>
-        `lrel (sregs k.body + 1) env t (linit lk t) (init_thread k t)` by (irule lower_init >> simp[Abbr `nh`]) >>
+        `lrel (sregs k.body + 1) env t (linit lk t) (init_thread k t)` by (irule lower_init_h >> simp[Abbr `nh`] >> metis_tac[]) >>
         fs[linit_def]) >>
   conj_tac
   >- ((* no thread reaches an undefined step *)

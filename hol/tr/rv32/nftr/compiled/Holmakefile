@@ -1,0 +1,16 @@
+# nftr-rv32, compiled to Arm64 in the logic: Holmake nftr-rv32 builds the program, and Holmake rv32NftrCompiledTheory its theorem.
+INCLUDES = .. ../.. ../../.. ../../../.. $(HOLDIR)/examples/l3-machine-code/riscv/step $(HOLDIR)/examples/l3-machine-code/riscv/model $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point \
+           $(CAKEMLDIR)/compiler/backend/arm8 $(CAKEMLDIR)/compiler/backend/arm8/proofs \
+           $(CAKEMLDIR)/cv_translator $(CAKEMLDIR)/compiler/backend/cv_compute \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/misc/cakeml-heap
+
+CFLAGS += -O2
+LDLIBS += -lm
+
+nftr-rv32.S: rv32NftrCompileTheory.uo
+
+nftr-rv32: nftr-rv32.S rv32NftrCompileTheory.uo $(CAKEMLDIR)/basis/basis_ffi.o
+	$(CC) $(CFLAGS) -o $@ $< $(protect $(CAKEMLDIR)/basis/basis_ffi.o) $(LDLIBS)
+
+EXTRA_CLEANS = nftr-rv32 nftr-rv32.S

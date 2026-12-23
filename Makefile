@@ -4,8 +4,10 @@
 #   make proofs     every theory: the machine and its theorems, the reference, the Pancake VM, and the compiled runner (hours, once)
 #   make tools      build/nfas, the assembler, and build/nfrun, the runner compiled in the logic
 #   make lib        build/libnfvm.a, the VM for embedding, with hol/vm/rt/nf_vm.h
+#   make threads    build/threads/libnfthreads.a, threads as instances on separate cores, with hol/vm/rt/nf_threads.h
 #   make trust      TRUST.md, from TRUST.in.md and the built theories: needs make proofs done here, or BUILT=/a/checkout/hol
-#   make test       that TRUST.md is generated and every theorem it cites is proved (no HOL needed), then hol/vm/test/run.sh
+#   make test       that backends.txt agrees with the roadmap, that TRUST.md is generated and every theorem it cites is proved (no HOL
+#                   needed), then hol/vm/test/run.sh
 #   make web        build/web/nfweb.wasm, the VM for a web page: the C VM in web/, not proved, tested by make web-test (web/README.md)
 
 HOLMAKE ?= Holmake
@@ -16,7 +18,7 @@ HOLJ     = -j2
 # A clang with the WebAssembly target and linker: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 
-.PHONY: all proofs tools lib trust test clean web web-test
+.PHONY: all proofs tools lib threads trust test clean web web-test debug keygen-test reverse-test
 
 all: proofs tools lib test
 
@@ -29,11 +31,16 @@ proofs:
 hol/vm/compiled/nfrun_compiled.S:
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)
 
-tools: $(BUILD)/nfas $(BUILD)/nfrun
+tools: $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/nfkeygen
 
-$(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h
+$(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h tools/nf_crypto.c tools/nf_crypto.h
 	mkdir -p $(BUILD)
-	$(CC) -O2 -std=c11 -Wall -Wextra -Itools -o $@ tools/nfas.c tools/nf_file.c
+	$(CC) -O2 -std=c11 -Wall -Wextra -Itools -o $@ tools/nfas.c tools/nf_file.c tools/nf_crypto.c
+
+# reverse{}'s key generator: the one auditable entropy step, kept out of the pure compiler. See docs/design/reverse-runtime.md.
+$(BUILD)/nfkeygen: tools/nfkeygen.c
+	mkdir -p $(BUILD)
+	$(CC) -O2 -std=c11 -Wall -Wextra -o $@ tools/nfkeygen.c
 
 # The bytes nfrun_compiled_correct is about, with the C side that moves bytes for them.
 $(BUILD)/nfrun: hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
@@ -52,6 +59,14 @@ $(BUILD)/libnfvm.a: $(BUILD)/nf_vm_pk.S hol/vm/rt/nf_vm.c hol/vm/rt/nf_vm.h
 	$(CC) -O2 -std=c11 -Wall -Wextra -Ihol/vm/rt -c -o $(BUILD)/nf_vm.o hol/vm/rt/nf_vm.c
 	ar rcs $@ $(BUILD)/nf_vm_pk.o $(BUILD)/nf_vm.o
 
+threads:
+	CAKE="$(CAKE)" hol/vm/test/threads_build.sh
+
+# The debugger engine, debug/, built on the embedding VM. Drives the proven vm_step and steps
+# backward by replay; debug/README.md and docs/design/debugger.md.
+debug: lib
+	$(MAKE) -C debug test
+
 web: $(BUILD)/web/nfweb.wasm
 
 WEB_SRC = web/nfweb.c web/nf_vm.c web/nf_sqrt.c tools/nf_file.c
@@ -65,6 +80,12 @@ $(BUILD)/web/nfweb.wasm: $(WEB_SRC) web/nf_vm.h tools/nf_file.h
 web-test:
 	web/test/run.sh
 
+keygen-test: $(BUILD)/nfkeygen
+	tests/keygen/run.sh
+
+reverse-test: $(BUILD)/nfas
+	tests/reverse/run.sh
+
 BUILT ?= $(CURDIR)/hol
 
 trust:
@@ -73,6 +94,7 @@ trust:
 	python3 tools/trust.py render
 
 test:
+	python3 tools/backends.py
 	python3 tools/trust.py check
 	CAKE="$(CAKE)" hol/vm/test/run.sh
 

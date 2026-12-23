@@ -57,7 +57,10 @@ slower than C on the four benchmarks; `vm_run`, which it replaced, took 45 to 49
       to 200x faster than `vm_run`, measured on code translated by hand
 - [ ] A proved validator for shipped native Fahr code, outside ENOUGH!, so it needs no compiler on the user's
       machine and no trust in who built it. Research-level, one architecture first
-- [ ] [SIMD, as a module, and threads as instances with messages](design/simd-and-threads.md). Proposed, not built
+- [x] [Threads as instances with messages](design/simd-and-threads.md), levels 1 to 3: channels with a blocking
+      receive, frozen shared blocks and handed-over blocks, proved in `hol/threadsScript.sml` (Kahn determinism);
+      the runtime is `hol/vm/rt/nf_threads.c`
+- [ ] [SIMD, as a module](design/simd-and-threads.md). Proposed, not built
 
 ### Costs
 
@@ -70,9 +73,9 @@ costs at least 1.
 - [x] A cost for each instruction, separate from what it does
 - [ ] Costs that reflect the work: every instruction is still 1
 - [x] A theorem that a run's fuel use is the sum of its instruction costs
-- [ ] Proven cost bounds for programs
-- [ ] Exhaustive search for the shortest sequence, up to a stated length, for small
-      hot paths
+- [x] Proven cost bounds for programs. Done 2026-12-13 (`80eb91c`): `hol/cost/costBoundsScript.sml`, a run's fuel use bounded by its cost model
+- [x] Exhaustive search for the shortest sequence, up to a stated length, for small
+      hot paths. Done 2026-12-12 (`1b111aa`): `hol/opt/superoptScript.sml`, bounded search with a local-optimality theorem per sequence
 
 The labels to use are "cost-bounded" and "locally optimal up to length K under cost
 model M". Nothing here proves code is the fastest possible on real hardware, which
@@ -170,9 +173,24 @@ implemented. What is claimed differs by target:
 | Tier | Targets | What is claimed today |
 |---|---|---|
 | Proved and tested | Arm64 (`aarch64-macos`) | `nfrun_compiled_correct` holds of the runner's machine code, and the tests pass |
-| CakeML has a backend, not built yet | x86-64, RISC-V 64, MIPS 64, Silver | The Pancake proofs hold; the compile and its theorem would have to be redone per target |
-| Tested, not proved | WebAssembly | `web/`: the retired C VM, compiled to WebAssembly and tested against the machine. See [webassembly.md](design/webassembly.md) for the proved routes |
-| No CakeML backend | 32-bit Arm, native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
+| Proved, direct backend | RISC-V 32, 32-bit Arm, x86-64, IA-32, PowerPC, WebAssembly, MIPS 64, Thumb (ARMv6-M) | A direct backend writes the target's code, proved against the target's model — its L3 hardware model, or for WebAssembly the WebAssembly semantics — and the code runs as the VM does under emulation or a WebAssembly runtime |
+| Proved through CakeML | RISC-V 64 | Backend A: a file's translation, compiled by CakeML's compiler in the logic, behaves as `nfrun` does on that file (`tr_file_correct_riscv`, for any file through `nftra.sh`), and the benchmarks' code runs as `nfrun` does under emulation |
+| CakeML has a backend, not built yet | Silver | Silver is 32-bit and ag32, which Backend A cannot take ([translator.md](design/translator.md)), so it goes through a direct translator |
+| No CakeML backend | native Windows, TempleOS/HolyC, Plan 9, DOS | Needs another way down from Pancake, or another implementation tested against this one |
+
+[`backends.txt`](../backends.txt) has this table as data, for tools such as `frc version`, and `tools/backends.py`, run by `make test`,
+checks that the two agree: a target that changes tier changes in both.
+
+The branch-free `sel` instruction (opcode 40) is lowered and proved against every Backend B target it reaches — Arm64, x86-64,
+IA-32, PowerPC, WebAssembly, RISC-V 32 and 32-bit Arm — and the prepared interpreter takes it on its fast path.
+
+WebAssembly has two routes: the proved Backend W (`wasm_run_correct` against the WebAssembly semantics, and `nfrun` as a `.wasm`
+file proved to decode to that module for any memory size, `nfrun_file_correct`), and the retired C VM compiled to WebAssembly in
+`web/`, tested against the machine. See [webassembly.md](design/webassembly.md).
+
+For FahrGPU, the channel and the VM side of the GPU capability (`gpuSys` and the `chan` theories) are proved. The vendor backends
+(SPIR-V, WGSL, Metal, HLSL) are conformance-tested: HOL-printed kernels run on NVIDIA (T4) and Apple (M1) hardware and agree with
+the machine. That is conformance testing of the vendor stack, kept separate from the proofs, not a proof of it.
 
 The C version, at the tag `rocq-c-final`, also ran on CompCert's 32-bit and big-endian Linux targets under emulation.
 

@@ -142,6 +142,6 @@ fun lrun_tac lems defs = rpt (CHANGED_TAC (simp (defs @ run_ss)) ORELSE call_tac
                               (IF_CASES_TAC >> RULE_ASSUM_TAC (REWRITE_RULE [])));
 val op_ltac = lsetup >> Cases_on `s.pc + 1 < p.code_len` >> fs[] >> rpt strip_tac >> rep_unfold >> lrun_tac llems lss >> fast_leaf;
 
-val loop_ops = [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 48, 49, 50, 51];
+val loop_ops = [2, 3, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 28, 29, 32, 33, 34, 35, 36, 37, 38, 39, 40, 48, 49, 50, 51];
 
 val _ = List.app (fn n => ignore (save_thm ("fast_body_op" ^ Int.toString n, prove (op_lgoal n, op_ltac)))) loop_ops;

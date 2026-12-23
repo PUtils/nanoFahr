@@ -19,6 +19,7 @@ ap.add_argument('--run')
 ap.add_argument('--hol')
 ap.add_argument('--code')
 ap.add_argument('--count', type=int, default=100)
+ap.add_argument('--fgtr', help='write the kernels with fgtr, the proved translator (check_gpu.py --fgtr)')
 ap.add_argument('--big', type=int, nargs=3, default=[320, 200, 200])
 ap.add_argument('--fahrdraw', default=os.path.join(HERE, '..', '..', '..', '..', '..', 'fahrdraw'))
 a = ap.parse_args()
@@ -37,7 +38,7 @@ tmp = tempfile.mkdtemp()
 
 def kfile(name, body, nh):
     p = os.path.join(a.code or tmp, '%s.%s' % (name, a.target))
-    if not a.code: write_kernel(a.target, p, lower.lower_k(body, 0, nh, a.target in ('spirv', 'hlsl')), nh)
+    if not a.code: write_kernel(a.target, p, lower.lower_k(body, 0, nh, a.target in holgen.HW), nh, dict(body=body, wsize=0, gs=GS), a.fgtr)
     return p
 
 

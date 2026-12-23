@@ -1,0 +1,5 @@
+X86 = $(HOLDIR)/examples/machine-code/instruction-set-models
+INCLUDES = .. ../.. ../../.. $(X86)/common $(X86)/x86 $(HOLDIR)/src/integer \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/basis/basis-heap
+OPTIONS = QUIT_ON_FAILURE

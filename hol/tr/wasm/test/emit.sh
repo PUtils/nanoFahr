@@ -17,7 +17,7 @@ HOL=${HOL:-$HOME/CLionProjects/proof-tools/pinned/HOL/bin/hol}
 RUN=${HOL_RUN:-$HOME/CLionProjects/proof-tools/hol-one.sh}
 PROGS="sieve matmul fib hash"
 
-cc -O2 -std=c11 -Itools -o "$out/nfas" tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o "$out/nfas" tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cc -O2 -std=c11 -o "$out/nfrun" "$NFRUN_S" hol/vm/rt/nfrt.c
 "$WASM_CC" --target=wasm32 -std=c11 -O2 -ffp-contract=off -ffreestanding -nostdlib -Wall -Wextra -Werror -Iweb -Itools \
   -Wl,--no-entry -Wl,--export-memory -Wl,--strip-all -o "$out/wstep.wasm" "$here/wstep.c" web/nf_vm.c web/nf_sqrt.c tools/nf_file.c

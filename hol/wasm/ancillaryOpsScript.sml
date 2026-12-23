@@ -1,7 +1,6 @@
 (* From CakeML (github.com/CakeML/cakeml, branch wasm, commit 41bf4ae, compiler/wasm/ancillaryOpsScript.sml), BSD 3-Clause
    licence: hol/wasm/README.md. nanoFahr: only the definitions wasmSem uses are kept; the LEB128 and binary-format parts, and the
-   theorems, four of them cheated in the original, are left out. Note that ctz gives dimindex - 1 for 0w, where WebAssembly gives
-   dimindex: the code pan_to_wasm emits uses neither ctz nor clz. *)
+   theorems, four of them cheated in the original, are left out. Changes are marked "nanoFahr:". *)
 (*
   Some supporting operations
 *)
@@ -19,7 +18,8 @@ Overload extend16s = “λ (w:α word). sw2sw (w2w w:word16):β word”
 Overload extend32s = “λ (w:α word). sw2sw (w2w w:word32):β word”
 
 Definition ctz_def: (* count trailing zeros *)
-  ctz (w:α word) : β word = n2w (bit_count (w ⊕ (w-1w)) - 1)
+  (* nanoFahr: the case of 0w, where the formula, the original's whole definition, gives dimindex - 1. *)
+  ctz (w:α word) : β word = if w = 0w then n2w (dimindex (:α)) else n2w (bit_count (w ⊕ (w-1w)) - 1)
 End
 
 Definition clz_def: (* count leading zeros *)

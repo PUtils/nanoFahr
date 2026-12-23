@@ -54,21 +54,52 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
 - **Assumed:** that a host function does not call the API (it is refused if it does), keeps no pointer to its buffers, and writes no
   more than its output limit.
 
+## What threads have, and do not have
+
+`build/threads/libnfthreads.a` runs instances as threads on separate cores, with channels, shared blocks and hand-over
+(`hol/vm/rt/nf_threads.h`, [simd-and-threads.md](docs/design/simd-and-threads.md#what-is-built)).
+
+- **Proved,** in `hol/threadsScript.sml`, of threads built on `step`: steps of different threads commute (`tstep_commute`), so every
+  schedule that reaches an ending reaches the same one, deadlocks included (`kahn_determinism`). A shared block nobody holds, whose
+  name no thread can still make, is never held again (`unheld_stays_unheld_run`), so the last holder may free it. A handed-over block
+  reads as the Undefined word to its sender (`move_poisons`, `move_reads_undefined`). A thread that does no thread operation steps as
+  the machine does (`tstep_plain`).
+- **Assumed:** that compiled sequential code on disjoint memory runs correctly on separate cores. Neither CakeML nor CompCert has a
+  notion of threads, so no theorem covers it. It is what every C program with threads and no shared data relies on. Each core runs
+  its own copy of the compiled VM, on its own threads' memory, and enters no other copy.
+- **Not proved:** `nf_threads.c`, about 900 lines that do the thread operations as `op_eff` says: channels, counts, the refcount
+  of a shared block, and which thread runs next. `tests/threads.py` checks it, as `hol/vm/README.md` says: the same ending under eight
+  schedules for 400 random systems, and the expected results for ten directed ones. The C API's gaps above apply to it too.
+- **Hosts.** Each thread's host answers from that thread's own world, split from its parent's. A host that shares state between
+  threads is a channel `kahn_determinism` does not cover, as for `non_interference`.
+
 ## What a web page has, and does not have
 
-CakeML has no WebAssembly backend, so a web page cannot run the proved runner. `make web` builds `build/web/nfweb.wasm` from
-`web/`: the C VM of the retired Rocq version, `web/nf_vm.c`, unchanged from the tag `rocq-c-final`, with `web/nfweb.c`, `nfrun.pnk`'s
-`main` written again in C, and the parse in `tools/nf_file.c`. [webassembly.md](docs/design/webassembly.md) gives the routes to a
-proved one and which is recommended.
+A web page can run the proved runner. `hol/wasm` compiles `nfrun.pnk`, with the VM and the prepared interpreter, to WebAssembly in
+the logic, with `pan_to_wasm`, and writes the result as `hol/wasm/runner/nfrun.wasm`, 16 KB. microFahr's `mfc --target web` uses
+it, in a web worker by default or through JavaScript Promise Integration. [webassembly.md](docs/design/webassembly.md) says how it
+was built.
 
-- **Proved:** nothing about the code that runs. VST once proved `nf_step` against the Rocq model, at `rocq-c-final`, and that model and
-  proof are retired; none of the theorems above is about this C, its compiled WebAssembly, or the page.
-- **Tested:** `web/test/run.sh` runs the 20,571 conformance vectors through `nf_vm.c` natively, and compiled to WebAssembly under node,
-  whose engine is Chrome's, against the HOL4 reference and against the proved Pancake VM; and 12,037 whole files through `nfweb.c`
-  natively, and through `build/web/nfweb.wasm` itself under node, against the HOL4 reference. Every answer agreed.
-- **Trusted:** the C, clang's compile of it to WebAssembly, and the browser's WebAssembly engine. The page's script, the host, is
-  trusted as `nfrt.c` is. The browser's own sandbox is around all of it, so a bug in the VM reaches at most what the page can reach.
+- **Proved:** `nfrun_file_correct`, in `hol/wasm/runner/nfrunWasmScript.sml`: the bytes of `nfrun.wasm`, for every size of memory
+  from 0 to 65,535 pages and with any custom sections after them, decode to a module whose exported `main` does what `main_correct`
+  says of `nfrun.pnk`. So `nfrun_out_safe` holds of a page's runner as of the native one. It rests on `compile_prog_correct`,
+  `pan_to_wasm`'s theorem, and on the same hypotheses about the host as `nfrun_compiled_correct`.
+- **Tested:** `hol/wasm/test/semantics.py` runs the WebAssembly semantics and node's engine, which is Chrome's, on 6,000 random
+  programs, and they agree; `hol/wasm/test/run.sh` runs `nfrun.wasm` under node on 12,037 whole files, against the HOL4 reference,
+  and every answer agrees. microFahr's `tests/web.py` runs pages of each mode in Chrome.
+- **Trusted:** that `hol/wasm`'s semantics, from CakeML's `wasm` branch with the corrections its README lists, is WebAssembly's on
+  the instructions the runner uses; that `dec_module` reads the binary format as a browser does; and the browser's engine. The
+  page's script, the host, is trusted as `nfrt.c` is. The browser's own sandbox is around all of it.
 
+`make web` still builds `build/web/nfweb.wasm` from `web/`: the C VM of the retired Rocq version, `web/nf_vm.c`, with
+`web/nfweb.c`, `nfrun.pnk`'s `main` written again in C. A page built with `mfc --web c` runs it.
+
+- **Proved:** nothing about that code. VST once proved `nf_step` against the Rocq model, at `rocq-c-final`, and that model and proof
+  are retired.
+- **Tested:** `web/test/run.sh` runs the 20,571 conformance vectors through `nf_vm.c` natively, and compiled to WebAssembly under
+  node, against the HOL4 reference and against the proved Pancake VM; and 12,037 whole files through `nfweb.c` natively, and through
+  `build/web/nfweb.wasm` itself under node, against the HOL4 reference. Every answer agreed.
+- **Trusted:** the C, clang's compile of it to WebAssembly, and the browser's WebAssembly engine.
 
 | Component | Why it matters |
 |---|---|
@@ -77,7 +108,8 @@ proved one and which is recommended.
 | CakeML's assembly printer and start-up code (`export_arm8`) | They turn the bytes into `nfrun_compiled.S`, as in all of CakeML |
 | The system assembler and linker | They turn the assembly into a binary |
 | `hol/vm/rt/nfrt.c`, `nf_vm.c` and your host functions | The C side, as above |
-| `web/`, clang's WebAssembly backend and the browser | Everything a web page runs, as above. Tested, not proved |
+| `hol/wasm`'s WebAssembly semantics and decoder, and the browser's engine | What a proved web page runs on, as above. Tested against Chrome's engine |
+| `web/`, clang's WebAssembly backend | A page built with `mfc --web c`. Tested, not proved |
 | The CPU and OS | Below the line this project draws |
 
 ## Evidence, not proof
@@ -144,7 +176,7 @@ stat <> Running /\
      run fo h2 n (loaded_prog f i) (loaded_state f i fuel) w)
 ```
 
-Its statement uses [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`grant_ok`](hol/fileScript.sml#L125), [`parse`](hol/fileScript.sml#L84).
+Its statement uses [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`run`](hol/machineScript.sml#L417), [`allowed`](hol/fileScript.sml#L119), [`grant_ok`](hol/fileScript.sml#L125), [`parse`](hol/fileScript.sml#L84).
 
 </details>
 
@@ -181,7 +213,7 @@ host_ok t.ffi.oracle /\ (step_clock h p + 3) * (s.fuel + 1) <= t.clock ==>
   (FST (run ieee_ops ffi_hosts (SUC s.fuel) p s t.ffi)).stat <> Running
 ```
 
-Its statement uses [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`rep`](hol/vm/vmStepScript.sml#L26), [`frame`](hol/vm/vmStepScript.sml#L86), [`stat_code`](hol/vm/vmStepScript.sml#L11), [`vm_run_body`](hol/vm/vmProgScript.sml), [`step_clock`](hol/vm/vmLoopScript.sml#L11), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16), [`layout`](hol/vm/vmStepScript.sml#L58).
+Its statement uses [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L417), [`rep`](hol/vm/vmStepScript.sml#L26), [`frame`](hol/vm/vmStepScript.sml#L86), [`stat_code`](hol/vm/vmStepScript.sml#L11), [`vm_run_body`](hol/vm/vmProgScript.sml), [`step_clock`](hol/vm/vmLoopScript.sml#L11), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16), [`layout`](hol/vm/vmStepScript.sml#L58).
 
 </details>
 
@@ -209,7 +241,7 @@ SUM (MAP (\i. step_clock (hf i) (progs i) + 3) sched) <= t.clock ==>
     (FST (sys_run ieee_ops ffi_hosts progs sched ss t.ffi))
 ```
 
-Its statement uses [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`sys_run`](hol/machineScript.sml#L423), [`sys_rep`](hol/vm/vmSysScript.sml#L45), [`sys_wr`](hol/vm/vmSysScript.sml#L51), [`vm_sys_run_body`](hol/vm/vmSysProgScript.sml), [`step_clock`](hol/vm/vmLoopScript.sml#L11), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16), [`sched_at`](hol/vm/vmSysScript.sml#L68), [`sys_layout`](hol/vm/vmSysScript.sml#L57).
+Its statement uses [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`sys_run`](hol/machineScript.sml#L429), [`sys_rep`](hol/vm/vmSysScript.sml#L45), [`sys_wr`](hol/vm/vmSysScript.sml#L51), [`vm_sys_run_body`](hol/vm/vmSysProgScript.sml), [`step_clock`](hol/vm/vmLoopScript.sml#L11), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16), [`sched_at`](hol/vm/vmSysScript.sml#L68), [`sys_layout`](hol/vm/vmSysScript.sml#L57).
 
 </details>
 
@@ -329,7 +361,7 @@ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
             (loaded_state fb i (le64 ab 0)) ffi0 = (s,ffi')))
 ```
 
-Its statement uses [`le64`](hol/fileScript.sml#L47), [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L411), [`allowed`](hol/fileScript.sml#L119), [`run_out`](hol/vm/nfrunMainScript.sml#L477), [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`grant_ok`](hol/fileScript.sml#L125), [`args_lims`](hol/vm/nfrunMainScript.sml#L1127), [`parse`](hol/fileScript.sml#L84), [`err_num`](hol/vm/nfrunFunsScript.sml#L393), [`main_end`](hol/vm/nfrunMainScript.sml#L710), [`main_body`](hol/vm/nfrunProgScript.sml), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1132), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`fast_in`](hol/vm/fastProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
+Its statement uses [`le64`](hol/fileScript.sml#L47), [`loaded_state`](hol/fileScript.sml#L140), [`loaded_prog`](hol/fileScript.sml#L134), [`ieee_ops`](hol/floatSpecScript.sml#L35), [`run`](hol/machineScript.sml#L417), [`allowed`](hol/fileScript.sml#L119), [`run_out`](hol/vm/nfrunMainScript.sml#L477), [`ffi_hosts`](hol/vm/vmStepScript.sml#L126), [`grant_ok`](hol/fileScript.sml#L125), [`args_lims`](hol/vm/nfrunMainScript.sml#L1127), [`parse`](hol/fileScript.sml#L84), [`err_num`](hol/vm/nfrunFunsScript.sml#L393), [`main_end`](hol/vm/nfrunMainScript.sml#L710), [`main_body`](hol/vm/nfrunProgScript.sml), [`nfrun_out`](hol/vm/nfrunMainScript.sml#L1132), [`fills`](hol/vm/nfrunMainScript.sml#L167), [`host_ok`](hol/vm/vmStepScript.sml#L141), [`nfrun_in`](hol/vm/nfrunProgScript.sml#L15), [`fast_in`](hol/vm/fastProgScript.sml#L15), [`float_in`](hol/vm/vmFloatProgScript.sml#L15), [`core_in`](hol/vm/vmProgScript.sml#L16).
 
 </details>
 

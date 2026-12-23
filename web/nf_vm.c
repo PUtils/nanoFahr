@@ -122,6 +122,15 @@ static int nf_shape_abc(uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
     return nf_is_zero(imm);
 }
 
+/* sel: reg a, reg b, reg c, and the else register in imm */
+static int nf_shape_abcd(uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
+{
+    if (!nf_is_reg(a)) { return 0; }
+    if (!nf_is_reg(b)) { return 0; }
+    if (!nf_is_reg(c)) { return 0; }
+    return imm < 16u;
+}
+
 /* load, store: reg a, reg b, imm */
 static int nf_shape_ab_imm(uint8_t a, uint8_t b, uint8_t c)
 {
@@ -160,6 +169,8 @@ static int nf_canonical(uint8_t op, uint8_t a, uint8_t b, uint8_t c, uint32_t im
     case 32: case 33: case 34: case 35:
     case 36: case 37: case 38: case 39: /* load, store */
         return nf_shape_ab_imm(a, b, c);
+    case 40: /* sel */
+        return nf_shape_abcd(a, b, c, imm);
     case 48: /* jmp */
     case 64: /* host */
     case 65: /* hostio */
@@ -616,6 +627,18 @@ static void nf_exec_mov(const nf_prog *p, nf_state *s, uint8_t a, uint8_t b)
     nf_goto(p, s, next);
 }
 
+/* rA := rC if rB is not zero, else the register the immediate names. */
+static void nf_exec_sel(const nf_prog *p, nf_state *s, uint8_t a, uint8_t b, uint8_t c, uint32_t imm)
+{
+    uint64_t next = s->pc + 1;
+    uint64_t v = s->regs[imm];
+    if (s->regs[b] != 0) {
+        v = s->regs[c];
+    }
+    s->regs[a] = v;
+    nf_goto(p, s, next);
+}
+
 static void nf_exec_ext(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uint8_t b)
 {
     uint64_t next = s->pc + 1;
@@ -932,6 +955,8 @@ static void nf_execute(const nf_prog *p, nf_state *s, uint8_t op, uint8_t a, uin
         nf_exec_low(p, s, op, a, b, imm);
     } else if (op < 32) {
         nf_exec_arith(p, s, op, a, b, c);
+    } else if (op == 40) {
+        nf_exec_sel(p, s, a, b, c, imm);
     } else if (op < 48) {
         nf_exec_mem(p, s, op, a, b, imm);
     } else if (op < 96) {

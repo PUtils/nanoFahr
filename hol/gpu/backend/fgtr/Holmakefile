@@ -1,0 +1,4 @@
+# fgtr, the translator the host runs (hol/gpu/host): the HOL function (fgtrScript), translated to CakeML (fgtrProgScript).
+INCLUDES = .. ../.. ../../float $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/basis/basis-heap

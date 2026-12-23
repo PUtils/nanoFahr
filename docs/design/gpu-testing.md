@@ -14,10 +14,18 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
 - **Float operations:** a kernel for each of the 14, on every pair of edge values and 3,000 random pairs (`--ops --count 3000`), and 60
   random kernels with float operations among the integer ones (`--floats --count 60 --seed 7`). The expected values are numpy's.
 - **fahrdraw's** two rendering kernels, on 40 random scenes and one of 320x200 (`fahrdraw_gpu.py`).
+- **The wide set** (`check_gpu.py --wide`, `wide.py`): 47 kernels shaped as workloads are, past the one subgroup the random kernels
+  fit in. Workgroups of 32 to 1024 threads; a reduction and a rotation with barriers inside loops, workgroup memory crossing
+  subgroups; each of the 8 atomics contended by every thread on a workgroup word and on buffer words; 16 KiB of workgroup memory,
+  the size every API promises; buffers of 2^17 and 2^22 words, read past their end; and 65,535 workgroups. The words due come from
+  FahrGPU's interpreter, compiled by CakeML and proved against the definition, but for the 2^22-word buffers, which are past its
+  harness's memory and whose threads share nothing, so each thread's words are worked out alone. A dispatch past the device's
+  limits is refused, and only one past what every API promises (128 threads, 16 KiB) may be. Its SPIR-V and MSL are written by
+  fgtr, the translator compiled from HOL.
 
-The SPIR-V modules and the HLSL kernels use the GPU's own float addition, subtraction and multiplication where their result is
-exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. MSL and WGSL use the integer
-code throughout.
+The SPIR-V modules and the HLSL and MSL kernels use the GPU's own float addition, subtraction and multiplication where their result
+is exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. WGSL uses the integer code
+throughout.
 
 | Backend | Through | Integer kernels | Float operations | fahrdraw's kernels |
 |---|---|---|---|---|
@@ -31,6 +39,10 @@ code throughout.
 | HLSL | glslang to SPIR-V, then lavapipe | Equal | Equal | Equal |
 | HLSL | glslang to SPIR-V, then MoltenVK | Equal | Equal, with debug names stripped | Equal, with debug names stripped |
 | HLSL | D3D12 on WARP, on a Windows runner | Equal (the 40 random kernels with floats) | Equal | Not run |
+
+**The wide set** is equal through Metal (MSL 4.0, Apple M1 Pro, macOS 26.3), through MoltenVK on the same GPU, and on NVIDIA's T4
+([below](#other-vendors)): 47 of 47 each, none refused. `test/vendor_mac.sh` runs on this Mac what `vendor_linux.sh` runs on Linux,
+the wide set included, through Metal; every set is equal.
 
 Every SPIR-V module also passes `spirv-val`. glslang keeps HLSL's `precise` as `NoContraction`, but declares no rounding mode, so
 the HLSL rows above rest on the drivers rounding to nearest even by default, which all three do; Direct3D itself promises it. What testing found that the proofs do not cover:
@@ -71,8 +83,31 @@ every conformant Vulkan driver that accepts the module:
   device that promises `shaderRoundingModeRTEFloat32`. `test/vk_run.c` enables `VK_KHR_shader_float_controls`, prints the promise,
   and refuses such a module on a device without it rather than running it. lavapipe, KosmicKrisp and MoltenVK all promise it.
 
-MSL and WGSL use the integer code for every float operation. HLSL relies on Direct3D's rules instead: the three operations rounded to
+WGSL uses the integer code for every float operation. HLSL relies on Direct3D's rules instead: the three operations rounded to
 nearest even, subnormals flushed (kept out by the same ranges), and `precise` against fusing.
+
+**What the MSL kernels ask of a device.** MSL 4.1 lets a device flush subnormals (8.1), which the ranges keep out, and fusing and
+unsafe float optimizations are turned off in the source, by `#pragma METAL fp math_mode(safe)` and `#pragma METAL fp contract(off)`
+(1.6.3). The rounding cannot be pinned the same way: addition, subtraction and multiplication are correctly rounded (Table 8.2), but
+to nearest even or toward zero, whichever the device supports (8.2), and Metal has no way to ask which. So `test/metal_run.swift`
+first runs a probe, 13 additions, subtractions and multiplications printed as the kernels print them, on pairs whose results round
+differently to nearest even and toward zero, ties among them, and refuses any kernel that calls `fadd`, `fsub` or `fmul` on a device
+where a result differs from nearest even. This Mac's GPU (Apple M1 Pro) rounds to nearest even. The host is to run the same probe
+before it uses an MSL module with the hardware's floats, and the integer-only module otherwise.
+
+What the hardware's floats save on this GPU, against the integer code, both printed by HOL (`test/float_bench.py`: each of 32,768
+threads runs one loop 5,000 times; both kernels of a loop give the same words; two runs):
+
+| Loop | Hardware floats | Integer code | Faster |
+|---|---|---|---|
+| `a = a + y` | 2.4 to 3.4 ms | 7.9 to 8.7 ms | 2.3 to 3.6 times |
+| `a = a * x` | 1.6 to 2.0 ms | 8.4 to 8.8 ms | 4.3 to 5.5 times |
+| `a = a * x + y` | 3.2 to 3.8 ms | 14.1 to 14.9 ms | 3.7 to 4.7 times |
+| `a = y / (a + y)` | 25.0 to 25.2 ms | 30.4 to 30.8 ms | 1.2 times |
+| `a = sqrt(a + y)` | 20.7 to 20.9 ms | 25.4 to 26.4 ms | 1.2 to 1.3 times |
+
+Division and square root stay integer code, so only their addition gains. fahrdraw's two kernels have no float operations and
+do not change.
 
 **NVIDIA on Kaggle.** Kaggle's GPU machines (two Tesla T4s, Ubuntu 24.04) carry NVIDIA's kernel driver (580.178.04) and CUDA,
 but not its user-space graphics driver. `test/kaggle_nvidia.py` takes that driver from NVIDIA's installer of the same version,
@@ -86,6 +121,7 @@ extracted and not installed, points the Vulkan loader at it alone, and runs `ven
 | Integer kernels, HOL's (300) and the Python port's (1000, seed 7) | Equal |
 | Every integer operation and atomic, on 3228 pairs each | Equal |
 | fahrdraw, raster and tiled, 40 scenes each and the full scene | Equal; 0.78 ms and 0.24 ms per dispatch |
+| The wide set, 47 kernels | Equal, none refused |
 
 **NVIDIA's signed remainder.** Before the change below, one of the Python port's 1000 kernels differed on every run. Its only
 signed operation was a remainder, 1 by -1, and the T4 gave 1. A test of every integer operation and atomic, on 3228 pairs each,
@@ -110,6 +146,84 @@ NVIDIA's T4 has run on Kaggle instead ([above](#other-vendors)).
 | Intel | Any machine with an Intel Xe or Arc GPU (a 12th-generation Core or later, or an Arc card), Ubuntu 24.04. No major cloud rents one | Mesa's anv, in `mesa-vulkan-drivers` | `vendor_linux.sh bundle.tar.gz` |
 | D3D12, software | GitHub's `windows-latest` runner | WARP, in Windows | `.github/workflows/gpu-d3d12.yml`, started by hand |
 | D3D12, hardware | AWS EC2 `g4dn.xlarge` or `g4ad.xlarge` with Windows Server 2022 | NVIDIA's or AMD's Windows driver | `test/d3d12_run.cpp` with the kernels in `test/hlsl`, as the workflow does |
+
+## Conformance for v1
+
+Each backend's correctness has two parts. Our side, the kernels FahrGPU emits, is proved against a model of each language's
+specification. The other side, the vendor's driver and GPU honouring that specification, is evidence. For v1 that evidence is of
+two kinds, kept apart here: **run by us**, where our kernels have run on the vendor's GPU and driver and every word equalled the
+definition, and **by citation**, where no kernel of ours has run on that vendor and a third party's conformance record stands in.
+
+**What the modules ask of a driver.** SPIR-V 1.3 with the `Shader` capability, the `Logical GLSL450` memory model and the
+StorageBuffer storage class, in the Vulkan 1.1 environment; optionally `SPV_KHR_float_controls` with `RoundingModeRTE` for 32 bits,
+which needs `shaderRoundingModeRTEFloat32` and is replaced by the integer-only module where a device lacks it. MSL 4.0 with
+`math_mode(safe)` and `contract(off)`, and the hardware's float addition, subtraction and multiplication only where the device's
+rounding probe finds nearest even. HLSL as Shader Model 6.2 through dxc. WGSL core, with no extensions and every float operation as
+integer code. Every API's promised minimum limits hold: at most 128 threads in a workgroup, 16 KiB of workgroup memory and 65,535
+workgroups, beyond which a dispatch is the device's to refuse, and the host refuses it before anything runs.
+
+### Run by us
+
+| Vendor | GPU | Driver | API | What ran | Result |
+|---|---|---|---|---|---|
+| NVIDIA | Tesla T4 | NVIDIA 580.178.04, Vulkan conformance 1.4.1.3 | Vulkan, SPIR-V | Every set of `vendor_linux.sh` and the wide set ([above](#other-vendors)) | Equal |
+| Apple | M1 Pro, macOS 26.3 | Metal, MSL 4.0 | Metal, MSL | Every set of `vendor_mac.sh`, the wide set included | Equal |
+| Apple | M1 Pro, macOS 26.3 | MoltenVK, KosmicKrisp | Vulkan, SPIR-V | The sets in the first table above, and the wide set through MoltenVK | Equal, but KosmicKrisp's `(c - x) << 31` (above) |
+| Apple | M1 Pro, macOS 26.3 | wgpu; Chrome's WebGPU | WGSL | The sets in the first table above | Equal |
+
+The software drivers (lavapipe, WARP) are in the first table above. They test our code, not a vendor's.
+
+### Not run: conformance by citation
+
+For these no FahrGPU kernel has run on the vendor's hardware, and no row here is a result of ours. What stands in for a run is an
+argument: the SPIR-V the backend emits is proved correct against gpuSpirv's model of SPIR-V 1.3 in the Vulkan 1.1 environment,
+down to its words (`spirv_bin_correct`), and the driver named passed Khronos's Vulkan conformance test suite (CTS) on the GPU
+named. The records are for Vulkan 1.4, a superset of what the modules ask for, whose CTS tests everything they use. A record
+covers one driver release on one GPU generation. Mesa's records name neither the Mesa release nor, in Intel's case, the GPU, and
+Intel's name no driver version.
+
+Two further columns are ours, and neither is a run. **RTE32** is whether drivers report `shaderRoundingModeRTEFloat32`, which a
+conformance record does not say, from the reports in the Vulkan Hardware Database (vulkan.gpuinfo.org) as of December 2026; a
+device without it is given the integer-only module, slower and with the same words. **The vendor's compiler** is whether that
+driver's own shader compiler builds every SPIR-V module of the suite, the 423 that HOL printed (operations, float, integer,
+fahrdraw and wide sets), as a compute pipeline at workgroups of 64 and the device's largest: Mesa's drm-shim stands in for the
+kernel driver, so the compiler works as for that GPU and nothing runs (`gpu-drm-shim` in CI, `test/vk_compile.c`). It catches a
+module the compiler refuses or crashes on; it cannot catch one it compiles wrongly. Every limit the modules rely on is the minimum
+every Vulkan device promises.
+
+| Vendor | Driver | Khronos record | GPU | Vulkan, CTS | RTE32 | The vendor's compiler | Status |
+|---|---|---|---|---|---|---|---|
+| AMD | Mesa RADV, Linux; Mesa release not given | Submission 987, 2026-05-23 | AMD Steam Machine (`RADV_NAVI33`) | 1.4, 1.4.5.3 | Yes: none of RADV's reports says no | Mesa 26.3.2 RADV builds all 423 on Navi 33, Navi 31, Navi 21, Navi 10, Vega 10, Polaris 10 and GFX1201 | Not run by us: conformant per Khronos, kernels proved against the specification |
+| AMD | Mesa RADV, Linux; Mesa release not given | Submissions 888 and 887, 2025-01-10 | Radeon RX 7600 and 7600 XT (`RADV_NAVI33`), RX 7700 XT and 7800 XT (`RADV_NAVI32`) | 1.4, 1.4.0.0 | As above | As above | Not run by us: as above |
+| Intel | Intel's own, Windows 11; version not given | Submission 1010, 2026-12-16 | Arc B390 and B370 (Core Ultra series 3), among others | 1.4, 1.4.3.3 | Yes: none of Intel's Windows reports says no | Not checked: Intel's Windows compiler does not run without its GPU | Not run by us: as above. Covers Vulkan on Windows, the second choice there after D3D12 |
+| Intel | Mesa ANV, Linux | None found that names ANV or an Intel GPU: Intel's Linux submission 989 (2026-07-01, Ubuntu 24.04.3) names neither | | | Yes: none of ANV's reports says no | Mesa 26.3.2 ANV builds all 423 on Tiger Lake, Alder Lake, DG2 (Arc A), Meteor Lake, Lunar Lake and Battlemage | **Not certified.** Open |
+
+### What citation does not cover
+
+- **Bugs CTS misses.** CTS tests the specification with its own shaders, not ours. Our kernels are unlike most shaders: signed
+  operations on signless integers, long chains of integer code and selects in place of float arithmetic, guards on every access.
+  Both driver bugs found so far sat in that gap: NVIDIA's conformant 580 driver computes OpSRem wrongly for negative operands,
+  and Mesa's KosmicKrisp mistranslates `(c - x) << 31` ([above](#other-vendors)); only running our kernels found them.
+  So for AMD, Intel and WGSL off Apple, a vendor bug on our kernels stays possible, and the vendor's compiler column narrows it only
+  to bugs that compile.
+- **The wide set's shapes.** CTS exercises the features the wide set does, in general: atomics on buffers and workgroup memory,
+  workgroup barriers and shared memory, workgroups up to the device's limits. That is evidence the driver honours them. It does not
+  run our kernels' shapes through the vendor's compiler, barriers inside our loops, contended signless atomics across subgroups, and
+  that is where both driver bugs found so far were: in the compiler, on code shaped as ours. So the wide set's question stays open
+  for every vendor not run by us.
+- **Other drivers and GPUs.** A record covers one driver release on one GPU generation, for Mesa an unnamed release. Users run
+  other driver releases and GPUs.
+- **RTE32 by report.** Whether a device has `shaderRoundingModeRTEFloat32` is read from users' reports, not from a record; the host
+  asks each device, and gives the integer-only module to one without it.
+- **Our own assumptions.** That each model reads its specification rightly, and that the language's memory model gives the results
+  of interleavings for kernels that keep FahrGPU's rules, are not proved. They are the same for every vendor, and are tested by the
+  runs above, on hardware and software drivers alike. The MSL, WGSL and HLSL printers are not proved either. The SPIR-V encoder is.
+
+**What covers the rest.** A device uses a native backend only after it passes the host's self-test, on its own GPU and driver, and
+again after any driver, OS, host or translator change: every float operation on edge values, random kernels, two reductions across
+32 and 64 threads, a reduction and a rotation with barriers across the subgroups of 128-thread workgroups, and every atomic
+contended in both memory spaces. A device that fails runs the interpreter. Citation changes none
+of this: a cited vendor's devices are gated exactly as an untested vendor's are ([below](#which-backend-a-device-may-use)).
 
 ## What is tested, and what is not
 

@@ -527,6 +527,70 @@ Proof
   fs [combinTheory.APPLY_UPDATE_THM, arithmeticTheory.ADD1]
 QED
 
+(* sel a, b, c, d: rax gets b, test sets zf when it is 0, rax gets d, and cmovne takes c over it when zf is clear. Every operand is
+   read before a is written, so a may be any of b, c and d. *)
+Definition sel_mid_def:
+  sel_mid lc le = [Zbinop (Ztest, Z64, Zrm_r (Zr RAX, RAX)); ld RAX le; Zmov (Z_NE, Z64, Zr_rm (RAX, loc_rm lc))]
+End
+
+Definition sel_code_def:
+  sel_code vloc a b c d = ld RAX (vloc b) :: sel_mid (vloc c) (vloc d) ++ [st (vloc a) RAX]
+End
+
+Theorem run_sel[local]:
+  loc_ok lc /\ loc_ok le ==>
+  run_to (sel_mid lc le) RAX (\ms. if ms.REG RAX <> 0w then loc_val ms lc else loc_val ms le)
+Proof
+  strip_tac >> simp [run_to_def, sel_mid_def, code_at_def, code_len_def] >> rpt strip_tac >>
+  qabbrev_tac `ms1 = ms with <| EFLAGS := test_flags ms.EFLAGS (ms.REG RAX) ; RIP := ms.RIP + 3w |>` >>
+  `NextStateX64 ms = SOME ms1` by (qunabbrev_tac `ms1` >> irule step_test_flags >> fs [enc_lens]) >>
+  `x64_ok ms1 /\ ms1.MEM = ms.MEM /\ sdiff ms ms1` by (qunabbrev_tac `ms1` >> fs [sdiff_def, x64_ok_def]) >>
+  `ms1.EFLAGS Z_ZF = SOME (ms.REG RAX = 0w)` by (qunabbrev_tac `ms1` >> simp [test_flags_def, combinTheory.APPLY_UPDATE_THM]) >>
+  `loc_val ms1 lc = loc_val ms lc /\ loc_val ms1 le = loc_val ms le` by (qunabbrev_tac `ms1` >> simp [loc_val_scratch]) >>
+  `ms1.RIP = n2w (LENGTH (encode (Zbinop (Ztest, Z64, Zrm_r (Zr RAX, RAX))))) + ms.RIP`
+    by (qunabbrev_tac `ms1` >> simp [enc_lens] >> simp [Once wordsTheory.WORD_ADD_COMM]) >>
+  qabbrev_tac `ms2 = ms1 with <| REG := (RAX =+ loc_val ms1 le) ms1.REG ; RIP := ms1.RIP + n2w (LENGTH (encode (ld RAX le))) |>` >>
+  `NextStateX64 ms1 = SOME ms2` by (qunabbrev_tac `ms2` >> irule ld_next >> fs []) >>
+  `x64_ok ms2 /\ ms2.MEM = ms.MEM /\ sdiff ms1 ms2` by (qunabbrev_tac `ms2` >> fs [sdiff_def, x64_ok_def, combinTheory.APPLY_UPDATE_THM]) >>
+  `ms2.EFLAGS Z_ZF = SOME (ms.REG RAX = 0w) /\ ms2.REG RAX = loc_val ms le`
+    by (qunabbrev_tac `ms2` >> simp [combinTheory.APPLY_UPDATE_THM]) >>
+  `loc_val ms2 lc = loc_val ms lc` by (qunabbrev_tac `ms2` >> simp [loc_val_scratch]) >>
+  `ms2.RIP = n2w (LENGTH (encode (Zbinop (Ztest, Z64, Zrm_r (Zr RAX, RAX))))) + n2w (LENGTH (encode (ld RAX le))) + ms.RIP`
+    by (qunabbrev_tac `ms2` >> simp [] >> SIMP_TAC std_ss [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM]) >>
+  qabbrev_tac `ms3 = ms2 with <| REG := (RAX =+ (if ms.REG RAX = 0w then ms2.REG RAX else loc_val ms2 lc)) ms2.REG ;
+                                 RIP := ms2.RIP + n2w (LENGTH (encode (Zmov (Z_NE, Z64, Zr_rm (RAX, loc_rm lc))))) |>` >>
+  `NextStateX64 ms2 = SOME ms3` by (qunabbrev_tac `ms3` >> irule step_cmovne >> fs []) >>
+  qexists_tac `ms3` >> rpt conj_tac
+  >- (`3 = SUC (SUC (SUC 0))` by simp [] >> pop_assum SUBST1_TAC >>
+      asm_simp_tac (srw_ss()) [arithmeticTheory.NRC, x64_next_def])
+  >- (qunabbrev_tac `ms3` >> simp [] >>
+      rewrite_tac [GSYM wordsTheory.word_add_n2w] >> SIMP_TAC std_ss [AC wordsTheory.WORD_ADD_ASSOC wordsTheory.WORD_ADD_COMM])
+  >- (`sdiff ms2 ms3` by (qunabbrev_tac `ms3` >> simp [sdiff_upd]) >> metis_tac [sdiff_trans])
+  >> qunabbrev_tac `ms3` >> simp [combinTheory.APPLY_UPDATE_THM] >> rw []
+QED
+
+(* sel: its code, run from a state holding s, ends holding the state sel leaves. *)
+Theorem sel_code_correct:
+  vloc_ok vloc /\ a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ x64_regs vloc s ms /\ x64_ok ms /\
+  code_at ms.MEM ms.RIP (sel_code vloc a b c d) ==>
+  ?ms'. NRC x64_next (LENGTH (sel_code vloc a b c d)) ms ms' /\
+        ms'.RIP = ms.RIP + n2w (code_len (sel_code vloc a b c d)) /\ x64_keeps vloc ms ms' /\
+        x64_regs vloc (set_r s a (if s.regs b <> 0w then s.regs c else s.regs d)) ms'
+Proof
+  rpt strip_tac >> fs [sel_code_def] >> `loc_ok (vloc c) /\ loc_ok (vloc d)` by fs [vloc_ok_def] >>
+  `run_to (sel_mid (vloc c) (vloc d)) RAX (\ms. if ms.REG RAX <> 0w then loc_val ms (vloc c) else loc_val ms (vloc d))`
+    by simp [run_sel] >>
+  mp_tac (Q.INST [`mid` |-> `sel_mid (vloc c) (vloc d)`, `t` |-> `RAX`,
+                  `g` |-> `\ms. if ms.REG RAX <> 0w then loc_val ms (vloc c) else loc_val ms (vloc d)`] op_correct) >>
+  (impl_tac >- simp [out_reg_def]) >> strip_tac >> qexists_tac `ms'` >>
+  `loc_val (ms with <|REG := (RAX =+ s.regs b) ms.REG; RIP := ms.RIP + n2w (LENGTH (encode (ld RAX (vloc b))))|>) (vloc c) =
+   s.regs c` by (irule after_ld >> simp []) >>
+  `loc_val (ms with <|REG := (RAX =+ s.regs b) ms.REG; RIP := ms.RIP + n2w (LENGTH (encode (ld RAX (vloc b))))|>) (vloc d) =
+   s.regs d` by (irule after_ld >> simp []) >>
+  fs [combinTheory.APPLY_UPDATE_THM, arithmeticTheory.ADD1, sel_mid_def] >>
+  Cases_on `s.regs b = 0w` >> fs []
+QED
+
 (* mov a, b: through rax. *)
 Definition mov_code_def:
   mov_code vloc a b = [ld RAX (vloc b); st (vloc a) RAX]

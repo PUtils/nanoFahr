@@ -73,6 +73,7 @@ two halves; each NTL integer operation is a short sequence of 32-bit instruction
 | `ltu` | `cmp` on the low halves, `sbb` on the high ones: CF is the 64-bit borrow; then `sbb eax, eax` and `and eax, 1` |
 | `slt` | as `ltu`, with the sign bits of both high halves flipped first by `xor` with 0x80000000 |
 | `eq` | `xor` each half, `or` the two, then `cmp eax, 1` (CF exactly when it was 0), `sbb`, `and` |
+| `sel` | `or` of the condition's halves, `cmp eax, 1` and `sbb eax, eax`: all ones when it is 0; then each half of the result is `c ^ ((c ^ d) & eax)`. The model has no `cmov` |
 | `shl`, `shr`, `sra` by a register | the count's six low bits, tested one by one with `test` and `je`: a step of 32 moves one half into the other, a step of 16, 8, 4, 2 or 1 is a double shift by an immediate, `shl`, `shr` and `or` (`sar` for the high half of `sra`) |
 | `sext8`, `sext16` | `shl` by 24 or 16, `sar` back, and the high half `sar` by 31 |
 | `sext32`, `zext32` | the high half is the low half `sar` 31, or 0 |
@@ -207,12 +208,21 @@ In `hol/tr/ia32/`, in backend B's layers, after `ia32ModelScript.sml`, which loa
 9. `ia32EmitScript.sml`: `ia32_image p`, the function's bytes and then the `jr` table's words, which is what `ia32_run_correct`
    asks to be in memory from the function's start. `ia32_image_eval` is the same with the blocks' offsets computed once.
    `emit/ia32EmitLib.sml` evaluates it in the logic for a .nfb file: the bytes it writes are the right side of a theorem
-   `ia32_image (loaded_prog f im) = [...]`, where `parse` accepts f as im. Backend B's nftr is a program compiled in the logic; this
-   evaluation is not one, and takes from seconds to about a minute for each file of `bench/programs`.
+   `ia32_image (loaded_prog f im) = [...]`, where `parse` accepts f as im. It takes from seconds to about a minute for each file of
+   `bench/programs`.
+10. `nftr/`: `nftr-ia32 < program.nfb > program.bin`, a CakeML program that writes the same bytes, as backend B's `nftr` writes its
+   code. `ia32NftrScript.sml` is the HOL function: it decodes the file, lays out the blocks with their offsets computed once, and
+   writes the image. `f_image_thm`: from the decoded instructions it gives `ia32_image p`. `nftr_thm`: when it writes, the machine's
+   `parse` accepts the file, and the bytes written are `ia32_image (loaded_prog f im)`; `nftr_accepts`: it writes for every file
+   `parse` accepts. `ia32NftrProgScript.sml` translates it into CakeML (`nftr_semantics`: run on standard input, it writes what the
+   HOL function says, or an error on standard error), and `compiled/` compiles it to Arm64 in the logic with CakeML's compiler
+   (`nftr_compiled`). `nftr_compiled_correct` joins them: the Arm64 machine code, given on standard input a file `parse` accepts,
+   terminates (or stops early for lack of stack or heap) with standard output holding exactly the bytes `ia32_run_correct` asks to be
+   in memory. What is assumed is how the loader and CakeML's start-up code set up the machine, as in every CakeML end-to-end theorem.
 
 ## Running it
 
-`bench/ia32/run.sh` writes the code for `bench/a64`'s tests and `bench/programs` and runs it in a qemu-system-i386 guest. The guest,
+`bench/ia32/run.sh` writes the code for `bench/a64`'s tests and `bench/programs` (with `nftr-ia32` when `NFTR` names it, otherwise with the evaluation in the logic) and runs it in a qemu-system-i386 guest. The guest,
 `bench/ia32/guest.c`, is a freestanding multiboot kernel. It calls the image's start with a control block, registers and memory laid
 out as `nf_vm.c` lays them out, and a step that sends the state to the host over the serial line. On the host, `bench/ia32/run.c`
 does each step with `nf_step`, which is `vm.pnk`'s step: the step that `ia32_run_correct` takes as given. When the function returns,
@@ -225,6 +235,7 @@ Every program matches at every fuel from 0 to 59. Each of `bench/programs` also 
 |---|---|---|
 | mem, div, jrbad, end | MemFault, DivZero, BadPc, BadPc | 5 at fuel 59 |
 | jrmid, loop, host | halted | 5, 6, 5 at fuel 59 |
+| sel | halted | 1 at fuel 59 |
 | fib | halted, 9227465 | 1 |
 | sieve | halted, 6542 | 1 |
 | hash | halted | 1 |

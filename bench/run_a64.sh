@@ -13,14 +13,14 @@ if [ -n "$NFTR" ]; then D=-DNFTR; else D=; fi
 emit() {  # FILE.nfb NAME OUT
   if [ -n "$NFTR" ]; then "$NFTR" "$2" < "$1" > "$3.S"; else python3 bench/ntl_a64.py "$1" "$2" > "$3.s"; fi
 }
-cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c
+cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 for p in sieve matmul fib hash; do
   build/nfas bench/programs/$p.nfahr -o $B/$p.nfb
   emit $B/$p.nfb a64_$p $B/a64_$p
 done
-for t in mem div jrbad jrmid end loop host; do
+for t in mem div jrbad jrmid end loop host sel; do
   build/nfas bench/a64/$t.nfahr -o $B/a64/$t.nfb
   emit $B/a64/$t.nfb a64_t_$t $B/a64/$t
 done

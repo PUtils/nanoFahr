@@ -53,8 +53,14 @@ void cml_err(int arg) { cml_exit(arg); }
 /* cake's x86-64 code calls this to make code it wrote at run time visible; the VM writes none, and x86-64 needs no flush. */
 void cml_clear(void) {}
 
-static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
-static uint64_t get64(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = (v << 8) | p[i]; return v; }
+/* A word of the VM's memory, in the host's byte order: the Pancake side reads and writes these words with its own loads and
+   stores, which are native. */
+static void put64(uint8_t *p, uint64_t v) { memcpy(p, &v, sizeof v); }
+static uint64_t get64(const uint8_t *p) { uint64_t v; memcpy(&v, p, sizeof v); return v; }
+/* A word of @host's and @hostio's buffers, least significant byte first: the Pancake side writes and reads them with store_le and
+   load_le. */
+static void put_le(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+static uint64_t get_le(const uint8_t *p) { uint64_t v = 0; for (int i = 7; i >= 0; i--) v = (v << 8) | p[i]; return v; }
 static uint64_t words(uint64_t n) { return (n + 7) & ~7ULL; }
 
 /* main's only foreign call: where the VM's memory starts. */
@@ -74,8 +80,8 @@ void ffihost(uint8_t *c, long clen, uint8_t *a, long alen) {
     (void)clen; (void)alen;
     nf_instance *inst = owner(c);
     uint64_t r = 0;
-    if (inst->host != NULL) r = inst->host(inst->ctx, (uint32_t)get64(c), get64(c + 8), get64(c + 16));
-    put64(a, r);
+    if (inst->host != NULL) r = inst->host(inst->ctx, (uint32_t)get_le(c), get_le(c + 8), get_le(c + 16));
+    put_le(a, r);
 }
 
 /* The capability, r5, the output limit and the input in; the answer, a length and that many bytes out. */
@@ -83,10 +89,10 @@ void ffihostio(uint8_t *c, long clen, uint8_t *a, long alen) {
     nf_instance *inst = owner(c);
     uint64_t r = 0, len = 0;
     if (inst->host_io != NULL)
-        r = inst->host_io(inst->ctx, (uint32_t)get64(c), get64(c + 8), c + 24, (uint64_t)clen - 24, a + 16, (uint64_t)alen - 16,
+        r = inst->host_io(inst->ctx, (uint32_t)get_le(c), get_le(c + 8), c + 24, (uint64_t)clen - 24, a + 16, (uint64_t)alen - 16,
                           &len);
-    put64(a, r);
-    put64(a + 8, len);
+    put_le(a, r);
+    put_le(a + 8, len);
 }
 
 int nf_init(uint64_t heap_bytes) {

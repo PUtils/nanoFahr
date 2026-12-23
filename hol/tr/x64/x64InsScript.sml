@@ -50,6 +50,7 @@ Definition ok_ins_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_ok f
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Load wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b imm => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
@@ -71,6 +72,7 @@ Definition ins_code_def:
     | Mov a b => enc_all (mov_code vloc a b)
     | Ext f a b => enc_all (ext_code vloc f a b)
     | Alu f a b d => enc_all (alu_code vloc f a b d)
+    | Sel a b c d => enc_all (sel_code vloc a b c d)
     | Load wd a b imm => guard_at vloc h c wd b imm ++ enc_all (load_code vloc wd a)
     | Store wd a b imm => guard_at vloc h c wd b imm ++ enc_all (store_code vloc wd a)
     | Jal a t => enc_all (li_code vloc a (n2w (i + 1)))
@@ -181,6 +183,7 @@ Proof
   >- (drule_all mov_code_correct >> strip_tac >> irule post_ops >> post_tac)
   >- (drule_all ext_code_correct >> strip_tac >> irule post_ops >> post_tac)
   >- (drule_all alu_code_correct >> strip_tac >> irule post_ops >> post_tac)
+  >- (drule_all sel_code_correct >> strip_tac >> irule post_ops >> post_tac)
   >- (`h + (LENGTH (enc_all (load_code vloc w' n')) + LENGTH (guard_at vloc h c w' n0 c')) =
        h + LENGTH (guard_at vloc h c w' n0 c' ++ enc_all (load_code vloc w' n'))` by simp [] >>
       pop_assum SUBST1_TAC >> irule load_post >> fs [code_at_bytes])

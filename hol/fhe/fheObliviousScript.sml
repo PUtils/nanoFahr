@@ -46,7 +46,7 @@ End
 
 (* ---- The obliviousness checker ---- *)
 
-(* An operation is oblivious when it is a register ALU/arithmetic/float op, a move/load-immediate/set-register, or the fuel charge:
+(* An operation is oblivious when it is a register ALU/arithmetic/float op, a conditional select, a move/load-immediate/set-register, or the fuel charge:
    it reads and writes registers and the fuel, but never branches on, stops on (bar fuel, which is public), addresses memory by, or
    calls a host with a value. The data-stopping and data-addressing ops -- NZero, NCheck, NLoad, NStore, NHost, NHostIo -- are
    refused, so no secret reaches the control state or a memory address or the world. *)
@@ -58,6 +58,7 @@ Definition ob_nop_def:
     | NMov a b => T
     | NExt f a b => T
     | NAlu f a b c => T
+    | NSel a b c d => T
     | NDivu a b c => T
     | NRemu a b c => T
     | NDivs a b c => T

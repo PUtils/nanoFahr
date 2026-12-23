@@ -191,3 +191,38 @@ Proof
   FIRST (map single [step_add, step_sub, step_mul, step_umulh, step_lslv, step_lsrv, step_asrv, step_and, step_orr,
                      step_eor])
 QED
+
+(* NSel a b c d: cmp xb, #0, then csel xa, xc, xd, ne. *)
+Definition sel_code_def:
+  sel_code a b c d =
+    [Data (AddSubImmediate@64 (1w, T, T, w2w (0w : word12), vreg b, 31w));
+     Data (ConditionalSelect@64 (1w, F, F, 1w, vreg d, vreg c, vreg a))]
+End
+
+Theorem sel_code_correct:
+  a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ a64_regs s ms /\ a64_ok ms /\ code_at ms.MEM ms.PC (sel_code a b c d) ==>
+  ?ms'. NRC a64_next 2 ms ms' /\ ms'.PC = ms.PC + 8w /\ a64_keeps ms ms' /\
+        a64_regs (set_r s a (if s.regs b <> 0w then s.regs c else s.regs d)) ms'
+Proof
+  rewrite_tac [sel_code_def, code_at_def] >> strip_tac >>
+  `vreg a <> 31w /\ vreg b <> 31w /\ vreg c <> 31w /\ vreg d <> 31w` by metis_tac [vreg_not] >>
+  mp_tac (Q.INST [`rb` |-> `vreg b`, `i` |-> `0w`] step_cmpi) >> impl_tac >- asm_rewrite_tac [] >> strip_tac >>
+  qabbrev_tac `ms1 = ms with <| PC := ms.PC + 4w ; PSTATE := sub_flags ms.PSTATE (ms.REG (vreg b)) (w2w (0w : word12)) ;
+                                branch_hint := NONE |>` >>
+  `a64_ok ms1 /\ word_at ms1.MEM ms1.PC (enc (Data (ConditionalSelect@64 (1w, F, F, 1w, vreg d, vreg c, vreg a))))`
+    by (unabbrev_all_tac >> fs [a64_ok_def, aligned_4, sub_flags_def]) >>
+  mp_tac (Q.INST [`ra` |-> `vreg a`, `rb` |-> `vreg c`, `rc` |-> `vreg d`, `cnd` |-> `1w`, `ms` |-> `ms1`] step_csel_reg) >>
+  impl_tac >- asm_rewrite_tac [] >> strip_tac >>
+  qexists_tac `set_x ms1 (vreg a)
+    (if ConditionTest (1w, ms1.PSTATE.N, ms1.PSTATE.Z, ms1.PSTATE.C, ms1.PSTATE.V) then ms1.REG (vreg c) else ms1.REG (vreg d))` >>
+  rpt conj_tac
+  >- (rewrite_tac [arithmeticTheory.TWO, arithmeticTheory.ONE, arithmeticTheory.NRC] >> simp [a64_next_def] >>
+      qexists_tac `ms1` >> simp [])
+  >- (unabbrev_all_tac >> simp [set_x_def])
+  >- (unabbrev_all_tac >> rw [a64_keeps_def, set_x_def, a64_ok_def, combinTheory.APPLY_UPDATE_THM] >>
+      fs [a64_ok_def, aligned_4, aligned_8])
+  >> unabbrev_all_tac >>
+  fs [a64_regs_def, set_x_def, set_r_def, set_reg_def, sub_flags_def, arm8_stepTheory.ConditionTest,
+      combinTheory.APPLY_UPDATE_THM] >>
+  rw [] >> gvs [vreg_11]
+QED

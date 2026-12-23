@@ -1,0 +1,46 @@
+; Prints gcd(a, b) in decimal, then a newline, and halts with it.
+;   nfrun --allow 1 gcd.nfb
+;
+; Euclid's algorithm: while b != 0 { t = a mod b; a = b; b = t }.
+; The result's text is built backwards from address 140, as in sieve.nfahr.
+
+.mem 256
+.io 32
+
+.code
+        li r6, 1071         ; a
+        li r7, 462          ; b
+        li r12, 1           ; the constant 1
+
+loop:   bnz r7, step        ; while b != 0
+        mov r7, r6          ; print expects the value in r7
+        jal r15, print
+        halt r6
+
+step:   remu r9, r6, r7     ; t = a mod b
+        mov r6, r7          ; a = b
+        mov r7, r9          ; b = t
+        jmp loop
+
+; Writes r7 in decimal and a newline, then returns through r15.
+; Uses r1 to r5, r8 to r11, r14. Same idiom as sieve.nfahr.
+print:  li r10, 140
+        li r11, 10
+        store8 r11, r10, 0
+        mov r11, r7
+        li r14, 10
+digit:  remu r9, r11, r14
+        li r8, 48
+        add r9, r9, r8
+        sub r10, r10, r12
+        store8 r9, r10, 0
+        divu r11, r11, r14
+        bnz r11, digit
+        li r8, 141
+        sub r2, r8, r10     ; length
+        mov r1, r10         ; address
+        li r3, 0
+        li r4, 0
+        li r5, 0
+        hostio 1
+        jr r15

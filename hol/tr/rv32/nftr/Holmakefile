@@ -1,0 +1,4 @@
+INCLUDES = .. ../.. ../../.. $(HOLDIR)/examples/l3-machine-code/riscv/step $(HOLDIR)/examples/l3-machine-code/riscv/model \
+           $(HOLDIR)/src/integer $(HOLDIR)/src/floating-point \
+           $(CAKEMLDIR)/basis $(CAKEMLDIR)/basis/pure $(CAKEMLDIR)/misc $(CAKEMLDIR)/characteristic $(CAKEMLDIR)/translator
+HOLHEAP = $(CAKEMLDIR)/basis/basis-heap

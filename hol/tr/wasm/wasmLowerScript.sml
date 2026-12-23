@@ -7,7 +7,7 @@
 
    int_op_correct: from a configuration whose locals hold the VM's registers, an operation's code reduces, by steps none of which
    is a trap, to the code after it, with the locals holding the registers nop_eval gives, and the memory, the host and every
-   other local as they were. It covers NLi, NMov, NSetReg, NExt, every NAlu but the checked cadd, csub and cmul, and the four
+   other local as they were. It covers NLi, NMov, NSetReg, NExt, NSel, every NAlu but the checked cadd, csub and cmul, and the four
    divisions once the divisor is not 0, which the NZero before them has tested. *)
 Theory wasmLower
 Ancestors
@@ -149,6 +149,12 @@ Definition divs_code_def:
      LocalSet (lreg a)]
 End
 
+(* sel: wasm's select gives its first operand when the i32 on top is nonzero, so rC then rD, then rB <> 0. *)
+Definition sel_code_def:
+  sel_code a b c d =
+    [LocalGet (lreg c); LocalGet (lreg d); LocalGet (lreg b); Const (I64 0w); Relop T_i64 Ne; Select; LocalSet (lreg a)]
+End
+
 Definition op_code_def:
   op_code op =
     case op of
@@ -157,6 +163,7 @@ Definition op_code_def:
     | NSetReg a v => [Const (I64 v); LocalSet (lreg a)]
     | NExt f a b => ext_code f a b
     | NAlu f a b d => alu_code f a b d
+    | NSel a b c d => sel_code a b c d
     | NDivu a b d => bin_code DivU a b d
     | NRemu a b d => bin_code RemU a b d
     | NDivs a b d => divs_code a b d
@@ -173,6 +180,7 @@ Definition int_op_def:
     | NSetReg a _ => a < 16
     | NExt _ a b => a < 16 /\ b < 16
     | NAlu f a b d => f <> Cadd /\ f <> Csub /\ f <> Cmul /\ a < 16 /\ b < 16 /\ d < 16
+    | NSel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16
     | NDivu a b d => a < 16 /\ b < 16 /\ d < 16
     | NRemu a b d => a < 16 /\ b < 16 /\ d < 16
     | NDivs a b d => a < 16 /\ b < 16 /\ d < 16
@@ -439,7 +447,7 @@ val fin_tac =
   rpt IF_CASES_TAC >> gvs [] >> simp fin_ss >> TRY (simp [GSYM mulhu_word] >> NO_TAC);
 
 fun try_n n = qexists_tac [QUOTE (Int.toString n)] >> simp run_ss >> fin_tac >> NO_TAC;
-val run_tac = FIRST (map try_n [1, 2, 3, 4, 5, 8, 9, 38]);
+val run_tac = FIRST (map try_n [1, 2, 3, 4, 5, 6, 8, 9, 38]);
 
 Theorem int_op_run:
   int_op op /\ op_pre op s /\ regs_rel s c.locals /\ nop_eval fo host p op s w = (INL s', w') ==>
@@ -449,7 +457,7 @@ Proof
   gvs [int_op_def, op_pre_def, nop_eval_def, op_code_def, LET_THM] >>
   TRY (qmatch_goalsub_rename_tac `alu_code ff _ _ _` >> Cases_on `ff`) >>
   TRY (qmatch_goalsub_rename_tac `ext_code ff _ _` >> Cases_on `ff`) >>
-  gvs [alu_code_def, ext_code_def, bin_code_def, cmp_code_def, mulhu_code_def, divs_code_def] >>
+  gvs [alu_code_def, ext_code_def, sel_code_def, bin_code_def, cmp_code_def, mulhu_code_def, divs_code_def] >>
   TRY (qmatch_goalsub_rename_tac `LocalGet (lreg dd) :: Const (I64 (-1w)) :: _` >> Cases_on `s.regs dd = -1w`) >>
   run_tac
 QED

@@ -39,7 +39,13 @@ val one01 = prove(``((1w && (if c then 1w else 0w) : word64) = if c then 1w else
   ((0w || (if c then 1w else 0w) : word64) = if c then 1w else 0w) /\ (((if c then 1w else 0w) || 0w : word64) = if c then 1w else 0w)``,
   Cases_on `c` >> EVAL_TAC);
 
-val mem_ss0 = [alu_of_opcode_def, one01, w2w32_0, w2n_eq_0, mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, flag,
+(* sel's immediate below 16, in the form the byte loads leave it: the else register is the low byte, and the three above are 0. *)
+val imm_lo16 = prove(``((n2w (w2n (b4:word8)) : word64) || n2w (w2n (b5:word8)) << 8 || n2w (w2n (b6:word8)) << 16 ||
+                         n2w (w2n (b7:word8)) << 24) <+ 16w <=> w2n b4 < 16 /\ b5 = 0w /\ b6 = 0w /\ b7 = 0w``,
+  `w2n b4 < 16 <=> b4 <+ 16w` by simp[WORD_LO] >> pop_assum SUBST1_TAC >>
+  rewrite_tac[GSYM w2w_def] >> BBLAST_TAC);
+
+val mem_ss0 = [imm_lo16, alu_of_opcode_def, one01, w2w32_0, w2n_eq_0, mem_load_def, mem_stores_def, mem_store_def, flatten_def, combinTheory.APPLY_UPDATE_THM, mlb_upd, addr_ne, flag,
               and01, or01b, w2w8, small8, dec1];
 (* is_op's test on a known opcode byte: membership, decided. *)
 val mem_ss = is_known_def :: is_known_byte :: known_ops_def :: mem_ss0;
@@ -209,21 +215,23 @@ fun frame_with deps extra =
            impl_tac >- (rpt strip_tac >> fs[] >> NO_TAC) >> simp[combinTheory.APPLY_UPDATE_THM] >> NO_TAC];
 val frame_tac = frame_with [] [];
 
-val leaf_tac =
+(* imms: how the machine's uses of the immediate are rewritten; imm_forms for all but sel. *)
+fun leaf_with imms =
   simp[panSemTheory.state_component_equality, PULL_EXISTS] >>
-  simp[step_def, step_cost_1, fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def, imm_forms] >>
-  simp[exec_def, goto_def, set_reg_def, goto_mem_def, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD,
-       in_bounds_def, width_bytes_def, ext_eval_def, mem_write_def] >>
+  simp([step_def, step_cost_1, fetch_def, LET_THM, module_on_def, decode_def, is_reg_def, alu_of_opcode_def] @ imms) >>
+  simp([exec_def, goto_def, set_reg_def, goto_mem_def, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD,
+       in_bounds_def, width_bytes_def, ext_eval_def, mem_write_def] @ imms) >>
   TRY (`s.pc + 1 < 2 ** 64` by fs[]) >> TRY (simp[word_add_n2w, nums]) >> rw[] >>
-  TRY (simp[combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq, imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD]) >>
-  rw[] >> fs[imm_forms, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD, in_bounds_def, width_bytes_def, ext_eval_def, mem_write_def] >>
+  TRY (simp([combinTheory.APPLY_UPDATE_THM, addr_ne, stat_code_def, mlb_upd, reg_eq, WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD] @ imms)) >>
+  rw[] >> fs([WORD_LO, w2n_n2w, n2w_w2n, arithmeticTheory.LESS_MOD, in_bounds_def, width_bytes_def, ext_eval_def, mem_write_def] @ imms) >>
   TRY frame_tac;
+val leaf_tac = leaf_with [imm_forms];
 
 
 fun op_thm n = (``^(op_hyp n) ==> ^vm_concl``, setup_tac >> leaf_tac);
 
 (* Every byte decode does not know: is_op says so, and the VM traps before it reads anything else. Its hypothesis is turned into is_op's
-   test at once, since as 53 disequalities the arithmetic over it does not end, and in the form the byte load leaves, n2w (w2n b): as
+   test at once, since as 54 disequalities the arithmetic over it does not end, and in the form the byte load leaves, n2w (w2n b): as
    w2w b the test is not recognised, and the evaluation runs on through every opcode. The machine's fetch is NONE. *)
 val illegal_hyp = ``rep k r m c h t.memory t.memaddrs t.be p s /\ layout k r m c h t.memaddrs p /\ s.stat = Running /\ s.fuel <> 0 /\
   s.pc < p.code_len /\ ~MEM (w2n (p.code_byte (8 * s.pc))) known_ops /\

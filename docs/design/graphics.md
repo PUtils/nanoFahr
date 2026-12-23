@@ -337,11 +337,31 @@ order. The choice changes speed, never the result.
 | Platform | Backends, fastest first |
 |---|---|
 | macOS, iOS | Metal |
-| Windows | D3D12, Vulkan, then D3D11 |
+| Windows | D3D12, then Vulkan |
 | Linux, Android | Vulkan, then OpenGL ES 3.1 compute |
 | Web | WebGPU |
 | Every platform, last | FahrGPU's interpreter on the CPU |
 | MS-DOS, Plan 9, TempleOS, most embedded | FahrGPU's interpreter, presenting to a VESA framebuffer, `/dev/draw`, TempleOS's screen or the device's display |
+
+macOS has no Vulkan fallback through MoltenVK: where Metal is not used, the interpreter is. D3D11 is not a backend for now.
+
+**How the host runs a dispatch** ([`hol/gpu/host`](../../hol/gpu/host)):
+
+- **The level.** A host that has a backend, and a device that passes its self-test, grants the compute level; with neither, the
+  proved level, where every dispatch runs on the interpreter. The display level waits for `create_image` in the definition. The
+  level is not in the channel's definition, whose rules hold at every level; it only decides where a dispatch runs.
+- **The hook.** The channel calls the host twice, after `chan_step`'s own checks: `@fg_load` with a kernel's words when it is
+  loaded, and `@fg_dispatch` with the dispatch, its buffers copied once each into bytes the GPU block owns. The host may write only
+  those bytes; the channel copies them back into the buffers the dispatch names, or, for a nonzero status, runs the dispatch on the
+  interpreter. So whatever the host does, a program reaches only its own buffers.
+- **Translation at the first dispatch.** A kernel's code depends on how many buffers a dispatch binds, so the host translates at the
+  first dispatch, with fgtr, the proved lowering and printer compiled with CakeML, and keeps the code for the next.
+- **The self-test** is a fixed suite of about fifty dispatches, every float operation on edge values and every atomic contended
+  in both memory spaces among them, with the
+  definition's results built in. It runs in seconds. A device that fails it does not use that backend until its driver or OS, the
+  host or the translator changes, and the interpreter takes over.
+- **Verdicts** are kept in the user's cache folder (`~/Library/Caches`, `$XDG_CACHE_HOME`, `%LOCALAPPDATA%`), keyed by the device,
+  its driver or OS version, and the host's and the translator's versions.
 
 **Each target is translated to directly, and proved.** SPIR-V, Metal's MSL, WebGPU's WGSL and D3D12's HLSL each have a translation of
 their own, proved to compute the definition given the target's specification, so no cross-compiler (SPIRV-Cross, Naga) sits between.
@@ -374,8 +394,8 @@ the web runtime, all speak it. Frames are presented from GPU buffers and never c
 FahrGPU gives the same bits everywhere, and GPU APIs do not promise that. The SPIR-V and WGSL specifications allow division to be
 2.5 ULP off and square root to be approximate, let subnormals be flushed to zero, let `a * b + c` be fused into one rounding, and leave
 some integer cases undefined. So the translator writes out what the hardware does not guarantee. Each row is a cost a kernel pays on
-a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; outside SPIR-V's and
-HLSL's addition, subtraction and multiplication they are integer code instead:
+a GPU and not in the definition. For the float rows, the column says what using the hardware's floats would take; outside SPIR-V's, HLSL's
+and MSL's addition, subtraction and multiplication they are integer code instead:
 
 | What FahrGPU defines | What a GPU may do instead | What the translator emits | Cost |
 |---|---|---|---|
@@ -422,15 +442,30 @@ flushes subnormals, which the ranges keep out, and `precise` forbids fusing. Aga
 | `a = y / (a + y)`, `a = sqrt(a + y)` | 1.2 to 1.3 times faster | 1.2 times faster |
 
 Division and square root stay integer code, so only their addition gains. Operands outside the ranges cost what the integer code
-does. A prototype on Metal (fast and fused math off, `precise::sqrt`) gave the same bits for all five operations. MSL and WGSL
-stay integer code, because their specifications promise less:
+does. A prototype on Metal (fast and fused math off, `precise::sqrt`) gave the same bits for all five operations.
+
+The MSL backend does the same with `fadd`, `fsub` and `fmul`, each a float operation between `as_type` reinterpretations, under
+`#pragma METAL fp math_mode(safe)` and `#pragma METAL fp contract(off)`. MSL promises the three correctly rounded, but to nearest even
+or toward zero at the device's choice, with no way to ask which (MSL 4.1, 8.2), so gpuMsl's model reads them as rounded to nearest
+even, and the host uses them only on a device whose rounding probe finds it, the integer code elsewhere
+([gpu-testing.md](gpu-testing.md#what-has-run)). Against the integer code, both printed by HOL, on this Mac's
+GPU (Apple M1 Pro) through Metal, two runs of 5,000 iterations in 32,768 threads:
+
+| Loop | Through Metal |
+|---|---|
+| `a = a + y` | 2.3 to 3.6 times faster |
+| `a = a * x` | 4.3 to 5.5 times faster |
+| `a = a * x + y` | 3.7 to 4.7 times faster |
+| `a = y / (a + y)`, `a = sqrt(a + y)` | 1.2 to 1.3 times faster |
+
+`test/float_bench.py` runs these loops. WGSL stays integer code, because its specification promises less:
 
 | Target | Add, subtract, multiply | Divide, square root |
 |---|---|---|
 | SPIR-V for Vulkan | **Used:** nearest even with `RoundingModeRTE`, which a device may lack, and `NoContraction` against fusing | Not exact: 2.5 ULP for division |
 | HLSL on D3D | **Used:** nearest even, in the D3D11.3 functional specification (3.1), with subnormals flushed, and `precise` against fusing | Not exact |
 | WGSL | Rounded up or down, and an implementation may fuse, with no way to forbid it (WGSL 15.7) | Not exact |
-| MSL | Correctly rounded, but to nearest even or toward zero, at the implementation's choice (MSL 4.1, 8.2); fusing can be turned off | Correctly rounded with fast math off, in the same rounding mode |
+| MSL | **Used:** correctly rounded, to nearest even or toward zero at the device's choice (MSL 4.1, 8.2), so only where a probe finds nearest even; `math_mode(safe)` and `fp contract(off)` against fusing | Correctly rounded with fast math off, in the same rounding mode |
 
 The exactness is not optional: a backend that skipped any row
 would give a different frame on a different card, which is what the design exists to rule out.
@@ -488,7 +523,7 @@ no matrix of versions to test, only "has what we need" or "falls back".
 hardware, and no public emulator reproduces them. So the device that runs the program is the one that is tested:
 
 - **A self-test on first use.** The first time a device uses a GPU backend, and again after a driver update, the host runs a short
-  conformance suite on it and compares every result, bit for bit, with the interpreter. It takes seconds and needs no network. A
+  conformance suite on it and compares every result, bit for bit, with the definition's. It takes seconds and needs no network. A
   backend that disagrees is not used on that device, which falls back to the next backend or the interpreter.
 - **Audit mode.** Later dispatches are rerun on the CPU at a sampled rate, and their buffers' hashes compared, so a bug the self-test
   missed is a reported mismatch, not silent drift. A mismatch takes that backend off the device, as the self-test does.
@@ -549,9 +584,11 @@ We still test the vendors' side, because a bug is ours to notice even when it is
    `sys_run` it builds on.
 4. **`present`** and its pixel copy on each platform, and the rendering library: every platform draws.
 5. **The GPU backends.** The translations to SPIR-V, MSL, WGSL and HLSL are **done and proved**, floats included
-   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). SPIR-V uses the
-   hardware's addition, subtraction and multiplication where they are exact. Left: the same for the other targets where their
-   specifications allow it, each API's host code, and the chooser.
+   ([`hol/gpu/backend`](../../hol/gpu/backend)), and run on the drivers in [gpu-testing.md](gpu-testing.md). SPIR-V, HLSL and
+   MSL use the hardware's addition, subtraction and multiplication where they are exact, MSL only where a device's rounding probe
+   finds nearest even. The host code for Metal, Vulkan and D3D12, the chooser, the self-test and the host's side of the channel's
+   calls are written ([`hol/gpu/host`](../../hol/gpu/host)) and run every kernel set through each. Left: fgtr built, the
+   channel's side of the calls, the WebGPU host in the web runtime, and OpenGL ES.
 6. Compilers to FahrGPU from Fahr and the other languages ENOUGH! will mix.
 
 ## Problems still open

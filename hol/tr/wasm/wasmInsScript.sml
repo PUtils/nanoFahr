@@ -125,6 +125,7 @@ Definition ok_ins_def:
     | Mov a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ f <> Cadd /\ f <> Csub /\ f <> Cmul
+    | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Divu a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Remu a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Divs a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
@@ -145,6 +146,7 @@ Definition ins_code_def:
     | Mov a b => op_code (NMov a b)
     | Ext f a b => op_code (NExt f a b)
     | Alu f a b d => op_code (NAlu f a b d)
+    | Sel a b c d => op_code (NSel a b c d)
     | Divu a b d => zero_code d i r dh ++ op_code (NDivu a b d)
     | Remu a b d => zero_code d i r dh ++ op_code (NRemu a b d)
     | Divs a b d => zero_code d i r dh ++ op_code (NDivs a b d)
