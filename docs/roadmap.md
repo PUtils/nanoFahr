@@ -186,7 +186,8 @@ IA-32, PowerPC, WebAssembly, RISC-V 32, 32-bit Arm, MIPS 64 and Thumb (ARMv6-M) 
 
 WebAssembly has two routes: the proved Backend W (`wasm_run_correct` against the WebAssembly semantics, and `nfrun` as a `.wasm`
 file proved to decode to that module for any memory size, `nfrun_file_correct`), and the retired C VM compiled to WebAssembly in
-`web/`, tested against the machine. See [webassembly.md](design/webassembly.md).
+`web/`, tested against the machine. See [webassembly.md](design/webassembly.md). The C VM is also the runner on Plan 9; what is
+tested and what is proved for both C-VM paths is in [c-vm-conformance.md](design/c-vm-conformance.md).
 
 For FahrGPU, the channel and the VM side of the GPU capability (`gpuSys` and the `chan` theories) are proved. The vendor backends
 (SPIR-V, WGSL, Metal, HLSL) are conformance-tested: HOL-printed kernels run on NVIDIA (T4) and Apple (M1) hardware and agree with

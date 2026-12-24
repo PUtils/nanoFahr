@@ -52,6 +52,10 @@ def main():
     ap.add_argument("--seed", type=int, default=20261117)
     ap.add_argument("--jobs", type=int, default=4)
     ap.add_argument("--batch", action="store_true")
+    # The HOL file spec (fileScript.sml) is version 1. The C loader of web/ is a superset: it also reads version-2 files, the
+    # reverse{} regions section (tools/nf_file.c), which the spec does not model yet, so the two part ways on a file that declares a
+    # version the spec does not know. Pass --max-file-version 1 for such an implementation, to compare only inside the spec's domain.
+    ap.add_argument("--max-file-version", type=int, default=None)
     args = ap.parse_args()
     rng = random.Random(args.seed)
 
@@ -62,10 +66,21 @@ def main():
             f = filevec.mutate(rng, f)
         vectors.append((FUEL, filevec.LIMITS, filevec.allow_table(rng, f), f))
     dirs, rand, loops = conformance.generate(3000, 300, 20261102)
-    progs = [v for v in dirs + rand + loops if v[0] <= 1 << 20 and len(v[3]) // 8 <= 4096]
+    fits = lambda v: v[0] <= 1 << 20 and len(v[3]) // 8 <= 4096
+    progs = [v for v in dirs + rand + loops if fits(v)]
     vectors += [from_program(rng, v) for v in rng.sample(progs, min(args.count, len(progs)))]
+    # Programs that use sel (opcode 40), so the loader and VM meet it on a whole file too, not only in the directed vectors.
+    sels = [v for v in conformance.sel_vectors() if fits(v)]
+    vectors += [from_program(rng, v) for v in rng.sample(sels, min(args.count, len(sels)))]
+    if args.max_file_version is not None:
+        def within_spec(v):
+            f = v[3]
+            return len(f) < 8 or int.from_bytes(f[4:8], "little") <= args.max_file_version
+        vectors = [v for v in vectors if within_spec(v)]
     lines = [line(*v) for v in vectors]
 
+    # A reference older than sel traps on opcode 40, in the sel files above too. compare.py probes for that and stops with a clear
+    # message, and the run scripts run it before this; a bare difference here on the sel files points the same way.
     want = subprocess.run([args.ref], input="\n".join(lines) + "\n", capture_output=True, text=True).stdout.splitlines()
     if len(want) != len(lines):
         print(f"FAIL the reference answered {len(want)} of {len(lines)}")
