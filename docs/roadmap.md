@@ -35,6 +35,7 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
   - [ ] compose across a call sequence (the run from `main` establishes `cml_inv`, each entry preserves it)
   - [ ] `cake_enter_ok ⇒ vm_call_ok`, retiring the native translator's call-out assumption
   - [ ] shrink the TRUST.md surface to the explicit `cake_enter_ok` statement
+  - [ ] ship the proved bytes: build `libnfvm.a` from the in-logic `api_compiled.S`, with its export trampolines, rather than the unverified `cake` output
 - [x] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
       have an oracle again. Done 2026-11-18: `run.sh` tests against it, with the recorded answers as a cross-check
 
