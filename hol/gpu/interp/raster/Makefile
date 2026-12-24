@@ -28,18 +28,22 @@ $(B)/fgr_kernel.c: gen_kernel.py $(FAHRDRAW)/kernel/raster.fgk $(FAHRDRAW)/tools
 	mkdir -p $(B)
 	$(PYTHON) gen_kernel.py $(FAHRDRAW) $@
 
-$(B)/libfgraster.a: $(B)/fgraster_pk.S fgraster.c fgraster.h $(B)/fgr_kernel.c
+# fgr_fd.o gives the draw seam's fd_init, fd_check and fd_raster (fahrdraw.h's types), the archive's only names without fgr_.
+$(B)/libfgraster.a: $(B)/fgraster_pk.S fgraster.c fgraster.h fgr_fd.c $(B)/fgr_kernel.c
 	cc -O2 -c -o $(B)/fgraster_pk.o $(B)/fgraster_pk.S
 	cc -O2 -std=c11 -Wall -Wextra -c -o $(B)/fgraster.o fgraster.c
+	cc -O2 -std=c11 -Wall -Wextra -I$(FAHRDRAW)/include -c -o $(B)/fgr_fd.o fgr_fd.c
 	cc -O2 -std=c11 -c -o $(B)/fgr_kernel.o $(B)/fgr_kernel.c
-	ar rcs $@ $(B)/fgraster_pk.o $(B)/fgraster.o $(B)/fgr_kernel.o
-	@! nm -g $@ | awk '$$2 ~ /^[TDBSC]$$/ {print $$3}' | grep -v -E '^_?(fgr_|ffifgrbase$$)' || (echo 'a global name without the fgr_ prefix'; false)
+	rm -f $@
+	ar rcs $@ $(B)/fgraster_pk.o $(B)/fgraster.o $(B)/fgr_fd.o $(B)/fgr_kernel.o
+	@! nm -g $@ | awk '$$2 ~ /^[TDBSC]$$/ {print $$3}' | grep -v -E '^_?(fgr_|ffifgrbase$$|fd_init$$|fd_check$$|fd_raster$$)' || (echo 'a global name without the fgr_ prefix'; false)
 
 $(B)/fgr_run: test/fgr_run.c $(B)/libfgraster.a
-	cc -O2 -std=c11 -Wall -Wextra -I. -o $@ test/fgr_run.c $(B)/libfgraster.a
+	cc -O2 -std=c11 -Wall -Wextra -I. -I$(FAHRDRAW)/include -o $@ test/fgr_run.c $(B)/libfgraster.a
 
 test: $(B)/fgr_run
 	$(PYTHON) test/test_fgraster.py --run $(B)/fgr_run --fahrdraw $(FAHRDRAW)
+	$(PYTHON) test/test_fgraster.py --run $(B)/fgr_run --fahrdraw $(FAHRDRAW) --fd
 
 clean:
 	rm -rf $(B)

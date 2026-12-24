@@ -80,33 +80,41 @@ int fgr_init(void) {
     return FGR_OK;
 }
 
-int fgr_raster(const uint8_t *cmd, size_t cmd_bytes, uint32_t *pixels, size_t pixel_cap, uint32_t *width, uint32_t *height) {
-    if (!ready) return FGR_E_STATE;
-    if (cmd == NULL || pixels == NULL || width == NULL || height == NULL) return FGR_E_ARG;
-    if (cmd_bytes % 4 != 0 || cmd_bytes / 4 > FGR_MAX_WORDS) return FGR_E_ARG;
-    size_t n = cmd_bytes / 4;
+/* The words into CMD, from bytes low first or from 32-bit words. */
+static void put_words(const uint8_t *bytes, const uint32_t *words, size_t n) {
     for (size_t i = 0; i < n; i++) {
-        const uint8_t *b = cmd + 4 * i;
-        put(CMD + 8 * i, (uint64_t)b[0] | (uint64_t)b[1] << 8 | (uint64_t)b[2] << 16 | (uint64_t)b[3] << 24);
+        uint64_t v;
+        if (bytes) {
+            const uint8_t *b = bytes + 4 * i;
+            v = (uint64_t)b[0] | (uint64_t)b[1] << 8 | (uint64_t)b[2] << 16 | (uint64_t)b[3] << 24;
+        } else {
+            v = words[i];
+        }
+        put(CMD + 8 * i, v);
     }
     put(SRC, 0);
+}
 
-    /* fahrdraw's checker, as fd_check runs it, with a sources buffer of one word. */
+/* fahrdraw's checker on the n words in CMD, as fd_check runs it, with a sources buffer of ilen words. */
+static int check(size_t n, uint64_t ilen, uint64_t *w, uint64_t *h, uint64_t *count) {
     memset(C, 0, 8 * 8);
     put(C, addr(CMD));
     put(C + 8, n);
-    put(C + 48, 1);
+    put(C + 48, ilen);
     fgr_pk_check(addr(C));
     int r = (int)get(C + 16);
     if (r != 0) return r;
-    uint64_t w = get(C + 24), h = get(C + 32), count = get(C + 40);
-    if (w == 0 || h == 0 || w > FGR_MAX_SIDE || h > FGR_MAX_SIDE) return FGR_E_RUN;   /* the checker promises otherwise */
-    *width = (uint32_t)w;
-    *height = (uint32_t)h;
-    uint64_t npix = w * h;
-    if (pixel_cap < npix) return FGR_E_ROOM;
+    *w = get(C + 24);
+    *h = get(C + 32);
+    *count = get(C + 40);
+    if (*w == 0 || *h == 0 || *w > FGR_MAX_SIDE || *h > FGR_MAX_SIDE) return FGR_E_RUN;   /* the checker promises otherwise */
+    return 0;
+}
 
-    /* The dispatch: buffer 0 the commands, 1 the image, 2 the sources; bounds the command count and FD_STOP_BOUND. */
+/* The dispatch over the n checked words in CMD: buffer 0 the commands, 1 the image, 2 the sources; bounds the command count and
+   FD_STOP_BOUND. Then the image's low 32 bits of each cell into pixels. */
+static int run(size_t n, uint64_t w, uint64_t h, uint64_t count, uint32_t *pixels) {
+    uint64_t npix = w * h;
     memset(K, 0, 8 * 40);
     memset(L, 0, 8 * fgr_cap);
     memset(AR, 0, 8 * fgr_asz);
@@ -135,4 +143,42 @@ int fgr_raster(const uint8_t *cmd, size_t cmd_bytes, uint32_t *pixels, size_t pi
     if (get(K + 8 * 33) != 3) return FGR_E_RUN;
     for (uint64_t i = 0; i < npix; i++) pixels[i] = (uint32_t)get(IMG + 8 * i);
     return FGR_OK;
+}
+
+int fgr_raster(const uint8_t *cmd, size_t cmd_bytes, uint32_t *pixels, size_t pixel_cap, uint32_t *width, uint32_t *height) {
+    if (!ready) return FGR_E_STATE;
+    if (cmd == NULL || pixels == NULL || width == NULL || height == NULL) return FGR_E_ARG;
+    if (cmd_bytes % 4 != 0 || cmd_bytes / 4 > FGR_MAX_WORDS) return FGR_E_ARG;
+    size_t n = cmd_bytes / 4;
+    uint64_t w, h, count;
+    put_words(cmd, NULL, n);
+    int r = check(n, 1, &w, &h, &count);
+    if (r != 0) return r;
+    *width = (uint32_t)w;
+    *height = (uint32_t)h;
+    if (pixel_cap < w * h) return FGR_E_ROOM;
+    return run(n, w, h, count, pixels);
+}
+
+/* For fgr_fd.c: fahrdraw's fd_check and the draw seam's fd_raster over 32-bit words. */
+int fgr_ready(void) { return ready; }
+
+int fgr_check_words(const uint32_t *words, size_t n, uint64_t sources, uint32_t *width, uint32_t *height, uint32_t *commands) {
+    uint64_t w, h, count;
+    put_words(NULL, words, n);
+    int r = check(n, sources > 0xFFFFFFFFu ? 0xFFFFFFFFu : sources, &w, &h, &count);
+    if (r != 0) return r;
+    *width = (uint32_t)w;
+    *height = (uint32_t)h;
+    *commands = (uint32_t)count;
+    return 0;
+}
+
+int fgr_raster_words(const uint32_t *words, size_t n, uint32_t width, uint32_t height, uint32_t *pixels) {
+    uint64_t w, h, count;
+    put_words(NULL, words, n);
+    int r = check(n, 1, &w, &h, &count);
+    if (r != 0) return r;
+    if (w != width || h != height) return FGR_E_ARG;
+    return run(n, w, h, count, pixels);
 }
