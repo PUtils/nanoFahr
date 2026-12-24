@@ -30,6 +30,7 @@ proofs:
 	cd hol/ref && $(HOLMAKE) $(HOLJ)
 	cd hol/vm && $(HOLMAKE) $(HOLJ)
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)
+	cd hol/capi && $(HOLMAKE) $(HOLJ)
 
 hol/vm/compiled/nfrun_compiled.S:
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)

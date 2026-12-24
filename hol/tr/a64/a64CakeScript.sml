@@ -62,3 +62,12 @@ Theorem cake_enter_ok_vm_call_ok:
 Proof
   simp[cake_enter_ok_def, vm_call_ok_def]
 QED
+
+(* No cheat and no oracle. DISK_THM only marks a theorem read back from a stored
+   theory. cake_enter_ok_def is a definition (no tag); this gate holds the proven
+   lemma to DISK_THM alone, the same bar as every checked proof. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          [("cake_enter_ok_vm_call_ok", cake_enter_ok_vm_call_ok)];

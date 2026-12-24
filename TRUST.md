@@ -40,8 +40,23 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
   calls, one after the other. They need the table apart from every word the VM reads (`tbl_ok`).
 - **Not proved:** that `nf_vm.c` puts the table where `tbl_ok` asks. It does so by construction, after the instance's memory, and the
   tests run every conformance vector through `nf_run`.
-- **Not proved:** that they keep doing it when C calls them. CakeML v3479 proves its compiler correct for a program run from `main`,
-  and has no theorem for calling an exported function from C. The library is compiled by the `cake` binary, not in the logic.
+- **Proved in the logic, each resting on a named re-entry hypothesis:** that they keep doing it when C calls them. `api.pnk` compiled
+  in the logic (`hol/capi`) gives a from-C theorem per entry — `nf_pk_step_from_c`, `nf_pk_run_from_c`, `nf_pk_run_slow_from_c` and
+  `nf_pk_sys_run_from_c` — that re-entering the export at its compiled address realises the entry's VM effect (`vm_step` /
+  `vm_prep`+`vm_fast` / `vm_run` / `vm_sys_run`), restores the callee-saved registers and the stack pointer, and keeps the CakeML
+  memory invariant; and `nf_pk_step_drives_run`, that a sequence of such calls realises `run`. The entry's Pancake theorem above is
+  the evidence that the source computes that effect, not a discharge of the re-entry hypothesis.
+- **Assumed — two hypotheses, and only two:** `cake_enter_ok` (the single-instance entries) and `cake_sys_enter_ok` (the system
+  entry), each that the emitted C-entry trampoline re-enters the export under the C ABI and returns as one VM step leaves it. CakeML
+  v3479 proves its compiler correct for a program run from `main` and has no theorem for an exported function called from C, so these
+  stay assumed — visible named antecedents on every from-C theorem — until that re-entry metatheory exists, which it does not yet.
+- **Required of the caller, a different thing from the two hypotheses:** the from-C theorems also carry `lay_ok` (the function region
+  and its table apart from the VM's state) and a re-entry capability (between calls the caller re-establishes an entry state by a path
+  that leaves memory unchanged). These are what a correct embedding must do, stated as visible antecedents; a caller that breaks one
+  is owed nothing. They are caller obligations, not trusted assumptions, and are not among the two counted above.
+- **Not proved:** that the shipped `libnfvm.a` is those proved bytes. It is compiled by the `cake` binary from the concatenated
+  sources, not from the in-logic `api_compiled.S`, so the from-C theorems are about the in-logic compile until the exports are
+  emitted in the logic and the library is linked from them.
 - **Not proved:** that `nf_vm.c` lays instances out as `rep` and `sys_layout` ask. It does so by construction, one block per instance
   allocated in the VM's own memory, and the tests run every conformance vector and `tests/system.py` through it.
 - **`nf_run_native`** runs Arm64 code `nftr` wrote. `nftr_compiled_correct` (`hol/tr/a64/nftr/compiled/nftrCompiledScript.sml`) says

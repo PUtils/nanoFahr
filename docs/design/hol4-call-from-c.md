@@ -19,14 +19,28 @@ that the shipped library is not yet built from the proved bytes. Both are what t
 TRUST.md C-API bullet records in prose; this note names them precisely and states
 the v1 target.
 
-## v1 target: an explicit hypothesis, not a discharge
+## v1 target: two explicit hypotheses, not a discharge
 
-The v1 target is to reduce the prose caveat to a single explicit, auditable
-hypothesis `cake_enter_ok`, and to carry each entry's already-proved Pancake
-theorem across the call under it. `cake_enter_ok` is assumed, never an axiom and
-never a silent assumption: it stays a visible named hypothesis on every from-C
-theorem statement and is written out in TRUST.md. Discharging it is research-level
-(see below) and is not v1.
+The v1 target is to reduce the prose caveat to two explicit, auditable
+hypotheses — `cake_enter_ok` for the single-instance entries and
+`cake_sys_enter_ok` for the system entry — each stating that re-entering the
+export from C realises its VM operation under the C-ABI. Both are assumed, never
+an axiom and never a silent assumption: each stays a visible named hypothesis on
+the from-C theorems that rest on it and is written out in TRUST.md. Discharging
+them is research-level (see below) and is not v1.
+
+Two preconditions on the *caller* ride alongside the two hypotheses, and they are a
+different category. The control-block layout (`lay_ok`: the function region and
+table disjoint from the VM's state) and, for a sequence of calls, a re-entry
+capability (from any post-call state still holding a running instance, the caller
+can reach an entry state for it by a memory-preserving, register-only path) are
+obligations on the embedder's C program — what a well-behaved caller must do — not
+facts about the compiled artifact that are assumed. They are explicit named
+antecedents of the same visible kind, and a caller that violates one (laying the
+block over VM memory, corrupting memory between calls) is correctly owed no
+guarantee. So the *two* in "two hypotheses" counts the trusted facts only,
+`cake_enter_ok` and `cake_sys_enter_ok`; the caller obligations are stated on the
+theorems and documented separately, never folded into the count.
 
 `cake_enter_ok` is modelled on `vm_call_ok` (`hol/tr/a64/a64RunScript.sml`), the
 predicate the native translator already assumes for a call OUT to an exported
@@ -36,7 +50,10 @@ return with the block holding the state one VM step leaves and the world that st
 leaves; `x19`–`x29` and the stack pointer are kept; the function's stack, code and
 the instance's memory invariant survive; nothing outside the frame, the instance
 and the heap is touched. One predicate therefore serves both, and the native
-call-out assumption is a consequence of the from-C one.
+call-out assumption is a consequence of the from-C one. `nf_pk_sys_run` acts on a
+*system* of instances (`sys_rep`), not a single control block, so it rests on a
+second hypothesis of the same shape, `cake_sys_enter_ok`, stated separately over
+the system representation rather than folded into `cake_enter_ok`.
 
 ### The statement, in shape
 
@@ -60,8 +77,9 @@ frame + single `Inv` is the intended middle.
 
 ### Shipping the proved bytes (gap B)
 
-Gap (A) is `cake_enter_ok`, the trampoline's behaviour, discharged only by the
-research in milestone 7. There is a second, narrower gap, and it is v1 work, not
+Gap (A) is the re-entry metatheory — the behaviour of the trampoline that both
+`cake_enter_ok` and `cake_sys_enter_ok` assume — discharged only by the research
+in milestone 7. There is a second, narrower gap, and it is v1 work, not
 research. The in-logic compile emits the export **bodies** (`api_bytes`) and their
 positions (`api_syms`) but not the `cake_enter`/`cake_return` trampolines:
 `panCompileLib` passes `cv_exp = 0`. And the shipped embeddable library
@@ -75,7 +93,8 @@ until the trampoline is emitted there. (The `nfrun` runner has no such gap —
 Closing (B) is v1-required: emit the exports in the logic (`cv_exp` real, added so
 that `nfrunCompile` is unchanged) and build `libnfvm.a` from `api_compiled.S`. Only
 when both the from-C theorem (milestones 1–6) and (B) land are the proved bytes the
-shipped bytes, modulo exactly the one `cake_enter_ok` hypothesis (A).
+shipped bytes, modulo exactly the two hypotheses (A), `cake_enter_ok` and
+`cake_sys_enter_ok`.
 
 ## Milestones
 
@@ -88,16 +107,26 @@ shipped bytes, modulo exactly the one `cake_enter_ok` hypothesis (A).
    `DISK_THM` alone, the same bar as every checked proof. Heavier than the runner
    (full `vm`/`float`/`fast`/`sys` plus the four export functions); see the memory
    and time notes in `docs/design/hol4-compiled-code.md`.
-2. State `cake_enter_ok`, modelled on `vm_call_ok`.
-3. Four per-entry from-C theorems, each chaining `cake_enter_ok` to the entry's
-   proved Pancake theorem. Mechanical once 2 is in place.
-4. Compose across a call sequence: the initial run from `main` establishes
-   `cml_inv`; each C entry preserves it. This is the content of "they keep doing
-   it when C calls them".
+2. State `cake_enter_ok` (single instance, `cb`) and `cake_sys_enter_ok` (the
+   system, `sys_rep`), both modelled on `vm_call_ok`.
+3. Four per-entry from-C theorems, each conditional on the matching re-entry
+   hypothesis and exposing its conclusion with that entry's concrete VM effect
+   (`vm_step` / run / run / `vm_sys_run`), its address grounded at the `api_syms`
+   position. The entry's proved Pancake theorem is the evidence that the compiled
+   source computes that effect, cited in TRUST.md — not a discharge of the from-C
+   theorem (that is gap A).
+4. Compose across a call sequence (`nf_pk_step_drives_run`): under the re-entry
+   caller obligation (an explicit antecedent, not a trusted hypothesis), `k`
+   re-entered `nf_pk_step` calls realise `run k`, preserving `cb` and `cml_inv`
+   throughout, for every caller meeting the obligation. The initial run from `main`
+   establishes `cml_inv`; each C entry preserves it. This is the content of "they
+   keep doing it when C calls them".
 5. `cake_enter_ok ⇒ vm_call_ok`, retiring the native translator's call-out
    assumption against the same predicate.
-6. Replace the TRUST.md C-API prose with the explicit `cake_enter_ok` statement;
-   regenerate `TRUST.md` from `TRUST.in.md`.
+6. Replace the TRUST.md C-API prose with the two trusted statements
+   (`cake_enter_ok`, `cake_sys_enter_ok`), listed separately from the caller
+   obligations (`lay_ok`, the re-entry capability) with the categorical distinction
+   stated; regenerate `TRUST.md` from `TRUST.in.md`.
 6b. **Ship the proved bytes (gap B, v1-required).** Emit the export trampolines in
    the logic (`cv_exp` real, added so `nfrunCompile` is unchanged) and build
    `libnfvm.a` from the in-logic `api_compiled.S` rather than the standalone
@@ -111,9 +140,13 @@ shipped bytes, modulo exactly the one `cake_enter_ok` hypothesis (A).
 
 ## Done, for v1
 
-Milestones 1–6 and 6b: an in-logic compile of `api.pnk`, a precise `cake_enter_ok`,
-four conditional from-C theorems, the init/preserve composition, unification with
-`vm_call_ok`, a TRUST.md that shows the statement in place of a paragraph, and a
-shipped library built from the proved bytes. The trusted surface is reduced and
-auditable; gap (A) `cake_enter_ok` stays assumed and flagged, and milestone 7
-(discharging it) remains open.
+Milestones 1–6 and 6b: an in-logic compile of `api.pnk`, two precise trusted
+hypotheses (`cake_enter_ok`, `cake_sys_enter_ok`), four conditional from-C
+theorems, a composition theorem that holds for every caller meeting the re-entry
+obligation, unification of the single-instance hypothesis with `vm_call_ok`, a
+TRUST.md that shows both statements and the caller obligations in place of a
+paragraph, and a shipped library built from the proved bytes. The trusted surface
+is reduced and auditable — two hypotheses, with `lay_ok` and the re-entry
+capability carried separately as caller obligations; gap (A) — both re-entry
+hypotheses — stays assumed and flagged, and milestone 7 (discharging it) remains
+open.
