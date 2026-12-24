@@ -67,12 +67,25 @@ decompiler is more than the result needs. Instead the refinement is layered, eac
   toolchain, asserts `assemble(canonical_prog)` equals a committed golden byte file (the nfas code section at the pin),
   so the literal and encoder cannot drift from the bytes; a periodic guard, run when the pin is bumped, rebuilds the
   compiler at the recorded commit and re-emits, catching compiler drift.
-- **A GC abstract machine refines the model.** `gcm_refines_collect`, reusing the `collect_*` theorems; and the model
-  gains the `arena_defrag` operation with its well-formedness, content and frag-zero lemmas — a genuine sub-gap in the
-  model today.
+- **A GC abstract machine refines the model.** [memGcmScript.sml](../../hol/mem/memGcmScript.sml): a GC abstract machine
+  whose state carries both managed regions — the gc heap and the `ngc` arena — and whose step is a *labelled* transition,
+  one label per runtime routine, so the bytecode-binding layer below can tie every routine to the machine uniformly. This
+  layer populates the two labels that carry real proof. **Collect** runs the model's `collect` on the heap, with
+  `gcm_refines_collect` — it preserves the invariant (`gcm_wf`, now covering the arena too) and relocates every reachable
+  object faithfully, reusing the `collect_*` theorems. **Defrag** runs the new `arena_defrag` on the arena, with
+  `gcm_refines_defrag`; `arena_defrag` closes a genuine model sub-gap on the `ngc` side — it slides each live block down
+  by the running sum of the lower-addressed blocks' sizes, proved well-formed (`arena_defrag_wf`), content- and
+  count-preserving (`arena_defrag_content`), fragmentation-zero (`arena_defrag_frag_zero`, occupied words become exactly
+  `[0, arena_live)`) and allocation-unblocking (`arena_defrag_gap`) — the `ngc` analogs of the gc collector's
+  `defrag_frag_zero` / `defrag_then_alloc`. The simpler routines (alloc / free / reset / is-alive) are added as further
+  labels in the next layer, without reshaping the state or the step relation.
 - **The bytecode implements the GC machine.** A minimal block-level Hoare schema (`run_block`, built on the induction
   patterns already used in [isolationScript.sml](../../hol/isolationScript.sml)), one lemma per emitted loop — mark
-  scan / drain / root / overflow, sweep / coalesce, the defrag slide — chained to `gc_prog_implements_gcm`.
+  scan / drain / root / overflow, sweep / coalesce, the defrag slide — chained to `gc_prog_implements_gcm`. This layer
+  also adds the remaining machine labels (alloc / free / reset / is-alive) and discharges the one byte-level sub-gap the
+  abstract `arena_defrag` leaves open: the `ngc` relocation of the `w2`/`w3` arena links (a moved block's back-pointer and
+  generation words), serialised through [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)'s layout — the
+  `ngc` counterpart of the gc side's `collect_bridge_related`. It is owned by this refinement track, not another.
 - **Conservative vs precise marking.** Safety (marked ⊇ reachable) unconditionally; exact equality only under
   `no_false_pointer`.
 - **Compose, and tie to the byte bridge.** `emitted_gc_refines_model` and the `alloc` / `free` / `defrag` companions,
