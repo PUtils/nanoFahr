@@ -26,6 +26,7 @@ all: proofs tools lib test
 
 proofs:
 	cd hol && $(HOLMAKE) $(HOLJ)
+	cd hol/mem && $(HOLMAKE) $(HOLJ)
 	cd hol/ref && $(HOLMAKE) $(HOLJ)
 	cd hol/vm && $(HOLMAKE) $(HOLJ)
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)
@@ -101,6 +102,7 @@ certificates:
 test:
 	python3 tools/backends.py
 	python3 tools/trust.py check
+	python3 hol/mem/emit/golden_emit.py
 	CAKE="$(CAKE)" hol/vm/test/run.sh
 	web/test/run.sh --native
 

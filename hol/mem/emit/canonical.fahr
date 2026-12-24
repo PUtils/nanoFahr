@@ -1,0 +1,22 @@
+// Canonical memory configuration: one arena, exercising gc alloc, ngc alloc, free, defrag and reset.
+
+global { ngc arena a; }
+
+gc void make() {
+    panic i64[] * p = alloc<panic i64>(2) else { ret; };
+    if (p.len > 0) { p[0] = 1; }
+}
+
+ngc void use() {
+    panic i64[] * q = alloc<panic i64>(2, a) else { ret; };
+    if (q.len > 0) { q[0] = 1; }
+    free(q);
+    defrag(a);
+    a.reset();
+}
+
+ngc panic i64 main() {
+    make();
+    use();
+    ret 0;
+}
