@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
 """Golden-diff for the memory-model emitted-bytecode pin (hol/mem/memEmitScript.sml).
 
-Guards against drift between frc's emitted GC/alloc/free/defrag bytecode and the pinned HOL `canonical_prog`. Three
-checks, innermost first:
+Guards against drift between frc's emitted GC/alloc/free/defrag bytecode and the pinned HOL `canonical_prog`. There are
+two guards, deliberately separated so the build-time one is self-contained (no Fahr toolchain) and the heavy frc-rebuild
+one runs only at the pin-bump boundary:
 
-  1. transcription: re-run gen_emit.py on canonical.asm and assert its HOL output is byte-identical to the
-     `canonical_prog` Definition block embedded in ../memEmitScript.sml -- so the committed literal provably came from
-     the generator, never hand-edited.
-  2. encoding: assemble the generated stream with gen_emit's 8-byte encoder and assert it equals the code section of
-     canonical.nfb (nfas's own output) -- so the HOL asm1 encoding matches the real assembler, byte for byte.
-  3. frc drift (only when a Fahr checkout at the pinned commit and microFahr's mfc are available): rebuild frc at the
-     pin, re-emit canonical.asm from canonical.fahr, and assert it matches the committed canonical.asm. This is the
-     real drift guard; it is skipped with a notice when the toolchain is absent (checks 1-2 still run).
+BUILD-TIME GUARD (default; runs in `make test`, pure Python, no Fahr; fails the build on drift):
+  1. transcription: re-run gen_emit.py on the committed canonical.asm and assert its HOL output is byte-identical to the
+     `canonical_prog` Definition block embedded in ../memEmitScript.sml -- so the committed literal provably came from the
+     generator, never hand-edited.
+  2. encoding: assemble the generated stream with gen_emit's 8-byte encoder and assert it equals the COMMITTED golden
+     byte file -- the code section of canonical.nfb (nfas's own output at the pin, 10880 bytes) -- so the pinned HOL
+     `canonical_prog` cannot silently drift from the golden bytes, every build, without the assembler present.
 
-Pin commit is read from ./PIN. Bumping the pin => regenerate canonical.asm/.nfb + the HOL literal and re-prove.
+PERIODIC / PIN-BUMP GUARD (only with --frc-drift, or when FAHR_DIR+MFC are set; heavy -- rebuilds frc):
+  3. frc drift: rebuild frc at the pinned commit, re-emit canonical.asm from canonical.fahr, and assert it still matches
+     the committed canonical.asm. This is the real frc-drift guard. Rebuilding frc is too heavy for per-build CI, so it
+     is NOT part of the build-time guard; run it when bumping the pin or on a schedule.
 
-  golden_emit.py            run checks 1-2 (+3 if FAHR_DIR and mfc are present)
-  FAHR_DIR=/path/to/Fahr MFC=/path/to/mfc golden_emit.py    force check 3
+BUMPING THE PIN (reproducible from the committed canonical.fahr + gen_emit.py + golden byte file):
+  1. check out Fahr at the new SHA; `frc asm canonical.fahr > canonical.asm`; refresh canonical.nfb (nfas canonical.asm).
+  2. `gen_emit.py canonical.asm` and paste its block into memEmitScript.sml (update canonical_prog + entry PCs).
+  3. write the new SHA into ./PIN; re-prove (cd hol/mem && Holmake); run this script with --frc-drift to confirm.
+
+  golden_emit.py              build-time guard only (checks 1-2)
+  golden_emit.py --frc-drift  also run the frc-rebuild guard (needs FAHR_DIR and MFC)
+  FAHR_DIR=/path MFC=/path golden_emit.py   same as --frc-drift
 Exit 0 all pass, 1 on any mismatch, 2 on a setup problem.
 """
 import os
@@ -31,7 +40,7 @@ ASM = os.path.join(HERE, "canonical.asm")
 NFB = os.path.join(HERE, "canonical.nfb")
 FAHR_SRC = os.path.join(HERE, "canonical.fahr")
 SCRIPT = os.path.join(HERE, "..", "memEmitScript.sml")
-NFB_HEADER = 56   # NFAH header; code section is nfb[56:]
+NFB_HEADER = 56   # NFAH header; the golden code section is nfb[56:]
 
 
 def fail(msg):
@@ -51,7 +60,7 @@ def check_transcription():
     if embedded != generated:
         fail("memEmitScript.sml's canonical_prog block differs from gen_emit.py output "
              "(regenerate: gen_emit.py canonical.asm)")
-    print("  [1/3] transcription: HOL canonical_prog == gen_emit(canonical.asm)  (%d instrs)" % len(instrs))
+    print("  [build-time 1/2] transcription: HOL canonical_prog == gen_emit(canonical.asm)  (%d instrs)" % len(instrs))
     return instrs, labels
 
 
@@ -61,20 +70,19 @@ def check_encoding(instrs, labels):
     if mine != code:
         n = min(len(mine), len(code))
         off = next((i for i in range(0, n, 8) if mine[i:i + 8] != code[i:i + 8]), None)
-        fail("assembled bytes != nfas code section (len %d vs %d, first diff at instr %s)"
+        fail("assembled bytes != committed golden (nfas code section): len %d vs %d, first diff at instr %s"
              % (len(mine), len(code), off // 8 if off is not None else "end"))
-    print("  [2/3] encoding: assemble(canonical_prog) == nfas code section  (%d bytes)" % len(mine))
+    print("  [build-time 2/2] encoding: assemble(canonical_prog) == committed golden bytes  (%d bytes)" % len(mine))
 
 
 def check_frc_drift():
     fahr = os.environ.get("FAHR_DIR")
     mfc = os.environ.get("MFC")
     if not fahr or not mfc:
-        print("  [3/3] frc drift: SKIPPED (set FAHR_DIR and MFC to rebuild frc@%s and re-emit)" % PIN[:12])
-        return
+        fail("--frc-drift needs FAHR_DIR (a Fahr checkout at %s) and MFC (path to microFahr's mfc)" % PIN[:12])
     head = subprocess.run(["git", "-C", fahr, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     if head != PIN:
-        fail("FAHR_DIR is at %s, not the pin %s; check out the pin to run check 3" % (head[:12], PIN[:12]))
+        fail("FAHR_DIR is at %s, not the pin %s; check out the pin to run the frc-drift guard" % (head[:12], PIN[:12]))
     files = [l[:-len(".mfahr")] for l in open(os.path.join(fahr, "frc", "sources.txt")).read().split("\n")
              if l.endswith(".mfahr")]
     frc_bin = os.path.join(fahr, "build", "frc")
@@ -88,15 +96,19 @@ def check_frc_drift():
         return [ln for ln in text.splitlines() if not ln.lstrip().startswith(";")]
     if code_only(emitted) != code_only(open(ASM).read()):
         fail("frc@%s re-emitted canonical.fahr differs from committed canonical.asm -- frc has drifted; "
-             "regenerate the pin and re-prove" % PIN[:12])
-    print("  [3/3] frc drift: frc@%s re-emit == committed canonical.asm" % PIN[:12])
+             "bump the pin (see this script's header) and re-prove" % PIN[:12])
+    print("  [periodic] frc drift: frc@%s re-emit == committed canonical.asm" % PIN[:12])
 
 
 def main():
+    want_frc = "--frc-drift" in sys.argv[1:] or bool(os.environ.get("FAHR_DIR") and os.environ.get("MFC"))
     print("golden_emit: memory-model emitted pin, Fahr commit %s" % PIN)
     instrs, labels = check_transcription()
     check_encoding(instrs, labels)
-    check_frc_drift()
+    if want_frc:
+        check_frc_drift()
+    else:
+        print("  [periodic] frc drift: not run (build-time guard only; pass --frc-drift with FAHR_DIR+MFC at a pin bump)")
     print("golden_emit: OK")
 
 

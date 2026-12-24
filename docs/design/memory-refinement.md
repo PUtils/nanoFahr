@@ -62,9 +62,11 @@ decompiler is more than the result needs. Instead the refinement is layered, eac
   could not run. Each routine is named by its entry PC into `canonical_prog` (`alloc_entry`, `free_entry`, `dead_entry`,
   `reset_entry`, `defrag_entry`); the later layers reason over a routine as the sub-range `[entry, return)` in the
   program's own numbering. The program is assembled to bytes by `asm1`, and `fetch_canonical_prog` proves *fetching the
-  assembled bytes returns the pinned instruction at every index* — the assembler (nfas) is not trusted at this seam. A
-  golden check (`emit/golden_emit.py`) re-derives the stream from the compiler at the recorded commit and asserts
-  byte-for-byte equality, so the two cannot drift unnoticed.
+  assembled bytes returns the pinned instruction at every index* — the assembler (nfas) is not trusted at this seam. The
+  golden check (`emit/golden_emit.py`) has two parts: a build-time guard, run every `make test` with no compiler
+  toolchain, asserts `assemble(canonical_prog)` equals a committed golden byte file (the nfas code section at the pin),
+  so the literal and encoder cannot drift from the bytes; a periodic guard, run when the pin is bumped, rebuilds the
+  compiler at the recorded commit and re-emits, catching compiler drift.
 - **A GC abstract machine refines the model.** `gcm_refines_collect`, reusing the `collect_*` theorems; and the model
   gains the `arena_defrag` operation with its well-formedness, content and frag-zero lemmas — a genuine sub-gap in the
   model today.
