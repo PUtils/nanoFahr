@@ -13,12 +13,14 @@
  * obligation is that the rewrite preserves obliviousness and aligns with the proved lowering models;
  * that obligation is checkable against those models, it is not discharged here.
  *
- * STATUS: v0 skeleton. Fully handles REGION_BEGIN/END, INPUT_SECRET (demo form), SELECT and REVEAL
- * (the if-conv region). Generic ADD / BIN over secret-handle operands are wired. Not yet done, and
- * marked where they arise: MULCONST (needs the public-scalar value, not just a register), CONST
- * materialisation of a public operand feeding a secret op, and the compare-to-public-constant path
- * for the loop/index lowerings. Those depend on the concrete emit convention (how a public operand
- * or scalar is carried), to be pinned with the emitter.
+ * STATUS: v0. Handles REGION_BEGIN/END, INPUT_SECRET (demo form), SELECT, REVEAL, ADD and the
+ * generic BIN ops, over both secret handles and public operands: a non-secret operand of a secret
+ * op is CONST-materialised (its register value), MUL by exactly one public operand becomes MULCONST
+ * (raw scalar), and a compare (ltu/eq) runs at its operands' width to yield the Bool selector — so
+ * the if-conv, oblivious-loop and index lowerings are covered. The exact comment-cert token spelling
+ * is still the emitter's to finalise; a secret op with TWO public operands is rejected (the
+ * lowerings do not emit it). Decrypt-level checking of the lowered circuit awaits build/nfrun-fhe
+ * (the compiled runner + the FHE capability); here the output is checked to assemble under nfas.
  *
  * Input:  nanoFahr assembly with the comment-staged cert in the `#@` metadata channel (nfas
  *         ignores `#` and `;` comments). Range bounds are exclusive-upper (LO..HI, so 0..256 = u8):
@@ -141,14 +143,61 @@ static void emit_select(int dest, int cond, int then_r, int else_r) {
     is_handle[dest] = 1;
 }
 
-/* ADD(ct,ct) / generic BIN(ct,ct): handle_a in r1, handle_b in r2. */
-static void emit_binary(int op, int sub, int dest, int a, int b) {
-    int wc = width_code(width_bits[dest]);
-    printf("    ; -> host %s\n", op == OP_ADD ? "ADD" : "BIN");
-    emit_r1(op, wc, sub, a);
-    printf("      mov  r%d, r%d\n", ABI_B, b);
+/* CONST a public register's runtime value; the handle is LEFT IN r0 and threaded into the next
+ * op (nothing between here and that op's r1/r2 build touches r0). No capture into a named reg. */
+static void emit_const_to_r0(int pub_reg, int wc) {
+    printf("    ; -> host CONST (materialise public r%d)\n", pub_reg);
+    emit_r1(OP_CONST, wc, 0, -1);
+    printf("      mov  r%d, r%d\n", ABI_B, pub_reg);   /* r2 = the public plaintext value */
+    printf("      host %d\n", CAP_FHE);                 /* r0 = the CONST handle */
+}
+
+/* A two-input op (ADD, or BIN sub) at operation width wc. Each operand is a register; *_pub marks
+ * a public plaintext that must be CONST-materialised first (handles stay as handles). At most one
+ * operand may be public — the lowerings never put two public operands into one secret op. */
+static void emit_two_input(int op, int sub, int dest, int wc, int a, int a_pub, int b, int b_pub) {
+    if (a_pub && b_pub) die("two public operands into a secret op (unsupported)", "");
+    const char *name = op == OP_ADD ? "ADD" : "BIN";
+    if (a_pub) {
+        emit_const_to_r0(a, wc);                  /* handle_a -> r0 (must precede the op) */
+        printf("    ; -> host %s\n", name);
+        emit_r1(op, wc, sub, ABI_RET);            /* r1 uses r0 as the threaded handle_a */
+        printf("      mov  r%d, r%d\n", ABI_B, b);
+    } else if (b_pub) {
+        emit_const_to_r0(b, wc);                  /* handle_b -> r0 (must precede the op) */
+        printf("    ; -> host %s\n", name);
+        emit_r1(op, wc, sub, a);
+        printf("      mov  r%d, r%d\n", ABI_B, ABI_RET);   /* r2 = r0 (threaded CONST handle) */
+    } else {
+        printf("    ; -> host %s\n", name);
+        emit_r1(op, wc, sub, a);
+        printf("      mov  r%d, r%d\n", ABI_B, b);
+    }
     emit_call_capture(dest);
     is_handle[dest] = 1;
+}
+
+/* MUL with exactly one secret operand -> MULCONST(secret handle, scalar = the public reg value). */
+static void emit_mulconst(int dest, int wc, int secret_handle, int scalar_reg) {
+    printf("    ; -> host MULCONST\n");
+    emit_r1(OP_MULCONST, wc, 0, secret_handle);
+    printf("      mov  r%d, r%d\n", ABI_B, scalar_reg);
+    emit_call_capture(dest);
+    is_handle[dest] = 1;
+}
+
+/* add/sub/mul/and/or/xor/shl/shr/ltu/eq mnemonic -> BIN sub-selector, or -1. */
+static int bin_sub_of(const char *mnem) {
+    if (!strcmp(mnem, "sub")) return BIN_SUB;
+    if (!strcmp(mnem, "mul")) return BIN_MUL;
+    if (!strcmp(mnem, "and")) return BIN_AND;
+    if (!strcmp(mnem, "or"))  return BIN_OR;
+    if (!strcmp(mnem, "xor")) return BIN_XOR;
+    if (!strcmp(mnem, "shl")) return BIN_SHL;
+    if (!strcmp(mnem, "shr")) return BIN_SHR;
+    if (!strcmp(mnem, "ltu")) return BIN_LTU;
+    if (!strcmp(mnem, "eq"))  return BIN_EQ;
+    return -1;
 }
 
 /* REVEAL: handle in r1's handle_a field; plaintext returned into the result register. */
@@ -257,29 +306,35 @@ static int handle_region_op(char *line) {
         emit_select(d, c, t, e);
         return 1;
     }
-    /* add/sub/mul/and/or/xor/shl/shr with a secret destination */
+    /* add/sub/mul/and/or/xor/shl/shr/ltu/eq with a secret destination. A non-secret operand is a
+     * public plaintext: the cert's secret-set membership IS the discriminator (no explicit marker). */
     if (d >= 0 && is_secret[d] && nt == 3) {
         int a = reg_of(tok[1]), b = reg_of(tok[2]);
         if (a < 0 || b < 0) return 0;             /* not a reg-reg ALU op we rewrite */
-        int both_handles = is_handle[a] && is_handle[b];
-        if (!both_handles) {
-            /* A public operand must first become a CONST handle (or MULCONST by a public scalar).
-             * That needs the emit convention for carrying the public value — pin with the emitter. */
-            fprintf(stderr, "nfcrypt: TODO public-operand/CONST path for: %s", line);
-            die("unsupported secret op with a public operand (v0)", mnem);
+        int a_pub = !is_handle[a], b_pub = !is_handle[b];
+
+        /* MUL decides by secrecy: both secret -> BIN(mul) ct x ct; exactly one secret ->
+         * MULCONST(handle, scalar = the public operand's register value). */
+        if (strcmp(mnem, "mul") == 0) {
+            int wc = width_code(width_bits[d]);
+            if (!a_pub && !b_pub) { emit_two_input(OP_BIN, BIN_MUL, d, wc, a, 0, b, 0); return 1; }
+            if (a_pub != b_pub)   { emit_mulconst(d, wc, a_pub ? b : a, a_pub ? a : b); return 1; }
+            die("mul with two public operands (unsupported)", mnem);
         }
-        if (strcmp(mnem, "add") == 0) { emit_binary(OP_ADD, 0, d, a, b); return 1; }
-        int sub = -1;
-        if (strcmp(mnem, "sub") == 0) sub = BIN_SUB;
-        else if (strcmp(mnem, "mul") == 0) sub = BIN_MUL;
-        else if (strcmp(mnem, "and") == 0) sub = BIN_AND;
-        else if (strcmp(mnem, "or")  == 0) sub = BIN_OR;
-        else if (strcmp(mnem, "xor") == 0) sub = BIN_XOR;
-        else if (strcmp(mnem, "shl") == 0) sub = BIN_SHL;
-        else if (strcmp(mnem, "shr") == 0) sub = BIN_SHR;
-        else if (strcmp(mnem, "ltu") == 0) sub = BIN_LTU;
-        else if (strcmp(mnem, "eq")  == 0) sub = BIN_EQ;
-        if (sub >= 0) { emit_binary(OP_BIN, sub, d, a, b); return 1; }
+
+        int is_add = strcmp(mnem, "add") == 0;
+        int sub = is_add ? 0 : bin_sub_of(mnem);
+        if (!is_add && sub < 0) return 0;         /* not an op we rewrite */
+        int op = is_add ? OP_ADD : OP_BIN;
+
+        /* A compare runs at its operands' width (result is a Bool selector); everything else
+         * produces the destination's cert width. The handle operand carries the cert width. */
+        int is_cmp = (sub == BIN_LTU || sub == BIN_EQ);
+        int wref = a_pub ? b : a;
+        int wc = is_cmp ? width_code(width_bits[wref]) : width_code(width_bits[d]);
+
+        emit_two_input(op, sub, d, wc, a, a_pub, b, b_pub);
+        return 1;
     }
     return 0;
 }
