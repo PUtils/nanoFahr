@@ -98,14 +98,16 @@ void ffidone(unsigned char *c, long clen, unsigned char *a, long alen) {
 
 #ifdef NF_FHE
 /* The FHE word capability, CAP_FHE = 13 in the capability registry (docs/design/net.md): a
-   trusted, measured TFHE-rs binding (hol/fhe/host, a TRUST.md
-   boundary — NOT proved). It runs the real TFHE-rs FHE pipeline end-to-end over the proved fheHost
-   lowering — a PIPELINE property, distinct from the compile-time lowering proof. It does NOT
-   establish the anti-piracy guarantee that the secret key never reaches the untrusted machine: that
-   requires a deployment-faithful INPUT (key-holder-pre-encrypted constants) AND a key-holder-side
-   REVEAL (public evaluation keys only on the machine), both on the v1 roadmap, neither in this demo
-   form (which keeps the client key in memory for a single-machine encrypt/decrypt). Built only with
-   -DNF_FHE and linked against libnf_fhe_host.a; the default runner offers no word capability. */
+   trusted, measured TFHE-rs binding (hol/fhe/host, a TRUST.md boundary — NOT proved). It runs the
+   real TFHE-rs gate semantics over the proved fheHost lowering — a PIPELINE property, distinct from
+   the compile-time lowering proof. The binding is DEPLOYMENT-FAITHFUL: the runner holds only the
+   public ServerKey (loaded out-of-band) and has no ClientKey and no decrypt path; secrets ENTER
+   pre-encrypted, addressed by an input-slot index (key-holder ciphertexts loaded out-of-band); and
+   REVEAL serializes a result ciphertext to an export slot drained out-of-band, never decrypting
+   here. Decryption happens only at the separate key-holder, which in v1 is a clearly-marked
+   single-machine TEST stand-in (a productized key-holder tool is a roadmap follow-up); this ships
+   no key-management tool and demonstrates no distributed deployment. Built only with -DNF_FHE and
+   linked against libnf_fhe_host.a; the default runner offers no word capability. */
 #define NF_FHE_CAP 13
 extern uint64_t nf_fhe_host(uint64_t r1, uint64_t r2);
 #endif
