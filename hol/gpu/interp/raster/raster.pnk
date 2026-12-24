@@ -1,0 +1,36 @@
+// fgraster's Pancake side: fahrdraw's checker and FahrGPU's interpreter in one program, with the C entry points fgraster.c calls.
+// The Makefile puts fahrdraw's core/fd.pnk (its functions, without its main) and gpu.pnk, gpuops.pnk and gpuload.pnk after this.
+//
+// fgr_pk_check: fahrdraw's check on the block at c (c+0 the buffer's first cell, c+8 how many words, c+48 how many words the
+//   sources buffer has; out c+16 the answer, c+24 width, c+32 height, c+40 how many commands), as fd_check runs it.
+// fgr_pk_run: load, prep and dispatch on the control block at k, laid out as the interpreter's harness lays it out (k+200 the
+//   kernel's words, k+208 how many, k+216 the loader's block, k+224 its room, k+232 the arena, k+240 its size, k+248 the workgroup
+//   size, k+256 the number of workgroups; the buffer table and bounds at k+48 to k+88); out k+264: 1 if load took the kernel, 3
+//   if the dispatch ran, else 0.
+
+fun main() {
+  @fgrbase(0, 0, @base, 0);
+  return 0;
+}
+
+export fun fgr_pk_check(1 c) {
+  var 1 r = check(c);
+  st (c + 16), r;
+  return 0;
+}
+
+export fun fgr_pk_run(1 k) {
+  var L = lds 1 (k + 216);
+  var 1 r = load(L, lds 1 (k + 200), lds 1 (k + 208), lds 1 (k + 224));
+  var res = r;
+  if (r != 0) {
+    var 1 p = prep(k, L, lds 1 (k + 232), lds 1 (k + 240), lds 1 (k + 248), lds 1 (k + 256));
+    if (p != 0) {
+      res = 3;
+      var 1 z = dispatch(k);
+    }
+  }
+  st (k + 264), res;
+  return 0;
+}
+
