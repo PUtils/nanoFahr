@@ -93,12 +93,19 @@ decompiler is more than the result needs. Instead the refinement is layered, eac
   [memLoopScript.sml](../../hol/mem/memLoopScript.sml): `reaches_wf_loop` is a well-founded measure lemma over `reaches`
   (the invariant's iterations composed by `reaches_trans`), the back-edge is read off the pinned program like the return
   pcs (`routine_backedges`), and `reset_loop_reaches_return` validates the technique on the arena-reset routine's real
-  back-edge (`Jmp 158` at pc 164). On that schema, one lemma per emitted loop — mark scan / drain / root / overflow,
-  sweep / coalesce, the defrag slide — chains to `gc_prog_implements_gcm`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive)
-  and discharges the one byte-level sub-gap the abstract `arena_defrag` leaves open: the `ngc` relocation of the
-  `w2`/`w3` arena links (a moved block's back-pointer and generation words), serialised through
+  back-edge (`Jmp 158` at pc 164). [memDefragScript.sml](../../hol/mem/memDefragScript.sml) carries that out end to end
+  for the first real reclamation loop, the header-marking scan: it adds the reader the byte bridge leaves open for the
+  `w2` arena-link chain (`w2_chain`, its determinism `w2_chain_det`, its length `w2_clen`, and `w2_chain_write_frame` —
+  a `w0` mark write leaves every link word intact), decompiles the scan's body turn and its fall-through exit to machine
+  reaches-edges (`mark_step_reaches` / `mark_exit_reaches`), and composes them through the measure driver into
+  `mark_loop_terminates`: from any loop-head state over a well-formed, in-bounds chain the scan reaches its exit. On that
+  schema, one lemma per emitted loop — mark scan / drain / root / overflow, sweep / coalesce, the defrag slide — chains
+  to `gc_prog_implements_gcm`. Binding the defrag slide is also where the one byte-level gap the abstract
+  `arena_defrag` leaves open is discharged, in the same step rather than a separate later sub-stage: that routine is
+  exactly what relocates `ngc` blocks and forwards their `w2`/`w3` arena links (a moved block's back-pointer and
+  generation words) in the bytes, serialised through
   [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)'s layout — the `ngc` counterpart of the gc side's
-  `collect_bridge_related`, covered by this track rather than the collector's.
+  `collect_bridge_related`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive).
 - **Conservative vs precise marking.** Safety (marked ⊇ reachable) unconditionally; exact equality only under
   `no_false_pointer`.
 - **Compose, and tie to the byte bridge.** `emitted_gc_refines_model` and the `alloc` / `free` / `defrag` companions,
