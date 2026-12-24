@@ -24,12 +24,12 @@
  *
  * Input:  nanoFahr assembly with the comment-staged cert in the `#@` metadata channel (nfas
  *         ignores `#` and `;` comments). Range bounds are exclusive-upper (LO..HI, so 0..256 = u8):
- *           #@crypt region=N
+ *           #@crypt NAME              (the `crypt guard NAME` region identifier)
  *           #@secret rK LO..HI         (per-register range; width = ceil(log2(HI)) bits)
  *           ...ops...
  *           #@endcrypt result=rK
  *         The exact token spelling finalises with the emitter; we match the keyword cores
- *         (crypt/secret/endcrypt) on comment lines only, so the prefix can still move.
+ *         (crypt/secret/endcrypt) at a word boundary on comment lines only, so the prefix can move.
  * Output: nanoFahr assembly ready for nfas, secret ops rewritten to host calls.
  *
  * Usage:  nfcrypt [input.nfahr]   (stdin if no file) -> stdout.
@@ -73,7 +73,7 @@ enum { BIN_SUB = 0, BIN_MUL = 1, BIN_AND = 2, BIN_OR = 3, BIN_XOR = 4, BIN_SHL =
 
 /* ---- cert / region state -------------------------------------------------------------------- */
 static int in_region = 0;
-static int region_id = -1;
+static char region_name[64] = "";   /* the region's cert/tooling identifier (crypt guard NAME) */
 static int result_reg = -1;
 static int is_secret[16];     /* register is in the cert secret set */
 static int width_bits[16];    /* its range width in bits */
@@ -115,7 +115,10 @@ static void emit_call_capture(int dest_reg) {
 
 /* REGION_BEGIN / REGION_END: bookkeeping, no handle_a, r2 = 0, no capture. */
 static void emit_region(int op) {
-    printf("    ; -> host %s\n", op == OP_REGION_BEGIN ? "REGION_BEGIN" : "REGION_END");
+    if (op == OP_REGION_BEGIN)
+        printf("    ; -> host REGION_BEGIN (guard %s)\n", region_name[0] ? region_name : "?");
+    else
+        printf("    ; -> host REGION_END\n");
     emit_r1(op, 1, 0, -1);
     printf("      li   r%d, 0\n", ABI_B);
     emit_call_capture(-1);
@@ -224,10 +227,21 @@ static int reg_of(const char *t) {
 /* Lowercase, strip leading ws. */
 static char *lstrip(char *s) { while (*s == ' ' || *s == '\t') s++; return s; }
 
-/* The cert markers live in the `#@` metadata channel. We match the keyword CORES (so the exact
- * prefix spelling can still finalise with the emitter) but only on comment lines, so a keyword in
- * code is never mistaken for a marker. `endcrypt` is checked before `crypt` because "crypt" is a
- * substring of "endcrypt". */
+/* Find keyword kw in line only where it begins at a word boundary (start-of-line, or a preceding
+ * char that is not alphanumeric or '_'). So "crypt" matches "#@crypt"/"; crypt" but never the
+ * "crypt" inside "encrypt", "decrypt" or "endcrypt". */
+static const char *find_token(const char *line, const char *kw) {
+    for (const char *p = strstr(line, kw); p; p = strstr(p + 1, kw)) {
+        char prev = (p == line) ? ' ' : p[-1];
+        if (!isalnum((unsigned char)prev) && prev != '_') return p;
+    }
+    return NULL;
+}
+
+/* The cert markers live in the `#@` metadata channel. We match the keyword CORES at a word boundary
+ * (so the exact prefix spelling can still finalise with the emitter) but only on comment lines, so a
+ * keyword in code is never mistaken for a marker. A crypt region is keyed by a NAME (the `crypt
+ * guard NAME` identifier, grammar `crypt = "crypt" NAME block`), not a numeric id. */
 #define TOK_CRYPT    "crypt"
 #define TOK_SECRET   "secret"
 #define TOK_ENDCRYPT "endcrypt"
@@ -240,7 +254,7 @@ static int is_comment_line(const char *s) {
 static int handle_cert_marker(const char *line) {
     const char *p;
     if (!is_comment_line(line)) return 0;
-    if ((p = strstr(line, TOK_ENDCRYPT)) != NULL) {
+    if ((p = find_token(line, TOK_ENDCRYPT)) != NULL) {
         if (sscanf(p, TOK_ENDCRYPT " result=r%d", &result_reg) != 1) result_reg = -1;
         printf("%s", line);                 /* keep the marker as a comment for traceability */
         if (result_reg >= 0) emit_reveal(result_reg);
@@ -248,17 +262,17 @@ static int handle_cert_marker(const char *line) {
         in_region = 0;
         return 1;
     }
-    if ((p = strstr(line, TOK_CRYPT)) != NULL && strstr(p, "region") != NULL) {
+    if ((p = find_token(line, TOK_CRYPT)) != NULL) {
         in_region = 1; result_reg = -1; input_secret_count = 0;
         memset(is_secret, 0, sizeof is_secret);
         memset(width_bits, 0, sizeof width_bits);
         memset(is_handle, 0, sizeof is_handle);
-        if (sscanf(p, TOK_CRYPT " region=%d", &region_id) != 1) region_id = -1;
+        if (sscanf(p, TOK_CRYPT " %63s", region_name) != 1) region_name[0] = 0;
         printf("%s", line);
         emit_region(OP_REGION_BEGIN);
         return 1;
     }
-    if ((p = strstr(line, TOK_SECRET)) != NULL) {
+    if ((p = find_token(line, TOK_SECRET)) != NULL) {
         int rk, lo, hi;
         if (sscanf(p, TOK_SECRET " r%d %d..%d", &rk, &lo, &hi) == 3 && rk >= 0 && rk < 16) {
             int bits = 0; while ((1 << bits) < hi) bits++;   /* ceil(log2(hi)), hi exclusive */
