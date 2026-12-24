@@ -15,9 +15,12 @@ LIB="$HERE/target/release/libnf_fhe_host.a"
 NATIVE=$(cargo rustc --release --lib -- --print native-static-libs 2>&1 \
          | sed -n 's/.*native-static-libs: //p' | tail -1)
 
-echo "# building + running the decrypt-checked capability test ..."
-cc -O2 -std=c11 -o "$HERE/target/fhe_cap_test" "$HERE/fhe_cap_test.c" "$LIB" $NATIVE
-"$HERE/target/fhe_cap_test"
+# The faithful capability ingests key-holder ciphertexts and exports ciphertexts; it holds
+# no ClientKey, so inputs can no longer be driven from C. The decrypt-checked round-trip is
+# the Rust stand-in key-holder test (tests/faithful.rs), which keeps the ClientKey local and
+# verifies by offline decrypt.
+echo "# building + running the faithful decrypt-checked round-trip test ..."
+cargo test --release --test faithful -- --nocapture
 
 CS="$ROOT/hol/vm/compiled/nfrun_compiled.S"
 if [ -f "$CS" ]; then

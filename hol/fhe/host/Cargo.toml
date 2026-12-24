@@ -13,7 +13,9 @@ publish = false
 
 [lib]
 name = "nf_fhe_host"
-crate-type = ["staticlib"]
+# staticlib: the C-linked nfrun @host capability. rlib: so the faithful
+# round-trip test (tests/faithful.rs) can link and drive the FFI from Rust.
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 tfhe = { version = "1.8", features = ["integer", "shortint", "pbs-stats"] }

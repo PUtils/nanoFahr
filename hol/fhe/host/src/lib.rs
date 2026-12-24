@@ -1,44 +1,50 @@
-//! Trusted, measured FHE host capability for nfrun.
+//! Trusted, measured FHE host capability for nfrun — DEPLOYMENT-FAITHFUL form.
 //!
-//! TRUST.md BOUNDARY — nothing here is proved. This runs the real TFHE-rs FHE pipeline
-//! end-to-end: the runtime binding of the proved `fheHost` lowering, executing the
-//! lowered circuit's gate semantics over real ciphertexts. That is a PIPELINE property,
-//! distinct from the compile-time lowering proof.
+//! TRUST.md BOUNDARY — nothing here is proved. This is the runtime binding of the proved
+//! `fheHost` lowering, executing the lowered circuit's gate semantics over real TFHE-rs
+//! ciphertexts. That is a PIPELINE property, distinct from the compile-time lowering proof.
 //!
-//! It does NOT establish the anti-piracy guarantee that the secret key never reaches the
-//! untrusted machine. That guarantee requires BOTH a deployment-faithful INPUT (secret
-//! constants pre-encrypted by the key-holder, never a plaintext immediate on the machine)
-//! AND a key-holder-side REVEAL (only the public evaluation keys on the machine). Both are
-//! on the v1 roadmap; NEITHER is in this demo form, which keeps the client key in memory so
-//! one machine can encrypt a secret constant (INPUT_SECRET) and decrypt a result (REVEAL).
-//! The demo form establishes the pipeline, not secrecy — keep the two strictly distinct.
+//! Faithful runtime code path (what this delivers, vs the earlier demo form):
+//!   (a) The runtime holds ONLY the public ServerKey (loaded via `nf_fhe_load_server_key`). There
+//!       is NO ClientKey here and NO decrypt path — `reveal`/`decrypt` do not exist in this file.
+//!   (b) Secrets ENTER pre-encrypted: `INPUT_SECRET` takes a slot index into a table of ciphertexts
+//!       the key-holder produced and loaded via `nf_fhe_load_input`; no plaintext secret and no
+//!       encryption happen here. Public constants still use keyless trivial encryption (CONST).
+//!   (c) Secrets LEAVE as ciphertext: `REVEAL` serializes the result ciphertext into an export slot
+//!       (drained out-of-band by `nf_fhe_take_output`); it never decrypts.
+//!   (d) Decryption is performed ONLY by the separate key-holder side, which alone holds the
+//!       ClientKey. In v1 that side is a clearly-marked single-machine TEST stand-in (see the
+//!       faithful test); a productized key-holder tool is a roadmap follow-up. This file does not
+//!       demonstrate a distributed deployment and ships no key-management tool.
 //!
-//! ABI (see side-notes pr-b-host-fhe-capability-abi.md, frc §10 sign-off): the `@host`
-//! word capability 13, one call = one op. nfrt.c passes (r1, r2); the returned word is
-//! a handle (index into a host-side ciphertext table) or, for REVEAL, a plaintext.
-//!   r1: bits 56-63 opcode | 48-55 out-width code | 40-47 binop/table | 0-31 handle a
-//!   r2: second handle / immediate; for SELECT = (then_handle<<32) | else_handle
+//! ABI (frc §10/§11 sign-off): the `@host` word capability 13 (op 64, h_word), one call = one op.
+//! nfrt.c passes (r1, r2); the returned word is a handle, or for REVEAL an EXPORT-SLOT index. The
+//! ServerKey / input ciphertexts / output ciphertexts move out-of-band through the load/take FFI
+//! below (host-world setup/teardown, outside `run`, touching no machine memory) — so nfrt.c and the
+//! in-band opcode set are unchanged and no proof is reopened.
+//!   r1: bits 56-63 opcode | 48-55 width code | 40-47 binop/table | 0-31 handle a (or INPUT slot)
+//!   r2: second handle / input-slot index; for SELECT = (then_handle<<32) | else_handle
 //! width codes: 1=u8 2=u16 4=u32 8=u64.
 //!
 //! Faults and limits:
-//! - A call that cannot be served returns ERR (u64::MAX) and sets a last-call fault flag read
-//!   out of band via `nf_fhe_fault`. This is needed because REVEAL returns a plaintext that may
-//!   itself be u64::MAX, so ERR alone cannot be told from a real all-ones result; a caller
-//!   disambiguates a REVEAL by reading `nf_fhe_fault` after it.
-//! - Width casts are WIDEN-ONLY: narrowing a wider ciphertext to a smaller width faults rather
-//!   than truncating, so comparing/operating on an out-of-range value at a too-small width ERRs
-//!   instead of silently truncating.
-//! - `OP_PBS` with sub != 0 is the deferred base-4 digit path and returns the same ERR as a
-//!   malformed call.
-//! - STATE (handles + keys) is thread-local: the capability is single-threaded — a call from
-//!   another thread sees freshly generated keys and an empty handle table.
+//! - A call that cannot be served returns ERR (u64::MAX) and sets a last-call fault flag read out
+//!   of band via `nf_fhe_fault`. (REVEAL now returns an export-slot index, a small integer, never a
+//!   plaintext, so the historical u64::MAX-vs-plaintext ambiguity is gone; the flag still reports a
+//!   bad handle / unserved call.)
+//! - Width casts are WIDEN-ONLY: narrowing a wider ciphertext faults rather than truncating.
+//! - `OP_PBS` with sub != 0 is the deferred base-4 digit path and returns the same ERR.
+//! - STATE (handles, inputs, outputs) and the tfhe thread-local ServerKey are thread-local: the
+//!   capability is single-threaded — a call from another thread sees an empty, keyless state.
 
 use std::cell::RefCell;
 use tfhe::prelude::*;
+use tfhe::safe_serialization::{safe_deserialize, safe_serialize};
 use tfhe::{
-    generate_keys, set_server_key, ClientKey, ConfigBuilder, FheBool, FheUint16, FheUint32,
-    FheUint64, FheUint8,
+    set_server_key, FheBool, FheUint16, FheUint32, FheUint64, FheUint8, ServerKey,
 };
+
+/// Upper bound on a single (de)serialized object, for tfhe's safe serialization.
+const SER_LIMIT: u64 = 1 << 30;
 
 #[derive(Clone)]
 enum Ct {
@@ -50,8 +56,10 @@ enum Ct {
 }
 
 struct State {
-    cks: ClientKey,
-    handles: Vec<Ct>,
+    server_key_set: bool,
+    inputs: Vec<Ct>,   // key-holder ciphertexts, loaded out-of-band, addressed by INPUT_SECRET slot
+    handles: Vec<Ct>,  // the running region's ciphertext table
+    outputs: Vec<Vec<u8>>, // serialized REVEAL exports, drained by nf_fhe_take_output
     last_fault: bool,
 }
 
@@ -59,9 +67,8 @@ thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
 }
 
-/// Returned to the VM when a call cannot be served (bad opcode, handle, width, or a
-/// Bool/arith type clash). frc's lowering never emits these; the VM may treat it as a
-/// host fault.
+/// Returned to the VM when a call cannot be served (bad opcode, handle, width, slot, a Bool/arith
+/// type clash, or no ServerKey loaded). frc's lowering never emits these.
 const ERR: u64 = u64::MAX;
 
 // opcodes
@@ -79,12 +86,11 @@ const OP_REGION_END: u64 = 9;
 fn ensure_init() {
     STATE.with(|s| {
         if s.borrow().is_none() {
-            let config = ConfigBuilder::default().build();
-            let (cks, sks) = generate_keys(config);
-            set_server_key(sks);
             *s.borrow_mut() = Some(State {
-                cks,
+                server_key_set: false,
+                inputs: Vec::new(),
                 handles: Vec::new(),
+                outputs: Vec::new(),
                 last_fault: false,
             });
         }
@@ -92,8 +98,6 @@ fn ensure_init() {
 }
 
 // ---- width casts: WIDEN-ONLY (the cert-bound widening the lowered circuit carries) ----
-// Narrowing a wider ciphertext to a smaller target returns None (-> ERR): a silent cast_into
-// truncation would change the computed value, so it faults instead.
 fn as_u8(c: &Ct) -> Option<FheUint8> {
     match c {
         Ct::U8(v) => Some(v.clone()),
@@ -190,68 +194,137 @@ fn select(cond: &Ct, t: &Ct, e: &Ct, w: u64) -> Option<Ct> {
     })
 }
 
-fn enc_const(trivial: bool, v: u64, w: u64, cks: &ClientKey) -> Option<Ct> {
-    Some(if trivial {
-        match w {
-            1 => Ct::U8(FheUint8::try_encrypt_trivial(v as u8).ok()?),
-            2 => Ct::U16(FheUint16::try_encrypt_trivial(v as u16).ok()?),
-            4 => Ct::U32(FheUint32::try_encrypt_trivial(v as u32).ok()?),
-            8 => Ct::U64(FheUint64::try_encrypt_trivial(v).ok()?),
-            _ => return None,
-        }
-    } else {
-        match w {
-            1 => Ct::U8(FheUint8::encrypt(v as u8, cks)),
-            2 => Ct::U16(FheUint16::encrypt(v as u16, cks)),
-            4 => Ct::U32(FheUint32::encrypt(v as u32, cks)),
-            8 => Ct::U64(FheUint64::encrypt(v, cks)),
-            _ => return None,
-        }
+/// Public constant: keyless trivial encryption (no secret, no ClientKey). Needs the ServerKey
+/// context to be set, which it is once `nf_fhe_load_server_key` has run.
+fn const_trivial(v: u64, w: u64) -> Option<Ct> {
+    Some(match w {
+        1 => Ct::U8(FheUint8::try_encrypt_trivial(v as u8).ok()?),
+        2 => Ct::U16(FheUint16::try_encrypt_trivial(v as u16).ok()?),
+        4 => Ct::U32(FheUint32::try_encrypt_trivial(v as u32).ok()?),
+        8 => Ct::U64(FheUint64::try_encrypt_trivial(v).ok()?),
+        _ => return None,
     })
 }
 
-fn reveal(c: &Ct, cks: &ClientKey) -> u64 {
-    match c {
-        Ct::U8(v) => {
-            let d: u8 = v.decrypt(cks);
-            d as u64
-        }
-        Ct::U16(v) => {
-            let d: u16 = v.decrypt(cks);
-            d as u64
-        }
-        Ct::U32(v) => {
-            let d: u32 = v.decrypt(cks);
-            d as u64
-        }
-        Ct::U64(v) => v.decrypt(cks),
-        Ct::Bool(v) => {
-            let d: bool = v.decrypt(cks);
-            d as u64
-        }
-    }
+/// Deserialize a key-holder input ciphertext of the given width.
+fn deser_input(width: u64, bytes: &[u8]) -> Option<Ct> {
+    Some(match width {
+        1 => Ct::U8(safe_deserialize(bytes, SER_LIMIT).ok()?),
+        2 => Ct::U16(safe_deserialize(bytes, SER_LIMIT).ok()?),
+        4 => Ct::U32(safe_deserialize(bytes, SER_LIMIT).ok()?),
+        8 => Ct::U64(safe_deserialize(bytes, SER_LIMIT).ok()?),
+        _ => return None,
+    })
 }
 
-/// Start/clear a region's ciphertext table.
+/// Serialize a result ciphertext for export to the key-holder (REVEAL).
+fn ser_output(c: &Ct) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let r = match c {
+        Ct::U8(v) => safe_serialize(v, &mut out, SER_LIMIT),
+        Ct::U16(v) => safe_serialize(v, &mut out, SER_LIMIT),
+        Ct::U32(v) => safe_serialize(v, &mut out, SER_LIMIT),
+        Ct::U64(v) => safe_serialize(v, &mut out, SER_LIMIT),
+        Ct::Bool(v) => safe_serialize(v, &mut out, SER_LIMIT),
+    };
+    r.ok().map(|_| out)
+}
+
+/// Make a fresh, keyless region state.
 #[no_mangle]
 pub extern "C" fn nf_fhe_init() -> u64 {
     ensure_init();
     nf_fhe_reset()
 }
 
+/// Clear the running region (handles + exports); keep the loaded ServerKey and input table.
 #[no_mangle]
 pub extern "C" fn nf_fhe_reset() -> u64 {
     STATE.with(|s| {
         if let Some(st) = s.borrow_mut().as_mut() {
             st.handles.clear();
+            st.outputs.clear();
             st.last_fault = false;
         }
     });
     0
 }
 
-/// Out-of-band fault status of the most recent `nf_fhe_host` call: 1 if that call could not be
-/// served, else 0. A caller uses this to tell a faulting REVEAL from a real u64::MAX plaintext.
+/// Out-of-band: load the public ServerKey the key-holder produced, set it for this thread. The
+/// ClientKey is NOT accepted here and has no FFI entry — the runtime never holds a decryption key.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn nf_fhe_load_server_key(ptr: *const u8, len: usize) -> u64 {
+    ensure_init();
+    if ptr.is_null() {
+        return ERR;
+    }
+    let bytes = std::slice::from_raw_parts(ptr, len);
+    let sk: ServerKey = match safe_deserialize(bytes, SER_LIMIT) {
+        Ok(k) => k,
+        Err(_) => return ERR,
+    };
+    set_server_key(sk);
+    STATE.with(|s| {
+        if let Some(st) = s.borrow_mut().as_mut() {
+            st.server_key_set = true;
+        }
+    });
+    0
+}
+
+/// Out-of-band: load one key-holder input ciphertext of the given width code; returns its slot
+/// index (the value INPUT_SECRET's r2 carries), or ERR.
+///
+/// # Safety
+/// `ptr` must point to `len` readable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn nf_fhe_load_input(width: u64, ptr: *const u8, len: usize) -> u64 {
+    ensure_init();
+    if ptr.is_null() {
+        return ERR;
+    }
+    let bytes = std::slice::from_raw_parts(ptr, len);
+    match deser_input(width, bytes) {
+        Some(ct) => STATE.with(|s| {
+            let mut b = s.borrow_mut();
+            let st = b.as_mut().unwrap();
+            st.inputs.push(ct);
+            (st.inputs.len() - 1) as u64
+        }),
+        None => ERR,
+    }
+}
+
+/// Out-of-band: copy an exported (REVEAL'd) ciphertext for the key-holder into the caller's buffer.
+/// Returns the export's byte length (always, on a valid slot — compare it to `cap` to tell whether
+/// the whole ciphertext was copied), or ERR for a bad slot. Copies min(len, cap) bytes.
+///
+/// # Safety
+/// `out` must point to `cap` writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn nf_fhe_take_output(slot: u64, out: *mut u8, cap: usize) -> u64 {
+    STATE.with(|s| {
+        let b = s.borrow();
+        let st = match b.as_ref() {
+            Some(st) => st,
+            None => return ERR,
+        };
+        let bytes = match st.outputs.get(slot as usize) {
+            Some(v) => v,
+            None => return ERR,
+        };
+        if !out.is_null() {
+            let n = bytes.len().min(cap);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), out, n);
+        }
+        bytes.len() as u64
+    })
+}
+
+/// Out-of-band fault status of the most recent `nf_fhe_host` call: 1 if it could not be served.
 #[no_mangle]
 pub extern "C" fn nf_fhe_fault() -> u64 {
     STATE.with(|s| match s.borrow().as_ref() {
@@ -260,7 +333,7 @@ pub extern "C" fn nf_fhe_fault() -> u64 {
     })
 }
 
-/// One lowered-circuit gate. Returns a handle, a revealed plaintext, or ERR.
+/// One lowered-circuit gate. Returns a handle, an export-slot index (REVEAL), or ERR.
 #[no_mangle]
 pub extern "C" fn nf_fhe_host(r1: u64, r2: u64) -> u64 {
     ensure_init();
@@ -277,21 +350,28 @@ pub extern "C" fn nf_fhe_host(r1: u64, r2: u64) -> u64 {
         };
         let h = |i: u64, st: &State| -> Option<Ct> { st.handles.get(i as usize).cloned() };
 
-        // REVEAL returns a plaintext, not a handle.
+        // REVEAL: serialize the ciphertext out to an export slot; NO decrypt.
         if op == OP_REVEAL {
             return match h(a1, st) {
-                Some(c) => {
-                    st.last_fault = false;
-                    reveal(&c, &st.cks)
-                }
+                Some(c) => match ser_output(&c) {
+                    Some(bytes) => {
+                        st.last_fault = false;
+                        st.outputs.push(bytes);
+                        (st.outputs.len() - 1) as u64
+                    }
+                    None => {
+                        st.last_fault = true;
+                        ERR
+                    }
+                },
                 None => {
                     st.last_fault = true;
                     ERR
                 }
             };
         }
-        // Clear the table only when a region starts; REGION_END leaves handles in place (so a
-        // REVEAL may follow it), and they are cleared at the next REGION_BEGIN.
+        // Clear the handle table only when a region starts; REGION_END leaves handles in place (so
+        // a REVEAL may follow it); they are cleared at the next REGION_BEGIN.
         if op == OP_REGION_BEGIN {
             st.last_fault = false;
             st.handles.clear();
@@ -303,8 +383,9 @@ pub extern "C" fn nf_fhe_host(r1: u64, r2: u64) -> u64 {
         }
 
         let produced: Option<Ct> = match op {
-            OP_CONST => enc_const(true, r2, w, &st.cks),
-            OP_INPUT_SECRET => enc_const(false, r2, w, &st.cks),
+            OP_CONST => const_trivial(r2, w),
+            // Faithful INPUT_SECRET: r2 = slot into the key-holder input table (no encryption here).
+            OP_INPUT_SECRET => st.inputs.get(r2 as usize).cloned(),
             OP_ADD => {
                 let (a, b) = (h(a1, st), h(r2, st));
                 match (a, b) {
@@ -321,9 +402,6 @@ pub extern "C" fn nf_fhe_host(r1: u64, r2: u64) -> u64 {
                 }
             }
             OP_PBS => {
-                // v1 FheUintN path: only the carry-clean/identity table (sub==0) is a
-                // no-op (high-level ciphertexts stay clean). Other tables belong to the
-                // deferred base-4 digit path.
                 if sub == 0 {
                     h(a1, st)
                 } else {
