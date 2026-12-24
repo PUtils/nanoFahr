@@ -4,8 +4,18 @@ version = "0.0.0"
 edition = "2021"
 publish = false
 
-# Measurement-only prototype: nothing here is proved and nothing ships from it.
-# It times the TFHE-rs operations the lowered NTL emits, on this machine's CPU.
+# Two faces, both TFHE-rs on this machine's CPU, neither proved:
+#   - the bin (src/main.rs): measurement — times the operations the lowered NTL emits.
+#   - the staticlib (src/lib.rs): the nfrun @host FHE word-capability (TRUST.md boundary),
+#     linked into build/nfrun-fhe. It runs the proved fheHost lowering over real
+#     ciphertexts. "runs with real FHE" is distinct from the compile-time lowering proof,
+#     and from "secret key never on the untrusted machine" (a deployment property).
+
+[lib]
+name = "nf_fhe_host"
+# staticlib: the C-linked nfrun @host capability. rlib: so the faithful
+# round-trip test (tests/faithful.rs) can link and drive the FFI from Rust.
+crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 tfhe = { version = "1.8", features = ["integer", "shortint", "pbs-stats"] }
