@@ -8,7 +8,9 @@ proved code on Plan 9 would take.
 
 On 9front-11952, for both amd64 and arm64, `nfrun` ends each of the four benchmarks in the same state as the native build of the same
 C on macOS: halt value, pc, every register, and a hash of all of memory, after the same number of steps as the proved VM. The VM also
-gives the same final state on all 20,571 conformance vectors that `web/test/run.sh` checks against the HOL4 reference.
+gives the same final state on the conformance vectors, `sel` included, that `web/test/run.sh` checks against the HOL4 reference; with
+`NFHOL_REF` set, `plan9/test/run.py` checks the native build against that reference too. [design/c-vm-conformance.md](design/c-vm-conformance.md)
+says what is tested and what is proved for this runner, which is not the proved CakeML one.
 
 ## Native Plan 9 C, not APE
 

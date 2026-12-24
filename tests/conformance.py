@@ -413,6 +413,17 @@ def sel_vectors(count=1000, loops=100, seed=SEL_SEED):
     return sel_directed() + [sel_random(rng) for _ in range(count)] + [sel_loop(rng) for _ in range(loops)]
 
 
+def oracle_knows_sel(ref_bin):
+    """Whether the reference at ref_bin executes sel (opcode 40) rather than rejecting it as an unknown opcode. A reference built
+    before sel existed traps on opcode 40, which turns the sel batch into a wall of spurious differences; callers abort with a clear
+    message instead of reporting the implementation as wrong. Self-calibrating, so it needs no hard-coded status codes: a bare halt
+    fixes the reference's normal-halt status, and a program whose only real work is one sel must end the same way."""
+    halt = run_bin(ref_bin, to_line((16, 10, 0, ins(1, 0))) + "\n").stdout.split()
+    probe = li(1, 1) + li(2, 5) + li(3, 6) + sel(4, 1, 2, 3) + ins(1, 4)
+    got = run_bin(ref_bin, to_line((16, 20, 0, probe)) + "\n").stdout.split()
+    return bool(halt) and bool(got) and got[0] == halt[0]
+
+
 def modules_of(vec):
     """A vector has the f64 module unless it says otherwise."""
     return vec[4] if len(vec) > 4 else F64_MODULE

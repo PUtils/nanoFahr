@@ -9,7 +9,7 @@
 #   make certificates   the proofs of hol/ and of Pancake's semantics written out and checked again, by CakeML's proved reader:
 #                   certificates/certify.sh, which says what it needs (a day, once)
 #   make test       that backends.txt agrees with the roadmap, that TRUST.md is generated and every theorem it cites is proved (no HOL
-#                   needed), then hol/vm/test/run.sh
+#                   needed), then hol/vm/test/run.sh, then the native C VM of web/ against the reference (web/test/run.sh --native)
 #   make web        build/web/nfweb.wasm, the VM for a web page: the C VM in web/, not proved, tested by make web-test (web/README.md)
 
 HOLMAKE ?= Holmake
@@ -102,6 +102,7 @@ test:
 	python3 tools/backends.py
 	python3 tools/trust.py check
 	CAKE="$(CAKE)" hol/vm/test/run.sh
+	web/test/run.sh --native
 
 clean:
 	rm -rf $(BUILD)

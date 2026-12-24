@@ -11,7 +11,10 @@ with cc, the references. It boots the image with its console on the serial line 
 sources over QEMU's user network from a web server this script runs on 127.0.0.1, runs mk, and then:
 
   - each benchmark through $O.out --stats, whose first line must equal what web/test/files.c prints for the same file;
-  - the conformance vectors of hol/vm/test/compare.py through $O.vectors, whose output must equal web/test/vectors.c's.
+  - the conformance vectors of hol/vm/test/compare.py, sel included, through $O.vectors, whose output must equal web/test/vectors.c's.
+
+The native build is this test's oracle; web/test/run.sh checks it against the HOL4 reference. Set NFHOL_REF (as hol/vm/test/run.sh
+writes it) and this script confirms the two agree on the vectors here too, so the chain Plan 9 == native == reference is checked at once.
 
 The outputs come back by HTTP POST to the same server. amd64 runs under TCG on any host that is not x86-64, which takes hours for the
 benchmarks; arm64 runs under HVF or KVM on an Arm64 host. docs/plan9.md has the results.
@@ -59,12 +62,22 @@ def references(work):
         # nfrun's limits: no limit on the code, 64 MiB of memory, 64 KiB of I/O, 16 capabilities, none allowed, the f64 module.
         line = f"{FUEL} {2**64 - 1} {64 << 20} {64 << 10} 16 1 {'00' * 16} {data.hex()}\n"
         files[p] = subprocess.run([f"{work}/files"], input=line, capture_output=True, text=True, check=True).stdout.strip()
-    # The vectors compare.py runs, less those with more memory than its test buffer, as it leaves them out.
+    # The vectors compare.py runs, sel included, less those with more memory than its test buffer, as it leaves them out.
     dirs, rand, loops = conformance.generate(3000, 300, 20261102)
-    kept = [v for v in dirs + rand + loops if v[0] <= 4 << 20]
+    kept = [v for v in dirs + rand + loops + conformance.sel_vectors() if v[0] <= 4 << 20]
     text = "\n".join(conformance.to_line(v) for v in kept) + "\n"
     open(f"{work}/vectors.txt", "w").write(text)
     want = subprocess.run([f"{work}/vectors"], input=text, capture_output=True, text=True, check=True).stdout
+    # The native build is this test's oracle, and it is itself checked against the HOL4 reference by web/test/run.sh. When NFHOL_REF
+    # points at that reference, confirm the two agree here too, so the chain Plan 9 == native == reference is checked in one run.
+    ref = os.environ.get("NFHOL_REF")
+    if ref and os.access(ref, os.X_OK):
+        if not conformance.oracle_knows_sel(ref):
+            sys.exit(f"the reference {ref} rejects opcode 40, so it predates sel; rebuild it (hol/vm/test/run.sh)")
+        refout = subprocess.run([ref], input=text, capture_output=True, text=True, check=True).stdout
+        if refout != want:
+            sys.exit(f"the native build disagrees with the HOL4 reference {ref} on the vectors; rebuild both from the same source")
+        print(f"the native build agrees with the HOL4 reference on all {len(kept)} vectors")
     return files, want, len(kept)
 
 
