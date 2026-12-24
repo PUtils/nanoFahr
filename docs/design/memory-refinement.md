@@ -100,11 +100,12 @@ decompiler is more than the result needs. Instead the refinement is layered, eac
   reaches-edges (`mark_step_reaches` / `mark_exit_reaches`), and composes them through the measure driver into
   `mark_loop_terminates`: from any loop-head state over a well-formed, in-bounds chain the scan reaches its exit. On that
   schema, one lemma per emitted loop — mark scan / drain / root / overflow, sweep / coalesce, the defrag slide — chains
-  to `gc_prog_implements_gcm`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive)
-  and discharges the one byte-level sub-gap the abstract `arena_defrag` leaves open: the `ngc` relocation of the
-  `w2`/`w3` arena links (a moved block's back-pointer and generation words), serialised through
+  to `gc_prog_implements_gcm`. Binding the defrag slide is also where the one byte-level gap the abstract
+  `arena_defrag` leaves open is discharged, in the same step rather than a separate later sub-stage: that routine is
+  exactly what relocates `ngc` blocks and forwards their `w2`/`w3` arena links (a moved block's back-pointer and
+  generation words) in the bytes, serialised through
   [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)'s layout — the `ngc` counterpart of the gc side's
-  `collect_bridge_related`, covered by this track rather than the collector's.
+  `collect_bridge_related`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive).
 - **Conservative vs precise marking.** Safety (marked ⊇ reachable) unconditionally; exact equality only under
   `no_false_pointer`.
 - **Compose, and tie to the byte bridge.** `emitted_gc_refines_model` and the `alloc` / `free` / `defrag` companions,
