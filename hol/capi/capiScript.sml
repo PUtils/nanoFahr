@@ -123,7 +123,7 @@ QED
 
    nf_pk_sys_run(ks, n, sp, len) runs vm_sys_run over a SYSTEM of n VM instances,
    not a single control block, so it rests on a second, separately-stated
-   hypothesis cake_sys_enter_ok (the owner's Option B: two explicit hypotheses).
+   hypothesis cake_sys_enter_ok; the system entry needs its own, so two in all.
    Its state representation is machine-level, mirroring the Pancake sys_rep but on
    the a64 memory (mem_dword), since sys_rep is over panSem word_lab memory. *)
 
@@ -253,9 +253,9 @@ Proof
 QED
 
 (* ---- Gate: these from-C theorems carry only the on-load DISK_THM tag ----
-   No cheat, no oracle, no axiom beyond cake_enter_ok, which is an explicit
-   hypothesis above (so it does not appear as a tag). Identical filter to the
-   compile/keystone gates. *)
+   No cheat, no oracle, no axiom; cake_enter_ok and cake_sys_enter_ok are explicit
+   hypotheses on the theorems, not tags. Identical filter to the compile/keystone
+   gates. *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
               val bad = List.filter (fn t => t <> "DISK_THM") oracles
