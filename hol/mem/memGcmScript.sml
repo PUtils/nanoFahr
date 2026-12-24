@@ -13,7 +13,7 @@
    its roots landing on objects, AND the arena well-formed), and the one new gc fact collect_roots_ok (the rewritten roots
    still land on objects), which the machine needs to collect again.
 
-   PART B -- arena_defrag, the ngc arena's compaction, added to the model (the genuine model sub-gap the charter names).
+   PART B -- arena_defrag, the ngc arena's compaction, added to the model (a genuine model sub-gap in the model today).
    It packs the live blocks to the bottom of the node in address order, so the free space coalesces into one trailing
    block. arena_defrag_wf (the packed arena is well-formed), arena_defrag_content (sizes and block count are preserved and
    each live block forwards to a live block of equal size), and arena_defrag_frag_zero (the arena's fragmentation is zero)
@@ -438,8 +438,9 @@ val _ = List.app (fn (n, th) =>
           [("collect_roots_ok", collect_roots_ok),
            ("gcm_step_Collect_wf", gcm_step_Collect_wf), ("gcm_refines_collect", gcm_refines_collect),
            ("gcm_step_Defrag_wf", gcm_step_Defrag_wf), ("gcm_refines_defrag", gcm_refines_defrag),
-           ("arange_count", arange_count), ("CARD_arange", CARD_arange),
+           ("arange_count", arange_count), ("FINITE_arange", FINITE_arange), ("CARD_arange", CARD_arange),
            ("card_bigunion_sigma", card_bigunion_sigma), ("arena_live_le_acap", arena_live_le_acap),
+           ("FINITE_before", FINITE_before), ("FINITE_new_dom", FINITE_new_dom),
            ("new_base_plus", new_base_plus), ("new_base_size_le_live", new_base_size_le_live),
            ("new_base_mono", new_base_mono), ("new_base_inj", new_base_inj),
            ("defrag_FDOM", defrag_FDOM), ("defrag_apply", defrag_apply), ("defrag_disjoint", defrag_disjoint),
