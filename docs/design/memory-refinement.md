@@ -89,8 +89,12 @@ decompiler is more than the result needs. Instead the refinement is layered, eac
   `step_*` lemma per emitted instruction form reducing a single `step` to an explicit next state, with each routine's
   return pcs read off the pinned program (`routine_rets`, the `Jr 15` positions) under a no-back-edge certificate
   (`routine_loopfree`); `is_alive_null_returns` runs the loop-free is-alive routine end-to-end against the machine as the
-  first such decompilation. On that schema, one lemma per emitted loop — mark scan / drain / root / overflow, sweep /
-  coalesce, the defrag slide — chains to `gc_prog_implements_gcm`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive)
+  first such decompilation. A routine with a back-edge needs a termination argument, supplied by
+  [memLoopScript.sml](../../hol/mem/memLoopScript.sml): `reaches_wf_loop` is a well-founded measure lemma over `reaches`
+  (the invariant's iterations composed by `reaches_trans`), the back-edge is read off the pinned program like the return
+  pcs (`routine_backedges`), and `reset_loop_reaches_return` validates the technique on the arena-reset routine's real
+  back-edge (`Jmp 158` at pc 164). On that schema, one lemma per emitted loop — mark scan / drain / root / overflow,
+  sweep / coalesce, the defrag slide — chains to `gc_prog_implements_gcm`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive)
   and discharges the one byte-level sub-gap the abstract `arena_defrag` leaves open: the `ngc` relocation of the
   `w2`/`w3` arena links (a moved block's back-pointer and generation words), serialised through
   [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)'s layout — the `ngc` counterpart of the gc side's
