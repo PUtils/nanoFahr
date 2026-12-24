@@ -327,10 +327,14 @@ static int handle_region_op(char *line) {
         if (!is_add && sub < 0) return 0;         /* not an op we rewrite */
         int op = is_add ? OP_ADD : OP_BIN;
 
-        /* A compare runs at its operands' width (result is a Bool selector); everything else
-         * produces the destination's cert width. The handle operand carries the cert width. */
+        /* A compare (ltu/eq) runs at its operands' shared width and yields a Bool selector; every
+         * other op produces the destination's cert width. Invariant: compare width =
+         * max(width(secret), width(public)). The emitter guarantees a compare's operands have equal
+         * cert width (same type => same range), so the secret operand's width is it and CONST of the
+         * public is a no-op widen. A public operand wider than the secret must widen UP to its own
+         * width — never truncate the public down to the secret's, which can flip the compare. */
         int is_cmp = (sub == BIN_LTU || sub == BIN_EQ);
-        int wref = a_pub ? b : a;
+        int wref = a_pub ? b : a;   /* the handle (secret) operand carries the cert width */
         int wc = is_cmp ? width_code(width_bits[wref]) : width_code(width_bits[d]);
 
         emit_two_input(op, sub, d, wc, a, a_pub, b, b_pub);
