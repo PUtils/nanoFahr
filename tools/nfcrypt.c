@@ -54,17 +54,20 @@ enum { BIN_SUB = 0, BIN_MUL = 1, BIN_AND = 2, BIN_OR = 3, BIN_XOR = 4, BIN_SHL =
  * (low 32 bits); r2 carries handleB / an immediate; SELECT packs r2 = (thenH<<32) | elseH and keeps
  * the cond handle in r1's handleA field. `wc` is the output-width CODE: 1=u8, 2=u16, 4=u32, 8=u64. */
 
-/* ---- provisional scratch-register convention (TO CONFIRM with the emitter) ------------------
- * The expansion uses r0 (answer), r1/r2 (ABI inputs) and two scratch registers for building the
- * 64-bit control word (li is 32-bit, shifts take a register amount). This v0 fixes the scratch set
- * at r14/r15 and so ASSUMES the oblivious lowering keeps r0,r1,r2,r14,r15 free inside a crypt region
- * (secret handles and live public values only in r3..r13). The strawman region satisfies this. The
- * real reservation is a semantic question for the emitter; this constant is where it gets pinned. */
-#define SC1 14
-#define SC2 15
-#define ABI_A 1
-#define ABI_B 2
-#define ABI_RET 0
+/* ---- reserved-register convention (pinned in the spec, grounded in the proved lowerings) ----
+ * The oblivious lowering reserves {r0, r1, r2, r12} — never live across a secret op inside a crypt
+ * region — and keeps every live value (secret handles + live public) in r3..r10 and r13. r11 is
+ * hardwired 0, r14 the stack pointer, r15 the return address: all sacrosanct, never touched here
+ * (an earlier draft wrongly used r14/r15 as scratch, which would have destroyed the frame).
+ * The expansion uses r0 (@host answer), r1/r2 (@host inputs) and ONE scratch, r12, to build the
+ * 64-bit control word: `li` is 32-bit and shifts take a register amount, so r1 is built with
+ * li+shl+or, borrowing r2 as the transient shift-amount register before r2 gets its final value.
+ * A CONST materialised from a public operand is threaded through r0 into the next op, so no
+ * persistent handle temp is needed for the one-public-operand shapes the lowerings emit. */
+#define SC      12   /* the one scratch register */
+#define ABI_A   1    /* @host input r1 */
+#define ABI_B   2    /* @host input r2 (also the transient shift-amount register) */
+#define ABI_RET 0    /* @host answer r0 */
 
 /* ---- cert / region state -------------------------------------------------------------------- */
 static int in_region = 0;
@@ -92,13 +95,14 @@ static void die(const char *msg, const char *detail) {
 /* Emit the instructions that build r1 = (op<<56)|(wc<<48)|(sub<<40) | (handle_a reg, or none). */
 static void emit_r1(int op, int wc, int sub, int handle_a_reg) {
     long fixed = ((long)op << 16) | ((long)wc << 8) | (long)sub;   /* 24-bit, fits a 32-bit li */
-    printf("      li   r%d, %ld\n", SC1, fixed);
-    printf("      li   r%d, 40\n", SC2);
-    printf("      shl  r%d, r%d, r%d\n", SC1, SC1, SC2);            /* r_SC1 = fixed << 40 */
+    printf("      li   r%d, %ld\n", SC, fixed);
+    printf("      li   r%d, 40\n", ABI_B);                          /* r2: transient shift amount */
+    printf("      shl  r%d, r%d, r%d\n", SC, SC, ABI_B);            /* r_SC = fixed << 40 */
     if (handle_a_reg >= 0)
-        printf("      or   r%d, r%d, r%d\n", ABI_A, SC1, handle_a_reg);
+        printf("      or   r%d, r%d, r%d\n", ABI_A, SC, handle_a_reg);
     else
-        printf("      mov  r%d, r%d\n", ABI_A, SC1);
+        printf("      mov  r%d, r%d\n", ABI_A, SC);
+    /* every caller sets r2 to its final value after this, overwriting the transient shift amount */
 }
 
 static void emit_call_capture(int dest_reg) {
@@ -130,9 +134,9 @@ static void emit_select(int dest, int cond, int then_r, int else_r) {
     int wc = width_code(width_bits[dest]);
     printf("    ; -> host SELECT\n");
     emit_r1(OP_SELECT, wc, 0, cond);
-    printf("      li   r%d, 32\n", SC2);
-    printf("      shl  r%d, r%d, r%d\n", SC1, then_r, SC2);          /* then << 32 */
-    printf("      or   r%d, r%d, r%d\n", ABI_B, SC1, else_r);        /* r2 = (then<<32)|else */
+    printf("      li   r%d, 32\n", SC);
+    printf("      shl  r%d, r%d, r%d\n", SC, then_r, SC);            /* SC = then << 32 (amount then result) */
+    printf("      or   r%d, r%d, r%d\n", ABI_B, SC, else_r);         /* r2 = (then<<32)|else */
     emit_call_capture(dest);
     is_handle[dest] = 1;
 }
