@@ -27,14 +27,15 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
       version: see [the plan](design/hol4-rewrite.md). Decided 2026-11-06, for licensing and so MicroFahr's proof targets the real machine.
       Done 2026-11-18: the runner's machine code is proved, and the Rocq and C version is the tag `rocq-c-final`.
 - [ ] A theorem for calling the VM from C. The two heap facts `nfrun_compiled_correct` assumed are proved (2026-11-21).
-      Plan: [calling the VM from C](design/hol4-call-from-c.md) — the from-C re-entry gap becomes one explicit `cake_enter_ok`
-      hypothesis, modelled on `vm_call_ok`, carried per entry; discharging it is later research.
+      Plan: [calling the VM from C](design/hol4-call-from-c.md) — the from-C re-entry gap becomes two explicit hypotheses,
+      `cake_enter_ok` (a single VM, modelled on `vm_call_ok`) and `cake_sys_enter_ok` (the instance system), carried per entry;
+      discharging them is later research.
   - [x] compile `api.pnk` in the logic (`api_pan_to_word`, `api_from_word_0`, carrying `api_bytes` and `api_syms`)
-  - [ ] state `cake_enter_ok`, modelled on `vm_call_ok`
-  - [ ] four per-entry from-C theorems, chaining `cake_enter_ok` to each entry's proved Pancake theorem
+  - [ ] state `cake_enter_ok` (single VM, modelled on `vm_call_ok`) and `cake_sys_enter_ok` (the instance system)
+  - [ ] four per-entry from-C theorems, chaining the matching re-entry hypothesis to each entry's proved Pancake theorem
   - [ ] compose across a call sequence (the run from `main` establishes `cml_inv`, each entry preserves it)
   - [ ] `cake_enter_ok ⇒ vm_call_ok`, retiring the native translator's call-out assumption
-  - [ ] shrink the TRUST.md surface to the explicit `cake_enter_ok` statement
+  - [ ] shrink the TRUST.md surface to the explicit `cake_enter_ok` and `cake_sys_enter_ok` statements
   - [ ] ship the proved bytes: build `libnfvm.a` from the in-logic `api_compiled.S`, with its export trampolines, rather than the unverified `cake` output
 - [x] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
       have an oracle again. Done 2026-11-18: `run.sh` tests against it, with the recorded answers as a cross-check
