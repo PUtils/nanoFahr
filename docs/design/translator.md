@@ -141,6 +141,16 @@ Two ways to make each one safe:
   the unoptimised NTL. Only the checker is proved. This is how larger optimisations, solver-driven ones included, can come in
   later without a proof each.
 
+The observational-equivalence base is proved in [`ntlOptScript.sml`](../../hol/tr/ntlOptScript.sml). `nrun_cong` reduces any pass to
+one step: block maps that step alike from every state run alike for every fuel. `peep_run` is a proved-once pass that replaces a
+block's straight-line register operations (`NLi`, `NMov`, `NExt`, `NAlu`, `NSel`) by any sequence leaving the same register file, with
+`prun` as that register effect and `peep_block` as the per-block side condition; fuel, bounds checks, zero checks, traps, loads,
+stores, host calls and every exit are untouched. So a register superoptimiser ([`superoptScript.sml`](../../hol/opt/superoptScript.sml))
+can feed the translator with no further proof. The higher-payoff passes above (one charge per block, loop fuel, redundant bounds
+checks) change where a run stops when the fuel runs out or an access faults, so they are not observational equivalences on their own;
+they are realised with a fallback at the backend, and their soundness reduces to `nrun_cong` together with a fuel-coverage side
+condition.
+
 ## Backends
 
 **Backend A: NTL to Pancake.** First, because it is the cheapest to prove, and it is portable. CakeML's compiler theorem then takes
