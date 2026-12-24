@@ -54,11 +54,17 @@ honest boundary below; it is never silently assumed.
 A one-shot bytecode-to-`collect` proof is not attempted: there is no Hoare tooling over nanoFahr bytecode, and a full
 decompiler is more than the result needs. Instead the refinement is layered, each layer a theorem against the one below.
 
-- **Pin the emitted bytecode in the logic.** `memEmitScript.sml`: `gc_instrs`, `defrag_instrs`, `alloc_instrs`,
-  `free_instrs` are the exact instruction sequences the compiler emits for one canonical configuration (a fixed
-  `alloc_at`, a single arena), assembled to bytes, with fetch/decode lemmas so that *bytes decode to those instructions*
-  is itself a theorem — the assembler is not trusted at this seam. A golden check pins `gc_instrs` to the compiler's
-  live output so the two cannot drift unnoticed.
+- **Pin the emitted bytecode in the logic.** [memEmitScript.sml](../../hol/mem/memEmitScript.sml): `canonical_prog` is
+  the exact instruction stream the compiler emits for one canonical configuration (a fixed `alloc_at`, a single arena).
+  The compiler and assembler resolve every jump to a *whole-program* instruction index, and the emitted runtime routines
+  share helpers and branch across one another (the collector runs inline in `alloc`); so the pin is the **whole emitted
+  program**, not four standalone routine lists — a re-based per-routine list would sever those cross-routine jumps and
+  could not run. Each routine is named by its entry PC into `canonical_prog` (`alloc_entry`, `free_entry`, `dead_entry`,
+  `reset_entry`, `defrag_entry`); the later layers reason over a routine as the sub-range `[entry, return)` in the
+  program's own numbering. The program is assembled to bytes by `asm1`, and `fetch_canonical_prog` proves *fetching the
+  assembled bytes returns the pinned instruction at every index* — the assembler (nfas) is not trusted at this seam. A
+  golden check (`emit/golden_emit.py`) re-derives the stream from the compiler at the recorded commit and asserts
+  byte-for-byte equality, so the two cannot drift unnoticed.
 - **A GC abstract machine refines the model.** `gcm_refines_collect`, reusing the `collect_*` theorems; and the model
   gains the `arena_defrag` operation with its well-formedness, content and frag-zero lemmas — a genuine sub-gap in the
   model today.
