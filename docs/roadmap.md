@@ -29,7 +29,7 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [ ] A theorem for calling the VM from C. The two heap facts `nfrun_compiled_correct` assumed are proved (2026-11-21).
       Plan: [calling the VM from C](design/hol4-call-from-c.md) — the from-C re-entry gap becomes one explicit `cake_enter_ok`
       hypothesis, modelled on `vm_call_ok`, carried per entry; discharging it is later research.
-  - [ ] compile `api.pnk` in the logic (`api_bytes`, `api_compile`, `api_main_reports_base`)
+  - [x] compile `api.pnk` in the logic (`api_pan_to_word`, `api_from_word_0`, carrying `api_bytes` and `api_syms`)
   - [ ] state `cake_enter_ok`, modelled on `vm_call_ok`
   - [ ] four per-entry from-C theorems, chaining `cake_enter_ok` to each entry's proved Pancake theorem
   - [ ] compose across a call sequence (the run from `main` establishes `cml_inv`, each entry preserves it)
