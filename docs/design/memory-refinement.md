@@ -79,13 +79,18 @@ decompiler is more than the result needs. Instead the refinement is layered, eac
   `[0, arena_live)`) and allocation-unblocking (`arena_defrag_gap`) — the `ngc` analogs of the gc collector's
   `defrag_frag_zero` / `defrag_then_alloc`. The simpler routines (alloc / free / reset / is-alive) are added as further
   labels in the next layer, without reshaping the state or the step relation.
-- **The bytecode implements the GC machine.** A minimal block-level Hoare schema (`run_block`, built on the induction
-  patterns already used in [isolationScript.sml](../../hol/isolationScript.sml)), one lemma per emitted loop — mark
-  scan / drain / root / overflow, sweep / coalesce, the defrag slide — chained to `gc_prog_implements_gcm`. This layer
-  also adds the remaining machine labels (alloc / free / reset / is-alive) and discharges the one byte-level sub-gap the
-  abstract `arena_defrag` leaves open: the `ngc` relocation of the `w2`/`w3` arena links (a moved block's back-pointer and
-  generation words), serialised through [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)'s layout — the
-  `ngc` counterpart of the gc side's `collect_bridge_related`. It is owned by this refinement track, not another.
+- **The bytecode implements the GC machine.** The block-level Hoare schema is in
+  [memRunScript.sml](../../hol/mem/memRunScript.sml), built on the step-counted `run` and the induction patterns already
+  used in [isolationScript.sml](../../hol/isolationScript.sml): `reaches` composes a run over one routine's entry→return
+  PC range with the next (`reaches_trans`), `htriple` is the block triple with sequential composition (`htriple_seq`) and
+  the rule of consequence (`htriple_conseq`), and `run_frame` confines a routine's memory writes to its node.
+  `gc_entries_in_code` pins each routine's entry PC inside `canonical_prog`, so a routine proof may start its run there.
+  On that schema, one lemma per emitted loop — mark scan / drain / root / overflow, sweep / coalesce, the defrag slide —
+  chains to `gc_prog_implements_gcm`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive)
+  and discharges the one byte-level sub-gap the abstract `arena_defrag` leaves open: the `ngc` relocation of the
+  `w2`/`w3` arena links (a moved block's back-pointer and generation words), serialised through
+  [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)'s layout — the `ngc` counterpart of the gc side's
+  `collect_bridge_related`, covered by this track rather than the collector's.
 - **Conservative vs precise marking.** Safety (marked ⊇ reachable) unconditionally; exact equality only under
   `no_false_pointer`.
 - **Compose, and tie to the byte bridge.** `emitted_gc_refines_model` and the `alloc` / `free` / `defrag` companions,
