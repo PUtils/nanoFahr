@@ -14,8 +14,10 @@ more than one run: after `main` returns, C calls the exported symbols
 repeatedly, on control blocks that `nf_vm.c` lays out in the program's memory.
 CakeML v3479 proves its compiler correct for a program run from `main` and has no
 theorem for an exported function re-entered from C across the emitted
-`cake_enter`/`cake_return` trampoline. That is the one gap the TRUST.md C-API
-bullet records in prose; this note names it precisely and states the v1 target.
+`cake_enter`/`cake_return` trampoline. That is gap (A) below; a second gap (B) is
+that the shipped library is not yet built from the proved bytes. Both are what the
+TRUST.md C-API bullet records in prose; this note names them precisely and states
+the v1 target.
 
 ## v1 target: an explicit hypothesis, not a discharge
 
@@ -56,14 +58,36 @@ memory invariant `Inv`. Too abstract and the hypothesis reduces nothing; too
 concrete and it couples to v3479 backend internals and goes brittle. The concrete
 frame + single `Inv` is the intended middle.
 
+### Shipping the proved bytes (gap B)
+
+Gap (A) is `cake_enter_ok`, the trampoline's behaviour, discharged only by the
+research in milestone 7. There is a second, narrower gap, and it is v1 work, not
+research. The in-logic compile emits the export **bodies** (`api_bytes`) and their
+positions (`api_syms`) but not the `cake_enter`/`cake_return` trampolines:
+`panCompileLib` passes `cv_exp = 0`. And the shipped embeddable library
+(`make lib` → `libnfvm.a`) is assembled from `nf_vm_pk.S`, produced by the
+standalone `cake` binary (`cake --pancake --target=arm8`) on the concatenated
+sources, not from `api_compiled.S` at all. So a C caller enters bytes the standalone
+compiler produced, and `cake_enter_ok` has no referent in the in-logic artifact
+until the trampoline is emitted there. (The `nfrun` runner has no such gap —
+`make` → `nfrun` links the in-logic, proved `nfrun_compiled.S`.)
+
+Closing (B) is v1-required: emit the exports in the logic (`cv_exp` real, added so
+that `nfrunCompile` is unchanged) and build `libnfvm.a` from `api_compiled.S`. Only
+when both the from-C theorem (milestones 1–6) and (B) land are the proved bytes the
+shipped bytes, modulo exactly the one `cake_enter_ok` hypothesis (A).
+
 ## Milestones
 
 1. Compile `api.pnk` in the logic, reusing the `nfrunCompile` pipeline
-   (`panCompileLib` / `arm8Backend`): `api_bytes`, `api_compile`, and
-   `api_main_reports_base`. This gives an in-logic object to attach the from-C
-   theorems to. Heavier than the runner (full `vm`/`float`/`fast`/`sys` plus the
-   four export functions); see the memory and time notes in
-   `docs/design/hol4-compiled-code.md`.
+   (`panCompileLib` / `arm8Backend`): the theorems `api_pan_to_word` and
+   `api_from_word_0`, the latter carrying `api_bytes` (the code) and `api_syms`
+   (the export symbol table — name, position, length) as constants. This gives an
+   in-logic object to attach the from-C theorems to and the export positions to
+   ground them at. A foot-of-file `Tag.dest_tag` guard holds these theorems to
+   `DISK_THM` alone, the same bar as every checked proof. Heavier than the runner
+   (full `vm`/`float`/`fast`/`sys` plus the four export functions); see the memory
+   and time notes in `docs/design/hol4-compiled-code.md`.
 2. State `cake_enter_ok`, modelled on `vm_call_ok`.
 3. Four per-entry from-C theorems, each chaining `cake_enter_ok` to the entry's
    proved Pancake theorem. Mechanical once 2 is in place.
@@ -74,6 +98,11 @@ frame + single `Inv` is the intended middle.
    assumption against the same predicate.
 6. Replace the TRUST.md C-API prose with the explicit `cake_enter_ok` statement;
    regenerate `TRUST.md` from `TRUST.in.md`.
+6b. **Ship the proved bytes (gap B, v1-required).** Emit the export trampolines in
+   the logic (`cv_exp` real, added so `nfrunCompile` is unchanged) and build
+   `libnfvm.a` from the in-logic `api_compiled.S` rather than the standalone
+   `cake`-binary `nf_vm_pk.S`. Its own PR, parallel to the theorem work; until it
+   lands the proved `api_bytes` are not the shipped C-callable bytes.
 7. **Research, not v1.** Discharge `cake_enter_ok`: the metatheory of CakeML
    exported functions against the C ABI (a verified model of the emitted
    `cake_enter`/`cake_return` trampoline, and an export calling-convention theorem
@@ -82,8 +111,9 @@ frame + single `Inv` is the intended middle.
 
 ## Done, for v1
 
-Milestones 1–6: an in-logic compile of `api.pnk`, a precise `cake_enter_ok`, four
-conditional from-C theorems, the init/preserve composition, unification with
-`vm_call_ok`, and a TRUST.md that shows the statement in place of a paragraph. The
-trusted surface is reduced and auditable; `cake_enter_ok` stays assumed and
-flagged, and milestone 7 remains open.
+Milestones 1–6 and 6b: an in-logic compile of `api.pnk`, a precise `cake_enter_ok`,
+four conditional from-C theorems, the init/preserve composition, unification with
+`vm_call_ok`, a TRUST.md that shows the statement in place of a paragraph, and a
+shipped library built from the proved bytes. The trusted surface is reduced and
+auditable; gap (A) `cake_enter_ok` stays assumed and flagged, and milestone 7
+(discharging it) remains open.
