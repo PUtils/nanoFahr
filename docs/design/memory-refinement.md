@@ -1,0 +1,87 @@
+<h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The memory model, end to end</h1>
+
+Status: charter, 2026-12-24. This page sets out how the proved memory model in [memory-model.md](memory-model.md) is
+bound to the code the compiler actually emits, so that "garbage collection is proved" comes to mean *the emitted
+collector*, not only the algorithm. It states the top theorem, the one assumption it leans on, and the layered route
+that reaches it — and, in the manner of [TRUST.md](../../TRUST.md), it says plainly what each layer establishes and what
+it leaves outside the logic.
+
+## What is already proved, and the gap
+
+[memory-model.md](memory-model.md) proves, in `hol/mem/`, an abstract mark-compact collector and its arena:
+
+- `collect_sound`, `collect_heap_ok`, `collect_related` — a collection keeps every reachable object, with its fields and
+  header value-identical, and preserves well-formedness ([memCompactScript.sml](../../hol/mem/memCompactScript.sml)).
+- `defrag_frag_zero` — compaction coalesces free space to a single block ([memCompactScript.sml](../../hol/mem/memCompactScript.sml)).
+- The **byte bridge** — `heap_repr`, `write_heap` and the capstone `collect_bridge_related` — carries that result down to
+  the machine's flat `mem : num -> word8`, through the machine's own `load_le`/`mem_write` and nanoFahr's shipped object
+  layout ([memBridgeScript.sml](../../hol/mem/memBridgeScript.sml), [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)).
+
+The gap this page closes: those theorems are about an *algorithm written in the logic*. The compiler emits a concrete
+instruction sequence for collection, allocation and defrag. Nothing yet says that emitted sequence does what the
+algorithm does. Until it does, a reader must trust that the hand-written bytecode matches the proved model.
+
+## The top theorem
+
+> **`emitted_gc_refines_model`.** For the one pinned canonical heap configuration, run the compiler's emitted collector
+> bytecode `gc_prog` on the machine (`run`, [machineScript.sml](../../hol/machineScript.sml)) from any state whose memory
+> holds the byte-bridge image of a well-formed abstract heap `heap` with roots `roots` — i.e. `heap_repr` holds at the gc
+> node. Then the run halts and the resulting memory holds the byte-bridge image of `collect roots heap`.
+
+So the emitted code inherits the model's guarantees — `collect_sound` (no reachable object lost), `collect_heap_ok`
+(well-formedness kept) and, for the defrag companion, `defrag_frag_zero` (free space coalesced) — as facts about the
+*bytes that run*, not only about the algorithm. Three companions state the same for the emitted `alloc`, `free` and
+`defrag` sequences.
+
+The seam that makes this tractable: the machine's `Load W64` / `Store W64` are defined by exactly the `load_le` /
+`mem_write` the byte bridge is built on ([machineScript.sml](../../hol/machineScript.sml), `exec_def`). Emitted code and
+proof already speak one language about memory. The theorem is stated over `run`, so it holds of every backend and of the
+prepared interpreter without re-proof; the emitted routine uses only core instructions, and a guard lemma records that.
+
+## The one assumption: `no_false_pointer`
+
+The compiler marks live objects by scanning each object's words against its type's `pointer_words` map (the precise
+per-type map, [memory-model.md](memory-model.md) §Q4). `no_false_pointer` says that scan flags as a pointer only words
+that are genuine references: no non-pointer word is ever misread as a pointer.
+
+Marking is proved **safe without this assumption**: the marked set is always a *superset* of the reachable set, so no
+live object is ever collected — this is the result shipped for v1. Only the *exactness* of marking (marked = reachable,
+hence no floating garbage retained) needs `no_false_pointer`. The assumption is stated where it is used and listed in the
+honest boundary below; it is never silently assumed.
+
+## The layered route
+
+A one-shot bytecode-to-`collect` proof is not attempted: there is no Hoare tooling over nanoFahr bytecode, and a full
+decompiler is more than the result needs. Instead the refinement is layered, each layer a theorem against the one below.
+
+- **Pin the emitted bytecode in the logic.** `memEmitScript.sml`: `gc_instrs`, `defrag_instrs`, `alloc_instrs`,
+  `free_instrs` are the exact instruction sequences the compiler emits for one canonical configuration (a fixed
+  `alloc_at`, a single arena), assembled to bytes, with fetch/decode lemmas so that *bytes decode to those instructions*
+  is itself a theorem — the assembler is not trusted at this seam. A golden check pins `gc_instrs` to the compiler's
+  live output so the two cannot drift unnoticed.
+- **A GC abstract machine refines the model.** `gcm_refines_collect`, reusing the `collect_*` theorems; and the model
+  gains the `arena_defrag` operation with its well-formedness, content and frag-zero lemmas — a genuine sub-gap in the
+  model today.
+- **The bytecode implements the GC machine.** A minimal block-level Hoare schema (`run_block`, built on the induction
+  patterns already used in [isolationScript.sml](../../hol/isolationScript.sml)), one lemma per emitted loop — mark
+  scan / drain / root / overflow, sweep / coalesce, the defrag slide — chained to `gc_prog_implements_gcm`.
+- **Conservative vs precise marking.** Safety (marked ⊇ reachable) unconditionally; exact equality only under
+  `no_false_pointer`.
+- **Compose, and tie to the byte bridge.** `emitted_gc_refines_model` and the `alloc` / `free` / `defrag` companions,
+  each with the oracle-and-axiom-free audit every `hol/mem/` script carries.
+
+## What this will and will not establish
+
+Stated honestly, as the model's own boundary is:
+
+- For **one pinned configuration**, the emitted collector and its `alloc` / `free` / `defrag` companions refine the proved
+  model. Other configurations are covered by re-running the golden check and the per-config lemmas, not by a single
+  parametric theorem.
+- Marking is **safe unconditionally**; its **exactness** holds only under `no_false_pointer`, a stated assumption, not a
+  theorem.
+- The link from the compiler's live output to the pinned snippet is held by a **golden check, not a proof**: if the
+  compiler's emission changes, the check fails and the snippet must be re-pinned and the lemmas re-run.
+- Everything below the machine is unchanged: HOL4, and the honest limits already recorded in [TRUST.md](../../TRUST.md).
+
+When the composed theorem and its companions are proved and oracle-clean, a row is added to [TRUST.md](../../TRUST.md) and
+to [hol/mem/README.md](../../hol/mem/README.md), with the "not established" points above carried over verbatim.
