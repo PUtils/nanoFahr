@@ -85,8 +85,12 @@ decompiler is more than the result needs. Instead the refinement is layered, eac
   PC range with the next (`reaches_trans`), `htriple` is the block triple with sequential composition (`htriple_seq`) and
   the rule of consequence (`htriple_conseq`), and `run_frame` confines a routine's memory writes to its node.
   `gc_entries_in_code` pins each routine's entry PC inside `canonical_prog`, so a routine proof may start its run there.
-  On that schema, one lemma per emitted loop — mark scan / drain / root / overflow, sweep / coalesce, the defrag slide —
-  chains to `gc_prog_implements_gcm`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive)
+  The per-instruction atoms that decompile a routine are in [memExecScript.sml](../../hol/mem/memExecScript.sml): one
+  `step_*` lemma per emitted instruction form reducing a single `step` to an explicit next state, with each routine's
+  return pcs read off the pinned program (`routine_rets`, the `Jr 15` positions) under a no-back-edge certificate
+  (`routine_loopfree`); `is_alive_null_returns` runs the loop-free is-alive routine end-to-end against the machine as the
+  first such decompilation. On that schema, one lemma per emitted loop — mark scan / drain / root / overflow, sweep /
+  coalesce, the defrag slide — chains to `gc_prog_implements_gcm`. This layer also adds the remaining machine labels (alloc / free / reset / is-alive)
   and discharges the one byte-level sub-gap the abstract `arena_defrag` leaves open: the `ngc` relocation of the
   `w2`/`w3` arena links (a moved block's back-pointer and generation words), serialised through
   [memNgcBridgeScript.sml](../../hol/mem/memNgcBridgeScript.sml)'s layout — the `ngc` counterpart of the gc side's
