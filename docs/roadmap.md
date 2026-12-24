@@ -31,11 +31,11 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
       `cake_enter_ok` (a single VM, modelled on `vm_call_ok`) and `cake_sys_enter_ok` (the instance system), carried per entry;
       discharging them is later research.
   - [x] compile `api.pnk` in the logic (`api_pan_to_word`, `api_from_word_0`, carrying `api_bytes` and `api_syms`)
-  - [ ] state `cake_enter_ok` (single VM, modelled on `vm_call_ok`) and `cake_sys_enter_ok` (the instance system)
-  - [ ] four per-entry from-C theorems, chaining the matching re-entry hypothesis to each entry's proved Pancake theorem
-  - [ ] compose across a call sequence (the run from `main` establishes `cml_inv`, each entry preserves it)
-  - [ ] `cake_enter_ok ⇒ vm_call_ok`, retiring the native translator's call-out assumption
-  - [ ] shrink the TRUST.md surface to the explicit `cake_enter_ok` and `cake_sys_enter_ok` statements
+  - [x] state `cake_enter_ok` (single VM, modelled on `vm_call_ok`) and `cake_sys_enter_ok` (the instance system)
+  - [x] four per-entry from-C theorems, chaining the matching re-entry hypothesis to each entry's proved Pancake theorem
+  - [x] compose across a call sequence (the run from `main` establishes `cml_inv`, each entry preserves it)
+  - [x] `cake_enter_ok ⇒ vm_call_ok`, retiring the native translator's call-out assumption
+  - [x] shrink the TRUST.md surface to the explicit `cake_enter_ok` and `cake_sys_enter_ok` statements
   - [ ] ship the proved bytes: build `libnfvm.a` from the in-logic `api_compiled.S`, with its export trampolines, rather than the unverified `cake` output
 - [x] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
       have an oracle again. Done 2026-11-18: `run.sh` tests against it, with the recorded answers as a cross-check
