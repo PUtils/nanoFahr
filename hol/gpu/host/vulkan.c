@@ -3,7 +3,13 @@
    A module with the GPU's own float addition, subtraction and multiplication (lower_kh T) declares RoundingModeRTE, which a device
    promises with shaderRoundingModeRTEFloat32 (VK_KHR_shader_float_controls, core from Vulkan 1.2). On a device without it the code is
    the integer code (lower_kh F), and a module that declares it is refused. FAHRGPU_FLOATS=hw or int forces either, for testing.
-   Vulkan 1.1 is the minimum. */
+   Vulkan 1.1 is the minimum.
+
+   robustBufferAccess is turned on, and a device without it is not used (fg_open goes on to the next backend, and in the end the
+   interpreter). Every access a kernel makes sits in a branch on its buffer's bound, so the words do not depend on robustness; it is
+   there for a driver that performs a guarded access the branch skips (SwiftShader does: test/repro/swiftshader-guarded-load.spvasm),
+   which without it may fault on an address past the buffer and stop the process, where the self-test cannot fall back. With it, such
+   an access stays inside the buffer and its value is thrown away. */
 #include "backend.h"
 
 #include <stdio.h>
@@ -83,9 +89,14 @@ static int v_open(void **st, int *hw) {
         vkGetPhysicalDeviceProperties2(s->pd, &pp2);
         s->rte32 = fcp.shaderRoundingModeRTEFloat32 == VK_TRUE;
     }
+    VkPhysicalDeviceFeatures have;
+    vkGetPhysicalDeviceFeatures(s->pd, &have);
+    if (!have.robustBufferAccess) { vkDestroyInstance(s->inst, 0); free(s); return FG_NO_BACKEND; }
+    VkPhysicalDeviceFeatures want = {0};
+    want.robustBufferAccess = VK_TRUE;
     float pri = 1;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, 0, 0, qf, 1, &pri};
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, 0, 0, 1, &qci, 0, 0, nd, dext, 0};
+    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, 0, 0, 1, &qci, 0, 0, nd, dext, &want};
     if (vkCreateDevice(s->pd, &dci, 0, &s->dev) != VK_SUCCESS) { vkDestroyInstance(s->inst, 0); free(s); return FG_NO_BACKEND; }
     vkGetDeviceQueue(s->dev, qf, 0, &s->queue);
     VkCommandPoolCreateInfo pci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, 0, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, qf};

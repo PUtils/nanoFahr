@@ -32,6 +32,13 @@ failure keeps the device off that backend until then. `FAHRGPU_SELFTEST=skip` sk
 (`FG_TOO_LARGE`) before anything runs: past them an API's behaviour is undefined rather than an error. Metal's code is compiled as
 MSL 4.0 with safe math, pinned rather than left to the OS's defaults.
 
+**Robust buffer access (Vulkan).** The Vulkan backend turns on `robustBufferAccess`, and does not use a device that lacks it:
+`fg_open` goes on to the next backend, and in the end the interpreter. Every access a kernel makes sits in a branch on its buffer's
+bound, so the words never depend on it. It is for a driver that performs a guarded access the branch skips: SwiftShader does
+(`backend/test/repro/swiftshader-guarded-load.spvasm`), and without robustness it can fault on the address, past the buffer, and
+stop the process, which no self-test can fall back from. With it, such an access stays inside the buffer and its value is thrown
+away. Metal has no such switch.
+
 **Hardware floats.** Each backend says whether its code is to use the GPU's own float addition, subtraction and multiplication
 where exact (`lower_kh T`) or the integer code (`lower_kh F`):
 
