@@ -63,8 +63,10 @@ slower than C on the four benchmarks; `vm_run`, which it replaced, took 45 to 49
 - [x] `vm_prep` and `vm_fast` in the C API's `nf_run`: about 20x faster than `vm_run`
 - [x] Then in the runner, with `nfrun_compiled_correct` redone
 - [ ] Fuse common pairs in the prepared interpreter: 30% in the retired C one
-- [ ] Translator from `.nfb` to Pancake, proved to simulate the machine, joined to CakeML's compiler theorem: about 100
-      to 200x faster than `vm_run`, measured on code translated by hand
+- [ ] Translator from `.nfb` to Pancake, proved to simulate the machine, joined to CakeML's compiler theorem. The automated
+      path (backend A, the dispatch loop) measures about 20 to 43x faster than `vm_run` on the four benchmarks, with the
+      translated code checked against `nfrun` on 311 runs each. The 100 to 200x figure is the hand-translated, structured-loop
+      prototype, not the automated path; closing that gap automatically is later optimisation work
 - [ ] A proved validator for shipped native Fahr code, outside ENOUGH!, so it needs no compiler on the user's
       machine and no trust in who built it. Research-level, one architecture first
 - [x] [Threads as instances with messages](design/simd-and-threads.md), levels 1 to 3: channels with a blocking
