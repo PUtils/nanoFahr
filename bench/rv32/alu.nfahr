@@ -1,0 +1,35 @@
+; Each operation the RV32 backend runs natively, on 64-bit values with both halves in use: carries and borrows across the halves,
+; shifts by more and less than 32, compares that the high half decides, and the extensions. Registers r8 to r15 live in the
+; register block, r0 to r7 in register pairs.
+.mem 8
+.code
+        li r1, -7
+        li r2, 40
+        li r3, 1
+        li r4, 33
+        shl r5, r3, r4          ; 2^33
+        add r6, r5, r1          ; carry across the halves
+        sub r7, r1, r5          ; borrow
+        mul r8, r6, r7
+        and r9, r6, r7
+        or r10, r6, r1
+        xor r11, r7, r5
+        shr r12, r1, r2
+        sra r13, r1, r4
+        ltu r14, r5, r1
+        slt r15, r1, r5
+        eq r0, r6, r6
+        li r2, 200
+        mul r2, r2, r6
+        sext8 r3, r2
+        sext16 r4, r7
+        sext32 r1, r13
+        zext32 r6, r1
+        mov r5, r11
+        shl r7, r5, r4          ; a shift by a negative amount: mod 64
+        xor r0, r0, r8
+        xor r0, r0, r9
+        add r0, r0, r10
+        sub r0, r0, r12
+        xor r0, r0, r7
+        halt r0
