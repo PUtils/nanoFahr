@@ -63,8 +63,9 @@ the HLSL rows above rest on the drivers rounding to nearest even by default, whi
   load guarded so, at an index past the buffer (2^24 words or more), SwiftShader, as Chrome 158 (Subzero, Linux) and 159 (LLVM,
   macOS) ship it, loads from that address anyway, and the process faults (`test/repro/swiftshader-guarded-load.spvasm`, a valid
   module of two guarded accesses). Where the address is mapped it does not fault and the words are right: the lanes are masked,
-  the load is not. With `robustBufferAccess` on it runs right, so the SwiftShader CI job turns it on for the Python port's
-  integer-only float sets, where one kernel has such a load (`vk_run`'s `FAHRGPU_ROBUST`). A driver that faults stops the
+  the load is not. With `robustBufferAccess` on (`vk_run`'s `FAHRGPU_ROBUST`) it runs right. The SwiftShader CI job runs the
+  repro each time and says whether SwiftShader still faults; one of the Python port's random integer-only kernels with floats
+  (seed 7, kernel 3) has such a load. A driver that faults stops the
   process rather than give wrong words, which a self-test cannot fall back from. Dawn, on SwiftShader, clamps indices itself
   and runs the WGSL suite right.
 - **KosmicKrisp (Mesa 26.3.1) computes `(c - x) << 31` wrong.** One of the Python port's 500 integer kernels with seed 3 (kernel
