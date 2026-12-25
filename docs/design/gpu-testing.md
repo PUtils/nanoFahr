@@ -196,6 +196,12 @@ kernel driver, so the compiler works as for that GPU and nothing runs (`gpu-drm-
 module the compiler refuses or crashes on; it cannot catch one it compiles wrongly. Every limit the modules rely on is the minimum
 every Vulkan device promises.
 
+A second build of the same Mesa has its assertions on and runs the compilers' own checkers on every module: NIR's validator after
+each pass, ACO's IR and register-allocation validators, and Intel's back-end validation. In it all 423 build, with no checker
+failing, on RADV's both back ends (ACO, and LLVM's AMDGPU) for the seven AMD generations, on ANV (brw) for the six Intel ones, and
+on hasvk (elk) for Haswell and Broadwell. A checker catches a malformed program anywhere in the vendor's pipeline; a well-formed
+but wrong instruction shows only when run, which none of this does.
+
 | Vendor | Driver | Khronos record | GPU | Vulkan, CTS | RTE32 | The vendor's compiler | Status |
 |---|---|---|---|---|---|---|---|
 | AMD | Mesa RADV, Linux; Mesa release not given | Submission 987, 2026-05-23 | AMD Steam Machine (`RADV_NAVI33`) | 1.4, 1.4.5.3 | Yes: none of RADV's reports says no | Mesa 26.3.2 RADV builds all 423 on Navi 33, Navi 31, Navi 21, Navi 10, Vega 10, Polaris 10 and GFX1201 | Not run by us: conformant per Khronos, kernels proved against the specification |
