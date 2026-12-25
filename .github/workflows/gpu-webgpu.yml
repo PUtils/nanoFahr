@@ -77,6 +77,7 @@ jobs:
         env:
           NODE_PATH: /tmp/dawn/node_modules
           DAWN_FALLBACK: '1'
+          DAWN_FLAGS: 'backend=vulkan adapter=llvmpipe'
         run: |
           P=/tmp/venv/bin/python
           echo | node dawn_run.mjs 2>&1 | tee /tmp/adapter
