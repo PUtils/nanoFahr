@@ -71,5 +71,6 @@ jobs:
           if [ "${{ matrix.vulkan }}" = swiftshader ]; then
             $P webgpu/headless.py /tmp/page --expect swiftshader --enable-features=Vulkan --use-webgpu-adapter=swiftshader --disable-vulkan-surface
           else
-            $P webgpu/headless.py /tmp/page --expect llvmpipe --enable-features=Vulkan --use-vulkan=native --ignore-gpu-blocklist --disable-vulkan-surface
+            $P webgpu/headless.py /tmp/page --expect llvmpipe --enable-features=Vulkan --use-vulkan=native --use-angle=vulkan \
+              --ignore-gpu-blocklist --disable-vulkan-surface --disable-gpu-sandbox --enable-logging=stderr --v=0
           fi
