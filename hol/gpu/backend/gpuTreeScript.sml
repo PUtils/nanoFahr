@@ -1,28 +1,81 @@
 (* A structured shader: what the WGSL and HLSL backends print (docs/design/graphics.md, "Backends").
 
-   DRAFT for review. gpuTreeProof proves the translation from the IR against it.
+   DRAFT for review (G1 model fidelity). gpuTreeProof proves the translation from the IR against it.
 
    WGSL and HLSL are, for the IR's purposes, one language with two spellings: u32 locals set to 0, statements, `if`, a counted `for`,
    read-write buffers of words, a read-only info buffer, a workgroup array, a workgroup barrier, and atomics. This is that language's
-   model; gpuWgsl and gpuHlsl print it and say how each construct reads in theirs.
+   model; gpuWgsl and gpuHlsl print it and say how each construct reads in theirs. The model is the INTERSECTION of the two: a
+   construct's meaning is read as undefined (a step to `tub`) wherever the two specs differ or either leaves it open, so the model is
+   stronger than either language and the proof shows no run reaches such a step.
 
-   Undefined here is everything either language leaves open or defines differently: a shift by 32 or more (WGSL takes the amount
-   modulo 32, HLSL too, though not for a constant), division or remainder by 0 or of INT_MIN by -1 (WGSL gives the dividend or 0, HLSL
-   does not say), and an access outside a buffer or the workgroup array (WGSL may do any access within the binding; HLSL's is undefined
-   for the workgroup array). Workgroup memory is undefined at entry: WGSL promises zeros, but not every implementation gives them, and
-   HLSL promises nothing. The proof shows no run reaches any of these, so what a language does there does not matter.
+   ---- Specifications transcribed, and how this file cites them ----
 
-   What the proofs assume below this: that the compiler, driver and GPU do what this reading says, and that for dispatches that keep
-   FahrGPU's rules, the language's memory model gives the results of interleaving these steps. The self-tests check those.
+   [WGSL]  W3C WGSL, Candidate Recommendation Draft 2026-11-28. https://www.w3.org/TR/WGSL/ (fixed snapshot:
+           https://www.w3.org/TR/2026/CRD-WGSL-20261128/). Cited by the spec's stable section-heading anchors (they survive
+           drafts even as section numbers move): #integer-types (6.2.3), #arithmetic-expr (8.8), #bit-expr (8.10),
+           #floating-point-evaluation (15.7) with #concrete-float-accuracy (15.7.4.1) and #reassociation-and-fusion (15.7.5),
+           #atomic-types (6.2.8), #atomic-builtin-functions (17.8), #sync-builtin-functions (17.11) with #workgroupBarrier-builtin,
+           #barrier (15.6.1), #address-space (14.3), #var-decls (7.3), #out-of-bounds-access-sec (6.5.7), #memory-model (14.5),
+           #grammar (16) and #grammar-recursive-descent (18). Anchors read 2026-12-25.
+   [HLSL]  Direct3D 11.3 Functional Specification, kept by Shader Model 6 / DXIL. https://microsoft.github.io/DirectX-Specs/
+           (archive/D3D11_3_FunctionalSpec.htm). Cited by section: 3.1 Floating Point, 3.1.3.1 (add/sub/mul within 0.5 ULP =
+           round to nearest even), 3.1.3.2 (tabulated +-0 / Inf / NaN). HLSL has no formal grammar (C++-based) and gives its
+           memory model only in prose, so clauses it leaves open are read undefined.
 
-   The float operations TFAdd, TFSub and TFMul are HLSL's alone: Direct3D requires addition, subtraction and multiplication of
-   32-bit floats to be within 0.5 ULP of the exact result, that is rounded to nearest even (the D3D11.3 functional specification,
-   3.1, which shader model 6 keeps), and the printer writes each into a `precise` variable, which the compiler may not fuse with
-   another operation. Denormals are flushed on input and output, so the model leaves the step undefined unless the operands and the
-   result are normal (gpuHw's rte), and the lowering reaches one only behind a test that keeps it defined. WGSL rounds either way and
-   may fuse, so the WGSL printer refuses a kernel that has one.
+   ---- Clause by clause, what this model reads each construct as ----
 
-   The info buffer holds the workgroup size, the number of workgroups, the buffers' lengths, then the bounds. *)
+   Integer arithmetic (topv TPlus/TMinus/TTimes):
+   - [WGSL #arithmetic-expr; #integer-types: overflow is modulo 2^bitwidth, two's complement] and [HLSL: 32-bit int wraps] agree,
+     so these are defined and wrap modulo 2^32.
+   Bitwise (topv TAnd/TOr/TXor; TNot): bitwise and/or/xor and one's complement in both.
+   Shifts (topv TShl/TShr logical, tsopv TSShr arithmetic):
+   - [WGSL #bit-expr: the count is taken modulo the bit width at run time, and a const-expression count >= the bit width is a
+     shader-creation error]; [HLSL masks the count but does not define a constant out-of-range shift the same way]. Because the two
+     differ, the model reads a shift of 32 or more as undefined (topv/tsopv give NONE). Constants are folded (see fold), so a const
+     count >= 32 never reaches run time; it is a creation error in WGSL in any case.
+   Division and remainder (topv TDiv/TMod unsigned, tsopv TSDiv/TSMod signed):
+   - [WGSL #arithmetic-expr] DEFINES every edge case (divide/remainder by zero and the INT_MIN / -1 signed case yield a value, not a
+     trap; e.g. signed remainder of INT_MIN by -1 is 0, unsigned remainder by zero is 0 at run time; a const-expression divide by
+     zero is a shader-creation error). [HLSL] does not specify the signed-by-zero or INT_MIN/-1 cases. Because they differ / HLSL
+     leaves it open, the model reads divide-or-remainder by 0, and the INT_MIN / -1 signed case, as undefined (NONE) -- stronger than
+     either; the lowering's guards make these dead.
+   Comparisons (tcmpv/tscmpv, TCmp/TSCmp -> 1w/0w): unsigned and signed compares in both, yielding 1 or 0.
+   Floating point (tfopv TFAdd/TFSub/TFMul) -- HLSL's alone:
+   - [HLSL 3.1.3.1] add/sub/mul of 32-bit floats are within 0.5 ULP of the exact result, i.e. rounded to nearest even, and the
+     printer writes each into a `precise` variable, which Direct3D may not fuse with another operation. Denormals are flushed on
+     input and output, so the model leaves the step undefined unless operands and result are normal (gpuHw's `rte`); the lowering
+     reaches one only behind a test that keeps it defined.
+   - [WGSL #reassociation-and-fusion] allows fusion and cannot forbid it, and [WGSL #concrete-float-accuracy] does not pin round to
+     nearest even, so the WGSL printer refuses a kernel that has a hardware float operation (tsfl/tefl mark it).
+   Memory accesses (tres; TRead/TWrite/TAtomic over TBuf/TSh):
+   - Out of bounds: [WGSL #out-of-bounds-access-sec: a dynamic error; a bad load may return a value from the bound buffer, zero or a
+     default, and a bad store is confined to the originating buffer/variable or not performed (#memory-model: never outside it)];
+     [HLSL: undefined for the workgroup array]. They differ, so the model reads any out-of-bounds index as undefined (tres gives
+     NONE).
+   - Workgroup memory at entry: [WGSL #var-decls: a workgroup variable is zero-initialized, with no initializer allowed
+     (#address-space)] but implementations do not all honour it (wgpu-native 0.33), and [HLSL] promises nothing; so the model reads
+     it as undefined at entry and the prologue (the TZero loop then a barrier) zeroes it (gpuPrologue).
+   Barrier (TBarrier): [WGSL #workgroupBarrier-builtin / #barrier] workgroupBarrier; [HLSL] GroupMemoryBarrierWithGroupSync. Orders
+     workgroup memory among the workgroup's invocations.
+   Atomics (TAtomic, relaxed): [WGSL #atomic-types: atomic<u32>/atomic<i32>, in workgroup or read_write storage, modifications to
+     each object totally ordered; #atomic-builtin-functions]; [HLSL] Interlocked*. An atomic's signedness is its word's type (see
+     tint/ttyped for the printers).
+   Built-ins and the info buffer: TLid/TGid are the thread's place in its workgroup and the workgroup's number; the info buffer
+     holds the workgroup size, the number of workgroups, the buffers' lengths, then the bounds.
+
+   ---- Language vs. the fragment we emit ----
+   Both compilers fold operations on constants and refuse a program whose constant index leaves a fixed array, even where a guard
+   makes it dead (fold, known, tree_s). A guard k < len(b) with k >= 2^30 folds to false, since a binding of either API is under
+   2^30 words (tree_correct's hypothesis). A select is lowered to a mask (a & m) | (b & ~m), NOT ?: / select(), because Apple's
+   compiler (reached through WGSL) miscompiles those in some kernels (docs/design/gpu-testing.md).
+
+   ---- What stays assumed, and the exit from DRAFT ----
+   What the proofs assume below this: that the compiler, driver and GPU do what this reading says; and (G2, gpu-g2-memmodel) that
+   for dispatches that keep FahrGPU's rules, the language's memory model gives the results of interleaving these steps. WGSL's
+   memory model (#memory-model) is defined on Vulkan's, so for WGSL this is the same statement G2 proves for SPIR-V; MSL and HLSL
+   give theirs in prose and stay assumed. That sentence is G2's, not transcribed here. This model leaves DRAFT when its clauses are
+   cited [done] and the WGSL round-trip printer proof (gpuWgslParse, G3/gpu-backends) and the SPIR-V-track validation (G1b/G1c)
+   have landed for the shared pipeline; until then the self-tests check the reading against the interpreter. *)
 Theory gpuTree
 Ancestors
   gpuMachine gpuLir gpuHw machine_ieee words
@@ -91,6 +144,9 @@ End
 Datatype: tthread = <| tcont : tframe list ; tv : num -> word32 ; ttid : num ; tub : bool |>
 End
 
+(* Integer ops; see the header's "Clause by clause" for the [WGSL]/[HLSL] anchors. NONE marks where the two specs differ or
+   either leaves the result open (shift >= 32; divide/remainder by 0) so the model reads it undefined; treestep turns NONE into a
+   step to `tub`. tsopv's INT_MIN / -1 cases are NONE for the same reason. *)
 Definition topv_def:
   topv TPlus x y = SOME (x + y) /\
   topv TMinus x y = SOME (x - y) /\
@@ -124,6 +180,8 @@ Definition tscmpv_def:
   tscmpv TLe x y = ((x : word32) <= y)
 End
 
+(* Float ops are HLSL's alone (header: [HLSL 3.1.3.1] correctly rounded; `precise` forbids fusion; the WGSL printer refuses a
+   kernel with one). `rte` is defined only on normal operands and result, undefined otherwise (gpuHw). *)
 Definition tfopv_def:
   tfopv TFAdd x y = rte fp32_add x y /\
   tfopv TFSub x y = rte fp32_sub x y /\
