@@ -225,6 +225,15 @@ again after any driver, OS, host or translator change: every float operation on 
 contended in both memory spaces. A device that fails runs the interpreter. Citation changes none
 of this: a cited vendor's devices are gated exactly as an untested vendor's are ([below](#which-backend-a-device-may-use)).
 
+**AMD and Intel GPUs: what remains.** FahrGPU's kernels have not run on AMD or Intel hardware, and nothing here says they were
+tested there. Mesa's compilers for both (RADV, ANV) build every emitted module on thirteen GPU generations, but their machine code
+has never executed. Mesa's shared front end (SPIR-V to NIR and NIR's common passes) runs our kernels through lavapipe, Mesa's Vulkan
+on the CPU, compared word for word with the definition; each vendor's own NIR lowering and back end (ACO and LLVM for AMD, brw and
+elk for Intel) does not run there. Proprietary drivers (AMD's Windows driver, Intel's IGC) are not covered at all. A wrong-code bug
+in any of these would show on the user's device as a self-test failure: the native backend is then not used there, and the
+interpreter computes the result, correctly and more slowly. The self-test is a sample of kernel shapes, not a proof: a bug on a
+shape it does not include can pass it, which is what audit mode is for.
+
 ## What is tested, and what is not
 
 **Our side is proved, not tested per platform.** FahrGPU's interpreter is proved against the definition, and so are the translations
