@@ -1,6 +1,6 @@
 (* A model of the Metal Shading Language subset the MSL backend emits, and the printer (docs/design/graphics.md, "Backends").
 
-   DRAFT for review. gpuMslProof proves the translation from the IR against it.
+   DRAFT for review (G1 model fidelity). gpuMslProof proves the translation from the IR against it.
 
    The fragment: one `kernel void` function; uint locals, all set to 0 when declared; `device uint*` buffers at [[buffer(b)]] and one
    `constant uint*` info buffer after them, holding the buffers' lengths and then the bounds; one `threadgroup uint` array; the
@@ -8,27 +8,54 @@
    arithmetic, `as_type<int>` for the signed operations, `select`, `if`, `for` over a uint counter, `threadgroup_barrier`, and
    `atomic_fetch_*_explicit` with memory_order_relaxed through a cast to `device` or `threadgroup` `atomic_uint*` or `atomic_int*`.
 
-   Read from the MSL specification (and C++14, which it is based on), as this model reads it:
-   - uint arithmetic wraps modulo 2^32; comparisons give bool, and uint(bool) is 1 or 0;
-   - a shift by 32 or more is undefined; unsigned division or remainder by 0 is undefined; signed division and remainder by 0 or of
-     INT_MIN by -1 are undefined; signed division truncates, and the remainder has the dividend's sign;
-   - `>>` on int is arithmetic (implementation-defined in C++14; assumed);
-   - select(a, b, c) evaluates all three and gives c ? b : a;
-   - an access through a device pointer outside the buffer, or outside the threadgroup array, is undefined;
-   - threadgroup memory is undefined until written;
-   - threadgroup_barrier must be reached by every thread of the threadgroup, and orders threadgroup memory among them;
-   - relaxed atomics on one word are each indivisible;
-   - float addition, subtraction and multiplication of binary32 are correctly rounded (8.4, Table 8.2), in the device's rounding
-     mode, which may be round to nearest even or round toward zero (8.2), with no way to query or set it; a denormalized operand or
-     result may be flushed to zero (8.1). The printed source starts with `#pragma METAL fp math_mode(safe)`, which forbids any
-     transformation that may change a result, and `#pragma METAL fp contract(off)`, which forbids fusing (1.6.3). The model's
-     MFAdd, MFSub and MFMul, each an `as_type<float>` of both operands, the operation and an `as_type<uint>` back (in fadd, fsub
-     and fmul), are read as rounded to nearest even where the operands and the result are normal, and undefined otherwise
-     (gpuHw's rte). Nearest even is the device's, not the specification's: the host uses a module with them only on a device
-     whose rounding probe (test/metal_run.swift) finds nearest even, and the integer-only module elsewhere.
-   Undefined is a step to `mub`. What the model does not say, and the proofs assume: that the Metal compiler, driver and GPU do what
-   this reading says, and that for dispatches that keep FahrGPU's rules, Metal's memory model gives the results of interleaving
-   these steps. Those are checked by the self-test against the interpreter, not proved. *)
+   ---- Specifications transcribed, and how this file cites them ----
+
+   [MSL]   Metal Shading Language Specification (Apple), version 4.1. Cited by its section numbers (it is a versioned PDF with no
+           stable web anchors): 1.6.3 (the fp math_mode / contract pragmas), 8.1 (denormals may be flushed), 8.2 (the device's
+           rounding mode, round to nearest even OR toward zero, with no way to query or set it), 8.4 and Table 8.2 (add/sub/mul
+           correctly rounded). Section numbers are as read for MSL 4.1; a reader on another version should match by heading.
+   [C++14] ISO/IEC 14882:2014, the base language for MSL's integer and expression semantics. Cited by stable clause name:
+           [basic.fundamental] (unsigned arithmetic is modular), [expr.shift] (shift >= width is undefined; `>>` of a negative
+           signed value is implementation-defined), [expr.mul] (division/remainder by zero, and the INT_MIN / -1 overflow, are
+           undefined; signed division truncates toward zero).
+
+   ---- Clause by clause, what this model reads each construct as ----
+
+   Integer arithmetic (mopv MPlus/MMinus/MTimes; MUn MNeg; comparisons): uint wraps modulo 2^32 ([C++14 basic.fundamental]);
+     comparisons give bool and uint(bool) is 1 or 0.
+   Bitwise (mopv MBitAnd/MBitOr/MBitXor; MUn MCompl): bitwise and/or/xor and complement.
+   Shifts (mopv MShl/MShr logical, msop MSShr arithmetic): a shift by 32 or more is undefined ([C++14 expr.shift]: shift count >=
+     the operand width is undefined). `>>` on a signed (int) value is arithmetic; [C++14 expr.shift] makes that implementation-
+     defined for negative values, so it is ASSUMED (not pinned by a spec). topv/msopv give NONE at a shift of 32 or more.
+   Division and remainder (mopv MDiv/MMod unsigned, msop MSDiv/MSMod signed): unsigned /,% by 0 undefined; signed /,% by 0, and the
+     INT_MIN / -1 case, undefined ([C++14 expr.mul]); signed division truncates toward zero and the remainder takes the dividend's
+     sign. mopv/msopv give NONE in each undefined case.
+   select (MSelect a b c): [MSL] select(a, b, c) evaluates all three and gives c ? b : a (used as select(else, then, c != 0u)).
+   Floating point (mfopv MFAdd/MFSub/MFMul):
+   - [MSL 8.4, Table 8.2] binary32 add/sub/mul are correctly rounded, [MSL 8.2] in the device's rounding mode -- round to nearest
+     even OR toward zero, with no way to query or set it -- and [MSL 8.1] a denormal operand or result may be flushed to zero. The
+     printed source carries `#pragma METAL fp math_mode(safe)` (forbids any result-changing transform) and `#pragma METAL fp
+     contract(off)` (forbids fusing) ([MSL 1.6.3]). MFAdd/MFSub/MFMul are an `as_type<float>` of both operands, the operation, and
+     an `as_type<uint>` back (fadd/fsub/fmul). The model reads them as rounded to nearest even where operands and result are normal,
+     undefined otherwise (gpuHw's `rte`). ** Nearest even is a DEVICE fact, not [MSL]'s ** (8.2 also allows toward zero): the host
+     uses this module only on a device whose rounding probe (test/metal_run.swift) finds nearest even, and the integer-only module
+     elsewhere. This is item 4 of the trust table (graphics.md), permanent.
+   Memory (mplace MDev/MTg; MRead/MWrite/MAtomic):
+   - An access through a device pointer outside its buffer, or outside the threadgroup array, is undefined.
+   - Threadgroup memory is undefined until written; the prologue (the MZero loop then a barrier) zeroes it (gpuPrologue).
+   - threadgroup_barrier(mem_threadgroup) must be reached by every thread of the threadgroup (true under kernel_ok: no barrier in an
+     `if`, uniform loop bounds) and orders threadgroup memory among them.
+   - Relaxed atomics (atomic_fetch_*_explicit, memory_order_relaxed) through a cast to a device/threadgroup atomic pointer: the cast
+     is the one SPIRV-Cross also emits; it is ASSUMED to be the atomic operation on that word. Each is indivisible.
+
+   ---- What stays assumed, and the exit from DRAFT ----
+   Undefined is a step to `mub`. What the model does not establish, and the proofs assume: that the Metal compiler, driver and GPU
+   do what this reading says; the implementation-defined `>>` and the atomic-pointer-cast noted above; and that for dispatches that
+   keep FahrGPU's rules, Metal's memory model gives the results of interleaving these steps. Metal specifies its memory model in
+   prose only, so unlike SPIR-V and WGSL this LAST assumption stays even after G2 -- it is item 2 of the trust table for MSL,
+   permanent. The self-tests check these against the interpreter, not prove them. This model leaves DRAFT when its clauses are cited
+   [done] and the MSL printer round-trip proof (G3/gpu-backends) has landed; the memory-model and device-rounding items stay as
+   documented trust-table assumptions. *)
 Theory gpuMsl
 Ancestors
   gpuMachine gpuLir gpuHw machine_ieee words string
@@ -113,6 +140,9 @@ Definition mbuiltin_def:
   mbuiltin env th MNgr = n2w env.mngroups
 End
 
+(* Integer ops; see the header's "Clause by clause" for the [MSL]/[C++14] citations. NONE marks the undefined cases (shift >= 32;
+   unsigned /,% by 0) so the model reads them undefined; mstep turns NONE into a step to `mub`. msopv's INT_MIN / -1 cases (and
+   signed /,% by 0) are NONE likewise ([C++14 expr.mul]). *)
 Definition mopv_def:
   mopv MPlus x y = SOME (x + y) /\
   mopv MMinus x y = SOME (x - y) /\
@@ -147,6 +177,8 @@ Definition mscmpv_def:
   mscmpv MNe x y = (x <> y)
 End
 
+(* Float ops ([MSL 8.4/Table 8.2/8.2/8.1], header). `rte` is defined only on normal operands and result (gpuHw); nearest even is
+   the device's rounding (probe-gated), not pinned by [MSL] 8.2. *)
 Definition mfopv_def:
   mfopv MFAdd x y = rte fp32_add x y /\
   mfopv MFSub x y = rte fp32_sub x y /\
