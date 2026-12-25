@@ -23,7 +23,7 @@ defaults:
 jobs:
   run:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -63,9 +63,12 @@ jobs:
         run: python3 check_gpu.py --target spirv --count 300 --seed 7 --code /tmp/m/spirv --interp /tmp/fdinterp --run /tmp/vk_run
       - name: fahrdraw's raster and tiled kernels
         working-directory: hol/gpu/backend/test
-        run: python3 fahrdraw_gpu.py --fahrdraw "$GITHUB_WORKSPACE/fahrdraw" --target spirv --count 40 --code /tmp/m/fd-spirv --run /tmp/vk_run
+        timeout-minutes: 60
+        # Fewer and smaller scenes than on lavapipe: SwiftShader takes minutes to compile fahrdraw's two kernels, and runs them slowly.
+        run: python3 fahrdraw_gpu.py --fahrdraw "$GITHUB_WORKSPACE/fahrdraw" --target spirv --count 8 --big 96 60 30 --code /tmp/m/fd-spirv --run /tmp/vk_run
       - name: The wide set
         working-directory: hol/gpu/backend/test
+        timeout-minutes: 90
         run: python3 check_gpu.py --target spirv --wide --interp /tmp/fdinterp --code /tmp/m/wide-spirv --run /tmp/vk_run
       - name: SwiftShader and the guarded load (test/repro), not gating
         working-directory: hol/gpu/backend/test
