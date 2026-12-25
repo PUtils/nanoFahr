@@ -23,6 +23,11 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
   limits is refused, and only one past what every API promises (128 threads, 16 KiB) may be. Its SPIR-V and MSL are written by
   fgtr, the translator compiled from HOL.
 
+**In CI, on every change to `hol/gpu`** (`.github/workflows/gpu-lavapipe-hol.yml`): all of these sets, as HOL printed them
+(`test/spirv-modules.tar.gz`), run on lavapipe built from the Mesa release the RADV and ANV compile check uses, at two llvmpipe
+vector widths. The words due come from FahrGPU's interpreter (`check_gpu.py --interp`), and the run fails if the Python port gives
+other words.
+
 The SPIR-V modules and the HLSL and MSL kernels use the GPU's own float addition, subtraction and multiplication where their result
 is exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. WGSL uses the integer code
 throughout.
