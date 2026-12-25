@@ -147,7 +147,8 @@ The control block keeps vm.pnk's layout, so the same C header describes it on bo
 
 On ILP32 a pointer is the low word of its slot, and the high word is 0.
 
-A host call is a call to a C shim, `nf_host32(k, cap)` with k in a0 and the capability in a1. The resident registers are first
+Host calls are planned, not taken yet: `ok_ins` has no case for them, so `nftr-rv32` refuses a program that makes one. The plan:
+a host call is a call to a C shim, `nf_host32(k, cap)` with k in a0 and the capability in a1. The resident registers are first
 written to the register block, where the shim finds r1 to r5. After the call, r0 (and r1 for `hostio`) are loaded again. s0 to s11
 survive the call, and r6, r7, k and the fuel are reloaded from the block. Everything a host is refused for (the capability, the
 bounds, `io_cap`) is checked in the code before the call, in `exec`'s order. In the proof the call is one step outside the model,
@@ -160,27 +161,40 @@ Backends A and B hand anything unusual to `nf_pk_step`, vm.pnk's proved `vm_step
 - vm.pnk is Pancake over 64-bit words, and CakeML has no RV32 target.
 - OpenDoctrines' FreeRTOS build runs no VM today.
 
-So on this board the translated code is the whole VM, and every case B hands over is handled natively:
+So on this board the translated code is the whole VM. Every case B hands over is either handled natively or, for now, refused at
+translation:
 
 | Case | B | RV32 |
 |---|---|---|
 | a block the fuel does not cover | hand over at its first pc | that pc's single-instruction block, charged 1 instruction at a time |
 | `jr` to a pc that starts no block | hand over, then the table | every pc has a block: the table has an entry of its own for each, and the code grows by the single-instruction blocks |
-| `halt`, `trap`, `DivZero`, `MemFault`, `BadPc`, `Illegal` | hand over | write the status, the pc and the registers to the control block and return |
-| the last instruction falling through | hand over | its block traps `BadPc` on itself |
-| host calls | hand over | the shim above |
-| `cadd`, `csub`, `cmul` | hand over | native, with the tests in the table above |
+| `halt`, `trap`, `MemFault`, `BadPc`, `Illegal` | hand over | write the status, the pc and the registers to the control block and return |
+| the last instruction falling through | hand over | refused for RV32: `ok_ins` takes an instruction that goes on to the next only when there is a next |
+| host calls | hand over | refused for RV32 today; the shim above is the plan |
+| `cadd`, `csub`, `cmul` | hand over | refused for RV32 today; the plan is native code with the tests in the table above |
+| `divu`, `remu`, `divs`, `rems`, `mulhu` | native (B) | refused for RV32 today; the plan is the code in the table above. With no division taken, `DivZero` cannot arise |
 | floats | hand over | not translated: a program with a float instruction is refused for RV32, until floats have a route |
 
-The run theorem therefore has no hand-over hypothesis like B's `vm_call_ok`, only the host shim's. For floats, the routes are:
+The run theorem therefore has no hand-over hypothesis like B's `vm_call_ok`, and, while host calls are refused, no hypothesis about
+a shim either. For floats, the routes are:
 
 - (a) `float.pnk`'s software floats compiled for RV32. That needs a CakeML RV32 target, or Pancake's floats lowered to NTL.
 - (b) A software float library lowered through this backend, proved against `floatOps`.
 
 Neither is part of the first milestones.
 
-The same function runs on the host too, under QEMU user mode (`qemu-riscv32`), with a small C driver. The tests compare its final
-state with `nfrun`'s at every fuel, as `bench/run_a64.sh` does for B.
+**Running it.** `bench/run_rv32.sh` writes the code with `nftr-rv32` for `bench/rv32/`'s `alu`, `mem`, `ctrl` and `jrbad`, and for
+`bench/a64/sel.nfahr` with 8 bytes of memory, which between them use every instruction `ok_ins` takes and end in each way the code
+can: a halt, `MemFault`, `BadPc` from a `jr`, and the fuel running out. It runs each in Unicorn (QEMU's
+CPU), as a generic RV32 and as a SiFive E31 (RV32IMAC), from the program's start with every fuel from 0 to 59, called as ILP32
+calls a function with the control block in a0. The whole final state (pc, fuel, status, halt value, registers and memory) is
+compared with `nf_run_slow`, the halt value only when the status is halted: `cb` constrains that slot only then, and after a trap
+or with the fuel out the code does leave other values in it. The code must return to ra with sp, gp, tp and s0 to s11 as they
+were. All agree. The other seven
+programs of `bench/a64/` use divisions, `mulhu`, `cadd` or host calls, and `bench/rv32/end.nfahr` falls through past its last
+instruction: the script checks that `nftr-rv32` refuses each of them.
+A run is not a proof: the check is that the emitted words, the emulator and the theorem's assumptions about the call fit together.
+The code has not run on RV32 hardware.
 
 ## The proof
 

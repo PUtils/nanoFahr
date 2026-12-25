@@ -1,0 +1,16 @@
+; A counted loop with bnz, a call with jal and its return with jr, and a jmp over code, then halt.
+.mem 16
+.code
+        li r1, 5
+        li r2, 1
+        li r3, 0
+loop:   add r3, r3, r1
+        jal r15, twice
+        sub r1, r1, r2
+        bnz r1, loop
+        jmp done
+        li r3, 77
+twice:  add r3, r3, r3
+        jr r15
+done:   store8 r3, r0, 15
+        halt r3
