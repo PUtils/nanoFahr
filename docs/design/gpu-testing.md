@@ -59,6 +59,14 @@ the HLSL rows above rest on the drivers rounding to nearest even by default, whi
 - **MoltenVK refused every float operation's kernel compiled from HLSL.** glslang names a buffer's type and the buffer alike, and the
   Metal code MoltenVK makes from that does not compile when two buffers share the type. Without the debug names
   (`spirv-opt --strip-debug`) the same modules run.
+- **SwiftShader performs guarded loads the branch skips.** Every FahrGPU access sits in a branch on the buffer's bound. Given a
+  load guarded so, at an index past the buffer (2^24 words or more), SwiftShader, as Chrome 158 (Subzero, Linux) and 159 (LLVM,
+  macOS) ship it, loads from that address anyway, and the process faults (`test/repro/swiftshader-guarded-load.spvasm`, a valid
+  module of two guarded accesses). Where the address is mapped it does not fault and the words are right: the lanes are masked,
+  the load is not. With `robustBufferAccess` on it runs right, so the SwiftShader CI job turns it on for the Python port's
+  integer-only float sets, where one kernel has such a load (`vk_run`'s `FAHRGPU_ROBUST`). A driver that faults stops the
+  process rather than give wrong words, which a self-test cannot fall back from. Dawn, on SwiftShader, clamps indices itself
+  and runs the WGSL suite right.
 - **KosmicKrisp (Mesa 26.3.1) computes `(c - x) << 31` wrong.** One of the Python port's 500 integer kernels with seed 3 (kernel
   496) differs there alone: thread 1 stores 0x80000000 where 0 is due. Shrunk, it is four instructions,
   `OpISub %uint %c %x` and `OpShiftLeftLogical` of that by 31 (`test/repro/kosmickrisp-sub-shl31.spvasm`, `buf[i] = (1 - i) << 31`): every lane gets 0x80000000, where
