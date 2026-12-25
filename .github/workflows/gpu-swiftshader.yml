@@ -1,6 +1,9 @@
 # The SPIR-V that HOL printed (test/spirv-modules.tar.gz), run on SwiftShader, Google's Vulkan on the CPU, as Chrome ships it. Its
 # SPIR-V compiler (SpirvShader, Reactor on LLVM) shares nothing with Mesa's, so it is a second front end beside lavapipe's. Every word
-# is compared with FahrGPU's interpreter, proved against the definition; the Python port must give the same words.
+# is compared with FahrGPU's interpreter, proved against the definition; the Python port must give the same words. SwiftShader does
+# not promise shaderRoundingModeRTEFloat32, so a module using the GPU's own float operations is not for it: the host gives such a
+# device the integer-only module. Here the float sets run as the Python port writes them integer-only (FAHRGPU_INT), and the rest
+# (integer, fahrdraw and wide) as HOL printed them.
 name: gpu-swiftshader
 on:
   push:
@@ -46,12 +49,13 @@ jobs:
           F=$GITHUB_WORKSPACE/fahrdraw
           mkdir -p "$F/build" && cp /tmp/fdinterp "$F/build/fdinterp"
           rm -rf "$F/third_party/nanoFahr" && mkdir -p "$F/third_party" && ln -s "$GITHUB_WORKSPACE" "$F/third_party/nanoFahr"
-      - name: Float operations
+      - name: Float operations and kernels with floats, integer-only
         working-directory: hol/gpu/backend/test
-        run: python3 check_gpu.py --target spirv --ops --count 3000 --code /tmp/m/ops-spirv --interp /tmp/fdinterp --run /tmp/vk_run
-      - name: Random kernels with floats
-        working-directory: hol/gpu/backend/test
-        run: python3 check_gpu.py --target spirv --floats --count 60 --seed 7 --code /tmp/m/fl-spirv --interp /tmp/fdinterp --run /tmp/vk_run
+        env:
+          FAHRGPU_INT: '1'
+        run: |
+          python3 check_gpu.py --target spirv --ops --count 3000 --interp /tmp/fdinterp --run /tmp/vk_run
+          python3 check_gpu.py --target spirv --floats --count 200 --seed 7 --interp /tmp/fdinterp --run /tmp/vk_run
       - name: Integer kernels
         working-directory: hol/gpu/backend/test
         run: python3 check_gpu.py --target spirv --count 300 --seed 7 --code /tmp/m/spirv --interp /tmp/fdinterp --run /tmp/vk_run
