@@ -1,0 +1,75 @@
+# The WGSL that HOL printed (test/webgpu's suite files), run through the two WGSL compilers browsers ship, on software Vulkan:
+# naga (Firefox's, in wgpu-native, through wgpu-py and test/wgpu_run.py) on lavapipe, and Dawn with Tint (Chrome's, in headless
+# Chrome, through the WebGPU page and test/webgpu/headless.py) on SwiftShader and on lavapipe. The words due come from FahrGPU's
+# interpreter, proved against the definition; the Python port must give the same ones.
+name: gpu-webgpu
+on:
+  push:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-webgpu.yml', '.github/actions/**']
+  pull_request:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-webgpu.yml', '.github/actions/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONUNBUFFERED: '1'
+  MESA: mesa-26.3.2
+defaults:
+  run:
+    shell: bash
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: 'naga on lavapipe', via: naga, vulkan: lavapipe }
+          - { name: 'Dawn and Tint on SwiftShader', via: dawn, vulkan: swiftshader }
+          - { name: 'Dawn and Tint on lavapipe', via: dawn, vulkan: lavapipe }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential python3-numpy python3-venv vulkan-tools
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q numpy wgpu playwright
+      - uses: ./.github/actions/fahrgpu-interp
+      - if: matrix.vulkan == 'lavapipe'
+        uses: ./.github/actions/mesa-lavapipe
+        with:
+          mesa: ${{ env.MESA }}
+      - name: The suites, with the words due from the interpreter
+        working-directory: hol/gpu/backend/test
+        run: |
+          P=/tmp/venv/bin/python
+          cp -R webgpu /tmp/page
+          for s in int ops fl; do $P webgpu/unpack.py webgpu/$s.json /tmp/w/$s; done
+          $P check_gpu.py --target wgsl --count 300 --seed 7 --code /tmp/w/int --interp /tmp/fdinterp --suite /tmp/page/int.json
+          $P check_gpu.py --target wgsl --ops --count 3000 --code /tmp/w/ops --interp /tmp/fdinterp --suite /tmp/page/ops.json
+          $P check_gpu.py --target wgsl --floats --count 60 --seed 7 --code /tmp/w/fl --interp /tmp/fdinterp --suite /tmp/page/fl.json
+          for s in int ops fl; do cmp webgpu/$s.json /tmp/page/$s.json; done   # the committed suites hold the same words
+      - name: naga
+        if: matrix.via == 'naga'
+        working-directory: hol/gpu/backend/test
+        run: |
+          P=/tmp/venv/bin/python
+          $P -c "import wgpu; a = wgpu.gpu.request_adapter_sync(); print(a.info)" | tee /tmp/adapter
+          grep -q llvmpipe /tmp/adapter
+          $P check_gpu.py --target wgsl --count 300 --seed 7 --code /tmp/w/int --interp /tmp/fdinterp --run "$P wgpu_run.py"
+          $P check_gpu.py --target wgsl --ops --count 3000 --code /tmp/w/ops --interp /tmp/fdinterp --run "$P wgpu_run.py"
+          $P check_gpu.py --target wgsl --floats --count 60 --seed 7 --code /tmp/w/fl --interp /tmp/fdinterp --run "$P wgpu_run.py"
+      - name: Dawn and Tint, in headless Chrome
+        if: matrix.via == 'dawn'
+        working-directory: hol/gpu/backend/test
+        run: |
+          P=/tmp/venv/bin/python
+          google-chrome --version
+          if [ "${{ matrix.vulkan }}" = swiftshader ]; then
+            $P webgpu/headless.py /tmp/page --expect swiftshader --enable-features=Vulkan --use-webgpu-adapter=swiftshader --disable-vulkan-surface
+          else
+            $P webgpu/headless.py /tmp/page --expect llvmpipe --enable-features=Vulkan --use-vulkan=native --ignore-gpu-blocklist --disable-vulkan-surface
+          fi
