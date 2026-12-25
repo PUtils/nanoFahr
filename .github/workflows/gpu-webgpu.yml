@@ -82,6 +82,9 @@ jobs:
           P=/tmp/venv/bin/python
           echo | node dawn_run.mjs 2>&1 | tee /tmp/adapter
           grep -q llvmpipe /tmp/adapter
+          printf '#!/bin/sh\ntee /tmp/jobs | node dawn_run.mjs\nr=$?; echo "dawn_run exit $r" >&2; exit $r\n' > /tmp/dawnrun.sh && chmod +x /tmp/dawnrun.sh
+          $P check_gpu.py --target wgsl --ops --count 3000 --code /tmp/w/ops --interp /tmp/fdinterp --run /tmp/dawnrun.sh || {
+            n=0; while read -r j; do echo "$j" | node dawn_run.mjs > /dev/null 2>/tmp/err; echo "ops job $n: exit $? $(grep -v Warning /tmp/err | tail -1)"; n=$((n+1)); done < /tmp/jobs; }
           $P check_gpu.py --target wgsl --count 300 --seed 7 --code /tmp/w/int --interp /tmp/fdinterp --run 'node dawn_run.mjs'
           $P check_gpu.py --target wgsl --ops --count 3000 --code /tmp/w/ops --interp /tmp/fdinterp --run 'node dawn_run.mjs'
           $P check_gpu.py --target wgsl --floats --count 60 --seed 7 --code /tmp/w/fl --interp /tmp/fdinterp --run 'node dawn_run.mjs'
