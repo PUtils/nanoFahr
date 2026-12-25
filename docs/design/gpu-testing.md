@@ -26,7 +26,9 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
 **In CI, on every change to `hol/gpu`** (`.github/workflows/gpu-lavapipe-hol.yml`): all of these sets, as HOL printed them
 (`test/spirv-modules.tar.gz`), run on lavapipe built from the Mesa release the RADV and ANV compile check uses, at two llvmpipe
 vector widths. The words due come from FahrGPU's interpreter (`check_gpu.py --interp`), and the run fails if the Python port gives
-other words.
+other words. The HOL-printed WGSL (the integer, float-operation and float sets of `test/webgpu`) runs through both WGSL compilers
+browsers ship, against the same interpreter (`.github/workflows/gpu-webgpu.yml`): naga (in wgpu-native) on lavapipe, and Dawn with
+Tint on SwiftShader, in headless Chrome through the WebGPU page, and on lavapipe, in Node (`test/dawn_run.mjs`).
 
 The SPIR-V modules and the HLSL and MSL kernels use the GPU's own float addition, subtraction and multiplication where their result
 is exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. WGSL uses the integer code

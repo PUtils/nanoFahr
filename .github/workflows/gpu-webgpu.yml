@@ -82,13 +82,10 @@ jobs:
           P=/tmp/venv/bin/python
           echo | node dawn_run.mjs 2>&1 | tee /tmp/adapter
           grep -q llvmpipe /tmp/adapter
-          printf '#!/bin/sh\ntee /tmp/jobs | node dawn_run.mjs\n' > /tmp/dawnrun.sh && chmod +x /tmp/dawnrun.sh
-          $P check_gpu.py --target wgsl --ops --count 3000 --code /tmp/w/ops --interp /tmp/fdinterp --run /tmp/dawnrun.sh || true
-          sudo apt-get install -y -qq gdb > /dev/null
-          for i in 1 2 3 4 5; do
-            gdb -q -batch -ex 'set pagination off' -ex run -ex 'bt 40' --args node dawn_run.mjs < /tmp/jobs > /tmp/gdb$i 2>&1 || true
-            if grep -q 'SIGABRT\|SIGSEGV' /tmp/gdb$i; then echo "== run $i aborted"; grep -v '^\(Warning\|[0-9a-f ]*|\|time \|\[New Thread\|\[Thread\)' /tmp/gdb$i | tail -60; else echo "== run $i: $(grep -c '^time' /tmp/gdb$i) dispatches"; fi
-          done
-          $P check_gpu.py --target wgsl --count 300 --seed 7 --code /tmp/w/int --interp /tmp/fdinterp --run 'node dawn_run.mjs'
-          $P check_gpu.py --target wgsl --ops --count 3000 --code /tmp/w/ops --interp /tmp/fdinterp --run 'node dawn_run.mjs'
-          $P check_gpu.py --target wgsl --floats --count 60 --seed 7 --code /tmp/w/fl --interp /tmp/fdinterp --run 'node dawn_run.mjs'
+          # Dawn's process on lavapipe now and then stops partway (SIGABRT, no message; never a wrong word). A set whose runner stops
+          # early is run once more, and says so; a mismatch is never run again.
+          once() { if out=$("$@" 2>&1); then echo "$out"; else r=$?; echo "$out"
+                   if echo "$out" | grep -q '^the runner gave'; then echo "Dawn's process stopped early; the set once more:"; "$@"; else return $r; fi; fi; }
+          once $P check_gpu.py --target wgsl --count 300 --seed 7 --code /tmp/w/int --interp /tmp/fdinterp --run 'node dawn_run.mjs'
+          once $P check_gpu.py --target wgsl --ops --count 3000 --code /tmp/w/ops --interp /tmp/fdinterp --run 'node dawn_run.mjs'
+          once $P check_gpu.py --target wgsl --floats --count 60 --seed 7 --code /tmp/w/fl --interp /tmp/fdinterp --run 'node dawn_run.mjs'
