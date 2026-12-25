@@ -222,14 +222,6 @@ def main():
     if a.hol:
         open(a.hol, 'w').write(holgen.script(a.target, [(p, t) for t, _, p in tests]))
         return 0
-    if a.suite:
-        cases = []
-        for t, want, p in tests:
-            bound, info = inputs(t, a.target)
-            cases.append(dict(code=open(p).read(), gs=t['gs'], ngroups=t['ngroups'], bufs=bound, info=info,
-                              want=[want[h] for h in t['handles']]))
-        json.dump(cases, open(a.suite, 'w'), separators=(',', ':'))
-        return 0
     if a.interp and not a.wide:
         import wide
         iw = wide.interp_small([t for t, _, _ in tests], a.interp)
@@ -239,6 +231,14 @@ def main():
             return 1
         tests = [(t, v, p) for (t, _, p), v in zip(tests, iw)]
         print('words due from FahrGPU\'s interpreter, %d dispatches; the Python port gives the same' % len(tests))
+    if a.suite:
+        cases = []
+        for t, want, p in tests:
+            bound, info = inputs(t, a.target)
+            cases.append(dict(code=open(p).read(), gs=t['gs'], ngroups=t['ngroups'], bufs=bound, info=info,
+                              want=[want[h] for h in t['handles']]))
+        json.dump(cases, open(a.suite, 'w'), separators=(',', ':'))
+        return 0
     lines = [job(p, t, target=a.target, alias=a.alias) for t, _, p in tests]
     out = subprocess.run(a.run.split(), input='\n'.join(lines) + '\n', capture_output=True, text=True)
     got = [l for l in out.stdout.splitlines() if not l.startswith('time')]
