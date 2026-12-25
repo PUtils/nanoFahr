@@ -233,7 +233,11 @@ but wrong instruction shows only when run, which none of this does.
 **What covers the rest.** A device uses a native backend only after it passes the host's self-test, on its own GPU and driver, and
 again after any driver, OS, host or translator change: every float operation on edge values, random kernels, two reductions across
 32 and 64 threads, a reduction and a rotation with barriers across the subgroups of 128-thread workgroups, and every atomic
-contended in both memory spaces. A device that fails runs the interpreter. Citation changes none
+contended in both memory spaces. A device that fails runs the interpreter. A self-test can only fall back from wrong words, not
+from a driver that stops the process, so the Vulkan backend also turns on `robustBufferAccess` and uses no device without it: a
+driver that performs a guarded access the branch skips (SwiftShader does, `test/repro/swiftshader-guarded-load.spvasm`) then reads
+inside the buffer and throws the value away, rather than fault on an address past it. On SwiftShader the repro faulted in 18 of
+40 runs without it and gave the right words in 40 of 40 through the host with it. Metal has no such switch. Citation changes none
 of this: a cited vendor's devices are gated exactly as an untested vendor's are ([below](#which-backend-a-device-may-use)).
 
 **AMD and Intel GPUs: what remains.** FahrGPU's kernels have not run on AMD or Intel hardware, and nothing here says they were
