@@ -6,33 +6,31 @@
 name: gpu-lavapipe-hol
 on:
   push:
-    paths: ['hol/gpu/**', '.github/workflows/gpu-lavapipe-hol.yml']
+    paths: ['hol/gpu/**', '.github/workflows/gpu-lavapipe-hol.yml', '.github/actions/**']
   pull_request:
-    paths: ['hol/gpu/**', '.github/workflows/gpu-lavapipe-hol.yml']
+    paths: ['hol/gpu/**', '.github/workflows/gpu-lavapipe-hol.yml', '.github/actions/**']
   workflow_dispatch:
 permissions:
   contents: read
 env:
   PYTHONUNBUFFERED: '1'
   MESA: mesa-26.3.2
-  CAKEML: v3479                                       # the release the interpreter is compiled with locally
-  CAKEML_COMMIT: e8eca63affd1653105ca4b9cc2f5ca87a01cd0af
   FAHRDRAW: 3119da79d542fb7a44ce5bde19c3f12148c7a64c  # the fahrdraw the fahrdraw set was printed from
+defaults:
+  run:
+    shell: bash
 jobs:
   run:
     runs-on: ubuntu-24.04
     timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash   # with pipefail
     strategy:
       fail-fast: false
       matrix:
         width: [128, 256]
+    env:
+      LP_NATIVE_VECTOR_WIDTH: ${{ matrix.width }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          path: nanoFahr
       - uses: actions/checkout@v4
         with:
           repository: PUtils/fahrdraw
@@ -41,78 +39,36 @@ jobs:
       - name: Install the tools
         run: |
           sudo apt-get update -qq
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential libvulkan-dev vulkan-tools spirv-tools \
-            python3-numpy libllvm18 libzstd1 libelf1 libexpat1 zlib1g
-      - name: Cache Mesa
-        id: mesa
-        uses: actions/cache@v4
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential libvulkan-dev vulkan-tools spirv-tools python3-numpy
+      - uses: ./.github/actions/fahrgpu-interp
+      - uses: ./.github/actions/mesa-lavapipe
         with:
-          path: ~/mesa
-          key: mesa-lavapipe-${{ env.MESA }}-1
-      - name: Build lavapipe from Mesa
-        if: steps.mesa.outputs.cache-hit != 'true'
-        run: |
-          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ninja-build pkg-config bison flex python3-pip python3-mako \
-            python3-yaml python3-packaging python3-ply glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev libudev-dev \
-            libdrm-dev llvm-18-dev libclang-18-dev libclang-cpp18-dev
-          pip install --user -q --break-system-packages 'meson>=1.5'
-          git clone -q --depth 1 --branch "$MESA" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa-src
-          cd /tmp/mesa-src
-          meson setup build --prefix="$HOME/mesa" --libdir=lib -Dbuildtype=release -Dgallium-drivers=llvmpipe -Dvulkan-drivers=swrast \
-            -Dllvm=enabled -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dvideo-codecs= -Dallow-fallback-for=libdrm
-          ninja -C build install
-      - name: Cache CakeML
-        id: cake
-        uses: actions/cache@v4
-        with:
-          path: ~/cake
-          key: cakeml-x64-${{ env.CAKEML }}
-      - name: Build CakeML's compiler
-        if: steps.cake.outputs.cache-hit != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$CAKEML" -R CakeML/cakeml -p cake-x64-64.tar.gz -D /tmp
-          mkdir -p ~/cake && tar -xzf /tmp/cake-x64-64.tar.gz -C ~/cake --strip-components=1
-          cd ~/cake && make cake
-      - name: FahrGPU's interpreter, and its check against the definition
-        working-directory: nanoFahr/hol/gpu
-        run: |
-          { ~/cake/cake --version || true; } > /tmp/cakever; cat /tmp/cakever; grep -q "$CAKEML_COMMIT" /tmp/cakever
-          cat interp/test/harness_load.pnk interp/gpu.pnk interp/gpuops.pnk interp/gpuload.pnk | ~/cake/cake --pancake --target=x64 > /tmp/fdinterp.S
-          cc -O2 -o /tmp/fdinterp /tmp/fdinterp.S interp/test/harness_ffi.c ~/cake/basis_ffi.c -lm
-          python3 backend/test/wide.py /tmp/fdinterp
-          mkdir -p "$GITHUB_WORKSPACE/fahrdraw/build" "$GITHUB_WORKSPACE/fahrdraw/third_party"
-          cp /tmp/fdinterp "$GITHUB_WORKSPACE/fahrdraw/build/fdinterp"
-          rmdir "$GITHUB_WORKSPACE/fahrdraw/third_party/nanoFahr" 2>/dev/null || true
-          ln -s "$GITHUB_WORKSPACE/nanoFahr" "$GITHUB_WORKSPACE/fahrdraw/third_party/nanoFahr"
-      - name: The runner, on lavapipe
-        working-directory: nanoFahr/hol/gpu/backend/test
+          mesa: ${{ env.MESA }}
+      - name: The runner, on lavapipe, and the modules
+        working-directory: hol/gpu/backend/test
         run: |
           cc -O2 vk_run.c -lvulkan -o /tmp/vk_run
-          mkdir /tmp/m && tar -xzf spirv-modules.tar.gz -C /tmp/m
-          n=0; for f in /tmp/m/*/*.spirv; do spirv-val --target-env vulkan1.1 "$f" || { echo "spirv-val refused $f"; exit 1; }; n=$((n+1)); done
-          echo "spirv-val: $n modules, none refused"
-          echo "VK_DRIVER_FILES=$(ls $HOME/mesa/share/vulkan/icd.d/lvp_icd.*.json)" >> "$GITHUB_ENV"
-          echo "LD_LIBRARY_PATH=$HOME/mesa/lib" >> "$GITHUB_ENV"
-          echo "LP_NATIVE_VECTOR_WIDTH=${{ matrix.width }}" >> "$GITHUB_ENV"
-      - name: Float operations
-        working-directory: nanoFahr/hol/gpu/backend/test
-        run: |
           /tmp/vk_run < /dev/null > /tmp/device 2>&1 || true
           cat /tmp/device
           grep -q llvmpipe /tmp/device
-          python3 check_gpu.py --target spirv --ops --count 3000 --code /tmp/m/ops-spirv --interp /tmp/fdinterp --run /tmp/vk_run
+          mkdir /tmp/m && tar -xzf spirv-modules.tar.gz -C /tmp/m
+          n=0; for f in /tmp/m/*/*.spirv; do spirv-val --target-env vulkan1.1 "$f" || { echo "spirv-val refused $f"; exit 1; }; n=$((n+1)); done
+          echo "spirv-val: $n modules, none refused"
+          F=$GITHUB_WORKSPACE/fahrdraw
+          mkdir -p "$F/build" && cp /tmp/fdinterp "$F/build/fdinterp"
+          rm -rf "$F/third_party/nanoFahr" && mkdir -p "$F/third_party" && ln -s "$GITHUB_WORKSPACE" "$F/third_party/nanoFahr"
+      - name: Float operations
+        working-directory: hol/gpu/backend/test
+        run: python3 check_gpu.py --target spirv --ops --count 3000 --code /tmp/m/ops-spirv --interp /tmp/fdinterp --run /tmp/vk_run
       - name: Random kernels with floats
-        working-directory: nanoFahr/hol/gpu/backend/test
+        working-directory: hol/gpu/backend/test
         run: python3 check_gpu.py --target spirv --floats --count 60 --seed 7 --code /tmp/m/fl-spirv --interp /tmp/fdinterp --run /tmp/vk_run
       - name: Integer kernels
-        working-directory: nanoFahr/hol/gpu/backend/test
+        working-directory: hol/gpu/backend/test
         run: python3 check_gpu.py --target spirv --count 300 --seed 7 --code /tmp/m/spirv --interp /tmp/fdinterp --run /tmp/vk_run
       - name: fahrdraw's raster and tiled kernels
-        working-directory: nanoFahr/hol/gpu/backend/test
-        run: |
-          python3 fahrdraw_gpu.py --fahrdraw "$GITHUB_WORKSPACE/fahrdraw" --target spirv --count 40 --code /tmp/m/fd-spirv --run /tmp/vk_run
+        working-directory: hol/gpu/backend/test
+        run: python3 fahrdraw_gpu.py --fahrdraw "$GITHUB_WORKSPACE/fahrdraw" --target spirv --count 40 --code /tmp/m/fd-spirv --run /tmp/vk_run
       - name: The wide set
-        working-directory: nanoFahr/hol/gpu/backend/test
+        working-directory: hol/gpu/backend/test
         run: python3 check_gpu.py --target spirv --wide --interp /tmp/fdinterp --code /tmp/m/wide-spirv --run /tmp/vk_run

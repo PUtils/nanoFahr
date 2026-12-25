@@ -1,0 +1,44 @@
+# lavapipe (Mesa's Vulkan on the CPU) built from one Mesa release into ~/mesa, cached. Sets VK_DRIVER_FILES and LD_LIBRARY_PATH so
+# only lavapipe is seen.
+name: mesa-lavapipe
+inputs:
+  mesa:
+    description: the Mesa release tag
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore Mesa
+      id: mesa
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/mesa
+        key: mesa-lavapipe-${{ inputs.mesa }}-1
+    - name: Build lavapipe from Mesa
+      if: steps.mesa.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        MESA: ${{ inputs.mesa }}
+      run: |
+        sudo apt-get update -qq
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential ninja-build pkg-config bison flex python3-pip \
+          python3-mako python3-yaml python3-packaging python3-ply glslang-tools libexpat1-dev zlib1g-dev libzstd-dev libelf-dev \
+          libudev-dev libdrm-dev llvm-18-dev libclang-18-dev libclang-cpp18-dev
+        pip install --user -q --break-system-packages 'meson>=1.5'
+        git clone -q --depth 1 --branch "$MESA" https://gitlab.freedesktop.org/mesa/mesa.git /tmp/mesa-src
+        cd /tmp/mesa-src
+        meson setup build --prefix="$HOME/mesa" --libdir=lib -Dbuildtype=release -Dgallium-drivers=llvmpipe -Dvulkan-drivers=swrast \
+          -Dllvm=enabled -Dplatforms= -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dvideo-codecs= -Dallow-fallback-for=libdrm
+        ninja -C build install
+    - name: Save Mesa
+      if: steps.mesa.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/mesa
+        key: mesa-lavapipe-${{ inputs.mesa }}-1
+    - name: Use lavapipe only
+      shell: bash
+      run: |
+        sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libllvm18 libvulkan1
+        echo "VK_DRIVER_FILES=$(ls $HOME/mesa/share/vulkan/icd.d/lvp_icd.*.json)" >> "$GITHUB_ENV"
+        echo "LD_LIBRARY_PATH=$HOME/mesa/lib" >> "$GITHUB_ENV"
