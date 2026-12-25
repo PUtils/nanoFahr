@@ -7,11 +7,13 @@
    block-disjointness from arena_wf, and proves that over such a chain the mark loop leaves every live block in FDOM ct
    represented with its header mark bit set and its fields intact.
 
-   The chain discipline is doubly-linked: w2 (byte offset 16) is the forward link the loop walks, w3 (offset 24) its
-   inverse prev-link; a fixed head slot, prepend on alloc, O(1) unlink on free. arena_chain_ok fixes that shape. Proving
-   the emitted allocator and free routine MAINTAIN arena_chain_ok is the separate establishment theorem; this file is the
-   lift that consumes it. The moving/relocate phase (defrag slide with link forwarding) stays a documented hypothesis and
-   is untouched here. *)
+   The chain discipline is doubly-linked with an intrusive pprev back-link: w2 (byte offset 16) is the forward link the
+   loop walks; w3 (offset 24) holds the ADDRESS of the forward slot that points at this node -- the fixed head slot hs
+   for the first node, the predecessor's own w2 field (its base + 16) otherwise. This is the classic pprev idiom that
+   gives O(1) unlink with no head-case branch: prepend on alloc, splice on free. arena_chain_ok fixes that shape over a
+   head slot hs and chain start hd (hs holds hd). Proving the emitted allocator and free routine MAINTAIN arena_chain_ok
+   is the separate establishment theorem; this file is the lift that consumes it. The moving/relocate phase (defrag slide
+   with link forwarding) stays a documented hypothesis and is untouched here. *)
 Theory memMarkLift
 Ancestors
   machine memEmit memRun memExec memLoop memBridge memNgcBridge memDefrag memMarkBind memArena memNode
@@ -21,19 +23,23 @@ Libs
 
 (* ---- the doubly-linked chain invariant ---- *)
 
-(* The w3 prev-link of the node based at byte address a: the 64-bit word at offset 24. *)
+(* The w3 pprev back-link of the node based at byte address a: the 64-bit word at offset 24. By discipline it holds the
+   address of the forward slot that points at a (the head slot hs, or the predecessor's w2 field at base + 16). *)
 Definition w3_prev_def:
   w3_prev m a = w2n (load_le m (a + 24) 8 : word64)
 End
 
-(* The arena chain is faithful: the w2-link chain walked from the head enumerates exactly the live blocks' header
-   addresses (one per block, no dups), and w3 is the inverse prev-link along it. node_lo-relative block base a is live
+(* The arena chain is faithful: the w2-link chain walked forward from hd enumerates exactly the live blocks' header
+   addresses (one per block, no dups); the head slot hs holds hd; and each node's w3 points at the forward slot that
+   references it (hs for the first node, the predecessor's base + 16 otherwise). node_lo-relative block base a is live
    iff its header address ngc_addr l a is on the chain. *)
 Definition arena_chain_ok_def:
-  arena_chain_ok l hd ct m <=>
+  arena_chain_ok l hs hd ct m <=>
     ?ns. w2_chain m hd ns /\ ALL_DISTINCT ns /\
          LIST_TO_SET ns = IMAGE (ngc_addr l) (FDOM ct) /\
-         (!i. SUC i < LENGTH ns ==> w3_prev m (EL (SUC i) ns) = EL i ns)
+         w2n (load_le m hs 8 : word64) = hd /\
+         (!i. i < LENGTH ns ==>
+              w3_prev m (EL i ns) = (if i = 0 then hs else EL (i - 1) ns + 16))
 End
 
 (* ---- ngc_addr is injective ---- *)
@@ -113,7 +119,7 @@ Theorem mark_loop_lifts_ngc_repr:
   (p = prog_image canonical_prog mods msz grt iocap) /\ p.mem_size <= dimword (:64) /\
   layout_wf l /\ l.msize = p.mem_size /\ ar.acap = node_size l NNgc /\
   arena_wf ar /\ ngc_ok ar ct /\ ngc_repr bse H l ct s.mem /\
-  arena_chain_ok l (w2n (s.regs 4)) ct s.mem /\
+  arena_chain_ok l hs (w2n (s.regs 4)) ct s.mem /\
   s.pc = 843 /\ s.stat = Running /\
   7 * CARD (FDOM ct) + 2 <= s.fuel
   ==>
@@ -122,7 +128,7 @@ Theorem mark_loop_lifts_ngc_repr:
            ngc_obj_repr bse H l a (FST (ct ' a)) (SND (ct ' a) || 0x100000w) s'.mem
 Proof
   strip_tac >>
-  qpat_x_assum `arena_chain_ok l (w2n (s.regs 4)) ct s.mem`
+  qpat_x_assum `arena_chain_ok l hs (w2n (s.regs 4)) ct s.mem`
      (strip_assume_tac o REWRITE_RULE[arena_chain_ok_def]) >>
   `FINITE (FDOM ct)` by rw[] >>
   `LENGTH ns = CARD (FDOM ct)` by metis_tac[arena_chain_len_card] >>
