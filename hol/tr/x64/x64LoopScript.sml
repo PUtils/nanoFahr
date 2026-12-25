@@ -1266,3 +1266,24 @@ Proof
   strip_tac >> mp_tac (Q.INST [`h` |-> `(loc : num -> num) s.pc`] lblock_at_correct) >> impl_tac >- asm_rewrite_tac [] >>
   rewrite_tac []
 QED
+
+(* No cheat and no oracle. DISK_THM only marks a theorem read back from a stored theory. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          [("imm64_bytes", imm64_bytes), ("step_movi_rcx", step_movi_rcx), ("step_add_rcx", step_add_rcx),
+           ("step_mul_rcx", step_mul_rcx), ("step_test_rdx", step_test_rdx), ("step_cmp_r10", step_cmp_r10),
+           ("step_sub_r10", step_sub_r10), ("with_rm_same", with_rm_same), ("with_rm_set", with_rm_set),
+           ("with_rm_rm", with_rm_rm), ("fast_ins", fast_ins), ("code_safe_app", code_safe_app),
+           ("code_safe_sub", code_safe_sub), ("fast_seq", fast_seq), ("lay_len", lay_len), ("lay_append", lay_append),
+           ("reach_next", reach_next), ("reach_now", reach_now), ("glens", glens), ("lay_gb", lay_gb), ("lay_j", lay_j),
+           ("rel_loc", rel_loc), ("same_refl", same_refl), ("rel_loc2", rel_loc2), ("jmp_tgt", jmp_tgt),
+           ("reach_jmp", reach_jmp), ("reach_name", reach_name), ("same_rip", same_rip), ("head_run", head_run),
+           ("add_nc", add_nc), ("lim_lo", lim_lo), ("wd_of_width", wd_of_width), ("sub_lo", sub_lo), ("dec_w2n", dec_w2n),
+           ("sw_small", sw_small), ("mul_hi1", mul_hi1), ("chk_tail", chk_tail), ("chk_none", chk_none),
+           ("chk_some_g", chk_some_g), ("chk_run", chk_run), ("plen_append", plen_append), ("chks_run", chks_run),
+           ("fast_loop", fast_loop), ("fuel_fin", fuel_fin), ("neg1", neg1), ("st_fuel_s", st_fuel_s),
+           ("fuel_run", fuel_run), ("trip_cost_len", trip_cost_len), ("chain_last", chain_last),
+           ("loop_at_ok", loop_at_ok), ("lblock_none", lblock_none), ("lblock_len", lblock_len), ("rel_pc", rel_pc),
+           ("post_reach", post_reach), ("lblock_at_correct", lblock_at_correct), ("lblock_correct", lblock_correct)];

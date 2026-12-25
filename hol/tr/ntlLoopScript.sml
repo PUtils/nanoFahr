@@ -520,3 +520,17 @@ Proof
   mp_tac (Q.INST [`r` |-> `s.regs`, `m` |-> `s.mem`] guard_ok) >> impl_tac >- simp [] >> strip_tac >>
   irule loop_run >> rfs [] >> metis_tac []
 QED
+
+(* No cheat and no oracle. DISK_THM only marks a theorem read back from a stored theory. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          [("run_add", run_add), ("run_one", run_one), ("chain_hd", chain_hd), ("chain_step", chain_step),
+           ("chain_last_step", chain_last_step), ("run_1", run_1), ("chain_run", chain_run), ("trips_one", trips_one),
+           ("loop_run", loop_run), ("trip_foldl", trip_foldl), ("trip_ok_okl", trip_ok_okl), ("okl_split", okl_split),
+           ("eff_other", eff_other), ("eff_add", eff_add), ("foldl_inv", foldl_inv), ("foldl_once", foldl_once),
+           ("filter_prefix", filter_prefix), ("trips_snoc", trips_snoc), ("trips_inv", trips_inv),
+           ("trips_ind", trips_ind), ("acc_ok_of", acc_ok_of), ("checks_mem", checks_mem), ("addr_num", addr_num),
+           ("trips_test", trips_test), ("w2n_add_n2w", w2n_add_n2w), ("guard_access", guard_access),
+           ("guard_ok", guard_ok), ("guard_run", guard_run)];
