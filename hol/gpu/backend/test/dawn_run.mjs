@@ -12,7 +12,8 @@ const { create, globals } = require('webgpu');
 Object.assign(globalThis, globals);
 
 const gpu = create((process.env.DAWN_FLAGS || '').split(' ').filter(Boolean));
-const adapter = await gpu.requestAdapter({ forceFallbackAdapter: process.env.DAWN_FALLBACK === '1' });
+let adapter = await gpu.requestAdapter({ forceFallbackAdapter: process.env.DAWN_FALLBACK === '1' });
+if (!adapter && process.env.DAWN_FALLBACK === '1') adapter = await gpu.requestAdapter();   // a CPU device Dawn lists as an ordinary one
 if (!adapter) { console.error('no adapter'); process.exit(1); }
 const ai = adapter.info;
 console.error('adapter: ' + [ai.vendor, ai.architecture, ai.device, ai.description].filter(Boolean).join(' / '));
