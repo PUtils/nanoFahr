@@ -242,3 +242,10 @@ val dec_tms = [``Padd d a b``, ``Paddi d a k``, ``Paddis d a k``, ``Pand_ a s b`
 
 val dec_ok_thms = save_thm ("dec_ok_thms",
   LIST_CONJ (map (GEN_ALL o REWRITE_RULE [GSYM dec_ok_def] o dec_thm) dec_tms));
+
+(* No cheat and no oracle, for every theorem of this theory. DISK_THM only marks a theorem read back from a stored theory. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          (DB.thms "-");

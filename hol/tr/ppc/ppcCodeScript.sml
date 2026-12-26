@@ -26,8 +26,15 @@ Definition nat_ok_def:
     | Alu f a b c => native f /\ a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | Jmp t => t < n
+    | Bnz a t => a < 16 /\ t < n /\ i + 1 < n
     | Jal a t => a < 16 /\ t < n /\ i + 1 < 2 ** 31
     | _ => F
+End
+
+(* bnz: the register's words or-ed and compared with 0; to tz when it is 0, else to tn. *)
+Definition bnz_code_def:
+  bnz_code (h : num) a (tz : num) (tn : num) =
+    ld2 sbh sbl a ++ [Por t0 sbh sbl; Pcmpwi t0 0w; Pbc 12w 2w 2w; b_to (h + 5) tn; b_to (h + 6) tz]
 End
 
 (* The code of instruction i at position h. *)
@@ -35,6 +42,7 @@ Definition ins_code_def:
   ins_code loc (h : num) (i : num) ins =
     case ins of
     | Jmp t => [b_to h (loc t)]
+    | Bnz a t => bnz_code h a (loc (i + 1)) (loc t)
     | Jal a t => li_code sah sal (n2w (i + 1)) ++ sd2 sah sal a ++ [b_to (h + 5) (loc t)]
     | _ => case body ins of SOME c => c ++ [b_to (h + LENGTH c) (loc (i + 1))] | NONE => []
 End
@@ -56,7 +64,7 @@ End
 Theorem ins_len:
   LENGTH (ins_code loc h i ins) = LENGTH (ins_code loc' h' i' ins)
 Proof
-  Cases_on `ins` >> simp [ins_code_def, li_code_def, sd2_def, ld2_def] >> BasicProvers.EVERY_CASE_TAC >> simp []
+  Cases_on `ins` >> simp [ins_code_def, bnz_code_def, li_code_def, sd2_def, ld2_def] >> BasicProvers.EVERY_CASE_TAC >> simp []
 QED
 
 (* ---- What the machine does ---- *)
@@ -84,6 +92,10 @@ Proof
   strip_tac >>
   `step_cost p s.pc = 1` by simp [step_cost_def, cost_def, opcode_cost_def] >>
   `~(s.fuel < 1)` by decide_tac >>
+  Cases_on `?a t. ins = Bnz a t`
+  >- (fs [] >> rpt BasicProvers.VAR_EQ_TAC >> fs [nat_ok_def] >>
+      simp [step_def, exec_def, LET_THM, nat_regs_def, nat_pc_def, body_regs_def] >>
+      Cases_on `s.regs a = 0w` >> simp [goto_def, machineTheory.state_component_equality]) >>
   Cases_on `ins` >> fs [nat_ok_def] >>
   simp [step_def, exec_def, goto_def, LET_THM, nat_regs_def, nat_pc_def, body_regs_def,
         machineTheory.state_component_equality] >> rw [] >> fs []
@@ -266,6 +278,81 @@ Proof
   simp []
 QED
 
+Theorem bnz_len:
+  LENGTH (bnz_code h a tz tn) = 7
+Proof
+  simp [bnz_code_def, ld2_def]
+QED
+
+Theorem at_lit_code[local]:
+  c MOD 4 = 0 ==> at base h + n2w c = at base (h + c DIV 4)
+Proof
+  strip_tac >> `c = 4 * (c DIV 4)` by (mp_tac (Q.SPEC `c` (MATCH_MP arithmeticTheory.DIVISION (DECIDE ``0 < 4n``))) >> simp []) >>
+  pop_assum (fn th => CONV_TAC (LAND_CONV (ONCE_REWRITE_CONV [th]))) >> rewrite_tac [at_add] >>
+  AP_TERM_TAC >> AP_TERM_TAC >> simp [arithmeticTheory.MULT_DIV, arithmeticTheory.MULT_COMM]
+QED
+
+(* A branch from block k to block t, as the last step of a run: the pc moves from k to t and nothing else changes. *)
+Theorem preach_b_upd[local]:
+  al4 base /\ word_at m (at base k) (enc (b_to k t)) /\ k < 2 ** 23 /\ t < 2 ** 23 ==>
+  preach ((PPC_PC =+ at base k) G, st, m) ((PPC_PC =+ at base t) G) m
+Proof
+  rpt strip_tac >>
+  `!st1. preach ((PPC_PC =+ at base t) ((PPC_PC =+ at base k) G), st1, m) ((PPC_PC =+ at base t) G) m`
+    by (gen_tac >> irule preach_refl >> simp [combinTheory.UPDATE_EQ]) >>
+  `((PPC_PC =+ at base k) G) PPC_PC = at base k` by simp [combinTheory.UPDATE_APPLY] >>
+  metis_tac [preach_b]
+QED
+
+Theorem bnz_run:
+  g PPC_PC = at base h /\ al4 base /\ code_at m (at base h) (bnz_code h a tz tn) /\
+  prot_rng prot (at base h) (4 * LENGTH (bnz_code h a tz tn)) /\ g (PPC_IR rr) = r /\ rblock_ok prot r /\ regs_in m r rg /\
+  a < 16 /\ h + 7 < 2 ** 23 /\ tz < 2 ** 23 /\ tn < 2 ** 23 ==>
+  ?g'. (!st. preach (g, st, m) g' m) /\ g' PPC_PC = at base (if rg a = 0w then tz else tn) /\ kept scratch g g'
+Proof
+  strip_tac >> fs [bnz_len] >>
+  `!j. j < 7 ==> word_at m (at base (h + j)) (enc (EL j (bnz_code h a tz tn)))` by metis_tac [code_at_at, bnz_len] >>
+  `EL 3 (bnz_code h a tz tn) = Pcmpwi t0 0w /\ EL 4 (bnz_code h a tz tn) = Pbc 12w 2w 2w /\
+   EL 5 (bnz_code h a tz tn) = b_to (h + 5) tn /\ EL 6 (bnz_code h a tz tn) = b_to (h + 6) tz`
+    by simp [bnz_code_def, ld2_def] >>
+  `(3 : num) < 7 /\ (4 : num) < 7 /\ (5 : num) < 7 /\ (6 : num) < 7` by simp [] >>
+  `word_at m (at base (h + 3)) (enc (Pcmpwi t0 0w)) /\ word_at m (at base (h + 4)) (enc (Pbc 12w 2w 2w)) /\
+   word_at m (at base (h + 5)) (enc (b_to (h + 5) tn)) /\ word_at m (at base (h + 6)) (enc (b_to (h + 6) tz))`
+    by metis_tac [] >>
+  `code_at m (at base h) (ld2 sbh sbl a ++ [Por t0 sbh sbl])`
+    by (qpat_x_assum `code_at m _ (bnz_code _ _ _ _)` mp_tac >> simp [bnz_code_def, code_at_append, code_at_def, ld2_def]) >>
+  `prot_rng prot (at base h) 12`
+    by (qpat_x_assum `prot_rng _ _ _` mp_tac >> simp [prot_rng_def] >> rpt strip_tac >> first_x_assum irule >> simp []) >>
+  mp_tac (Q.INST [`h` |-> `sbh`, `l` |-> `sbl`, `j` |-> `a`] ld2_run) >> impl_tac >- simp [regs_apart] >> strip_tac >>
+  qabbrev_tac `Ga = (PPC_IR sbl =+ (31 >< 0) (rg a)) ((PPC_IR sbh =+ (63 >< 32) (rg a)) g)` >>
+  qabbrev_tac `Gb = run_alu [Por t0 sbh sbl] Ga` >>
+  `run_sl prot (ld2 sbh sbl a ++ [Por t0 sbh sbl]) (g, m) = SOME (Gb, m)`
+    by simp [run_sl_append, Abbr `Gb`, run_sl_alus, alu_ok_def, alu_def, dec_ok_thms] >>
+  `MEM t0 scratch /\ MEM sbh scratch /\ MEM sbl scratch /\ sbh <> sbl /\ sbl <> sbh` by EVAL_TAC >>
+  `Gb (PPC_IR t0) = (63 >< 32) (rg a) || (31 >< 0) (rg a) /\ kept scratch g Gb`
+    by (simp [Abbr `Gb`, Abbr `Ga`, run_alu_def, alu_upd_def, alu_def, combinTheory.APPLY_UPDATE_THM, kept_def] >>
+        rw [] >> fs []) >>
+  `(((63 >< 32) (rg a) || (31 >< 0) (rg a) = 0w : word32) <=> rg a = 0w) /\
+   (((31 >< 0) (rg a) || (63 >< 32) (rg a) = 0w : word32) <=> rg a = 0w)` by BBLAST_TAC >>
+  qexists_tac `(PPC_PC =+ at base (if rg a = 0w then tz else tn)) Gb` >>
+  simp [combinTheory.APPLY_UPDATE_THM, kept_pc] >> gen_tac >>
+  MATCH_MP_TAC (Q.INST [`is` |-> `ld2 sbh sbl a ++ [Por t0 sbh sbl]`, `G1` |-> `Gb : ppc_reg -> word32`,
+                        `M1` |-> `m : word32 -> word8 option`] preach_sl) >>
+  `al4 (at base h)` by simp [al4_at] >>
+  `at base h + n2w (4 * LENGTH (ld2 sbh sbl a ++ [Por t0 sbh sbl])) = at base (h + 3)` by simp [ld2_def, at_add] >>
+  asm_rewrite_tac [] >> rpt conj_tac >>
+  TRY (simp [listTheory.EVERY_APPEND, lds_sl, sl_ok_def, alu_def, dec_ok_thms, ld2_def] >> NO_TAC) >> gen_tac >>
+  MATCH_MP_TAC (Q.SPEC `Pcmpwi t0 0w` preach_exec) >>
+  asm_simp_tac (srw_ss ()) [dec_ok_thms, exec_cmpwi, combinTheory.APPLY_UPDATE_THM, al4_at, sw_lits] >>
+  `at base (h + 3) + 4w = at base (h + 4)` by simp [at_lit_code] >> asm_rewrite_tac [] >>
+  MATCH_MP_TAC (Q.SPEC `Pbc 12w 2w 2w` preach_exec) >>
+  asm_simp_tac (srw_ss ()) [dec_ok_thms, bc_cmp2, bcond12, combinTheory.APPLY_UPDATE_THM, al4_at, sw_lits,
+                            wordsTheory.word_mul_n2w] >>
+  `at base (h + 4) + 8w = at base (h + 6) /\ at base (h + 4) + 4w = at base (h + 5)` by simp [at_lit_code] >>
+  Cases_on `rg a = 0w` >> asm_simp_tac (srw_ss ()) [] >>
+  irule preach_b_upd >> simp []
+QED
+
 Theorem ins_run:
   nat_ok n i ins /\ g PPC_PC = at base h /\ al4 base /\ code_at m (at base h) (ins_code loc h i ins) /\
   prot_rng prot (at base h) (4 * LENGTH (ins_code loc h i ins)) /\ g (PPC_IR rr) = r /\ rblock_ok prot r /\ regs_in m r rg /\
@@ -281,6 +368,13 @@ Proof
                       `m'` |-> `m : word32 -> word8 option`] preach_b) >>
       impl_tac >- (fs [code_at_def] >> rpt strip_tac >> irule preach_refl >> simp [combinTheory.UPDATE_EQ]) >>
       simp []) >>
+  Cases_on `?a t. ins = Bnz a t`
+  >- (fs [] >> rpt BasicProvers.VAR_EQ_TAC >> fs [ins_code_def, nat_ok_def, bnz_len] >>
+      mp_tac (Q.INST [`tz` |-> `(loc : num -> num) (i + 1 : num)`, `tn` |-> `(loc : num -> num) t`,
+                      `r` |-> `(g : ppc_reg -> word32) (PPC_IR rr)`] bnz_run) >>
+      impl_tac >- (fs [bnz_len] >> rpt conj_tac >> first_x_assum irule >> simp []) >>
+      strip_tac >> qexistsl_tac [`g'`, `m`] >> simp [nat_pc_def, nat_regs_def, body_regs_def] >>
+      Cases_on `rg a = 0w` >> fs []) >>
   Cases_on `?a t. ins = Jal a t`
   >- (fs [] >> rpt BasicProvers.VAR_EQ_TAC >> fs [ins_code_def, nat_ok_def] >>
       `body (Li a (n2w (i + 1))) = SOME (li_code sah sal (n2w (i + 1)) ++ sd2 sah sal a)` by simp [body_def] >>
@@ -315,6 +409,7 @@ Theorem ins_len_small:
 Proof
   strip_tac >> Cases_on `?t. ins = Jmp t` >- (fs [] >> simp [ins_code_def]) >>
   Cases_on `?a t. ins = Jal a t` >- (fs [] >> simp [ins_code_def, li_code_def, sd2_def]) >>
+  Cases_on `?a t. ins = Bnz a t` >- (fs [] >> simp [ins_code_def, bnz_len]) >>
   `?c. body ins = SOME c /\ ins_code loc h i ins = c ++ [b_to (h + LENGTH c) (loc (i + 1))]` by
     (Cases_on `ins` >> fs [nat_ok_def, body_def, ins_code_def]) >>
   drule body_len >> simp []
@@ -416,3 +511,10 @@ Proof
     qexistsl_tac [`(PPC_PC =+ at base hs) ((PPC_IR t0 =+ n2w s.pc) g)`, `m`] >>
     assume_tac (Q.INST [`i` |-> `s.pc`] hand_facts) >> fs [LET_THM]]
 QED
+
+(* No cheat and no oracle, for every theorem of this theory. DISK_THM only marks a theorem read back from a stored theory. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          (DB.thms "-");
