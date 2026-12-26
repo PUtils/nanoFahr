@@ -23,7 +23,7 @@ not "a clean build is exactly this long".
 | **captured total** | **~49h** | **~250** | |
 
 `hol/vm/compiled` reads as 18m here only because this sample caught it with ancestors prebuilt; a from-scratch run of
-that one directory on a clean Kaggle CPU VM took **8h 46m** (31563 s), almost all of it in the CakeML backend evaluated in
+that one directory on a clean cloud CPU VM took **8h 46m** (31563 s), almost all of it in the CakeML backend evaluated in
 the logic (`backend_riscv_cv` and the `nfrun*` chain). Treat `hol/vm/compiled` as a second heavy pole whenever it is built
 cold.
 
@@ -102,7 +102,7 @@ freshly-proven base theories, not a stored result. The theorems and their oracle
 the same order; the heap only changes *when* the base is loaded into a process, never *what* is in it. The leaf theories
 exported, and their `DISK_THM` tag set, are byte-for-byte what they are today.
 
-**Measurement plan (not yet run):** on a free Kaggle CPU VM (off the shared local prover, so it starves no critical-path
+**Measurement plan (not yet run):** on a free cloud CPU VM (off the contended local prover, so it starves no critical-path
 proof), build the base, then time one representative leaf — a small one such as `vmOpT2` and the worst, `vmOpT65` — built
 (a) against `.uo` ancestors as today and (b) against the base heap. Report both wall-clocks and confirm the leaf's exported
 `Theory.dat` and oracle-tag set are identical between the two. This is the before/after the hub bar needs before the heap
@@ -112,11 +112,11 @@ lands.
 
 The 61 `vmOpT*` leaves are independent and today serialize into 26h on one core. They are the textbook case for Holmake
 `-j`: with the base already proven, `N` of them build at once and the directory's 26h of fan-out collapses toward
-`26h / N` plus the `vmStepAll` join. The ceiling is not Holmake, it is **RAM** — the shared prover runs `8 GB`/job inside an
-`11 GB` budget, so only ~1 heavy job fits beside the critical-path proofs. The heap lever above is the enabler here too: a
+`26h / N` plus the `vmStepAll` join. The ceiling is not Holmake, it is **RAM** — the prover runs under a fixed memory
+budget that fits only about one heavy job at a time beside the critical-path proofs. The heap lever above is the enabler here too: a
 preloaded base means each parallel `vmOpT` process carries a smaller resident footprint (the base is shared, memory-mapped,
 copy-on-write) and more of them fit under the budget. The realistic near-term win is bounded by memory, not by the proof:
-on a machine or Kaggle VM with headroom for 3–4 concurrent `vmOpT` jobs the family drops from 26h to ~7–9h wall-clock; the
+on a runner with headroom for 3–4 concurrent `vmOpT` jobs the family drops from 26h to ~7–9h wall-clock; the
 levers compound (heap shrinks footprint → more `-j` fits).
 
 ### 3. `cv_compute`/EVAL for `fastLoop` and `fastPrep`  — the two poles
@@ -145,7 +145,7 @@ Not every theory needs a heavy heap. The RAM-heavy set — the ones that must ru
 CakeML-in-the-logic builds (`hol/vm/compiled`, the backend `cv` theories) and the `fast*` chain. The bulk of the `vmOpT*`
 leaves and the smaller backend theories are light (`--heap-size=4000` or less). A build that sorts theories by weight and
 raises `-j` only across the light ones — running several light leaves together while reserving the budget for one heavy
-job — fits more parallelism under the same `11 GB` than a flat `-j` does. This is a scheduling change in the build driver,
+job — fits more parallelism under the same memory budget than a flat `-j` does. This is a scheduling change in the build driver,
 not in any proof, and it layers on top of lever 2's footprint reduction.
 
 ## For the merge bar (a trust question, not a build change)
@@ -169,5 +169,5 @@ throughput, and to revisit only if the gate itself becomes the bottleneck.
 - The 61 independent `vmOpT*` leaves (26h serial) are a parallelism problem, not a proof problem: a base heap (lever 1)
   shrinks each process's footprint so more fit under the RAM budget, and `-j` (lever 2) then collapses the fan-out.
 - The base heap is tag-neutral and rebuilt from source every clean build; it needs one before/after measurement, to be run
-  on Kaggle so it starves no critical-path proof.
+  on an off-local CPU runner so it starves no critical-path proof.
 - Accepting cached ancestors at the merge bar is a separate, larger throughput win and a trust decision for the bar.
