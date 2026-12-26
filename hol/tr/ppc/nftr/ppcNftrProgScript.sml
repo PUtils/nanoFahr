@@ -113,6 +113,7 @@ val res = translate sel_mc_def;
 val res = translate body_def;
 val res = translate fuel_code_def;
 val res = translate nat_ok_def;
+val res = translate bnz_code_def;
 val res = translate ins_code_def;
 val res = translate stub_def;
 
@@ -221,3 +222,10 @@ Proof
 QED
 
 Theorem nftr_semantics = prove_sem_thm "main" "nftr_prog" nftr_whole_prog_spec;
+
+(* No cheat and no oracle, for every theorem of this theory. DISK_THM only marks a theorem read back from a stored theory. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          (DB.thms "-");
