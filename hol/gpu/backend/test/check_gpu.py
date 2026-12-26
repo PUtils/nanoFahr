@@ -190,6 +190,7 @@ def main():
     ap.add_argument('--interp', help='FahrGPU\'s interpreter (gpu.pnk compiled by CakeML, proved against the definition; see '
                     'wide.py): the words due come from it, and the Python port must give the same ones. With --wide, it replaces '
                     '--fahrdraw\'s build/fdinterp')
+    ap.add_argument('--report', help='append one line per dispatch to this file: its module, then pass, mismatch, refused or not-run')
     ap.add_argument('--fgtr', help='write the kernels with fgtr, the proved translator, rather than the Python ports (MSL and SPIR-V)')
     ap.add_argument('--suite', help='with --code, write the kernels, inputs and expected outputs as JSON for the WebGPU page')
     a = ap.parse_args()
@@ -242,20 +243,25 @@ def main():
     lines = [job(p, t, target=a.target, alias=a.alias) for t, _, p in tests]
     out = subprocess.run(a.run.split(), input='\n'.join(lines) + '\n', capture_output=True, text=True)
     got = [l for l in out.stdout.splitlines() if not l.startswith('time')]
+    report = open(a.report, 'a') if a.report else None
+    def verdict(path, v):
+        if report: report.write('%s\t%s\n' % (path, v))
     if len(got) != len(tests):
         print('the runner gave %d results for %d: %s' % (len(got), len(tests), out.stderr[-2000:]))
+        for i, (_, _, path) in enumerate(tests): verdict(path, 'not-run' if i >= len(got) else 'unchecked')
         return 1
     bad = refused = 0
     for (t, want, path), g in zip(tests, got):
         if g.startswith('refused'):
             # Only a dispatch past what every API promises may be refused, and only for the device's limits.
             core = not a.wide or __import__('wide').core(t)
-            if core: bad += 1; print('REFUSED within the promised limits', path, t.get('family'), t['gs'])
-            else: refused += 1
+            if core: bad += 1; print('REFUSED within the promised limits', path, t.get('family'), t['gs']); verdict(path, 'refused')
+            else: refused += 1; verdict(path, 'refused-past-limits')
             continue
         parts = [p.split() for p in g.split('|')][:len(t['handles'])]
         res = [[int(x, 16) for x in p] for p in parts]
         exp = [want[h] for h in t['handles']]
+        verdict(path, 'pass' if res == exp else 'mismatch')
         if res != exp:
             bad += 1
             if bad <= 3 and a.wide:
