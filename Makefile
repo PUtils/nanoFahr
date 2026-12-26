@@ -35,7 +35,7 @@ proofs:
 hol/vm/compiled/nfrun_compiled.S:
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)
 
-tools: $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/nfkeygen
+tools: $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/nfkeygen $(BUILD)/nfcrypt
 
 $(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h tools/nf_crypto.c tools/nf_crypto.h
 	mkdir -p $(BUILD)
@@ -45,6 +45,12 @@ $(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h tools/nf_crypto.c to
 $(BUILD)/nfkeygen: tools/nfkeygen.c
 	mkdir -p $(BUILD)
 	$(CC) -O2 -std=c11 -Wall -Wextra -o $@ tools/nfkeygen.c
+
+# The crypt lowering pass: rewrites a crypt region's secret ops into host FHE-capability calls
+# (NTL -> NTL, trusted, above the proved core). See docs/design/homomorphic.md.
+$(BUILD)/nfcrypt: tools/nfcrypt.c
+	mkdir -p $(BUILD)
+	$(CC) -O2 -std=c11 -Wall -Wextra -o $@ tools/nfcrypt.c
 
 # The bytes nfrun_compiled_correct is about, with the C side that moves bytes for them.
 $(BUILD)/nfrun: hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
