@@ -105,7 +105,7 @@ exported, and their `DISK_THM` tag set, are byte-for-byte what they are today.
 **Measurement plan (not yet run):** on a free cloud CPU VM (off the contended local prover, so it starves no critical-path
 proof), build the base, then time one representative leaf — a small one such as `vmOpT2` and the worst, `vmOpT65` — built
 (a) against `.uo` ancestors as today and (b) against the base heap. Report both wall-clocks and confirm the leaf's exported
-`Theory.dat` and oracle-tag set are identical between the two. This is the before/after the hub bar needs before the heap
+`Theory.dat` and oracle-tag set are identical between the two. This is the before/after the proof-build audit needs before the heap
 lands.
 
 ### 2. `-j` parallelism for the `vmOpT*` fan-out  — the largest wall-clock lever
@@ -127,7 +127,7 @@ term-rewriting where ground evaluation would be near-instant. Where the goal is 
 step over concrete configurations — converting the heavy rewrite to `cv_compute` (or a `computeLib` EVAL conv) typically
 turns hours into minutes, and it is tag-neutral: `cv_compute` produces an ordinary `DISK_THM`, the same proof term class
 as the rewrite it replaces. These two theories sit in the core VM spec, so the actual rewrite surgery belongs with the
-VM-proof owner, not with a build-tuning change; this profile's contribution is to point at them as *by far* the highest-
+VM proof's maintainers, not with a build-tuning change; this profile's contribution is to point at them as *by far* the highest-
 value proof-engineering targets (a 10× on these two alone would cut ~12h off the build) and to confirm the shape fits
 `cv_compute`.
 
@@ -165,7 +165,7 @@ throughput, and to revisit only if the gate itself becomes the bottleneck.
 
 - `hol/vm` is 83% of the build; nothing else is worth tuning until it is.
 - Two theories, `fastLoop` and `fastPrep`, are 13h — attack them first, with `cv_compute` (lever 3). Highest value, belongs
-  with the VM-proof owner.
+  with the VM proof's maintainers.
 - The 61 independent `vmOpT*` leaves (26h serial) are a parallelism problem, not a proof problem: a base heap (lever 1)
   shrinks each process's footprint so more fit under the RAM budget, and `-j` (lever 2) then collapses the fan-out.
 - The base heap is tag-neutral and rebuilt from source every clean build; it needs one before/after measurement, to be run
