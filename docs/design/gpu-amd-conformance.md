@@ -53,18 +53,18 @@ needed.
 `results/summary.txt` holds the verdict:
 
 ```
-device:        AMD Radeon Pro V520 (RADV NAVI12)
-driver:        radv, Mesa 24.2.8-1ubuntu1~24.04.1
-conformance:   1.3.0.0
-kernel:        6.8.0-1021-aws
+device:        <device name> (RADV <chip>)
+driver:        radv, Mesa <version>
+conformance:   <conformanceVersion>
+kernel:        <kernel release>
 nanoFahr:      <commit>
-modules:       423 dispatched, 422 equal to the interpreter, 1 past the device's limits and refused (allowed), 0 otherwise
-sets:          float-operations pass; floats pass; integers pass; wide pass; fahrdraw pass;
-time:          3 min
-VERDICT:       PASS (every dispatch equals FahrGPU's interpreter)
+modules:       423 dispatched, <n> equal to the interpreter, <n> past the device's limits and refused (allowed), <n> otherwise
+sets:          float-operations <pass|fail>; floats <pass|fail>; integers <pass|fail>; wide <pass|fail>; fahrdraw <pass|fail>;
+time:          <minutes>
+VERDICT:       <PASS|FAIL> (...)
 ```
 
-(The figures above are only an illustration of the format.)
+(This shows the format only; it is not a result from AMD hardware.)
 
 - **PASS** means every dispatch on the GPU gave exactly the words the interpreter gives, in every buffer. A wide-set dispatch
   past what the device promises (threads per workgroup, workgroups, workgroup memory) is refused before it runs, as the
