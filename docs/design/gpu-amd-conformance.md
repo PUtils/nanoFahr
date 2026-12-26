@@ -33,7 +33,7 @@ code, run on the GPU.
    `fahrdraw_gpu.py`) through `vk_run` on the GPU.
 6. Writes the verdict, packs the results, and deletes the sources and builds (`KEEP=1` keeps them).
 
-It takes about 15 minutes on a 4-core machine, most of it building CakeML's compiler, and well under an hour on any listed machine.
+On a 4-core machine it takes a few minutes; on lavapipe, a CI runner does all of it in under two.
 
 ## Running it
 
@@ -58,9 +58,9 @@ driver:        radv, Mesa 24.2.8-1ubuntu1~24.04.1
 conformance:   1.3.0.0
 kernel:        6.8.0-1021-aws
 nanoFahr:      <commit>
-modules:       421 dispatched, 406 equal to the interpreter, 15 past the device's limits and refused (allowed), 0 otherwise
+modules:       423 dispatched, 422 equal to the interpreter, 1 past the device's limits and refused (allowed), 0 otherwise
 sets:          float-operations pass; floats pass; integers pass; wide pass; fahrdraw pass;
-time:          14 min
+time:          3 min
 VERDICT:       PASS (every dispatch equals FahrGPU's interpreter)
 ```
 
