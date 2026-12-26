@@ -151,6 +151,28 @@ checks) change where a run stops when the fuel runs out or an access faults, so 
 they are realised with a fallback at the backend, and their soundness reduces to `nrun_cong` together with a fuel-coverage side
 condition.
 
+The register superoptimiser is wired to the translator in [`ntlSuperoptScript.sml`](../../hol/tr/ntlSuperoptScript.sml). An
+untrusted external search ([`bench/ntl_superopt.py`](../../bench/ntl_superopt.py)) extracts a contiguous straight-line run of pure
+operations, finds a cheaper sequence with the same register file, and the kernel re-checks that register-file equality once per
+rewrite (`prun P = prun P'`); `superopt_peep` turns the checked rewrite into a `peep_block` and `superopt_run` discharges the whole
+block map through `peep_run`. What it optimises: contiguous runs of `NLi`/`NMov`/`NExt`/`NAlu`/`NSel`. What it leaves untouched:
+memory (`NCheck`/`NLoad`/`NStore`), control, division and its zero check, float operations, host calls, traps and the fuel charge —
+a run is split around each of these. The side condition is the **whole** register file, not the live-out set: a rewrite that
+changes a scratch register (the `x + x = x << 1` strength reduction of `superoptScript.sml`, which leaves its shift amount behind) is
+sound only under a liveness this layer does not have, and is not fed; `bequiv_all_prun` is the bridge that shows an all-register
+superoptimiser equivalence is exactly the register-file equality `peep_block` needs. The worked rewrites are real translated
+regions: matmul's entry run folds an accumulator to a constant (eleven operations to ten), and the mask set-up shared by sieve and
+hash folds and drops a dead load (three to two).
+
+One measured limit, stated plainly. With the per-instruction fuel charge (`NCharge`) that `translate` and block-merge emit, an
+`NCharge` sits between every original instruction, and no instruction emits two adjacent pure operations, so the longest contiguous
+pure run in a merged block is one — the pass is a sound no-op on that form. The straight-line pure regions that are worth rewriting
+(measured: up to eleven operations in matmul, fourteen in hash) are contiguous only once the charge is hoisted to one per block,
+which is optimisation 2 above. That hoist is not an observational equivalence (it moves where an out-of-fuel run stops), so it is
+realised at the backend with the fallback, and the superoptimiser's cross-instruction wins land there, on the hoisted block body,
+not on the charge-per-instruction NTL. The pass is off by default: the shipped `translate`/block-merge pipeline is unchanged, and
+turning it on composes the checked rewrites above.
+
 ## Backends
 
 **Backend A: NTL to Pancake.** First, because it is the cheapest to prove, and it is portable. CakeML's compiler theorem then takes
