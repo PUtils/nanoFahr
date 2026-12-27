@@ -26,7 +26,7 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
 - [x] **Rewrite nanoFahr in HOL4, with the VM in Pancake,** keeping the instructions and `.nfb` format, then retire the Rocq and C
       version: see [the plan](design/hol4-rewrite.md). Decided 2026-11-06, for licensing and so MicroFahr's proof targets the real machine.
       Done 2026-11-18: the runner's machine code is proved, and the Rocq and C version is the tag `rocq-c-final`.
-- [ ] A theorem for calling the VM from C. The two heap facts `nfrun_compiled_correct` assumed are proved (2026-11-21).
+- [x] A theorem for calling the VM from C, proved modulo two documented hypotheses, `cake_enter_ok` and `cake_sys_enter_ok` (`lay_ok` and re-entry are caller obligations, not counted). The two heap facts `nfrun_compiled_correct` assumed are proved (2026-11-21).
       Plan: [calling the VM from C](design/hol4-call-from-c.md) — the from-C re-entry gap becomes two explicit hypotheses,
       `cake_enter_ok` (a single VM, modelled on `vm_call_ok`) and `cake_sys_enter_ok` (the instance system), carried per entry;
       discharging them is later research.
@@ -36,7 +36,7 @@ this: a compiler bug can produce a wrong program, but not an escape from the san
   - [x] compose across a call sequence (the run from `main` establishes `cml_inv`, each entry preserves it)
   - [x] `cake_enter_ok ⇒ vm_call_ok`, retiring the native translator's call-out assumption
   - [x] shrink the TRUST.md surface to the explicit `cake_enter_ok` and `cake_sys_enter_ok` statements
-  - [ ] ship the proved bytes: build `libnfvm.a` from the in-logic `api_compiled.S`, with its export trampolines, rather than the unverified `cake` output
+  - [x] ship the proved bytes: `libnfvm.a` is linked from the in-logic `api_compiled.S`, with its export trampolines; `check-pk` structurally cross-checks the export surface (the four `nf_pk_*` trampolines byte-identical, the exported symbol table identical) against the `cake` output
 - [x] Extend `hol/ref`, the specification as a program, to the float conversions, files and several instances, so new test vectors
       have an oracle again. Done 2026-11-18: `run.sh` tests against it, with the recorded answers as a cross-check
 
