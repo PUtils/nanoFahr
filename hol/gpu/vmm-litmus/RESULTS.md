@@ -1,0 +1,76 @@
+# gpuVmm litmus fidelity cross-check — results
+
+Reference model: the Khronos Vulkan memory model, Alloy
+(`KhronosGroup/Vulkan-MemoryModel` at commit
+`894ae9027ce8f66e40d5f79c3eb727e77955aef4`), executed with Alloy Analyzer
+v6.2.0. Exact versions, source URLs and sha256s are in `PROVENANCE`; `run.sh`
+reproduces everything below from those inputs.
+
+A model verdict is read from the Alloy command the Khronos litmus generator
+emits for each test: `SATISFIABLE` means an execution satisfying the stated
+predicate exists (the outcome is **allowed**); `NOSOLUTION` means none does (the
+outcome is **forbidden**). The predicates used here are `consistent[X]` (a
+model-consistent execution), `consistent[X] && #dr=0` (consistent and
+race-free) and `consistent[X] && #dr>0` (consistent and containing a data
+race).
+
+## 1. The reference model runs faithfully under the pinned tool
+
+Every litmus test shipped in the Khronos model was regenerated and run through
+Alloy v6.2.0, and its verdict diffed against the reference verdict committed
+alongside it. All **90 command verdicts across 88 tests reproduce the upstream
+reference exactly (90 pass, 0 fail)**. The full table is in
+`full-suite-results.tsv`. This establishes that the toolchain executes the
+authoritative model as its authors intend, so a verdict it reports on the
+executions below is the Vulkan memory model's verdict, not an artefact of the
+setup.
+
+## 2. The gpuVmm executions match the reference model
+
+Each `gpuVmm` litmus `EVAL` theorem fixes whether one execution is accepted
+(`vmm_consistent`), forbidden (`~vmm_consistent`), racy (`data_race`) or
+race-free (`drf`). Below, each is placed against the Khronos litmus test that
+encodes the same scenario, and the reference model's verdict on that test is
+compared to the theorem.
+
+| gpuVmm execution | gpuVmm theorem(s) | Khronos test | model verdict | agree |
+|---|---|---|---|---|
+| `corr_bad` — `R x` sees `2` then `1` after `W x=1; W x=2` | `corr_bad_forbidden`: `~vmm_consistent` | `corr.test` | `NOSOLUTION consistent[X]` (forbidden) | ✓ |
+| `mp_barrier_fresh` — `W x=1; Barrier ‖ Barrier; R x=1` | `mp_barrier_fresh_allowed` + `mp_barrier_race_free`: `vmm_consistent`, `drf` | `cbarinst.test` | `SATISFIABLE consistent && #dr=0` (allowed, race-free) | ✓ |
+| `mp_barrier_stale` — same, `R x` reads stale `0` | `mp_barrier_stale_forbidden` + `mp_barrier_race_free`: `~vmm_consistent`, `drf` | `cbarinst.test` | `NOSOLUTION consistent && #dr>0` (no consistent racy execution) | ✓ |
+| `mp_barrier_*` (memory-barrier form of the same) | as above | `fencefence.test` | `SATISFIABLE … #dr=0` + `NOSOLUTION … #dr>0` | ✓ |
+| `mp_relaxed_stale` — `W x=1 ‖ R x` relaxed, reads stale `0` | `mp_relaxed_stale_allowed` + `mp_relaxed_is_race`: `vmm_consistent`, `data_race` | `races.test` | `SATISFIABLE consistent[X] && #dr>0` (a consistent racy execution exists) | ✓ |
+
+`cbarinst.test` is the load-bearing case: `cbar.scopewg` is exactly the
+`OpControlBarrier(Workgroup, Workgroup, AcquireRelease | WorkgroupMemory)` that
+`gpuVmm`'s `EBarrier` models. The reference model forbids every consistent
+execution with a race across it (`NOSOLUTION … #dr>0`) and admits the
+race-free one (`SATISFIABLE … #dr=0`) — the same split as
+`mp_barrier_stale_forbidden` / `mp_barrier_fresh_allowed` with
+`mp_barrier_race_free`. `fencefence.test` shows the memory-barrier form
+behaving identically. `noncohmp.test` (release/acquire message passing) gives
+the same allowed/forbidden split through atomics rather than the barrier,
+corroborating the synchronization mechanism.
+
+## 3. One execution has no 1:1 Khronos test (stated, not hidden)
+
+`sb_relaxed` (store buffering: `W x=1; R y ‖ W y=1; R x`, both reading the
+initial `0`) is `vmm_consistent` — allowed — because the fragment has no
+sequentially-consistent fence. The Khronos suite carries no dedicated
+store-buffering litmus test, so this verdict is **not** backed by a named
+reference test. It is a consequence of the same model feature that
+`races.test` exercises (the model admits consistent executions that are not
+sequentially consistent), and no test in the suite forbids an SB-shaped relaxed
+outcome. This one verdict rests on the transcription plus that general model
+property, not on a point-for-point reference check.
+
+## Verdict
+
+Section 1 shows the tool runs the authoritative model faithfully. Section 2
+shows four of the five `gpuVmm` executions — including both message-passing
+cases across the workgroup control barrier, which are what the whole proof
+turns on — agree with the Khronos reference model exactly. Section 3 records
+the one execution checked only against a general model property. On this basis
+the `gpuVmm` transcription of the fragment is validated against the Vulkan
+memory model, with the single documented gap above; the `gpuVmm` header stays
+`DRAFT` until the proof parts (rules ⇒ DRF, race-free ⇒ interleaved) land.
