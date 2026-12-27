@@ -8,11 +8,14 @@
    declared-bound GBin gate, whose output range the certificate supplies (their result's range is not a plain function of the
    operands' ranges). The theorem holds for every ALU op; the stage-2 deliverable names add, sub, and, or, xor.
 
-   cert_check_sound: a range certificate assigns each register an exclusive bound. The checker cert_check accepts a straight-line
-   block of the integer and public-memory operations when the bounds propagate soundly. Soundness is that an accepted block,
-   run on the machine's own NTL semantics (nops_eval), keeps every register within its declared bound: the certificate's ranges
-   over-approximate the real register values, for every input. This is the NTL-level companion of fheCircuit's eval_in_bounds,
-   and the fact a later lowering proof (stage 4) uses to know the circuit it emits is well formed.
+   cert_check_sound: the range certificate is PER-POINT. Rather than one global bound per register, a bound ENVIRONMENT evolves op
+   by op (cert_env): each write records the destination's inferred output bound into the environment, leaving the others. The
+   checker cert_check accepts a straight-line block of the integer, compare and public-memory operations (every supported op;
+   host, div/rem and float ops are refused). Soundness is that an accepted block, run on the machine's own NTL semantics
+   (nops_eval), keeps every register within the inferred bound AT EACH POINT (cert_envs folds cert_env through the block): the
+   inferred environment over-approximates the real register values, for every input. Making the bound point-local makes register
+   reuse across incompatible bounds sound -- the SSA / per-point model. This is the NTL-level companion of fheCircuit's
+   eval_in_bounds, and the fact a later lowering proof (stage 4) uses to know the circuit it emits is well formed.
 
    The bitwise word facts the checker rests on (w2n (x && y) <= w2n x, w2n (x || y) <= w2n x + w2n y, same for xor) are proved
    first; they are the "more word lemmas" the design anticipated for the bitwise gates. *)
@@ -134,109 +137,240 @@ Proof
   \\ rw [] \\ fs []
 QED
 
-(* The per-operation check. Only the integer ALU ops this stage covers, a load/store at a public address, a load-immediate and
-   a move are accepted; every other NTL operation is refused (its range effect is a later stage). A load's destination, and a
-   subtraction's (which can wrap to any value), take the full word; add/and/or/xor narrow by the sum of operand bounds. *)
-Definition cert_nop_ok_def:
-  cert_nop_ok cert op =
+(* Updating register a to a value within a (possibly new) bound ob keeps the environment: the updated environment binds a to ob
+   and is unchanged elsewhere, so every register still sits below its bound. This is the per-point companion of regs_ok_set_r,
+   which held the environment fixed; here the destination's bound may change at this point. *)
+Theorem regs_ok_upd:
+  !env a ob s v. regs_ok env s.regs /\ w2n v < ob ==> regs_ok ((a =+ ob) env) (set_r s a v).regs
+Proof
+  rw [set_r_def] \\ fs [regs_ok_def, set_reg_def, combinTheory.APPLY_UPDATE_THM]
+  \\ rw [] \\ fs []
+QED
+
+(* The per-point bound transform: the environment AFTER an op, inferring the destination's output bound from the PRE-point
+   environment. add/and/or/xor: the sum of operand bounds; sub and a load: the full word; a compare (Ltu/Eq/Slt): 2, since it
+   yields 0 or 1 regardless of operands; a move: the source's bound; a load-immediate: the immediate's value plus one. A store
+   writes no register, and an unsupported op is refused by cert_nop_ok, so both leave the environment unchanged. *)
+Definition cert_env_def:
+  cert_env env op =
     case op of
-    | NLi a imm => w2n (sw2sw imm : word64) < cert a
-    | NMov a b => cert b <= cert a
+    | NLi a imm => (a =+ (w2n (sw2sw imm : word64) + 1)) env
+    | NMov a b => (a =+ env b) env
     | NAlu f a b c =>
         (case f of
-         | Add => cert b + cert c <= cert a
-         | Sub => dimword (:64) <= cert a
-         | And => cert b + cert c <= cert a
-         | Or  => cert b + cert c <= cert a
-         | Xor => cert b + cert c <= cert a
+         | Add => (a =+ (env b + env c)) env
+         | And => (a =+ (env b + env c)) env
+         | Or  => (a =+ (env b + env c)) env
+         | Xor => (a =+ (env b + env c)) env
+         | Sub => (a =+ dimword (:64)) env
+         | Ltu => (a =+ 2) env
+         | Eq  => (a =+ 2) env
+         | Slt => (a =+ 2) env
+         | _   => env)
+    | NLoad wd a b imm => (a =+ dimword (:64)) env
+    | _ => env
+End
+
+(* The per-operation support check. The integer ALU ops this stage covers, the secret COMPARES (Ltu/Eq/Slt, required by the full
+   secret-control-flow surface), a load/store at a public address, a load-immediate and a move are accepted; every other NTL
+   operation is refused (host, div/rem, floats, and ALU ops whose range is a later stage). The bound each accepted op produces is
+   inferred by cert_env, so this check carries no bound arithmetic -- it only decides which ops are in the fragment. *)
+Definition cert_nop_ok_def:
+  cert_nop_ok op =
+    case op of
+    | NLi a imm => T
+    | NMov a b => T
+    | NAlu f a b c =>
+        (case f of
+         | Add => T
+         | Sub => T
+         | And => T
+         | Or  => T
+         | Xor => T
+         | Ltu => T
+         | Eq  => T
+         | Slt => T
          | _   => F)
-    | NLoad wd a b imm => dimword (:64) <= cert a
+    | NLoad wd a b imm => T
     | NStore wd a b imm => T
     | _ => F
 End
 
-(* One accepted operation preserves the certificate and never stops the machine. *)
-Theorem cert_nop_sound:
-  !cert fo host p op s w.
-    cert_nop_ok cert op /\ regs_ok cert s.regs ==>
-    ?s' w'. nop_eval fo host p op s w = (INL s', w') /\ regs_ok cert s'.regs
+(* Per-operation soundness, one lemma per accepted op shape. Keeping them separate makes a failure name the exact op in the
+   build log (rather than a generic cert_nop_sound failure), and keeps each discharge small. cert_nop_sound just dispatches. *)
+
+Theorem cert_nop_sound_NLi:
+  !fo host p a imm s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NLi a imm) s w = (INL s', w') /\
+            regs_ok (cert_env env (NLi a imm)) s'.regs
 Proof
-  rpt strip_tac
-  \\ Cases_on ‘op’ \\ fs [cert_nop_ok_def]
-  >~ [‘NLi a imm’]
-  >- (simp [nop_eval_def, LET_THM] \\ irule regs_ok_set_r \\ fs [])
-  >~ [‘NMov a b’]
-  >- (simp [nop_eval_def, LET_THM]
-      \\ ‘w2n (s.regs b) < cert a’ by
-           (‘w2n (s.regs b) < cert b’ by fs [regs_ok_def] \\ decide_tac)
-      \\ irule regs_ok_set_r \\ fs [])
-  >~ [‘NLoad wd a b imm’]
-  >- (simp [nop_eval_def, LET_THM]
-      \\ ‘w2n (load_le s.mem (ea s b imm) (width_bytes wd)) < cert a’ by
-           (‘dimword (:64) <= cert a’ by fs [cert_nop_ok_def]
-            \\ ‘w2n (load_le s.mem (ea s b imm) (width_bytes wd)) < dimword (:64)’ by simp [w2n_lt]
-            \\ decide_tac)
-      \\ irule regs_ok_set_r \\ fs [])
-  >~ [‘NStore wd a b imm’]
-  >- (simp [nop_eval_def, LET_THM] \\ fs [regs_ok_def])
-  \\ rename1 ‘NAlu f d b c’
-  \\ Cases_on ‘f’ \\ fs [cert_nop_ok_def]
-  >| [
-    (* Add *)
-    (simp [nop_eval_def, LET_THM, alu_eval_def]
-     \\ ‘w2n (s.regs b + s.regs c) < cert d’ by
-          (‘w2n (s.regs b + s.regs c) <= w2n (s.regs b) + w2n (s.regs c)’ by metis_tac [w2n_add_le]
-           \\ ‘w2n (s.regs b) < cert b’ by fs [regs_ok_def]
-           \\ ‘w2n (s.regs c) < cert c’ by fs [regs_ok_def] \\ decide_tac)
-     \\ irule regs_ok_set_r \\ fs []),
-    (* Sub *)
-    (simp [nop_eval_def, LET_THM, alu_eval_def]
-     \\ ‘w2n (s.regs b - s.regs c) < cert d’ by
-          (‘dimword (:64) <= cert d’ by fs [cert_nop_ok_def]
-           \\ ‘w2n (s.regs b - s.regs c) < dimword (:64)’ by simp [w2n_lt] \\ decide_tac)
-     \\ irule regs_ok_set_r \\ fs []),
-    (* And *)
-    (simp [nop_eval_def, LET_THM, alu_eval_def]
-     \\ ‘w2n (s.regs b && s.regs c) < cert d’ by
-          (‘w2n (s.regs b && s.regs c) <= w2n (s.regs b)’ by metis_tac [w2n_and_le1]
-           \\ ‘w2n (s.regs b) < cert b’ by fs [regs_ok_def] \\ decide_tac)
-     \\ irule regs_ok_set_r \\ fs []),
-    (* Or *)
-    (simp [nop_eval_def, LET_THM, alu_eval_def]
-     \\ ‘w2n (s.regs b || s.regs c) < cert d’ by
-          (‘w2n (s.regs b || s.regs c) <= w2n (s.regs b) + w2n (s.regs c)’ by metis_tac [w2n_or_le]
-           \\ ‘w2n (s.regs b) < cert b’ by fs [regs_ok_def]
-           \\ ‘w2n (s.regs c) < cert c’ by fs [regs_ok_def] \\ decide_tac)
-     \\ irule regs_ok_set_r \\ fs []),
-    (* Xor *)
-    (simp [nop_eval_def, LET_THM, alu_eval_def]
-     \\ ‘w2n (s.regs b ?? s.regs c) < cert d’ by
-          (‘w2n (s.regs b ?? s.regs c) <= w2n (s.regs b) + w2n (s.regs c)’ by metis_tac [w2n_xor_le]
-           \\ ‘w2n (s.regs b) < cert b’ by fs [regs_ok_def]
-           \\ ‘w2n (s.regs c) < cert c’ by fs [regs_ok_def] \\ decide_tac)
-     \\ irule regs_ok_set_r \\ fs [])
-  ]
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac >| [decide_tac, fs [regs_ok_def]]
 QED
 
-(* The checker over a straight-line block. *)
+Theorem cert_nop_sound_NMov:
+  !fo host p a b s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NMov a b) s w = (INL s', w') /\
+            regs_ok (cert_env env (NMov a b)) s'.regs
+Proof
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, cert_env_def]
+  \\ irule regs_ok_upd \\ fs [regs_ok_def]
+QED
+
+Theorem cert_nop_sound_NLoad:
+  !fo host p wd a b imm s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NLoad wd a b imm) s w = (INL s', w') /\
+            regs_ok (cert_env env (NLoad wd a b imm)) s'.regs
+Proof
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac
+  >| [ONCE_REWRITE_TAC [GSYM (EVAL “dimword (:64)”)] \\ simp [w2n_lt], fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_NStore:
+  !fo host p wd a b imm s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NStore wd a b imm) s w = (INL s', w') /\
+            regs_ok (cert_env env (NStore wd a b imm)) s'.regs
+Proof
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, cert_env_def] \\ fs [regs_ok_def]
+QED
+
+Theorem cert_nop_sound_Add:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu Add a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu Add a b c)) s'.regs
+Proof
+  rpt strip_tac
+  \\ ‘w2n (s.regs b) < env b ∧ w2n (s.regs c) < env c’ by fs [regs_ok_def]
+  \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac
+  >| [(‘w2n (s.regs b + s.regs c) <= w2n (s.regs b) + w2n (s.regs c)’ by metis_tac [w2n_add_le]
+       \\ decide_tac),
+      fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_Sub:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu Sub a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu Sub a b c)) s'.regs
+Proof
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac
+  >| [ONCE_REWRITE_TAC [GSYM (EVAL “dimword (:64)”)] \\ simp [w2n_lt], fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_And:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu And a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu And a b c)) s'.regs
+Proof
+  rpt strip_tac
+  \\ ‘w2n (s.regs b) < env b’ by fs [regs_ok_def]
+  \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac
+  >| [(‘w2n (s.regs b && s.regs c) <= w2n (s.regs b)’ by metis_tac [w2n_and_le1] \\ decide_tac),
+      fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_Or:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu Or a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu Or a b c)) s'.regs
+Proof
+  rpt strip_tac
+  \\ ‘w2n (s.regs b) < env b ∧ w2n (s.regs c) < env c’ by fs [regs_ok_def]
+  \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac
+  >| [(‘w2n (s.regs b || s.regs c) <= w2n (s.regs b) + w2n (s.regs c)’ by metis_tac [w2n_or_le]
+       \\ decide_tac),
+      fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_Xor:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu Xor a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu Xor a b c)) s'.regs
+Proof
+  rpt strip_tac
+  \\ ‘w2n (s.regs b) < env b ∧ w2n (s.regs c) < env c’ by fs [regs_ok_def]
+  \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac
+  >| [(‘w2n (s.regs b ?? s.regs c) <= w2n (s.regs b) + w2n (s.regs c)’ by metis_tac [w2n_xor_le]
+       \\ decide_tac),
+      fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_Ltu:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu Ltu a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu Ltu a b c)) s'.regs
+Proof
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac >| [(IF_CASES_TAC \\ EVAL_TAC), fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_Eq:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu Eq a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu Eq a b c)) s'.regs
+Proof
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac >| [(IF_CASES_TAC \\ EVAL_TAC), fs [regs_ok_def]]
+QED
+
+Theorem cert_nop_sound_Slt:
+  !fo host p a b c s w env. regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p (NAlu Slt a b c) s w = (INL s', w') /\
+            regs_ok (cert_env env (NAlu Slt a b c)) s'.regs
+Proof
+  rpt strip_tac \\ simp [nop_eval_def, LET_THM, alu_eval_def, cert_env_def]
+  \\ irule regs_ok_upd \\ conj_tac >| [(IF_CASES_TAC \\ EVAL_TAC), fs [regs_ok_def]]
+QED
+
+(* One accepted operation preserves the per-point environment and never stops the machine: running it from a state within the
+   pre-environment lands in a state within the post-environment cert_env computes. Dispatches to the per-op lemmas above. *)
+Theorem cert_nop_sound:
+  !fo host p op s w env.
+    cert_nop_ok op /\ regs_ok env s.regs ==>
+    ?s' w'. nop_eval fo host p op s w = (INL s', w') /\ regs_ok (cert_env env op) s'.regs
+Proof
+  rpt strip_tac \\ Cases_on ‘op’ \\ fs [cert_nop_ok_def]
+  >~ [‘NLi a imm’] >- metis_tac [cert_nop_sound_NLi]
+  >~ [‘NMov a b’] >- metis_tac [cert_nop_sound_NMov]
+  >~ [‘NLoad wd a b imm’] >- metis_tac [cert_nop_sound_NLoad]
+  >~ [‘NStore wd a b imm’] >- metis_tac [cert_nop_sound_NStore]
+  \\ rename1 ‘NAlu f d b c’
+  \\ Cases_on ‘f’ \\ fs [cert_nop_ok_def]
+  \\ metis_tac [cert_nop_sound_Add, cert_nop_sound_Sub, cert_nop_sound_And,
+                cert_nop_sound_Or, cert_nop_sound_Xor, cert_nop_sound_Ltu,
+                cert_nop_sound_Eq, cert_nop_sound_Slt]
+QED
+
+(* The checker over a straight-line block: every operation must be a supported op (the bounds themselves are inferred, not
+   supplied, so the check carries no environment). *)
 Definition cert_check_def:
-  cert_check cert [] = T /\
-  cert_check cert (op::ops) = (cert_nop_ok cert op /\ cert_check cert ops)
+  cert_check ops = EVERY cert_nop_ok ops
 End
 
-(* Soundness: an accepted block, run under the machine's own NTL semantics, keeps every register within the certificate and
-   never stops. The certificate's ranges therefore over-approximate the real register values, for every input. *)
+(* The environment after a whole block: fold the per-point transform through it. *)
+Definition cert_envs_def:
+  cert_envs env [] = env /\
+  cert_envs env (op::ops) = cert_envs (cert_env env op) ops
+End
+
+(* Soundness: an accepted block, run under the machine's own NTL semantics, keeps every register within the inferred environment
+   at the end (cert_envs) and never stops. The inferred ranges therefore over-approximate the real register values, for every
+   input. *)
 Theorem cert_check_sound:
-  !ops cert fo host p s w.
-    cert_check cert ops /\ regs_ok cert s.regs ==>
-    ?s' w'. nops_eval fo host p ops s w = (INL s', w') /\ regs_ok cert s'.regs
+  !ops env fo host p s w.
+    cert_check ops /\ regs_ok env s.regs ==>
+    ?s' w'. nops_eval fo host p ops s w = (INL s', w') /\ regs_ok (cert_envs env ops) s'.regs
 Proof
   Induct
-  >- (rpt strip_tac \\ fs [nops_eval_def])
+  >- (rpt strip_tac \\ fs [nops_eval_def, cert_envs_def])
   \\ rpt strip_tac \\ fs [cert_check_def]
-  \\ qspecl_then [‘cert’, ‘fo’, ‘host’, ‘p’, ‘h’, ‘s’, ‘w’] mp_tac cert_nop_sound
+  \\ qspecl_then [‘fo’, ‘host’, ‘p’, ‘h’, ‘s’, ‘w’, ‘env’] mp_tac cert_nop_sound
   \\ impl_tac >- fs []
   \\ strip_tac
-  \\ qpat_assum ‘nop_eval _ _ _ _ _ _ = _’ (fn th => simp [nops_eval_def, th])
-  \\ metis_tac []
+  \\ simp [nops_eval_def, cert_envs_def]
 QED
