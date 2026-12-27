@@ -11,4 +11,4 @@ Libs
 val _ = Feedback.set_trace "TheoryPP.include_html_docs" 0;
 
 val _ = add_bodies ["vmProg", "vmFloatProg", "fastProg", "nfrunProg"];
-val _ = panCompileLib.compile {name = "nfrun", decls = ``nfrun_decls``, file = "nfrun_compiled.S"};
+val _ = panCompileLib.compile {name = "nfrun", decls = ``nfrun_decls``, file = "nfrun_compiled.S", exports = NONE, faithful = false};

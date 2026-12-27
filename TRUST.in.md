@@ -56,9 +56,11 @@ These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-comp
   and its table apart from the VM's state) and a re-entry capability (between calls the caller re-establishes an entry state by a path
   that leaves memory unchanged). These are what a correct embedding must do, stated as visible antecedents; a caller that breaks one
   is owed nothing. They are caller obligations, not trusted assumptions, and are not among the two counted above.
-- **Not proved:** that the shipped `libnfvm.a` is those proved bytes. It is compiled by the `cake` binary from the concatenated
-  sources, not from the in-logic `api_compiled.S`, so the from-C theorems are about the in-logic compile until the exports are
-  emitted in the logic and the library is linked from them.
+- **Ships the proved bytes:** `build/libnfvm.a` is linked from the in-logic `api_compiled.S`, the bytes `api_from_word_0` is
+  about, so the from-C theorems are about the bytes that ship. `check-pk` is a structural cross-check against the `cake` binary's
+  compile of the same sources on the exported entry surface — the four `cdecl(nf_pk_*)` trampolines, byte-identical, and the
+  exported symbol table, name, position and length, identical. Function bodies may differ: the two compiles allocate registers by
+  different passes that reach different, equally valid colourings.
 - **Not proved:** that `nf_vm.c` lays instances out as `rep` and `sys_layout` ask. It does so by construction, one block per instance
   allocated in the VM's own memory, and the tests run every conformance vector and `tests/system.py` through it.
 - **`nf_run_native`** runs Arm64 code `nftr` wrote. `nftr_compiled_correct` (`hol/tr/a64/nftr/compiled/nftrCompiledScript.sml`) says

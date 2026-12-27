@@ -79,21 +79,38 @@ frame + single `Inv` is the intended middle.
 
 Gap (A) is the re-entry metatheory — the behaviour of the trampoline that both
 `cake_enter_ok` and `cake_sys_enter_ok` assume — discharged only by the research
-in milestone 7. There is a second, narrower gap, and it is v1 work, not
-research. The in-logic compile emits the export **bodies** (`api_bytes`) and their
-positions (`api_syms`) but not the `cake_enter`/`cake_return` trampolines:
-`panCompileLib` passes `cv_exp = 0`. And the shipped embeddable library
-(`make lib` → `libnfvm.a`) is assembled from `nf_vm_pk.S`, produced by the
-standalone `cake` binary (`cake --pancake --target=arm8`) on the concatenated
-sources, not from `api_compiled.S` at all. So a C caller enters bytes the standalone
-compiler produced, and `cake_enter_ok` has no referent in the in-logic artifact
-until the trampoline is emitted there. (The `nfrun` runner has no such gap —
-`make` → `nfrun` links the in-logic, proved `nfrun_compiled.S`.)
+in milestone 7. There is a second, narrower gap, and it is v1 work, not research:
+the shipped embeddable library must be built from the proved bytes.
 
-Closing (B) is v1-required: emit the exports in the logic (`cv_exp` real, added so
-that `nfrunCompile` is unchanged) and build `libnfvm.a` from `api_compiled.S`. Only
-when both the from-C theorem (milestones 1–6) and (B) land are the proved bytes the
-shipped bytes, modulo exactly the two hypotheses (A), `cake_enter_ok` and
+The in-logic compile emits the export **bodies** (`api_bytes`), their positions
+(`api_syms`: name, position, length) and the `cake_enter`/`cake_return` trampolines
+that enter them. The shipped library (`make lib` → `libnfvm.a`) ships the proved
+bytes: it is linked from `api_compiled.S`, the bytes `api_from_word_0` is about, so a
+C caller enters the proved bytes and `cake_enter_ok` has its referent in the in-logic
+artifact. (The `nfrun` runner links its own proved `nfrun_compiled.S`; its compile is
+unchanged.)
+
+**No garbage collector.** `nf_vm.c` and `nfrt.c` have no collector and no collector
+callback: they provide the CakeML memory region as one bump-allocated block
+(`cml_heap` … `cml_stack`) and never reclaim it. The in-logic compile sets the data
+configuration's `gc_kind` to `None` — the configuration the standalone `cake` binary
+also uses for this program — so the emitted code carries no allocation-check or
+collector sequences, matching the runtime.
+
+**The cross-check, and why bodies may differ.** `check-pk` cross-checks
+`api_compiled.S` against `nf_vm_pk.S` — the same sources compiled by the standalone
+`cake` binary — on the exported entry surface: the four `cdecl(nf_pk_*)` trampolines
+are byte-identical, and the exported functions carry identical name, order, position
+and length in the symbol table. Function bodies may differ. Register allocation runs
+a different allocator for each — an out-of-logic oracle whose colouring is checked for
+validity when `api_compiled.S` is built, and the compiler's own pass for
+`nf_vm_pk.S` — and the two produce different but equally valid colourings, so the
+instruction bytes inside a body can diverge while both stay correct compilations of
+the same source. The shipped bytes are the proved `api_from_word_0` bytes regardless;
+the cross-check confirms the entry surface the from-C theorems rest on.
+
+Only when both the from-C theorems (milestones 1–6) and (B) land are the proved bytes
+the shipped bytes, modulo exactly the two hypotheses (A), `cake_enter_ok` and
 `cake_sys_enter_ok`.
 
 ## Milestones
