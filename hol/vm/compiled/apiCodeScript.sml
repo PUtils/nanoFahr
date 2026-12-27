@@ -13,7 +13,7 @@
 Theory apiCode
 Ancestors
   panSem panLang panProps pan_globals pan_to_wordProof pan_to_targetProof
-  vmProg vmFloatProg fastProg vmSysProg apiProg
+  vmProg vmFloatProg vmVecProg fastProg vmSysProg apiProg
 Libs
   preamble
 
@@ -31,10 +31,10 @@ Definition api_fdecl_def:
     Function <| name := n; inline := F; export := is_api_export n; params := ps; body := b; return := r |>
 End
 
-(* The C API's functions, then the VM's, the f64 module's, the prepared interpreter's and
+(* The C API's functions, then the VM's, the f64 module's, the v128 module's, the prepared interpreter's and
    the system runner's. The order is free, the names being distinct. *)
 Definition api_decls_def:
-  api_decls = MAP api_fdecl (api_code ++ core_code ++ float_code ++ fast_code ++ sys_code)
+  api_decls = MAP api_fdecl (api_code ++ core_code ++ float_code ++ vec_code ++ fast_code ++ sys_code)
 End
 
 Theorem functions_api_fdecl:
@@ -44,7 +44,7 @@ Proof
 QED
 
 Theorem api_functions:
-  functions api_decls = api_code ++ core_code ++ float_code ++ fast_code ++ sys_code
+  functions api_decls = api_code ++ core_code ++ float_code ++ vec_code ++ fast_code ++ sys_code
 Proof
   rewrite_tac[api_decls_def, functions_api_fdecl]
 QED
@@ -57,21 +57,21 @@ QED
 
 (* ---- The code side conditions, by evaluation ---- *)
 
-val prog_defs = [api_decls_def, api_code_def, core_code_def, float_code_def, fast_code_def, sys_code_def];
+val prog_defs = [api_decls_def, api_code_def, core_code_def, float_code_def, vec_code_def, fast_code_def, sys_code_def];
 val body_defs =
   List.concat (map (fn thy => List.mapPartial (fn (n, th) => if String.isSuffix "_body_def" n then SOME th else NONE)
-                              (DB.definitions thy)) ["vmProg", "vmFloatProg", "fastProg", "vmSysProg", "apiProg"]);
+                              (DB.definitions thy)) ["vmProg", "vmFloatProg", "vmVecProg", "fastProg", "vmSysProg", "apiProg"]);
 
 Theorem api_names_distinct:
   ALL_DISTINCT (MAP FST (functions api_decls))
 Proof
-  rewrite_tac[api_functions, api_code_def, core_code_def, float_code_def, fast_code_def, sys_code_def] >> EVAL_TAC
+  rewrite_tac[api_functions, api_code_def, core_code_def, float_code_def, vec_code_def, fast_code_def, sys_code_def] >> EVAL_TAC
 QED
 
 Theorem api_distinct_params:
   distinct_params (functions api_decls)
 Proof
-  rewrite_tac[api_functions, api_code_def, core_code_def, float_code_def, fast_code_def, sys_code_def, distinct_params_def] >>
+  rewrite_tac[api_functions, api_code_def, core_code_def, float_code_def, vec_code_def, fast_code_def, sys_code_def, distinct_params_def] >>
   EVAL_TAC
 QED
 
@@ -124,9 +124,9 @@ QED
 
 Theorem api_wf_shapes[local]:
   EVERY (\(n, ps, b, r). EVERY (is_wf_shape [] o SND) ps /\ is_wf_shape [] r)
-        (api_code ++ core_code ++ float_code ++ fast_code ++ sys_code)
+        (api_code ++ core_code ++ float_code ++ vec_code ++ fast_code ++ sys_code)
 Proof
-  rewrite_tac[api_code_def, core_code_def, float_code_def, fast_code_def, sys_code_def] >> EVAL_TAC
+  rewrite_tac[api_code_def, core_code_def, float_code_def, vec_code_def, fast_code_def, sys_code_def] >> EVAL_TAC
 QED
 
 Theorem api_evaluate_decls:
@@ -137,10 +137,11 @@ Proof
 QED
 
 (* The table holds each function as its own file gives it. *)
-Theorem alookup_app5:
-  ALL_DISTINCT (MAP FST (a ++ b ++ c ++ d ++ e)) /\
-  (ALOOKUP a n = SOME x \/ ALOOKUP b n = SOME x \/ ALOOKUP c n = SOME x \/ ALOOKUP d n = SOME x \/ ALOOKUP e n = SOME x) ==>
-  ALOOKUP (a ++ b ++ c ++ d ++ e) n = SOME x
+Theorem alookup_app6:
+  ALL_DISTINCT (MAP FST (a ++ b ++ c ++ v ++ d ++ e)) /\
+  (ALOOKUP a n = SOME x \/ ALOOKUP b n = SOME x \/ ALOOKUP c n = SOME x \/ ALOOKUP v n = SOME x \/
+   ALOOKUP d n = SOME x \/ ALOOKUP e n = SOME x) ==>
+  ALOOKUP (a ++ b ++ c ++ v ++ d ++ e) n = SOME x
 Proof
   rw[] >> irule ALOOKUP_ALL_DISTINCT_MEM >> simp[] >> imp_res_tac ALOOKUP_MEM >> simp[]
 QED
@@ -150,20 +151,20 @@ Definition api_table_def:
 End
 
 Theorem api_table_flookup[local]:
-  FLOOKUP api_table n = ALOOKUP (api_code ++ core_code ++ float_code ++ fast_code ++ sys_code) n
+  FLOOKUP api_table n = ALOOKUP (api_code ++ core_code ++ float_code ++ vec_code ++ fast_code ++ sys_code) n
 Proof
-  `ALL_DISTINCT (MAP FST (api_code ++ core_code ++ float_code ++ fast_code ++ sys_code))`
+  `ALL_DISTINCT (MAP FST (api_code ++ core_code ++ float_code ++ vec_code ++ fast_code ++ sys_code))`
     by metis_tac[api_names_distinct, api_functions] >>
   rewrite_tac[api_table_def, FLOOKUP_FUPDATE_LIST, api_functions] >>
   drule alookup_distinct_reverse >> disch_then (fn th => rewrite_tac[th]) >> CASE_TAC >> simp[FLOOKUP_DEF]
 QED
 
 Theorem api_table_holds:
-  core_in api_table /\ float_in api_table /\ fast_in api_table /\ sys_in api_table /\ api_in api_table
+  core_in api_table /\ float_in api_table /\ vec_in api_table /\ fast_in api_table /\ sys_in api_table /\ api_in api_table
 Proof
-  `ALL_DISTINCT (MAP FST (api_code ++ core_code ++ float_code ++ fast_code ++ sys_code))`
+  `ALL_DISTINCT (MAP FST (api_code ++ core_code ++ float_code ++ vec_code ++ fast_code ++ sys_code))`
     by metis_tac[api_names_distinct, api_functions] >>
-  rw[core_in_def, float_in_def, fast_in_def, sys_in_def, api_in_def, api_table_flookup] >> irule alookup_app5 >> simp[]
+  rw[core_in_def, float_in_def, vec_in_def, fast_in_def, sys_in_def, api_in_def, api_table_flookup] >> irule alookup_app6 >> simp[]
 QED
 
 Theorem api_table_main:
@@ -221,7 +222,7 @@ QED
 
 (* What pan_to_target_compile_semantics is about, from one run of main's body in the table the
    declarations build. api.pnk's main runs @nfbase to report @base and returns 0; api_table_holds
-   discharges the core_in, float_in, fast_in, sys_in and api_in the run needs. *)
+   discharges the core_in, float_in, vec_in, fast_in, sys_in and api_in the run needs. *)
 Theorem api_semantics_decls:
   panSem$evaluate (main_body, (s : (64, 'ffi) panSem$state) with <| structs := []; code := api_table; clock := k; locals := FEMPTY |>) =
     (SOME r, t) /\ s.code = FEMPTY /\
