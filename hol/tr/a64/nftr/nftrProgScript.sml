@@ -28,6 +28,34 @@ val res = translate sptreeTheory.insert_def;
 
 val res = translate machineTheory.alu_of_opcode_def;
 val res = translate machineTheory.is_reg_def;
+
+(* The vector part of decode: imm's bytes and the lane count without a division by a variable. *)
+Theorem v_imm_byte[local]:
+  imm_byte (w : word32) 0 = w2n w MOD 256 /\ imm_byte w 1 = (w2n w DIV 256) MOD 256 /\
+  imm_byte w 2 = (w2n w DIV 65536) MOD 256 /\ imm_byte w 3 = (w2n w DIV 16777216) MOD 256
+Proof
+  simp[machineTheory.imm_byte_def]
+QED
+
+Theorem v_lanes[local]:
+  lanes ln = case ln of L8 => 16n | L16 => 8 | L32 => 4 | L64 => 2
+Proof
+  Cases_on `ln` >> EVAL_TAC
+QED
+
+val res = translate machineTheory.lane_of_def;
+val res = translate machineTheory.flane_of_def;
+val res = translate machineTheory.lane_bytes_def;
+val res = translate v_lanes;
+val res = translate machineTheory.viop_of_def;
+val res = translate machineTheory.vfop_of_def;
+val res = translate machineTheory.vbop_of_def;
+val res = translate machineTheory.vmop_of_def;
+val res = translate machineTheory.vint_ok_def;
+val res = translate machineTheory.vflt_ok_def;
+val res = translate machineTheory.vmov_ok_def;
+val res = translate (machineTheory.vdecode_def |> REWRITE_RULE [v_imm_byte]);
+
 val res = translate machineTheory.decode_def;
 
 val res = translate vn_def;

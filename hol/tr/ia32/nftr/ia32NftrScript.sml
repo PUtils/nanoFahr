@@ -209,7 +209,7 @@ End
 Definition s_fetch_def:
   s_fetch s (off : num) (ms : num) i =
     let a = off + 8 * i ; op = b_at s a in
-      if op < 96 \/ ms = 1 then decode op (b_at s (a + 1)) (b_at s (a + 2)) (b_at s (a + 3)) (n2w (s32 s (a + 4))) else NONE
+      if op < 96 \/ (op < 128 /\ ms = 1) then decode op (b_at s (a + 1)) (b_at s (a + 2)) (b_at s (a + 3)) (n2w (s32 s (a + 4))) else NONE
 End
 
 Definition ft_of_def:
@@ -275,6 +275,7 @@ Theorem s_fetch_thm[local]:
 Proof
   strip_tac >>
   `word_bit 0 (n2w ms : word64) <=> ms = 1` by (`ms = 0 \/ ms = 1` by decide_tac >> simp []) >>
+  `~word_bit 2 (n2w ms : word64)` by (`ms = 0 \/ ms = 1` by decide_tac >> simp []) >>
   simp [s_fetch_def, machineTheory.fetch_def, loaded_prog_def, module_on_def, b_at_byte] >>
   `!k. code_off im + (k + 8 * i) = code_off im + 8 * i + k` by decide_tac >>
   mp_tac (Q.INST [`i` |-> `code_off im + 8 * i + 4`] s32_le) >> simp [b_at_byte] >> strip_tac >>

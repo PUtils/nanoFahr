@@ -1,12 +1,12 @@
 #!/bin/sh
-# Builds the threads runtime, build/threads/libnfthreads.a with hol/vm/rt/nf_threads.h, and its test harness: vm.pnk, float.pnk, fast.pnk and threads_api.pnk compiled once by cake, then one copy
+# Builds the threads runtime, build/threads/libnfthreads.a with hol/vm/rt/nf_threads.h, and its test harness: vm.pnk, float.pnk, vec.pnk, fast.pnk and threads_api.pnk compiled once by cake, then one copy
 # per core with its symbols renamed vmN_, so each core has its own CakeML entry, stack and memory. From the repository root:
 # CAKE=path/to/cake-arm8-64 hol/vm/test/threads_build.sh
 set -e
 : "${CAKE:?set CAKE to the directory holding cake and basis_ffi.c}"
 B=build/threads
 mkdir -p $B
-cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/fast.pnk hol/vm/threads_api.pnk > $B/thr_all.pnk
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/vec.pnk hol/vm/fast.pnk hol/vm/threads_api.pnk > $B/thr_all.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/thr_all.pnk > $B/nft_pk.S
 objs=""
 for n in 0 1 2 3 4 5 6 7; do
