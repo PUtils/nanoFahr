@@ -1,0 +1,30 @@
+G2a fidelity cross-check — provenance
+recorded: 2026-12-27T23:45:02Z
+
+=== Alloy Analyzer ===
+source: https://github.com/AlloyTools/org.alloytools.alloy/releases/download/v6.2.0/org.alloytools.alloy.dist.jar
+version: v6.2.0
+sha256: 6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d
+bytes: 21062377
+
+=== Khronos Vulkan-MemoryModel ===
+source: https://github.com/KhronosGroup/Vulkan-MemoryModel
+pinned commit: 894ae9027ce8f66e40d5f79c3eb727e77955aef4
+
+--- model + runner file hashes ---
+alloy/spirv.als  ad8c27954f87c00783a0dfe7494c0f9a473106e7d72ff71fbb212d1c72676f91
+alloy/RunCommandLine.java  546835432f28d6f5a71d1b9455e617efdf8a0c99c21dacc1004d3619eaaa2b9c
+alloy/Makefile  bb48cb61a52feb79ec4e94a48b27d0c20b52c86131a1bdfc76ddcebd53ff53ec
+alloy/litmus.cpp  ae68d49339b26cc55bd51cc397aa474e8765f11c6d3d7f8f69c38031954945d6
+
+=== How to obtain (route A, official sources only) ===
+Alloy jar:
+  curl -fL -o org.alloytools.alloy.dist.jar \
+    https://github.com/AlloyTools/org.alloytools.alloy/releases/download/v6.2.0/org.alloytools.alloy.dist.jar
+Khronos model:
+  git clone https://github.com/KhronosGroup/Vulkan-MemoryModel
+  git -C Vulkan-MemoryModel checkout 894ae9027ce8f66e40d5f79c3eb727e77955aef4
+Verify each against the sha256 / commit above before use.
+
+Neither download is committed to this repository. run.sh takes them as inputs
+(ALLOY_JAR, KHRONOS) and runs nothing from inside a download directory.
