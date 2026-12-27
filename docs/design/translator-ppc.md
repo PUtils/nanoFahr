@@ -224,7 +224,8 @@ every instruction is handed over.
 memory laid out as `lay_ok` says (the body, the control block, the register block and the VM's memory apart and inside the address
 space), the model's steps, with the calls of `vm_step` between them, reach the word after the body. The control block then holds
 the state `run` stops in with fuel + 1 steps, the world is the one that run leaves, the body is unchanged, and r1, r2 and r13 are as
-they were. It holds for every program and every fuel. The one assumption is `vm_call_ok`: a call of `vm_step` runs one machine step
+they were. It holds for every program and every fuel. The status codes are hol/vm's (`st_code`, those of `web/nf_vm.h`), so
+the facts the loop needs of them, 0 for `Running` and not 0 otherwise, are proved (`st_code_ok`). The one assumption is `vm_call_ok`: a call of `vm_step` runs one machine step
 on the control block, returns to LR, keeps what the ABI says a callee keeps, and leaves the body alone. The steps between are
 `PPC_NEXT`'s, and a call is a step of its own (`sys`), as in backend B.
 

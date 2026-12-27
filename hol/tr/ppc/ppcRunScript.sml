@@ -1028,19 +1028,34 @@ QED
 (* A run of the body, from its first word with the control block in r3 and vm_step's address in r4, on a control block that
    holds any machine state, for any program and fuel, reaches the word after the body: the control block holds the state the
    machine stops in, the world is the one it leaves, the body is in place, and r1, r2 and r13 are as they were. *)
+(* The status codes in the control block: hol/vm's stat_code, which web/nf_vm.h uses too. *)
+Definition st_code_def:
+  st_code Running = 0w : word64 /\ st_code (Halted v) = 1w /\ st_code (Trapped BadPc) = 2w /\
+  st_code (Trapped Illegal) = 3w /\ st_code (Trapped MemFault) = 4w /\ st_code (Trapped DivZero) = 5w /\
+  st_code (Trapped BadCap) = 6w /\ st_code OutOfFuel = 7w /\ st_code (Trapped IoTooLarge) = 8w /\
+  st_code (Trapped HostFault) = 9w
+End
+
+Theorem st_code_ok:
+  st_code Running = 0w /\ !st. st <> Running ==> st_code st <> 0w
+Proof
+  simp [st_code_def] >> Cases >> simp [st_code_def] >> TRY (Cases_on `t`) >> simp [st_code_def]
+QED
+
 Theorem ppc_run_correct:
-  g PPC_PC = base /\ g (PPC_IR 3w) = cx.ck /\ g (PPC_IR 4w) = cx.cfn /\ cb sc cx p s m /\ Inv m /\
+  g PPC_PC = base /\ g (PPC_IR 3w) = cx.ck /\ g (PPC_IR 4w) = cx.cfn /\ cb st_code cx p s m /\ Inv m /\
   words_at m base (ppc_words p) /\ lay_ok cx p base (ppc_words p) /\ inv_ok cx Inv /\
-  sc Running = 0w /\ (!st. st <> Running ==> sc st <> 0w) /\ vm_call_ok ext sc fo host cx p base (ppc_words p) Inv ==>
+  vm_call_ok ext st_code fo host cx p base (ppc_words p) Inv ==>
   ?g' st' m'. RTC (sys ext) ((g, st, m), (w : 'w)) ((g', st', m'), SND (run fo host (SUC s.fuel) p s w)) /\
-              g' PPC_PC = base + n2w (4 * LENGTH (ppc_words p)) /\ cb sc cx p (FST (run fo host (SUC s.fuel) p s w)) m' /\
+              g' PPC_PC = base + n2w (4 * LENGTH (ppc_words p)) /\ cb st_code cx p (FST (run fo host (SUC s.fuel) p s w)) m' /\
               Inv m' /\ words_at m' base (ppc_words p) /\ !j. MEM j [1w; 2w; 13w] ==> g' (PPC_IR j) = g (PPC_IR j)
 Proof
   strip_tac >> drule words_parts >> strip_tac >> `al4 base` by fs [lay_ok_def] >>
   mp_tac (Q.INST [`g` |-> `g`] enter_run) >> impl_tac >- simp [at_def] >>
   disch_then (qx_choose_then `g1` strip_assume_tac) >>
   `?st'. RTC (sys ext) ((g, st, m), w) ((g1, st', m), w)` by (irule sys_preach >> simp []) >> pop_assum strip_assume_tac >>
-  mp_tac (Q.SPECL [`s.fuel`, `s`, `g1`, `st'`, `m`, `w`] loop_run) >> impl_tac >- simp [] >>
+  mp_tac (Q.SPECL [`s.fuel`, `s`, `g1`, `st'`, `m`, `w`] (Q.INST [`sc` |-> `st_code`] loop_run)) >>
+  impl_tac >- simp [st_code_ok] >>
   disch_then (qx_choosel_then [`g2`, `st2`, `m2`] strip_assume_tac) >>
   qexistsl_tac [`g2`, `st2`, `m2`] >> fs [at_def] >> conj_tac
   >- (MATCH_MP_TAC (Q.INST [`b` |-> `((g1, st', m), w)`] sys_trans) >> simp []) >>
