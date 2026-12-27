@@ -13,7 +13,7 @@ TOP     = ..
 BUILD   = $(TOP)/build
 RT      = $(TOP)/hol/vm/rt
 TOOLS   = $(TOP)/tools
-VMOBJS  = $(BUILD)/nf_vm.o $(BUILD)/nf_vm_pk.o
+VMOBJS  = $(BUILD)/nf_vm.o $(BUILD)/api_compiled.o
 
 .PHONY: all test demo cli clitest clean
 
