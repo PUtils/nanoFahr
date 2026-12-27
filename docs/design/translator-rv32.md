@@ -97,7 +97,7 @@ S1 to S4 are the scratch registers.
 | `shl`, `shr`, `sra` | both halves shifted by `b mod 32`, the bits crossing between halves by `srli 1` then a shift by `~b`, which is 31 − b mod 32 and avoids a shift by 32; then a mask from bit 5 of b (`slli 26; srai 31`) picks the halves for a shift of 32 or more without a branch | 14 |
 | `ltu`, `slt` | `sltu` / `slt` of the high halves, `sltu` of the low halves, equality of the high halves, combined; `dh` := 0 | 7 |
 | `eq` | `xor` each half, `or`, `seqz`; `dh` := 0 | 5 |
-| `mulhu` | the four 32 × 32 products with their carries | about 20 |
+| `mulhu` | the four 32 × 32 products by columns: bits 32 to 63 (the high word of `al·bl`, the low words of `al·bh` and `ah·bl`) summed in S1 with `sltu` counting the carries in S3; bits 64 to 95 (the high words of `al·bh` and `ah·bl`, the low word of `ah·bh`, the carries) in S1 with its carries in S3; then the high word of `ah·bh` added to S3; `mv dl, S1; mv dh, S3` | 23 |
 | `cadd`, `csub`, `cmul` | the operation, then the overflow and `undefined_word` tests on the pairs | later |
 | `NLi` | `lui` and `addi` for the low half; `srai dh, dl, 31` | 2 or 3 |
 | `NMov` | two `mv` | 2 |
@@ -172,7 +172,7 @@ translation:
 | the last instruction falling through | hand over | refused for RV32: `ok_ins` takes an instruction that goes on to the next only when there is a next |
 | host calls | hand over | refused for RV32 today; the shim above is the plan |
 | `cadd`, `csub`, `cmul` | hand over | refused for RV32 today; the plan is native code with the tests in the table above |
-| `divu`, `remu`, `divs`, `rems`, `mulhu` | native (B) | refused for RV32 today; the plan is the code in the table above. With no division taken, `DivZero` cannot arise |
+| `divu`, `remu`, `divs`, `rems` | native (B) | refused for RV32 today; the plan is the code in the table above. With no division taken, `DivZero` cannot arise |
 | floats | hand over | not translated: a program with a float instruction is refused for RV32, until floats have a route |
 
 The run theorem therefore has no hand-over hypothesis like B's `vm_call_ok`, and, while host calls are refused, no hypothesis about
@@ -191,7 +191,7 @@ calls a function with the control block in a0. The whole final state (pc, fuel, 
 compared with `nf_run_slow`, the halt value only when the status is halted: `cb` constrains that slot only then, and after a trap
 or with the fuel out the code does leave other values in it. The code must return to ra with sp, gp, tp and s0 to s11 as they
 were. All agree. The other seven
-programs of `bench/a64/` use divisions, `mulhu`, `cadd` or host calls, and `bench/rv32/end.nfahr` falls through past its last
+programs of `bench/a64/` use divisions, `cadd` or host calls, and `bench/rv32/end.nfahr` falls through past its last
 instruction: the script checks that `nftr-rv32` refuses each of them.
 A run is not a proof: the check is that the emitted words, the emulator and the theorem's assumptions about the call fit together.
 The code has not run on RV32 hardware.
@@ -244,7 +244,7 @@ In `hol/tr/rv32/`, B's layers:
    charge in `vrel` with the fuel less the cost; without, at the jal's target with the state as it was. `ins_correct` puts them
    together as B does: for every instruction `ok_ins` takes, with its hand-over g instructions on (`jd` gives the jal offsets,
    g < 2^18), the run either ends after the code with the state `nops_eval` gives, or at the hand-over with the state as it was.
-   `ok_ins` takes what B takes less the divisions, mulhu and the checked cadd, csub and cmul: until they have code, a program with
+   `ok_ins` takes what B takes less the divisions and the checked cadd, csub and cmul: until they have code, a program with
    one of them is refused for RV32. The hand-over is where the block's stop code for that instruction starts. Loads and stores
    need a memory of at least 8 bytes, so that the bounds check's subtraction cannot wrap.
 7. `rv32BlockScript.sml`: a block for each pc, of one instruction. Every instruction costs 1, so the block's charge is exact:
@@ -299,4 +299,4 @@ In `hol/tr/rv32/`, B's layers:
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or
-oracles. `mulhu`, the checked operations and the divisions come next, then memory.
+oracles. `mulhu` (`mulhu_correct`) followed; the checked operations and the divisions come next.
