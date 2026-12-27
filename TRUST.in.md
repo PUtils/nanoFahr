@@ -33,8 +33,10 @@ These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-comp
 
 ## What the C API has, and does not have
 
-`build/libnfvm.a` is `vm.pnk`, `float.pnk`, `sys.pnk` and `fast.pnk` with the entry points in `hol/vm/api.pnk`, and
-`hol/vm/rt/nf_vm.c`. `nf_run` calls `fast.pnk`'s `vm_prep` then `vm_fast`; `nf_run_slow` calls `vm_run`.
+`build/libnfvm.a` is `vm.pnk`, `float.pnk`, `vec.pnk`, `sys.pnk` and `fast.pnk` with the entry points in `hol/vm/api.pnk`, and
+`hol/vm/rt/nf_vm.c`. `nf_run` calls `fast.pnk`'s `vm_prep` then `vm_fast`; `nf_run_slow` calls `vm_run`. `nf_vm.c` accepts the
+v128 module (bit 4), and `vec.pnk` is compiled into the shipped bytes, but the Pancake theorems below assume bit 4 off (through
+`layout`), so they are no evidence for a program that uses the v128 module: such a run is tested (`tests/simd.py`), not proved.
 
 - **Proved:** what `vm_step`, `vm_run` and `vm_sys_run` do under Pancake's semantics, as above. For `nf_run`: `vm_prep_correct`
   (`hol/vm/fastPrepRunScript.sml`), that `vm_prep` writes the table and keeps `rep`, and `vm_fast_correct` (`fastVmScript.sml`),
