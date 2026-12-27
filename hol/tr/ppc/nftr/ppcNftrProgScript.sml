@@ -114,6 +114,7 @@ val res = translate body_def;
 val res = translate fuel_code_def;
 val res = translate nat_ok_def;
 val res = translate bnz_code_def;
+val res = translate jr_code_def;
 val res = translate ins_code_def;
 val res = translate stub_def;
 

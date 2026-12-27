@@ -213,8 +213,10 @@ word, so the 32-bit pointers the code loads are at k + 36, k + 44 and k + 52, an
 | 37 on | the table, a word for each pc; then the block of each pc |
 
 A pc's block does its instruction natively when it can: `li`, `mov`, the extensions, the integer operations in the table below,
-`sel`, `jmp`, `jal` and `bnz`; `bnz` ors the register's two words, compares with 0 and branches to the block of the next pc or of
-its target. Any other instruction, and any instruction the fuel does not cover, goes to the hand-over. A block's branches reach 2^23
+`sel`, `jmp`, `jal`, `bnz` and `jr`. `bnz` ors the register's two words, compares with 0 and branches to the block of the next
+pc or of its target. `jr` checks that the register holds a pc of the code (high word 0, low word below the code's length) and
+branches to the jump at 21, which finds that pc's block in the table; when it does not, the block gives back the fuel it took and
+hands the instruction over, and `vm_step` traps it. Any other instruction, and any instruction the fuel does not cover, goes to the hand-over. A block's branches reach 2^23
 words. A program whose body would be longer gets the shared code alone, with no pc in the code, so
 every instruction is handed over.
 
