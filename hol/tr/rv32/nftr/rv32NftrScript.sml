@@ -38,7 +38,7 @@ Definition halt_ok_def:
 End
 
 Theorem alu_has[local]:
-  alu_body f <> NONE <=> ~(f = Mulhu \/ f = Cadd \/ f = Csub \/ f = Cmul)
+  alu_body f <> NONE <=> ~(f = Cadd \/ f = Csub \/ f = Cmul)
 Proof
   Cases_on `f` >> simp [alu_body_def]
 QED

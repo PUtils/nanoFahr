@@ -93,7 +93,7 @@ Definition alu_body_def:
   alu_body And = SOME (logic_code AND) /\ alu_body Or = SOME (logic_code OR) /\ alu_body Xor = SOME (logic_code XOR) /\
   alu_body Shl = SOME shl_code /\ alu_body Shr = SOME shr_code /\ alu_body Sra = SOME sra_code /\
   alu_body Ltu = SOME (cmp_code SLTU) /\ alu_body Slt = SOME (cmp_code SLT) /\ alu_body Eq = SOME eq_code /\
-  alu_body Mulhu = NONE /\ alu_body Cadd = NONE /\ alu_body Csub = NONE /\ alu_body Cmul = NONE
+  alu_body Mulhu = SOME mulhu_code /\ alu_body Cadd = NONE /\ alu_body Csub = NONE /\ alu_body Cmul = NONE
 End
 
 Theorem alu_body_correct[local]:
@@ -102,7 +102,7 @@ Theorem alu_body_correct[local]:
   ?t'. rv32_seq (body d a b) t = SOME t' /\ holds t' d (alu_eval f x y) /\ kept t t' d
 Proof
   Cases_on `f` >> rw [alu_body_def] >>
-  metis_tac [add_correct, sub_correct, mul_correct, shl_correct, shr_correct, sra_correct, eq_correct,
+  metis_tac [add_correct, sub_correct, mul_correct, mulhu_correct, shl_correct, shr_correct, sra_correct, eq_correct,
              SIMP_RULE (srw_ss()) [logic_op_def] (Q.INST [`f` |-> `And`, `g` |-> `AND`] logic_correct),
              SIMP_RULE (srw_ss()) [logic_op_def] (Q.INST [`f` |-> `Or`, `g` |-> `OR`] logic_correct),
              SIMP_RULE (srw_ss()) [logic_op_def] (Q.INST [`f` |-> `Xor`, `g` |-> `XOR`] logic_correct),
@@ -114,7 +114,7 @@ Theorem alu_body_simple[local]:
   alu_body f = SOME body /\ pr_ok d ==> EVERY simple (body d a b) /\ EVERY (\i. wreg i = FST d \/ wreg i = SND d \/ scratch (wreg i)) (body d a b)
 Proof
   PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> Cases_on `f` >> rw [alu_body_def] >>
-  fs [add_code_def, sub_code_def, logic_code_def, mul_code_def, cmp_code_def, eq_code_def, shl_code_def, shr_code_def,
+  fs [add_code_def, sub_code_def, logic_code_def, mul_code_def, mulhu_code_def, cmp_code_def, eq_code_def, shl_code_def, shr_code_def,
         sra_code_def, mask5_code_def, mv_def, simple_def, wreg_def, scratch_def, pr_ok_def]
 QED
 
@@ -1093,7 +1093,7 @@ QED
 
 (* ---- Which instructions, and their code ---- *)
 
-(* As in B, less the divisions, mulhu and the checked cadd, csub and cmul, which are handed over. *)
+(* As in B, less the divisions and the checked cadd, csub and cmul, which are handed over. *)
 Definition ok_ins_def:
   ok_ins n i ins <=>
     case ins of
