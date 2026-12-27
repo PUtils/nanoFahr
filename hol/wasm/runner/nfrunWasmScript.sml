@@ -10,10 +10,10 @@ Ancestors
 Libs
   preamble wordsLib intLib
 
-Theorem alookup_append4[local]:
-  ALL_DISTINCT (MAP FST (a ++ b ++ c ++ d)) ∧
+Theorem alookup_append5[local]:
+  ALL_DISTINCT (MAP FST (a ++ b ++ c ++ d ++ f)) ∧
   (ALOOKUP a n = SOME e ∨ ALOOKUP b n = SOME e ∨ ALOOKUP c n = SOME e ∨ ALOOKUP d n = SOME e) ⇒
-  ALOOKUP (a ++ b ++ c ++ d) n = SOME e
+  ALOOKUP (a ++ b ++ c ++ d ++ f) n = SOME e
 Proof
   rw [] \\ irule ALOOKUP_ALL_DISTINCT_MEM \\ simp [] \\ imp_res_tac ALOOKUP_MEM \\ simp []
 QED
@@ -22,8 +22,8 @@ Theorem funs_hold[local]:
   core_in (alist_to_fmap nfrun_funs) ∧ float_in (alist_to_fmap nfrun_funs) ∧ fast_in (alist_to_fmap nfrun_funs) ∧
   nfrun_in (alist_to_fmap nfrun_funs)
 Proof
-  ‘ALL_DISTINCT (MAP FST (nfrun_code ++ core_code ++ float_code ++ fast_code))’ by metis_tac [nfrun_funs_names, nfrun_funs_def]
-  \\ rw [core_in_def, float_in_def, fast_in_def, nfrun_in_def, nfrun_funs_def] \\ irule alookup_append4 \\ simp []
+  ‘ALL_DISTINCT (MAP FST (nfrun_code ++ core_code ++ float_code ++ fast_code ++ vec_code))’ by metis_tac [nfrun_funs_names, nfrun_funs_def]
+  \\ rw [core_in_def, float_in_def, fast_in_def, nfrun_in_def, nfrun_funs_def] \\ irule alookup_append5 \\ simp []
 QED
 
 Theorem nfrun_wasm_correct:
@@ -34,7 +34,7 @@ Theorem nfrun_wasm_correct:
   (* The file, and what it asks for, fit in the module's memory. *)
   8 * nw < 2 ** 32 ∧ 320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) ≤ 8 * nw ∧ 3 * LENGTH fb + 100 < ck ∧
   (∀i. parse (args_lims ab) fb = Accepted i ⇒
-       i.i_io_cap < 2 ** 32 ∧ i.i_mem_size < 2 ** 56 ∧
+       ¬word_bit 2 i.i_modules ∧ i.i_io_cap < 2 ** 32 ∧ i.i_mem_size < 2 ** 56 ∧
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len ≤ 8 * nw ∧
        (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len +
@@ -84,7 +84,7 @@ Theorem nfrun_file_correct:
   (* The file, and what it asks for, fit in p pages of memory. *)
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) ≤ 65536 * w2n (p : word16) ∧ 3 * LENGTH fb + 100 < ck ∧
   (∀i. parse (args_lims ab) fb = Accepted i ⇒
-       i.i_io_cap < 2 ** 32 ∧ i.i_mem_size < 2 ** 56 ∧
+       ¬word_bit 2 i.i_modules ∧ i.i_io_cap < 2 ** 32 ∧ i.i_mem_size < 2 ** 56 ∧
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len ≤ 65536 * w2n (p : word16) ∧
        (312 + i.i_cap_count + 3 * i.i_io_cap) * (le64 ab 0 + 1) + 2 * i.i_cap_count + i.i_mem_size + 3 * i.i_code_len +

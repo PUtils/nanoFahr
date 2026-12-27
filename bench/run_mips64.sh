@@ -19,7 +19,7 @@ if [ -z "$MIPS_CC" ]; then
   fi
 fi
 cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
-cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/vec.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 # long: too long for the blocks' branches, so nftr-mips64 writes only the shared code and every step is handed over.
 { printf '.mem 8\n.code\n        li r1, 0\n        li r2, 3\n'
