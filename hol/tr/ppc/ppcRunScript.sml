@@ -778,7 +778,7 @@ Theorem blocks_run:
   !f s g m (w : 'w).
     s.fuel = f /\ fits p /\ s.stat = Running /\ s.pc < p.code_len /\ g PPC_PC = at base (loc p s.pc) /\
     g (PPC_IR rr) = cx.cr /\ regs_in m cx.cr s.regs /\ fuel_of g = n2w s.fuel /\ s.fuel < dimword (:64) /\
-    words_at m base (ppc_words p) /\ lay_ok cx p base (ppc_words p) ==>
+    g (PPC_IR rtab) = at base 3 /\ words_at m base (ppc_words p) /\ lay_ok cx p base (ppc_words p) ==>
     ?j s' g' m'. run fo host j p s w = (s', w) /\ (!st. preach (g, st, m) g' m') /\ kept (rfh :: rfl :: scratch) g g' /\
                  (!z. ~in_rng cx.cr 128 z ==> m' z = m z) /\ g' PPC_PC = at base 28 /\ g' (PPC_IR t0) = n2w s'.pc /\
                  fuel_of g' = n2w s'.fuel /\ regs_in m' cx.cr s'.regs /\ s'.stat = Running /\ s'.mem = s.mem /\
@@ -793,6 +793,14 @@ Proof
     by metis_tac [words_block] >>
   `code_at m (at base (loc p s.pc)) (block (loc p) 28 p (loc p s.pc) s.pc)` by metis_tac [words_code] >>
   `!j. j < p.code_len ==> loc p j < 2 ** 23` by (rpt strip_tac >> mp_tac (Q.INST [`i` |-> `j`] loc_bounds) >> impl_tac >- simp [] >> strip_tac >> decide_tac) >>
+  `jt_ok base p.code_len (loc p) m (at base 3)` by (
+    rw [jt_ok_def] >>
+    `word_at m (at base (37 + j)) (n2w (4 * (loc p j - 3)))`
+      by (drule_all words_tab >> strip_tac >> drule_then (qspec_then `37 + j` mp_tac) words_el >>
+          simp [at_def, tab_def]) >>
+    `code_at m (at base 21) jump_code` by (drule words_parts >> simp []) >>
+    `37 + p.code_len <= loc p j` by metis_tac [loc_bounds] >>
+    mp_tac (Q.INST [`g` |-> `G`, `i` |-> `j`, `d` |-> `loc p j`] jump_run) >> impl_tac >- fs [lay_ok_def] >> simp []) >>
   mp_tac (INST [mk_var ("loc", ``:num -> num``) |-> ``loc p``]
            (Q.INST [`prot` |-> `in_rng base (4 * LENGTH (ppc_words p))`, `hs` |-> `28`, `h` |-> `loc p s.pc`, `r` |-> `cx.cr`]
              (INST_TYPE [alpha |-> ``:'w``] block_correct))) >>
@@ -806,6 +814,7 @@ Proof
   `s1.fuel + 1 <= s.fuel` by metis_tac [run_fuel, run_1r] >>
   `words_at m1 base (ppc_words p)` by metis_tac [code_out] >>
   `g1 (PPC_IR rr) = cx.cr` by (`~MEM rr (rfh :: rfl :: scratch)` by simp ([scratch_def, sbh_def, sbl_def, sch_def, scl_def, sah_def, sal_def] @ regs) >> metis_tac [kept_def]) >>
+  `g1 (PPC_IR rtab) = at base 3` by (`~MEM rtab (rfh :: rfl :: scratch)` by simp ([scratch_def, sbh_def, sbl_def, sch_def, scl_def, sah_def, sal_def] @ regs) >> metis_tac [kept_def]) >>
   qpat_x_assum `!m. m < f ==> _` (qspec_then `s1.fuel` mp_tac) >> impl_tac >- simp [] >>
   disch_then (qspecl_then [`s1`, `g1`, `m1`, `w`] mp_tac) >> impl_tac >- fs [] >>
   disch_then (qx_choosel_then [`j`, `s2`, `g2`, `m2`] strip_assume_tac) >>
