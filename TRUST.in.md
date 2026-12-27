@@ -14,7 +14,7 @@ Every theorem below is checked by HOL4, with no cheat, oracle or axiom: `hol/che
 | The theorems in the README hold of the machine defined in `hol/machineScript.sml`, for any host and any float functions | {{theory theorems}}, {{theory isolation}}, {{theory encoding}}. A wrong float result is a wrong number in a register, never an escape |
 | The machine's float functions are IEEE 754, with one canonical NaN | {{theory floatSpec}}, from HOL4's `binary_ieee`, which has no axioms |
 | A file the loader accepts runs safely: only allowed capabilities, no write outside its block, and it stops within its fuel | {{thm endToEnd.file_safety}} |
-| `vm_step` and `vm_run` in `hol/vm/vm.pnk` implement `step` and `run` under Pancake's semantics, floats included, and write only the instance's own words. Programs that use the v128 module are outside this: `layout` requires it off, and the runner refuses files that ask for it | {{thm vmStepAll.vm_step_correct}}, {{thm vmStepAll.vm_run_implements_run}}. The floats are integer code in `float.pnk`, proved against `ieee_ops` |
+| `vm_step` and `vm_run` in `hol/vm/vm.pnk` implement `step` and `run` under Pancake's semantics, floats included, and write only the instance's own words. Programs that use the v128 module are outside this: `layout` and the runner's theorems assume it off, which a host gets by leaving bit 4 out of `allow_modules`, so that the loader rejects such files | {{thm vmStepAll.vm_step_correct}}, {{thm vmStepAll.vm_run_implements_run}}. The floats are integer code in `float.pnk`, proved against `ieee_ops` |
 | `vm_sys_run` implements `sys_run`, and `non_interference` holds of it | {{thm vmSys.vm_sys_run_correct}}, {{thm vmSys.vm_sys_non_interference}}, for instances laid out as `sys_layout` says |
 | The runner, `hol/vm/nfrun.pnk`, loads a file as `fileScript.sml` says and runs it on the VM | {{thm nfrunMain.main_correct}} and {{thm nfrunSafe.main_safe}} |
 | The runner's Arm64 machine code behaves as its `main`, or stops early for lack of stack or heap | {{thm nfrunCompiled.nfrun_compiled_correct}}. The bytes are computed in the logic by CakeML's backend, and CakeML's compiler correctness carries the Pancake semantics to them. The register allocation is found outside the logic and checked inside it, so it is not trusted |
@@ -101,7 +101,7 @@ These are hypotheses of {{thm nfrunCompiled.nfrun_compiled_correct}}. [hol4-comp
 ## What a web page has, and does not have
 
 A web page can run the proved runner. `hol/wasm` compiles `nfrun.pnk`, with the VM and the prepared interpreter, to WebAssembly in
-the logic, with `pan_to_wasm`, and writes the result as `hol/wasm/runner/nfrun.wasm`, 16 KB. microFahr's `mfc --target web` uses
+the logic, with `pan_to_wasm`, and writes the result as `hol/wasm/runner/nfrun.wasm`, 20 KB. microFahr's `mfc --target web` uses
 it, in a web worker by default or through JavaScript Promise Integration. [webassembly.md](docs/design/webassembly.md) says how it
 was built.
 
