@@ -118,6 +118,29 @@ Proof
         sra_code_def, mask5_code_def, mv_def, simple_def, wreg_def, scratch_def, pr_ok_def]
 QED
 
+(* A body for alu_ins: on any pairs that keep the aliasing rule it computes g, writing only d and the scratch registers. *)
+Definition body_ok_def:
+  body_ok body g <=>
+    (!d a b t x y. pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+                   ?t'. rv32_seq (body d a b) t = SOME t' /\ holds t' d (g x y) /\ kept t t' d) /\
+    (!d a b. pr_ok d ==> EVERY simple (body d a b) /\
+                         EVERY (\i. wreg i = FST d \/ wreg i = SND d \/ scratch (wreg i)) (body d a b))
+End
+
+Theorem alu_body_ok:
+  alu_body f = SOME body ==> body_ok body (alu_eval f)
+Proof
+  rw [body_ok_def] >> metis_tac [alu_body_correct, alu_body_simple]
+QED
+
+Theorem fcmp_body_ok:
+  body_ok (fcmp_code f) (fcmp_eval f)
+Proof
+  rw [body_ok_def] >- metis_tac [fcmp_correct] >>
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> Cases_on `f` >>
+  fs [fcmp_code_def, tlt_code_def, nz_code_def, nan_code_def, mv_def, simple_def, wreg_def, scratch_def, pr_ok_def]
+QED
+
 Definition same_vm_def:
   same_vm t t1 <=> t1.mem = t.mem /\ !r. ~scratch r /\ r <> T3 /\ r <> T4 /\ r <> T5 /\ r <> T6 ==> rx t1 r = rx t r
 End
@@ -329,9 +352,9 @@ Proof
 QED
 
 Theorem alu_ins_correct:
-  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ c < 16 /\ alu_body f = SOME body ==>
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 /\ c < 16 /\ body_ok body g ==>
   ?t'. lseq R C (alu_ins body vp a b c) t = SOME t' /\
-       vrel vp kp R p (set_r s a (alu_eval f (s.regs b) (s.regs c))) (FOLDL l3_upd C (alu_ins body vp a b c), t')
+       vrel vp kp R p (set_r s a (g (s.regs b) (s.regs c))) (FOLDL l3_upd C (alu_ins body vp a b c), t')
 Proof
   strip_tac >> `vp_ok vp /\ A0 IN C` by fs [vrel_def] >>
   mp_tac (Q.INST [`j` |-> `b`, `q` |-> `(28w, 29w)`] ld_correct) >> impl_tac >- simp [pr_ok_def, opq_def] >> strip_tac >>
@@ -351,10 +374,12 @@ Proof
   `pr_ok D /\ pr_ok B /\ pr_ok E /\ FST D <> A0 /\ SND D <> A0 /\ ~scratch (FST D) /\ ~scratch (SND D)` by
      (unabbrev_all_tac >> metis_tac [opr_ok]) >>
   `apart D B /\ apart D E /\ apart B E` by (unabbrev_all_tac >> metis_tac [opr_apart]) >>
-  qspecl_then [`D`, `B`, `E`, `t2`, `s.regs b`, `s.regs c`] mp_tac (Q.GENL [`d`, `a`, `b`, `t`, `x`, `y`] alu_body_correct) >>
+  qpat_x_assum `body_ok _ _` (fn th => assume_tac th >> mp_tac (CONJUNCT1 (REWRITE_RULE [body_ok_def] th))) >>
+  disch_then (qspecl_then [`D`, `B`, `E`, `t2`, `s.regs b`, `s.regs c`] mp_tac) >>
   impl_tac >- simp [] >> strip_tac >> rename1 `rv32_seq (body D B E) t2 = SOME t3` >>
   `EVERY simple (body D B E) /\ EVERY (\i. wreg i = FST D \/ wreg i = SND D \/ scratch (wreg i)) (body D B E)` by
-     (qspecl_then [`D`, `B`, `E`] mp_tac (Q.GENL [`d`, `a`, `b`] alu_body_simple) >> simp []) >>
+     (qpat_x_assum `body_ok _ _` (mp_tac o CONJUNCT2 o REWRITE_RULE [body_ok_def]) >>
+      disch_then (qspecl_then [`D`, `B`, `E`] mp_tac) >> simp []) >>
   `lseq R C2 (body D B E) t2 = SOME t3` by simp [lseq_simple] >>
   qabbrev_tac `C3 = FOLDL l3_upd C2 (body D B E)` >>
   `A0 IN C3` by (qunabbrev_tac `C3` >> irule a0_upd >> simp [] >> irule listTheory.EVERY_MONOTONIC >>
@@ -370,7 +395,7 @@ Proof
                                    rw [] >> first_x_assum irule >> simp []) >>
   Cases_on `a < 8`
   >- (`st vp a = []` by simp [st_def] >> qexists_tac `t3` >> simp [lseq_def] >> irule vrel_res >>
-      `holds t3 (vp a) (alu_eval f (s.regs b) (s.regs c))` by (unabbrev_all_tac >> fs [opr_def]) >>
+      `holds t3 (vp a) (g (s.regs b) (s.regs c))` by (unabbrev_all_tac >> fs [opr_def]) >>
       asm_rewrite_tac [] >> qexistsl_tac [`C2`, `t2`] >> asm_rewrite_tac [] >>
       qpat_x_assum `kept t2 t3 _` mp_tac >> unabbrev_all_tac >> simp [opr_def] >> Cases_on `vp a` >> simp [kept_def]) >>
   `vrel vp kp R p s (C3, t3)` by (irule vrel_same >> conj_tac >- simp [] >> qexistsl_tac [`C2`, `t2`] >> simp []) >>
@@ -1102,6 +1127,7 @@ Definition ok_ins_def:
     | Ext f a b => a < 16 /\ b < 16 /\ i + 1 < n
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_body f <> NONE
     | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
+    | FCmp f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
     | Load wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
@@ -1125,6 +1151,7 @@ Definition ins_code_def:
     | Ext f a b => un_ins (ext_code f) vp a b
     | Alu f a b c => alu_ins (THE (alu_body f)) vp a b c
     | Sel a b c d => sel_ins vp a b c d
+    | FCmp f a b c => alu_ins (fcmp_code f) vp a b c
     | Load wd a b iv =>
         let m = LENGTH (acc_pre vp b iv) in load_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
     | Store wd a b iv =>
@@ -1160,10 +1187,10 @@ QED
 
 Theorem ins_flows[local]:
   EVERY flows (li_ins vp a iv) /\ EVERY flows (un_ins mov_code vp a b) /\ EVERY flows (un_ins (ext_code f) vp a b) /\
-  (alu_body g = SOME body /\ vp_ok vp /\ a < 16 ==> EVERY flows (alu_ins body vp a b c))
+  (body_ok body g /\ vp_ok vp /\ a < 16 ==> EVERY flows (alu_ins body vp a b c))
 Proof
   rw [li_ins_def, un_ins_def, alu_ins_def, st_a0, ld_flows, plain_flows, codes_plain] >>
-  irule simple_flows >> `pr_ok (opr vp (28w, 29w) a)` by metis_tac [opr_ok] >> metis_tac [alu_body_simple]
+  irule simple_flows >> `pr_ok (opr vp (28w, 29w) a)` by metis_tac [opr_ok] >> metis_tac [body_ok_def]
 QED
 
 Theorem sel_flows[local]:
@@ -1248,7 +1275,7 @@ QED
 Theorem tr_ops_thm[local]:
   FST (tr_instr i (Li a iv)) = [NLi a iv] /\ FST (tr_instr i (Mov a b)) = [NMov a b] /\
   FST (tr_instr i (Ext f a b)) = [NExt f a b] /\ FST (tr_instr i (Alu g a b d)) = [NAlu g a b d] /\
-  FST (tr_instr i (Sel a b c d)) = [NSel a b c d] /\
+  FST (tr_instr i (Sel a b c d)) = [NSel a b c d] /\ FST (tr_instr i (FCmp ff a b d)) = [NFCmp ff a b d] /\
   FST (tr_instr i (Load wd a b iv)) = [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] /\
   FST (tr_instr i (Store wd a b iv)) = [NCheck b iv (width_bytes wd) i; NStore wd a b iv] /\
   FST (tr_instr i (Jal a u)) = [NSetReg a (n2w (i + 1))] /\
@@ -1286,9 +1313,14 @@ Proof
       irule ext_ins_correct >> asm_rewrite_tac [])
   >~ [`Alu f a b c`]
   >- (rename1 `NAlu ff aa bb cc` >> Cases_on `alu_body ff` >- fs [] >> rename1 `alu_body ff = SOME body` >>
+      `body_ok body (alu_eval ff)` by metis_tac [alu_body_ok] >>
       `EVERY flows (alu_ins body vp aa bb cc)` by metis_tac [ins_flows] >>
       irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>
       irule alu_ins_correct >> asm_rewrite_tac [])
+  >~ [`FCmp f a b c`]
+  >- (`EVERY flows (alu_ins (fcmp_code f) vp a b c)` by metis_tac [ins_flows, fcmp_body_ok] >>
+      irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>
+      irule alu_ins_correct >> simp [fcmp_body_ok])
   >~ [`Sel a b c d`]
   >- (`EVERY flows (sel_ins vp a b c d)` by metis_tac [sel_flows] >>
       irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>

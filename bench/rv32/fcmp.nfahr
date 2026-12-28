@@ -1,0 +1,91 @@
+; flt, fle and feq on the cases the key decides apart: both zeros, signs, infinities, a NaN set only in its low half, a quiet NaN,
+; and the smallest denormals. Each result is shifted into r0. Most operands live in the register block, and one compare writes
+; one of its own sources.
+.mem 8
+.code
+        li r0, 0
+        li r1, 63
+        li r8, 0                ; +0
+        li r9, 1
+        shl r9, r9, r1          ; -0
+        li r1, 52
+        li r10, 1023
+        shl r10, r10, r1        ; 1.0
+        li r11, 3071
+        shl r11, r11, r1        ; -1.0
+        li r12, 2047
+        shl r12, r12, r1        ; +inf
+        li r14, 4095
+        shl r14, r14, r1        ; -inf
+        li r2, 1                ; the smallest denormal
+        or r13, r12, r2         ; a NaN set only in the low half
+        or r3, r9, r2           ; minus the smallest denormal
+        li r1, 48
+        li r15, 16376
+        shl r15, r15, r1        ; 1.5
+        li r4, 32760
+        shl r4, r4, r1          ; a quiet NaN
+        flt r5, r8, r9
+        add r0, r0, r0
+        add r0, r0, r5
+        fle r5, r8, r9
+        add r0, r0, r0
+        add r0, r0, r5
+        feq r5, r8, r9
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r11, r10
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r10, r11
+        add r0, r0, r0
+        add r0, r0, r5
+        fle r5, r10, r10
+        add r0, r0, r0
+        add r0, r0, r5
+        feq r5, r10, r15
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r10, r15
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r14, r11
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r12, r13
+        add r0, r0, r0
+        add r0, r0, r5
+        fle r5, r13, r13
+        add r0, r0, r0
+        add r0, r0, r5
+        feq r5, r13, r13
+        add r0, r0, r0
+        add r0, r0, r5
+        feq r5, r4, r4
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r2, r10
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r3, r2
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r3, r9
+        add r0, r0, r0
+        add r0, r0, r5
+        fle r5, r9, r3
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r14, r12
+        add r0, r0, r0
+        add r0, r0, r5
+        feq r5, r12, r12
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r5, r11, r9
+        add r0, r0, r0
+        add r0, r0, r5
+        flt r10, r10, r15       ; 1.0 < 1.5, into one of its sources
+        add r0, r0, r0
+        add r0, r0, r10
+        halt r0
