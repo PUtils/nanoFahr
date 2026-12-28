@@ -1,0 +1,7 @@
+VULKAN g2_mp_relaxed_stale
+"gpuVmm mp_relaxed_stale: W x=1 || R x, relaxed, no barrier; the read may see
+ the stale initial 0.  gpuVmm mp_relaxed_stale_allowed (vmm_consistent), racy."
+{ P1:r0=0; x=0; }
+ P0@sg 0, wg 0, qf 0 | P1@sg 1, wg 0, qf 0 ;
+ st.sc0 x, 1         | ld.sc0 r0, x        ;
+exists (P1:r0 == 0)

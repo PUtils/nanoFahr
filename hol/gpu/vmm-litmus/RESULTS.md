@@ -66,21 +66,56 @@ it as ours, not a Khronos suite test. With it, every one of the five `gpuVmm`
 executions now has a reference verdict; there is no longer an execution checked
 only against a general model property.
 
+## 4. Second reference: Dat3M/Dartagnan (`vulkan.cat`)
+
+The five executions are cross-checked a second time against an *independent*
+Vulkan memory model: Dat3M/Dartagnan's `cat/vulkan.cat` (release 4.5.0, commit
+`0d56990`, MIT), a separate encoding checked by an SMT-based engine rather than
+Alloy. `dat3m-run.sh` reproduces this; the five executions are encoded as our
+own litmus tests under `dat3m-tests/` (Dat3M Vulkan litmus format), each written
+so the model-correct answer is `Result: PASS`.
+
+| gpuVmm execution | gpuVmm theorem | our Dat3M litmus | assertion | Dartagnan | agree |
+|---|---|---|---|---|---|
+| `corr_bad` | `corr_bad_forbidden` (`~vmm_consistent`) | `g2_corr_bad` | `~exists` bad coherence | PASS (forbidden) | ✓ |
+| `mp_relaxed_stale` | `mp_relaxed_stale_allowed` (`vmm_consistent`) | `g2_mp_relaxed_stale` | `exists` stale read | PASS (allowed) | ✓ |
+| `mp_barrier_stale` | `mp_barrier_stale_forbidden` (`~vmm_consistent`) | `g2_mp_barrier_stale` | `~exists` stale across barrier | PASS (forbidden) | ✓ |
+| `mp_barrier_fresh` | `mp_barrier_fresh_allowed` (`vmm_consistent`) | `g2_mp_barrier_fresh` | `exists` fresh across barrier | PASS (allowed) | ✓ |
+| `sb_relaxed` | `sb_relaxed_allowed` (`vmm_consistent`) | `g2_sb_relaxed` | `exists` SB outcome | PASS (allowed) | ✓ |
+
+All five agree with the `gpuVmm` theorems — and with the Alloy verdicts in
+sections 2–3. Before trusting these answers, `dat3m-run.sh` replays Dat3M's own
+KhronosGroup Vulkan litmus suite (the Khronos reference scenarios) under
+`vulkan.cat` and diffs each verdict against Dat3M's shipped expected results:
+**86 of 86 reproduce the expected verdict, 0 mismatch** — the same trust-the-tool
+step as the Alloy 90/90 in section 1. Two notions (private vs non-private
+accesses; data race vs reachability) do not map 1:1 and are documented in the
+README rather than forced.
+
 ## Verdict
 
-Section 1 shows the tool runs the authoritative model faithfully. Section 2
-shows four of the five `gpuVmm` executions — including both message-passing
-cases across the workgroup control barrier, which are what the whole proof
-turns on — agree with the Khronos reference model exactly. Section 3 adds the
-fifth, store buffering, as our own reference test in the same model, also in
-agreement. On this basis the `gpuVmm` transcription of the fragment is validated
-against the Vulkan memory model across all five executions.
+Section 1 shows the Alloy tool runs the authoritative model faithfully. Section
+2 shows four of the five `gpuVmm` executions — including both message-passing
+cases across the workgroup control barrier, which are what the whole proof turns
+on — agree with the Khronos Alloy model exactly. Section 3 adds the fifth, store
+buffering, as our own reference test in the same model, also in agreement.
+Section 4 re-checks all five against a second, independent engine (Dat3M
+`vulkan.cat`), which agrees on every one and reproduces its own suite 86/86. On
+this basis the `gpuVmm` transcription of the fragment is validated against the
+Vulkan memory model across all five executions, under two independent references.
 
 ## Continuous integration
 
-`.github/workflows/gpu-vmm-litmus.yml` runs this cross-check on every change to
-`hol/gpu/vmm-litmus/`. It fetches the pinned Alloy jar and the pinned Khronos
-commit, verifies their sha256 (neither is vendored here), and runs `run.sh`,
-which verifies the model files by content hash and then diffs every verdict —
-the whole Khronos suite against its shipped references, and our own tests
-against their embedded expectations. The job fails if any verdict changes.
+`.github/workflows/gpu-vmm-litmus.yml` runs both cross-checks on every change to
+`hol/gpu/vmm-litmus/`, in two jobs:
+
+- **alloy** — fetches the pinned Alloy jar and Khronos commit, verifies their
+  sha256 (neither is vendored), and runs `run.sh`: it verifies the model files
+  by content hash, then diffs every verdict — the whole Khronos suite against
+  its shipped references, and our own tests against their embedded expectations.
+- **dat3m** — clones Dat3M at the pinned commit, builds it with Maven (cached),
+  and runs `dat3m-run.sh`: our five executions under `vulkan.cat` plus the
+  86-test KhronosGroup replay against Dat3M's expected results.
+
+Either job fails if any verdict changes. Neither tool is vendored into the
+repository.
