@@ -1,9 +1,9 @@
 (* The Vulkan memory model, the fragment FahrGPU uses, written for HOL4 (docs/design/graphics.md, gap G2).
 
-   DRAFT for review. Litmus fidelity against herd7 (Tong et al. vulkan.cat) and the Khronos
-   Vulkan-MemoryModel Alloy is pending (see side note fahrgpu-g2-design.md §5): the EVAL litmus
-   theorems here fix the behaviour of *this* transcription; the external cross-check is what earns
-   the name of the specification.
+   The EVAL litmus theorems here fix the behaviour of *this* transcription; its fidelity to the
+   Vulkan memory model is cross-checked externally in hol/gpu/vmm-litmus/ against two independent
+   references — the Khronos Vulkan-MemoryModel (Alloy) and Dat3M/Dartagnan's vulkan.cat (SMT) — each
+   run in CI (the gpu-vmm-litmus workflow), which fails if any litmus verdict changes.
 
    This theory sits above gpuMachine, parallel to gpuSched. gpuSched gives FahrGPU's threads a
    sequentially-consistent interleaving semantics and proves schedule independence. Here the same
@@ -353,8 +353,8 @@ End
 
 (* These EVAL theorems fix what the model accepts and forbids on the canonical litmus executions of
    the fragment. They are internal facts about this transcription; the external cross-check against
-   herd7 and the Khronos Alloy (same tests, verdict by verdict) is the G2a fidelity gate, pending
-   tool install (fahrgpu-g2-design.md §5). All executions use workgroup memory S 0 0 / S 0 1 unless
+   the Khronos Alloy model and Dat3M's vulkan.cat (same tests, verdict by verdict) lives in
+   hol/gpu/vmm-litmus/ and runs in CI. All executions use workgroup memory S 0 0 / S 0 1 unless
    named a buffer, initial memory zero, and two invocations 0 and 1 in workgroup 0. *)
 
 (* Message passing across relaxed accesses, no barrier: invocation 0 writes the data word S 0 0 = 1;

@@ -28,3 +28,22 @@ Verify each against the sha256 / commit above before use.
 
 Neither download is committed to this repository. run.sh takes them as inputs
 (ALLOY_JAR, KHRONOS) and runs nothing from inside a download directory.
+
+=== Dat3M / Dartagnan (second, independent engine) ===
+source: https://github.com/hernanponcedeleon/Dat3M
+pinned release: 4.5.0
+pinned commit: 0d5699085d91bca932d20e535e6f9aabb31732ed
+licence: MIT (file LICENCE at the repo root)
+model: cat/vulkan.cat (with cat/vulkan-common.cat, cat/vulkan-chains.cat) —
+       an SMT-based transcription of the Vulkan memory model, distinct from the
+       Khronos Alloy model above and checked by a different engine (JavaSMT/Z3).
+
+=== How to obtain + build (official source only) ===
+  git clone https://github.com/hernanponcedeleon/Dat3M
+  git -C Dat3M checkout 0d5699085d91bca932d20e535e6f9aabb31732ed
+  (cd Dat3M && mvn clean install -DskipTests)   # needs JDK 25; Z3 is bundled
+The git commit is the integrity anchor (git verifies object hashes on checkout);
+confirm `git -C Dat3M rev-parse HEAD` equals the commit above before use.
+
+Nothing from Dat3M is committed to this repository. dat3m-run.sh takes the built
+checkout as input (DAT3M) and runs nothing from inside a download directory.

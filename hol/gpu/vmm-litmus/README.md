@@ -5,7 +5,11 @@ FahrGPU emits (storage-buffer and workgroup memory, relaxed atomics, the
 workgroup acquire-release control barrier). Its litmus `EVAL` theorems fix what
 the transcription accepts and forbids. This directory cross-checks those
 verdicts against the authoritative Vulkan memory model, so the transcription is
-validated, not just internally consistent.
+validated, not just internally consistent. Two independent references are used:
+the Khronos Vulkan-MemoryModel (Alloy), and Dat3M/Dartagnan's `vulkan.cat`
+(SMT) — a separate encoding checked by a different engine. The Alloy check is
+in `run.sh`; the Dat3M check is in `dat3m-run.sh` (see "Second reference: Dat3M"
+below). Both run in CI.
 
 Reference model: the Khronos Vulkan memory model
 (`KhronosGroup/Vulkan-MemoryModel`, Alloy), run under Alloy Analyzer. Rather
@@ -38,6 +42,33 @@ what the WorkgroupMemory barrier buys over the relaxed version, and what the
 buffer ownership rule (G2b) must stand in for on storage-buffer words, which the
 barrier's `WorkgroupMemory` scope does not cover.
 
+## Second reference: Dat3M/Dartagnan (`vulkan.cat`)
+
+The same five executions are cross-checked a second time against
+[Dat3M/Dartagnan](https://github.com/hernanponcedeleon/Dat3M)'s `cat/vulkan.cat`
+— an independent transcription of the Vulkan memory model, checked by an
+SMT-based engine rather than Alloy. `dat3m-run.sh` runs our five executions
+(`dat3m-tests/*.litmus`) under `vulkan.cat`; each is written so the
+model-correct answer is `Result: PASS`, so a non-`PASS` is a disagreement with
+the `gpuVmm` theorem. It then replays Dat3M's own KhronosGroup Vulkan suite (the
+Khronos reference scenarios) against Dat3M's shipped expected results — the
+trust-the-tool step, the Dat3M analogue of the Alloy whole-suite run.
+
+Two notions do not map 1:1 and are not forced to:
+
+- **Private vs non-private.** In the Vulkan model a plain access participates in
+  inter-thread ordering only if it is *non-private*. Our barrier executions
+  (`g2_mp_barrier_*`) therefore use `nonpriv` accesses, so the workgroup control
+  barrier orders them, while the relaxed execution (`g2_mp_relaxed_stale`) uses
+  plain private accesses, which is why the stale read stays allowed. This is the
+  faithful encoding of what FahrGPU emits, not a tuning of the outcome.
+- **Race vs reachability.** `dat3m-run.sh` checks the allowed/forbidden
+  (reachability) verdict under `vulkan.cat`, matching `gpuVmm`'s
+  `vmm_consistent`. The data-race classification (`gpuVmm`'s separate `drf` /
+  `data_race`) is a distinct Dat3M property with its own expected set; it is not
+  asserted here, exactly as `gpuVmm` keeps consistency and race-freedom
+  separate.
+
 ## Files
 
 - `run.sh` — reproduces *and checks* the cross-check. Takes the Alloy jar and a
@@ -51,17 +82,25 @@ barrier's `WorkgroupMemory` scope does not cover.
   scenarios the Khronos suite does not cover (`sb_relaxed.test`, store
   buffering). Each carries its expected verdict and is marked in its header as
   ours.
-- `RESULTS.md` — the recorded cross-check: the whole-suite reproduction result,
-  the execution-by-execution comparison, the store-buffering reference test,
-  and the CI job.
-- `full-suite-results.tsv` — every Khronos litmus test's model verdict against
+- `dat3m-run.sh` — the second, independent cross-check. Takes a built, pinned
+  Dat3M checkout as input (`DAT3M`); runs our five executions under
+  `vulkan.cat` and replays Dat3M's KhronosGroup Vulkan suite against its
+  expected results. Exits non-zero on any disagreement. Runs nothing from
+  inside a download directory.
+- `dat3m-tests/` — our five `gpuVmm` executions in Dat3M's Vulkan litmus format
+  (`g2_*.litmus`), each written so the model-correct answer is `PASS`.
+- `RESULTS.md` — the recorded cross-checks: the Alloy whole-suite reproduction,
+  the execution-by-execution comparison, the store-buffering reference test, the
+  Dat3M second-engine check, and the CI jobs.
+- `full-suite-results.tsv` — every Khronos litmus test's Alloy verdict against
   its shipped reference verdict.
-- `PROVENANCE` — the Alloy jar and Khronos model: pinned versions, source URLs
-  and sha256s, and how to obtain them. Neither download is committed here.
+- `PROVENANCE` — the Alloy jar, Khronos model and Dat3M: pinned versions/commits,
+  licences, source URLs and sha256s, and how to obtain them. Nothing is
+  committed here.
 
-The cross-check runs in CI (`.github/workflows/gpu-vmm-litmus.yml`): it fetches
-the pinned Alloy jar and Khronos commit, verifies their sha256, runs `run.sh`,
-and fails on any verdict change.
+Both cross-checks run in CI (`.github/workflows/gpu-vmm-litmus.yml`, jobs
+`alloy` and `dat3m`); either fails on any verdict change.
 
-The reference tool and model are **not** vendored into this repository; obtain
-them from the official sources in `PROVENANCE` at the pinned versions to re-run.
+Neither reference tool nor model is vendored into this repository; obtain them
+from the official sources in `PROVENANCE` at the pinned versions/commits to
+re-run.

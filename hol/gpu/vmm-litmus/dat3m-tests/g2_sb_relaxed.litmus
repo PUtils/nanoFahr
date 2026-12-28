@@ -1,0 +1,8 @@
+VULKAN g2_sb_relaxed
+"gpuVmm sb_relaxed: store buffering, relaxed, no SC fence; both loads may read
+ the initial 0.  gpuVmm sb_relaxed_allowed (vmm_consistent)."
+{ P0:r0=0; P1:r0=0; x=0; y=0; }
+ P0@sg 0, wg 0, qf 0 | P1@sg 1, wg 0, qf 0 ;
+ st.sc0 x, 1         | st.sc0 y, 1         ;
+ ld.sc0 r0, y        | ld.sc0 r0, x        ;
+exists (P0:r0 == 0 /\ P1:r0 == 0)
