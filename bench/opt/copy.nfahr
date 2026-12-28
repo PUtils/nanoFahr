@@ -1,0 +1,43 @@
+; Copies: one onto itself shifted by a byte (the ranges overlap, so the guard fails), one between disjoint ranges of a length
+; that is no multiple of 64, a fill of one value, and a copy that runs off the end of memory.
+.mem 512
+.code
+        li r12, 1
+        li r6, 256
+        li r1, 0
+        li r9, 7
+fill:   mul r2, r1, r9
+        add r2, r2, r6
+        store8 r2, r1, 0
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, fill
+        li r1, 0
+        li r6, 200
+over:   load8 r2, r1, 0
+        store8 r2, r1, 1
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, over
+        li r1, 3
+        li r6, 103
+apart:  load8 r2, r1, 0
+        store8 r2, r1, 256
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, apart
+        li r1, 5
+        li r6, 155
+        li r3, 513
+set:    store8 r3, r1, 300
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, set
+        li r1, 200
+        li r6, 300
+off:    load8 r2, r1, 0
+        store8 r2, r1, 256
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, off
+        halt r2
