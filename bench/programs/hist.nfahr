@@ -1,0 +1,38 @@
+; A histogram of the bytes of a 64 KB buffer in 256 64-bit counts, 300 times, with one byte changed after each. Indirect,
+; data-dependent addresses.
+.mem 67584
+.code
+        li r12, 1
+        li r6, 65535
+        add r6, r6, r12     ; N = 65536, and the counts start there
+        li r13, 3
+        li r1, 0
+        li r2, 12345
+        li r3, 1103515245
+fill:   mul r2, r2, r3
+        add r2, r2, r12
+        store8 r2, r1, 0
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, fill
+        li r5, 300          ; repeats
+        li r9, 255
+again:  li r1, 0
+next:   load8 r2, r1, 0
+        shl r2, r2, r13
+        load64 r4, r2, 65536
+        add r4, r4, r12
+        store64 r4, r2, 65536
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, next
+        ; buffer[repeat] := the low byte of count[repeat & 255]
+        and r3, r5, r9
+        shl r3, r3, r13
+        load64 r4, r3, 65536
+        store8 r4, r5, 0
+        sub r5, r5, r12
+        bnz r5, again
+        li r1, 720          ; count[90]
+        load64 r0, r1, 65536
+        halt r0

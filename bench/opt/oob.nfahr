@@ -1,0 +1,11 @@
+; A counted loop that runs off the end of memory: the guard fails, and the checked loop traps at the first byte outside.
+.mem 256
+.code
+        li r12, 1
+        li r6, 300
+        li r7, 0
+clear:  store8 r12, r7, 0
+        add r7, r7, r12
+        ltu r8, r7, r6
+        bnz r8, clear
+        halt r7

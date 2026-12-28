@@ -1,0 +1,27 @@
+; A histogram whose counts would lie partly outside memory for a large byte: the guard fails, and the checked loop traps at the
+; byte that is too large.
+.mem 1024
+.code
+        li r12, 1
+        li r13, 3
+        li r6, 100
+        li r9, 63
+        li r1, 0
+fill:   and r2, r1, r9
+        store8 r2, r1, 0
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, fill
+        li r2, 200
+        li r1, 70
+        store8 r2, r1, 0
+        li r1, 0
+count:  load8 r2, r1, 0
+        shl r2, r2, r13
+        load64 r4, r2, 512
+        add r4, r4, r12
+        store64 r4, r2, 512
+        add r1, r1, r12
+        ltu r8, r1, r6
+        bnz r8, count
+        halt r4

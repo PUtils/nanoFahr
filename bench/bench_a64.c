@@ -13,7 +13,8 @@
 #include "nf_vm.h"
 #include "nf_file.h"
 
-uint64_t native_sieve(void), native_matmul(void), native_fib(void), native_hash(void);
+uint64_t native_sieve(void), native_matmul(void), native_fib(void), native_hash(void), native_copy(void), native_hist(void),
+    native_sort(void);
 #ifdef NFTR
 typedef nf_native_fn code_fn;
 #define RUN(f, in) nf_run_native(in, f)
@@ -21,10 +22,11 @@ typedef nf_native_fn code_fn;
 typedef void code_fn(nf_state *);
 #define RUN(f, in) (f)(nf_state_of(in))
 #endif
-code_fn a64_sieve, a64_matmul, a64_fib, a64_hash;
-static const char *names[] = {"sieve", "matmul", "fib", "hash"};
-static uint64_t (*natives[])(void) = {native_sieve, native_matmul, native_fib, native_hash};
-static code_fn *a64[] = {a64_sieve, a64_matmul, a64_fib, a64_hash};
+code_fn a64_sieve, a64_matmul, a64_fib, a64_hash, a64_copy, a64_hist, a64_sort;
+static const char *names[] = {"sieve", "matmul", "fib", "hash", "copy", "hist", "sort"};
+static uint64_t (*natives[])(void) = {native_sieve, native_matmul, native_fib, native_hash, native_copy, native_hist, native_sort};
+static code_fn *a64[] = {a64_sieve, a64_matmul, a64_fib, a64_hash, a64_copy, a64_hist, a64_sort};
+#define NPROG (int)(sizeof names / sizeof names[0])
 
 static double now(void) {
   struct timespec t;
@@ -72,7 +74,7 @@ int main(int argc, char **argv) {
   int bad = 0;
   printf("%-7s %12s %9s %9s %9s %8s %8s %s\n", "program", "steps", "vm_fast s", "arm64 s", "native s", "x fast", "x native",
          "check");
-  for (int p = 0; p < 4; p++) {
+  for (int p = 0; p < NPROG; p++) {
     char path[4096];
     snprintf(path, sizeof path, "%s/%s.nfb", argv[1], names[p]);
     uint64_t len;
@@ -113,7 +115,7 @@ int main(int argc, char **argv) {
                 (unsigned long long)nf_state_of(v)->status, (unsigned long long)nf_state_of(a)->status);
       }
     }
-    printf("%-7s %12llu %9.3f %9.3f %9.3f %8.1f %8.1f %s\n", names[p], (unsigned long long)steps, vbest, abest, nbest,
+    printf("%-7s %12llu %9.4f %9.4f %9.4f %8.2f %8.2f %s\n", names[p], (unsigned long long)steps, vbest, abest, nbest,
            vbest / abest, abest / nbest, ok ? "ok" : "MISMATCH");
     bad |= !ok;
     free(file);

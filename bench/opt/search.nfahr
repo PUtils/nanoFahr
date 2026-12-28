@@ -1,0 +1,42 @@
+; Loops with exits: an insertion step from a multiple of 8 (the guard holds), one from an offset that is not (it fails, and the
+; checked loop goes below 0 and traps), and a scan up for a zero byte.
+.mem 256
+.code
+        li r14, 8
+        li r12, 1
+        li r13, 160
+        li r1, 0
+        li r3, 50
+fill:   store64 r3, r1, 0   ; a[k] := 50 - k
+        sub r3, r3, r12
+        add r1, r1, r14
+        ltu r8, r1, r13
+        bnz r8, fill
+        li r6, 40           ; key
+        li r7, 96
+        jal r15, insert
+        li r1, 0            ; scan up from 0 for a byte that is 0, below 250
+        li r13, 250
+        li r9, 0
+        store8 r9, r13, -10
+scan:   load8 r9, r1, 0
+        bnz r9, more
+        jmp found
+more:   add r1, r1, r12
+        ltu r8, r1, r13
+        bnz r8, scan
+found:  li r6, 5
+        li r7, 100
+        jal r15, insert
+        halt r7
+insert: bnz r7, test
+        jmp place
+test:   load64 r10, r7, -8
+        ltu r8, r6, r10
+        bnz r8, shift
+        jmp place
+shift:  store64 r10, r7, 0
+        sub r7, r7, r14
+        jmp insert
+place:  store64 r6, r7, 0
+        jr r15

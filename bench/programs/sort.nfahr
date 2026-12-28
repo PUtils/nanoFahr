@@ -1,0 +1,45 @@
+; Insertion sort of 1000 64-bit values, refilled and sorted 40 times. Data-dependent branches, and an inner loop that counts
+; down and leaves early.
+.mem 8000
+.code
+        li r12, 1
+        li r14, 8
+        li r13, 1000        ; n
+        li r5, 40           ; repeats
+        li r2, 12345
+        li r3, 1103515245
+        li r11, 16
+again:  li r1, 0
+        li r4, 0
+fill:   mul r2, r2, r3      ; a[i] := the next value of the sequence, shifted right 16
+        add r2, r2, r12
+        shr r7, r2, r11
+        store64 r7, r4, 0
+        add r4, r4, r14
+        add r1, r1, r12
+        ltu r8, r1, r13
+        bnz r8, fill
+        li r1, 1            ; i
+outer:  ltu r8, r1, r13
+        bnz r8, body
+        jmp done
+body:   mul r4, r1, r14
+        load64 r6, r4, 0    ; key := a[i]
+        mov r7, r4          ; j, as a byte offset
+inner:  bnz r7, test        ; while j > 0
+        jmp place
+test:   load64 r10, r7, -8
+        ltu r8, r6, r10     ; and key < a[j - 1]
+        bnz r8, shift
+        jmp place
+shift:  store64 r10, r7, 0  ; a[j] := a[j - 1]
+        sub r7, r7, r14
+        jmp inner
+place:  store64 r6, r7, 0   ; a[j] := key
+        add r1, r1, r12
+        jmp outer
+done:   sub r5, r5, r12
+        bnz r5, again
+        li r4, 4000         ; a[500]
+        load64 r0, r4, 0
+        halt r0
