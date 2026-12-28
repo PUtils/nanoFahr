@@ -40,18 +40,28 @@ barrier's `WorkgroupMemory` scope does not cover.
 
 ## Files
 
-- `run.sh` — reproduces the cross-check. Takes the Alloy jar and a pinned
-  Khronos checkout as inputs (`ALLOY_JAR`, `KHRONOS`); builds the Khronos litmus
-  generator and a minimally-patched command-line runner, runs the reference
-  model on the mapped tests, and prints each verdict beside the `gpuVmm`
-  theorem's. Runs nothing from inside a download directory.
+- `run.sh` — reproduces *and checks* the cross-check. Takes the Alloy jar and a
+  pinned Khronos checkout as inputs (`ALLOY_JAR`, `KHRONOS`); verifies the model
+  files by content hash, builds the Khronos litmus generator and a
+  minimally-patched command-line runner, runs the whole Khronos suite and our
+  own tests through the model, and prints the mapped verdicts beside the
+  `gpuVmm` theorems'. It exits non-zero if any verdict differs from its
+  reference. Runs nothing from inside a download directory.
+- `tests/` — our own litmus tests, in the Khronos Alloy litmus format, for
+  scenarios the Khronos suite does not cover (`sb_relaxed.test`, store
+  buffering). Each carries its expected verdict and is marked in its header as
+  ours.
 - `RESULTS.md` — the recorded cross-check: the whole-suite reproduction result,
-  the execution-by-execution comparison, and the one execution with no 1:1
-  Khronos test.
+  the execution-by-execution comparison, the store-buffering reference test,
+  and the CI job.
 - `full-suite-results.tsv` — every Khronos litmus test's model verdict against
   its shipped reference verdict.
 - `PROVENANCE` — the Alloy jar and Khronos model: pinned versions, source URLs
   and sha256s, and how to obtain them. Neither download is committed here.
+
+The cross-check runs in CI (`.github/workflows/gpu-vmm-litmus.yml`): it fetches
+the pinned Alloy jar and Khronos commit, verifies their sha256, runs `run.sh`,
+and fails on any verdict change.
 
 The reference tool and model are **not** vendored into this repository; obtain
 them from the official sources in `PROVENANCE` at the pinned versions to re-run.

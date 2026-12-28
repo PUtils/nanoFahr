@@ -1,0 +1,21 @@
+// Copyright (c) 2026.  This work is licensed under a Creative Commons
+// Attribution 4.0 International License; see
+// http://creativecommons.org/licenses/by/4.0/
+//
+// Store buffering, relaxed, workgroup memory.  OUR test: the Khronos suite
+// carries no store-buffering litmus.  One workgroup, two invocations.
+//   P0: W x=1 ; R y (reads initial 0)      P1: W y=1 ; R x (reads initial 0)
+// All accesses relaxed (non-atomic), no barrier/fence.  The outcome where both
+// loads read 0 is the non-sequentially-consistent store-buffering outcome; the
+// fragment has no SC fence, so the model admits it.  Matches gpuVmm's
+// sb_relaxed_allowed (vmm_consistent).
+NEWWG
+NEWSG
+NEWTHREAD
+st.sc0 x = 1
+ld.sc0 y = 0
+NEWSG
+NEWTHREAD
+st.sc0 y = 1
+ld.sc0 x = 0
+SATISFIABLE consistent[X]

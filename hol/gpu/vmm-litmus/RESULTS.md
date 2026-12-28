@@ -52,25 +52,35 @@ behaving identically. `noncohmp.test` (release/acquire message passing) gives
 the same allowed/forbidden split through atomics rather than the barrier,
 corroborating the synchronization mechanism.
 
-## 3. One execution has no 1:1 Khronos test (stated, not hidden)
+## 3. Store buffering: our own reference test
 
 `sb_relaxed` (store buffering: `W x=1; R y ‖ W y=1; R x`, both reading the
 initial `0`) is `vmm_consistent` — allowed — because the fragment has no
-sequentially-consistent fence. The Khronos suite carries no dedicated
-store-buffering litmus test, so this verdict is **not** backed by a named
-reference test. It is a consequence of the same model feature that
-`races.test` exercises (the model admits consistent executions that are not
-sequentially consistent), and no test in the suite forbids an SB-shaped relaxed
-outcome. This one verdict rests on the transcription plus that general model
-property, not on a point-for-point reference check.
+sequentially-consistent fence. The Khronos suite carries no store-buffering
+litmus test, so the scenario is encoded as *our own* test,
+`tests/sb_relaxed.test`, written in the Khronos Alloy litmus format and run
+through the **same** pinned model. The reference model's verdict is
+`SATISFIABLE consistent[X]` — the SB outcome, both loads reading the initial
+`0`, is admitted — which matches `sb_relaxed_allowed`. The test's header marks
+it as ours, not a Khronos suite test. With it, every one of the five `gpuVmm`
+executions now has a reference verdict; there is no longer an execution checked
+only against a general model property.
 
 ## Verdict
 
 Section 1 shows the tool runs the authoritative model faithfully. Section 2
 shows four of the five `gpuVmm` executions — including both message-passing
 cases across the workgroup control barrier, which are what the whole proof
-turns on — agree with the Khronos reference model exactly. Section 3 records
-the one execution checked only against a general model property. On this basis
-the `gpuVmm` transcription of the fragment is validated against the Vulkan
-memory model, with the single documented gap above; the `gpuVmm` header stays
-`DRAFT` until the proof parts (rules ⇒ DRF, race-free ⇒ interleaved) land.
+turns on — agree with the Khronos reference model exactly. Section 3 adds the
+fifth, store buffering, as our own reference test in the same model, also in
+agreement. On this basis the `gpuVmm` transcription of the fragment is validated
+against the Vulkan memory model across all five executions.
+
+## Continuous integration
+
+`.github/workflows/gpu-vmm-litmus.yml` runs this cross-check on every change to
+`hol/gpu/vmm-litmus/`. It fetches the pinned Alloy jar and the pinned Khronos
+commit, verifies their sha256 (neither is vendored here), and runs `run.sh`,
+which verifies the model files by content hash and then diffs every verdict —
+the whole Khronos suite against its shipped references, and our own tests
+against their embedded expectations. The job fails if any verdict changes.

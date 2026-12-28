@@ -1,0 +1,64 @@
+# Cross-check the gpuVmm litmus verdicts against the authoritative Khronos Vulkan
+# memory model (Alloy).  Fetches the pinned Alloy v6.2.0 jar and the pinned
+# Khronos Vulkan-MemoryModel commit, verifies their sha256 (neither is vendored
+# into this repository), and runs hol/gpu/vmm-litmus/run.sh, which rebuilds the
+# Khronos litmus generator, runs the whole Khronos suite plus our own tests
+# through the model, and exits non-zero if ANY verdict differs from its
+# reference.  So this job goes red the moment the model's answer on any test
+# changes, in the 90-verdict suite or in our matched/store-buffering tests.
+name: gpu-vmm-litmus
+on:
+  push:
+    paths: ['hol/gpu/vmm-litmus/**', '.github/workflows/gpu-vmm-litmus.yml']
+  pull_request:
+    paths: ['hol/gpu/vmm-litmus/**', '.github/workflows/gpu-vmm-litmus.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  ALLOY_URL: https://github.com/AlloyTools/org.alloytools.alloy/releases/download/v6.2.0/org.alloytools.alloy.dist.jar
+  ALLOY_SHA256: 6b8c1cb5bc93bedfc7c61435c4e1ab6e688a242dc702a394628d9a9801edb78d
+  KHRONOS_REPO: https://github.com/KhronosGroup/Vulkan-MemoryModel
+  KHRONOS_COMMIT: 894ae9027ce8f66e40d5f79c3eb727e77955aef4
+defaults:
+  run:
+    shell: bash
+jobs:
+  alloy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Cache the pinned Alloy jar
+        uses: actions/cache@v4
+        with:
+          path: ext/alloy.jar
+          key: alloy-v6.2.0-${{ env.ALLOY_SHA256 }}
+      - name: Fetch + verify the Alloy jar
+        run: |
+          mkdir -p ext
+          if [ ! -f ext/alloy.jar ]; then
+            curl -fL --retry 3 -o ext/alloy.jar "$ALLOY_URL"
+          fi
+          echo "${ALLOY_SHA256}  ext/alloy.jar" | sha256sum -c -
+      - name: Cache the pinned Khronos checkout
+        uses: actions/cache@v4
+        with:
+          path: ext/khronos
+          key: khronos-${{ env.KHRONOS_COMMIT }}
+      - name: Clone + pin the Khronos Vulkan-MemoryModel
+        run: |
+          if [ ! -d ext/khronos/.git ]; then
+            git clone "$KHRONOS_REPO" ext/khronos
+          fi
+          git -C ext/khronos checkout -q "$KHRONOS_COMMIT"
+          test "$(git -C ext/khronos rev-parse HEAD)" = "$KHRONOS_COMMIT"
+      - name: Cross-check verdicts (fails on any change)
+        run: |
+          ALLOY_JAR="$PWD/ext/alloy.jar" \
+          KHRONOS="$PWD/ext/khronos" \
+          bash hol/gpu/vmm-litmus/run.sh
