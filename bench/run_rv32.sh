@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds backend RV32's code with nftr-rv32 (hol/tr/rv32/nftr/compiled) for the programs of bench/rv32 and for bench/a64's sel, and
 # checks it against the VM (nf_run_slow) at every fuel from 0 to 59, on a generic RV32 and a SiFive E31 CPU in Unicorn
-# (bench/rv32/check.c). The other programs of bench/a64 use division, mulhu, the checked operations or host calls, and
+# (bench/rv32/check.c). The other programs of bench/a64 use division, the checked operations or host calls, and
 # bench/rv32/end.nfahr falls through past its last instruction: nftr-rv32 refuses all of these, and the script checks that it
 # does. Needs Unicorn (brew install unicorn) and an Arm64 cake. From the repository root:
 #   CAKE=path/to/cake-arm8-64 NFTR=hol/tr/rv32/nftr/compiled/nftr-rv32 bench/run_rv32.sh
@@ -16,7 +16,7 @@ cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 # nftr-rv32 refuses a memory under 8 bytes, and sel.nfahr asks for none: it gets 8.
 { echo '.mem 8'; cat bench/a64/sel.nfahr; } > $B/sel.nfahr
-for t in alu mem ctrl jrbad sel; do
+for t in alu mem ctrl jrbad fcmp sel; do
   if [ $t = sel ]; then src=$B/sel.nfahr; else src=bench/rv32/$t.nfahr; fi
   build/nfas $src -o $B/t_$t.nfb
   "$NFTR" rv32_t_$t < $B/t_$t.nfb > $B/t_$t.S
@@ -37,4 +37,4 @@ if ! grep -q '^#error' $B/t_end.S; then echo "bench/rv32/end.nfahr: translated, 
 echo "bench/rv32/end.nfahr: refused, as expected (its last instruction falls through)"
 cc -O2 -std=c11 -Ihol/vm/rt -Itools -I"$UC/include" -o $B/check_rv32 bench/rv32/check.c hol/vm/rt/nf_vm.c tools/nf_file.c $B/api.S \
   -L"$UC/lib" -lunicorn
-$B/check_rv32 $B alu mem ctrl jrbad sel
+$B/check_rv32 $B alu mem ctrl jrbad fcmp sel

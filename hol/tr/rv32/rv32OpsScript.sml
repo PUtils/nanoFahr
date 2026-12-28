@@ -761,6 +761,137 @@ Proof
 QED
 
 (* Every sequence above is plain, so it runs as steps of the machine. *)
+(* ---- fcmp ---- *)
+
+(* A float as a signed key on its halves: when the sign is set, every bit but the sign flipped. The key orders the floats that are
+   not NaNs as fcmp does, but for -0 against +0, which the code tests apart. *)
+Definition tlt_code_def:
+  tlt_code (al, ah : word5) (bl, bh : word5) =
+    [Shift SRAI S1 ah 31w; Shift SRLI S1 S1 1w; Op XOR S1 S1 ah; Shift SRAI S2 bh 31w; Shift SRLI S2 S2 1w; Op XOR S2 S2 bh;
+     Op SLT S3 S1 S2; Op XOR S1 S1 S2; OpImm SLTIU S1 S1 1w; Shift SRAI S2 ah 31w; Op XOR S2 S2 al; Shift SRAI S4 bh 31w;
+     Op XOR S4 S4 bl; Op SLTU S2 S2 S4; Op AND S1 S1 S2; Op OR S3 S3 S1]
+End
+
+(* S1 := 1 unless both are zeros of either sign. *)
+Definition nz_code_def:
+  nz_code (al, ah : word5) (bl, bh : word5) =
+    [Shift SLLI S1 ah 1w; Op OR S1 S1 al; Shift SLLI S2 bh 1w; Op OR S1 S1 S2; Op OR S1 S1 bl; Op SLTU S1 0w S1]
+End
+
+(* S3 := 0 if either is a NaN: the high half less its sign, plus 1 if the low half is not 0, above 0x7FF00000. *)
+Definition nan_code_def:
+  nan_code (al, ah : word5) (bl, bh : word5) =
+    [Shift SLLI S1 ah 1w; Shift SRLI S1 S1 1w; Op SLTU S2 0w al; Op ADD S1 S1 S2; Lui S2 0x7FF00w; Op SLTU S1 S2 S1;
+     OpImm XORI S1 S1 1w; Op AND S3 S3 S1;
+     Shift SLLI S1 bh 1w; Shift SRLI S1 S1 1w; Op SLTU S4 0w bl; Op ADD S1 S1 S4; Op SLTU S1 S2 S1;
+     OpImm XORI S1 S1 1w; Op AND S3 S3 S1]
+End
+
+(* The result is built in S3 and written to d last, so d may be a or b. *)
+Definition fcmp_code_def:
+  fcmp_code f (dl, dh : word5) (al, ah : word5) (bl, bh : word5) =
+    (case f of
+     | FLt => tlt_code (al, ah) (bl, bh) ++ nz_code (al, ah) (bl, bh) ++ [Op AND S3 S3 S1]
+     | FLe => tlt_code (bl, bh) (al, ah) ++ nz_code (al, ah) (bl, bh) ++ [Op AND S3 S3 S1; OpImm XORI S3 S3 1w]
+     | FEq => [Op XOR S1 ah bh; Op XOR S2 al bl; Op OR S1 S1 S2; OpImm SLTIU S3 S1 1w] ++ nz_code (al, ah) (bl, bh) ++
+              [OpImm XORI S1 S1 1w; Op OR S3 S3 S1]) ++
+    nan_code (al, ah) (bl, bh) ++ [mv dl S3; mv dh 0w]
+End
+
+(* fcmp on the halves. *)
+Definition fcmp_h_def:
+  fcmp_h f (xl : word32) (xh : word32) (yl : word32) (yh : word32) <=>
+    let thx = xh ?? ((xh >> 31) >>> 1) ; thy = yh ?? ((yh >> 31) >>> 1) ; tlx = xl ?? (xh >> 31) ; tly = yl ?? (yh >> 31) ;
+        nz = (((xh << 1) || xl || (yh << 1) || yl) <> 0w) ;
+        mx = (xh << 1) >>> 1 ; my = (yh << 1) >>> 1 ;
+        nanx = (0x7FF00000w <+ mx \/ mx = 0x7FF00000w /\ xl <> 0w) ;
+        nany = (0x7FF00000w <+ my \/ my = 0x7FF00000w /\ yl <> 0w) in
+    ~nanx /\ ~nany /\
+    case f of
+    | FLt => (thx < thy \/ thx = thy /\ tlx <+ tly) /\ nz
+    | FLe => ~((thy < thx \/ thy = thx /\ tly <+ tlx) /\ nz)
+    | FEq => (xh ?? yh) || (xl ?? yl) = 0w \/ ~nz
+End
+
+Theorem low63_rv[local]:
+  w2n (x && ((1w << 63) - 1w) : word64) = w2n x MOD 2 ** 63
+Proof
+  `(1w << 63) - 1w : word64 = n2w (2 ** 63 - 1)` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  Cases_on `x` >> simp [wordsTheory.WORD_AND_EXP_SUB1] >> fs [wordsTheory.dimword_64] >>
+  `n MOD 9223372036854775808 < 18446744073709551616` by
+     (irule arithmeticTheory.LESS_TRANS >> qexists_tac `9223372036854775808` >> simp []) >> simp []
+QED
+
+Theorem nan_rv[local]:
+  f_is_nan x <=> 2047w << 52 <+ x && ((1w << 63) - 1w : word64)
+Proof
+  rewrite_tac [f_is_nan_def, f_low63_def, GSYM low63_rv] >>
+  `9218868437227405312 = w2n (0x7FF0000000000000w : word64)` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  rewrite_tac [GSYM wordsTheory.WORD_LO] >> BBLAST_TAC
+QED
+
+Theorem top_bit_rv[local]:
+  ((x : word64) >>> 63 <> 0w <=> ~(w2n x < 2 ** 63)) /\ (x >>> 63 = 0w <=> w2n x < 2 ** 63)
+Proof
+  `(x >>> 63 <> 0w <=> ~(x <+ 0x8000000000000000w)) /\ (x >>> 63 = 0w <=> x <+ 0x8000000000000000w)` by BBLAST_TAC >>
+  asm_rewrite_tac [wordsTheory.WORD_LO] >> simp_tac (srw_ss()) []
+QED
+
+Theorem f_key_rv[local]:
+  integer_word$w2i (if x >>> 63 <> 0w then 0w - (x && ((1w << 63) - 1w)) else x && ((1w << 63) - 1w : word64)) = f_key x
+Proof
+  rewrite_tac [f_key_def, top_bit_rv, GSYM low63_rv, f_low63_def] >> Cases_on `w2n x < 2 ** 63` >> asm_rewrite_tac []
+  >- (rewrite_tac [integer_wordTheory.w2i_def] >> `~word_msb (x && ((1w << 63) - 1w))` by BBLAST_TAC >> asm_rewrite_tac [])
+  >> rewrite_tac [wordsTheory.WORD_SUB_LZERO] >> Cases_on `x && ((1w << 63) - 1w) = 0w`
+  >- (asm_rewrite_tac [wordsTheory.WORD_NEG_0] >> EVAL_TAC)
+  >> rewrite_tac [integer_wordTheory.w2i_def] >> `word_msb (-(x && ((1w << 63) - 1w)))` by (pop_assum mp_tac >> BBLAST_TAC) >>
+  asm_rewrite_tac [wordsTheory.WORD_NEG_NEG]
+QED
+
+(* fcmp_eval through the keys as signed words, then on the halves, case by case on the signs. *)
+Theorem fcmp_fact[local]:
+  !f x y : word64.
+    (31 >< 0) (fcmp_eval f x y) : word32 =
+      (if fcmp_h f ((31 >< 0) x) ((63 >< 32) x) ((31 >< 0) y) ((63 >< 32) y) then 1w else 0w) /\
+    (63 >< 32) (fcmp_eval f x y) : word32 = 0w
+Proof
+  rpt gen_tac >> conj_tac
+  >- (rewrite_tac [fcmp_eval_def, nan_rv, GSYM f_key_rv, GSYM integer_wordTheory.WORD_LTi, GSYM integer_wordTheory.WORD_LEi,
+                   integer_wordTheory.w2i_11, fcmp_h_def] >>
+      Cases_on `f` >> simp_tac (srw_ss()) [LET_THM] >>
+      Cases_on `x >>> 63 = 0w` >> Cases_on `y >>> 63 = 0w` >> asm_rewrite_tac [] >> rw [] >>
+      rpt (pop_assum mp_tac) >> BBLAST_TAC)
+  >> Cases_on `f` >> rw [fcmp_eval_def] >> EVAL_TAC
+QED
+
+Theorem b2w_rw[local]:
+  (!p q. (if p then 1w else 0w) && (if q then 1w else 0w) = (if p /\ q then 1w else 0w : word32)) /\
+  (!p q. (if p then 1w else 0w) || (if q then 1w else 0w) = (if p \/ q then 1w else 0w : word32)) /\
+  (!p. (if p then 1w else 0w) ?? 1w = (if ~p then 1w else 0w : word32)) /\
+  (!p q. ((if p then 1w else 0w : word32) = if q then 1w else 0w) <=> (p <=> q)) /\
+  sw2sw (1w : word12) = 1w : word32 /\ sw2sw (0w : word12) = 0w : word32
+Proof
+  rpt conj_tac >> rpt Cases >> EVAL_TAC
+QED
+
+Theorem fcmp_correct:
+  pr_ok d /\ pr_ok a /\ pr_ok b /\ apart d a /\ apart d b /\ apart a b /\ holds t a x /\ holds t b y ==>
+  ?t'. rv32_seq (fcmp_code f d a b) t = SOME t' /\ holds t' d (fcmp_eval f x y) /\ kept t t' d
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> Cases_on `f` >>
+  simp [fcmp_code_def, tlt_code_def, nz_code_def, nan_code_def] >>
+  rpt strip_tac >> pairs_tac >> fs [holds_def, rx_def] >>
+  rpt (qpat_x_assum `t.x _ = _` (assume_tac o SYM)) >> simp (seq_rw @ [fcmp_fact, b2w_rw]) >>
+  rw [fcmp_h_def] >> rpt (pop_assum mp_tac) >> BBLAST_TAC
+QED
+
+Theorem fcmp_plain:
+  EVERY plain (fcmp_code f d a b)
+Proof
+  PairCases_on `a` >> PairCases_on `b` >> PairCases_on `d` >> Cases_on `f` >>
+  simp [fcmp_code_def, tlt_code_def, nz_code_def, nan_code_def, mv_def, plain_def]
+QED
+
 Theorem codes_plain:
   EVERY plain (add_code d a b) /\ EVERY plain (sub_code d a b) /\ EVERY plain (logic_code g d a b) /\
   EVERY plain (mul_code d a b) /\ EVERY plain (mulhu_code d a b) /\ EVERY plain (cmp_code g d a b) /\ EVERY plain (eq_code d a b) /\

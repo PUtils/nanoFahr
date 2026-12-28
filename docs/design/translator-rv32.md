@@ -98,6 +98,7 @@ S1 to S4 are the scratch registers.
 | `ltu`, `slt` | `sltu` / `slt` of the high halves, `sltu` of the low halves, equality of the high halves, combined; `dh` := 0 | 7 |
 | `eq` | `xor` each half, `or`, `seqz`; `dh` := 0 | 5 |
 | `mulhu` | the four 32 × 32 products by columns: bits 32 to 63 (the high word of `al·bl`, the low words of `al·bh` and `ah·bl`) summed in S1 with `sltu` counting the carries in S3; bits 64 to 95 (the high words of `al·bh` and `ah·bl`, the low word of `ah·bh`, the carries) in S1 with its carries in S3; then the high word of `ah·bh` added to S3; `mv dl, S1; mv dh, S3` | 23 |
+| `flt`, `fle`, `feq` | on the bits, as `fcmp_eval` is. `flt`: each operand's key, `h xor ((h >>s 31) >>u 1)` on the high half and `l xor (h >>s 31)` on the low, compared as a signed 64-bit pair; and the operands not both zeros (`(ah << 1) \| al \| (bh << 1) \| bl ≠ 0`). `fle`: not `flt` with the operands swapped, under the same zero test. `feq`: the halves equal, or both zeros. Then 0 if either is a NaN: the high half less its sign, plus 1 if the low half is not 0, above `0x7FF00000`. The result is built in S3 and written last, so `d` may be `a` or `b`; `dh` := 0 | 40, 41, 29 |
 | `cadd`, `csub`, `cmul` | the operation, then the overflow and `undefined_word` tests on the pairs | later |
 | `NLi` | `lui` and `addi` for the low half; `srai dh, dl, 31` | 2 or 3 |
 | `NMov` | two `mv` | 2 |
@@ -173,17 +174,21 @@ translation:
 | host calls | hand over | refused for RV32 today; the shim above is the plan |
 | `cadd`, `csub`, `cmul` | hand over | refused for RV32 today; the plan is native code with the tests in the table above |
 | `divu`, `remu`, `divs`, `rems` | native (B) | refused for RV32 today; the plan is the code in the table above. With no division taken, `DivZero` cannot arise |
-| floats | hand over | not translated: a program with a float instruction is refused for RV32, until floats have a route |
+| `flt`, `fle`, `feq` | native (B) | native, as above (`fcmp_correct`) |
+| the other float instructions | hand over | not translated yet: a program with one is refused for RV32, until route (b) below covers it |
 
 The run theorem therefore has no hand-over hypothesis like B's `vm_call_ok`, and, while host calls are refused, no hypothesis about
 a shim either. For floats, the routes are:
 
 - (a) `float.pnk`'s software floats compiled for RV32. That needs a CakeML RV32 target, or Pancake's floats lowered to NTL.
-- (b) A software float library lowered through this backend, proved against `floatOps`.
+- (b) The float operations written as RV32 code in this backend, each proved against the VM's own definition, as the integer
+  operations are.
 
-Neither is part of the first milestones.
+Route (b) is the one taken. The comparisons need no float functions (`fcmp_eval` is integer work on the bits) and come first;
+`ftoi`, the conversions, `fmul`, `fadd`, `fsub`, and then `fdiv` and `fsqrt` follow. The later ones need more scratch space than the
+four scratch registers: for them the frame will grow from 64 to 192 bytes, with 16 spill slots at `sp + 64`.
 
-**Running it.** `bench/run_rv32.sh` writes the code with `nftr-rv32` for `bench/rv32/`'s `alu`, `mem`, `ctrl` and `jrbad`, and for
+**Running it.** `bench/run_rv32.sh` writes the code with `nftr-rv32` for `bench/rv32/`'s `alu`, `mem`, `ctrl`, `jrbad` and `fcmp`, and for
 `bench/a64/sel.nfahr` with 8 bytes of memory, which between them use every instruction `ok_ins` takes and end in each way the code
 can: a halt, `MemFault`, `BadPc` from a `jr`, and the fuel running out. It runs each in Unicorn (QEMU's
 CPU), as a generic RV32 and as a SiFive E31 (RV32IMAC), from the program's start with every fuel from 0 to 59, called as ILP32
@@ -299,4 +304,5 @@ In `hol/tr/rv32/`, B's layers:
 
 **First milestone:** this page, `rv32SpecScript`, the L3 cross-check for the integer instructions, and the integer operations
 proved: `add`, `sub`, `mul`, `and`, `or`, `xor`, `shl`, `shr`, `sra`, `ltu`, `eq`, `slt`, `NLi`, `NMov` and `NExt`, with no cheats or
-oracles. `mulhu` (`mulhu_correct`) followed; the checked operations and the divisions come next.
+oracles. `mulhu` (`mulhu_correct`) followed, then `flt`, `fle` and `feq` (`fcmp_correct`); the other float operations, the
+checked operations and the divisions come next.
