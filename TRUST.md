@@ -50,10 +50,16 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
   entry), each that the emitted C-entry trampoline re-enters the export under the C ABI and returns as one VM step leaves it. CakeML
   v3479 proves its compiler correct for a program run from `main` and has no theorem for an exported function called from C, so these
   stay assumed — visible named antecedents on every from-C theorem — until that re-entry metatheory exists, which it does not yet.
+  Two points about these hypotheses are settled only at that discharge: a trivial memory invariant would satisfy them vacuously, so
+  the discharge fixes a concrete invariant and establishes it at start-up; and the trampoline's register-save area just below the
+  stack pointer must lie apart from the control block, the instance memory and the CakeML heap.
 - **Required of the caller, a different thing from the two hypotheses:** the from-C theorems also carry `lay_ok` (the function region
-  and its table apart from the VM's state) and a re-entry capability (between calls the caller re-establishes an entry state by a path
-  that leaves memory unchanged). These are what a correct embedding must do, stated as visible antecedents; a caller that breaks one
-  is owed nothing. They are caller obligations, not trusted assumptions, and are not among the two counted above.
+  and its table apart from the VM's state); a re-entry capability (between calls the caller re-establishes an entry state — for a
+  sequence of steps by a path that leaves memory unchanged, for a sequence of distinct bound calls by writing a fresh pc, fuel and
+  status into the control-block head); and `inv_cb_apart` (the memory invariant does not read the 56-byte control block, so a head
+  write preserves it — the concrete invariant of the discharge satisfies it, since `lay_ok` keeps the control block apart from the
+  code and heap). These are what a correct embedding must do, stated as visible antecedents; a caller that breaks one is owed
+  nothing. They are caller obligations, not trusted assumptions, and are not among the two counted above.
 - **Ships the proved bytes:** `build/libnfvm.a` is linked from the in-logic `api_compiled.S`, the bytes `api_from_word_0` is
   about, so the from-C theorems are about the bytes that ship. `check-pk` is a structural cross-check against the `cake` binary's
   compile of the same sources on the exported entry surface — the four `cdecl(nf_pk_*)` trampolines, byte-identical, and the

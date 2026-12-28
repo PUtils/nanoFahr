@@ -31,10 +31,15 @@ them is research-level (see below) and is not v1.
 
 Two preconditions on the *caller* ride alongside the two hypotheses, and they are a
 different category. The control-block layout (`lay_ok`: the function region and
-table disjoint from the VM's state) and, for a sequence of calls, a re-entry
-capability (from any post-call state still holding a running instance, the caller
-can reach an entry state for it by a memory-preserving, register-only path) are
-obligations on the embedder's C program — what a well-behaved caller must do — not
+table disjoint from the VM's state); a re-entry capability (from any post-call
+state still holding a running instance, the caller can reach an entry state for it
+— for a sequence of steps on one instance by a memory-preserving, register-only
+path, for a sequence of distinct bound calls by writing a fresh entry pc, fuel and
+status into the control-block head); and `inv_cb_apart` (the memory invariant does
+not read the 56-byte control block, so writing the head preserves it — the concrete
+invariant of the discharge meets it because `lay_ok` keeps the control block apart
+from the code and heap) are obligations on the embedder's C program — what a
+well-behaved caller must do — not
 facts about the compiled artifact that are assumed. They are explicit named
 antecedents of the same visible kind, and a caller that violates one (laying the
 block over VM memory, corrupting memory between calls) is correctly owed no
@@ -137,7 +142,12 @@ the shipped bytes, modulo exactly the two hypotheses (A), `cake_enter_ok` and
    re-entered `nf_pk_step` calls realise `run k`, preserving `cb` and `cml_inv`
    throughout, for every caller meeting the obligation. The initial run from `main`
    establishes `cml_inv`; each C entry preserves it. This is the content of "they
-   keep doing it when C calls them".
+   keep doing it when C calls them". A companion, `nf_pk_run_drives_calls`, covers a
+   sequence of *distinct* bound calls on one instance — each writing a fresh entry
+   pc, fuel and status into the control-block head, then re-entering the run export —
+   under the same trusted hypothesis plus `lay_ok`, `inv_cb_apart` and a
+   reset-reentry obligation; the reset preserves `cb` (`reset_cb`) and `cml_inv`
+   (`inv_cb_apart`).
 5. `cake_enter_ok ⇒ vm_call_ok`, retiring the native translator's call-out
    assumption against the same predicate.
 6. Replace the TRUST.md C-API prose with the two trusted statements
