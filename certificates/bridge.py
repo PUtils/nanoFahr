@@ -114,6 +114,25 @@ def relevant(base, goals, depth=3):
     names |= set().union(*(eqdefs.get(n, set()) for n in set().union(*(term_consts(g) for g in goals)) if n.startswith("HOL4.")))
     for _ in range(depth):
         names |= set().union(*(defs.get(n, set()) for n in names)) if names else set()
+    # and, where a goal names a value of a HOL4 datatype, every base constant of that same datatype, so a theorem that also
+    # names the type's other constructors (its distinctness or injectivity, stated over all of them at once) is not dropped for
+    # naming a constructor the goal happens to omit. A value's datatype is the head of its result type.
+    def result_head(t):
+        while t[0] == "o" and t[1] == "->":
+            t = t[2][1]
+        return t[1] if t[0] == "o" else None
+    def const_types(stmt):
+        cs = {}
+        for t in stmt[0] + [stmt[1]]:
+            walk_names(t, cs, {})
+        return cs
+    goal_types = {h for g in goals for tys in const_types(g).values() for ty in tys
+                  for h in [result_head(ty)] if h and h.startswith("HOL4.")}
+    if goal_types:
+        for s in base:
+            for n, tys in const_types(s).items():
+                if any(result_head(ty) in goal_types for ty in tys):
+                    names.add(n)
     # and every theorem in OpenTheory's own names: bridge-proofs.sml's tactics cite those by statement
     return [s for s in base if term_consts(s) <= names or not any(n.startswith("HOL4.") for n in term_consts(s))]
 

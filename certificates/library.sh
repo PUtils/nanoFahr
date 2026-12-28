@@ -12,7 +12,7 @@ here=$PWD
 build() { "$here/unfinished.sh" "$1" && (cd "$1" && shift && echo "== $PWD: $*" && $HOL_RUN "$HOLOTDIR/bin/Holmake" ${HOLMAKE_FLAGS:--j1} "$@" < /dev/null); }
 last= targets=
 flush() { [ -z "$last" ] || build "$last" $targets; last= targets=; }
-for list in hol-base hol-upper-a hol-upper-b hol-realax hol-real hol-ieee pancake-lib pancake-cakeml pancake-sem pancake-props; do
+for list in hol-base hol-upper-a hol-upper-b hol-realax hol-real hol-ieee arm8-model arm8-step pancake-lib pancake-cakeml pancake-sem pancake-props; do
   # CakeML's theories start from a heap of their own.
   [ $list != pancake-cakeml ] || { flush; build "$CAKEMLOTDIR/misc" cakeml-heap; }
   while read -r line; do

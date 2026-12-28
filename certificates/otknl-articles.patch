@@ -633,3 +633,53 @@ index 05a0f76..0569086 100644
 +# nanoFahr certificates: raw articles
 +nanofahr_articles: string.art ASCIInumbers.art
 +.PHONY: nanofahr_articles
+diff --git a/examples/l3-machine-code/arm8/model/Holmakefile b/examples/l3-machine-code/arm8/model/Holmakefile
+index 653921b..62ee57c 100644
+--- a/examples/l3-machine-code/arm8/model/Holmakefile
++++ b/examples/l3-machine-code/arm8/model/Holmakefile
+@@ -5,3 +5,10 @@ all: $(DEFAULT_TARGETS)
+ 
+ arm8.uo: ../../lib/assemblerLib.uo ../../lib/MutableMap16.uo arm8.sml arm8.ui
+ 	$(HOLMOSMLC) -c -toplevel assemblerLib.uo MutableMap16.ui arm8.sml
++
++ifeq ($(KERNELID),otknl)
++ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr certificates: raw article of the L3 ARMv8 model (a64_run_correct's ancestry)
++nanofahr_articles: arm8.art
++.PHONY: nanofahr_articles
++endif
+diff --git a/examples/l3-machine-code/arm8/step/Holmakefile b/examples/l3-machine-code/arm8/step/Holmakefile
+index 65e57c1..2914316 100644
+--- a/examples/l3-machine-code/arm8/step/Holmakefile
++++ b/examples/l3-machine-code/arm8/step/Holmakefile
+@@ -16,6 +16,13 @@ $(HOLHEAP): ../../l3-heap $(DEPS)
+ 
+ endif
+ 
++ifeq ($(KERNELID),otknl)
++ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr certificates: raw article of the ARMv8 step relation (a64_run_correct's ancestry)
++nanofahr_articles: arm8_step.art
++.PHONY: nanofahr_articles
++endif
++
+ ifdef HOLSELFTESTLEVEL
+ all: arm8-steplib-selftest.log
+ 
+diff --git a/src/update/Holmakefile b/src/update/Holmakefile
+index f2e1152..511b313 100644
+--- a/src/update/Holmakefile
++++ b/src/update/Holmakefile
+@@ -1,5 +1,12 @@
+ INCLUDES = ../sort ../n-bit
+ 
++ifeq ($(KERNELID),otknl)
++ARTFILES = $(patsubst %Script.sml,%.ot.art,$(wildcard *Script.sml))
++# nanoFahr certificates: raw articles (arm8_step's ancestry needs updateTheory)
++nanofahr_articles: update.art
++.PHONY: nanofahr_articles
++endif
++
+ ifdef HOLBUILD
+ link-to-sigobj: $(DEFAULT_TARGETS)
+ 	$(HOL_LNSIGOBJ)
