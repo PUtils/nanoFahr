@@ -332,7 +332,7 @@ def main():
 
     def merge_groups(path):
         """Accesses through one base register, with offsets of 0 or more and the base unchanged between them, share one check at
-        the first: {position of the first: E}, every access of the group lying below base + E, and the set of positions covered."""
+        the first: {position of the first: (E, positions of the group)}, every access of the group lying below base + E."""
         members, open_ = {}, {}
         for q, t in enumerate(path):
             op, a, b, c, imm = ins[t]
@@ -342,13 +342,12 @@ def main():
                 members.setdefault(q0, []).append((q, sext32(imm) + nb))
             for r in writes(t) | ({a} if op == 50 else set()):
                 open_.pop(r, None)
-        groups, grouped = {}, set()
+        groups = {}
         for q0, ms in members.items():
             e = max(x for _, x in ms)
             if len(ms) >= 2 and e <= 4096:
-                groups[q0] = e
-                grouped |= {q for q, _ in ms}
-        return groups, grouped
+                groups[q0] = (e, {q for q, _ in ms})
+        return groups
 
     def mem_imm(mn, wr, ra, ptr, off, nb):
         """A load or store at [ptr, #off], if one instruction can address it."""
@@ -841,7 +840,8 @@ def main():
         flags = None           # (register, condition) when the last instruction emitted was a compare setting that register
         st = fresh(facts)
         side = []
-        groups, grouped = merge_groups(path) if 'merge' in OPT else ({}, set())
+        groups = merge_groups(path) if 'merge' in OPT else {}
+        grouped = set()        # the accesses a group check emitted so far covers
         for q, t in enumerate(path):
             if q:
                 st = step_facts(st, path[q - 1])
@@ -878,7 +878,10 @@ def main():
                 if q in groups and not proved:
                     # One check for the group's accesses through this base: base + E <= msz. When it fails, vm_step takes the
                     # first of them, and the code goes on from its next pc as before.
-                    e = groups[q]
+                    # Only then do the group's other accesses drop their checks: when bce settles the first access, it settles
+                    # no other, and each keeps its own check.
+                    e, members = groups[q]
+                    grouped |= members
                     if e > 1:
                         body += ['adds x16, %s, #%d' % (rb, e - 1), 'b.cs %s' % hand(t, left), 'cmp x16, %s' % LIM[1]]
                     else:
