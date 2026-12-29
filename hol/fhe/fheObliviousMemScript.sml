@@ -44,7 +44,7 @@ End
 (* ---- Well-labelledness ---- *)
 
 (* An operation is well-labelled when a public destination is written only from public sources, every address register is public, and
-   no host is called. A load's destination is required secret (memory holds the region's secrets); a store's value may be secret. *)
+   no host is called and no v128 instruction is run. A load's destination is required secret (memory holds the region's secrets); a store's value may be secret. *)
 Definition wl_nop_def:
   wl_nop sec op =
     case op of
@@ -68,6 +68,7 @@ Definition wl_nop_def:
     | NStore wd a b imm => ~sec b
     | NHost cap pc => F
     | NHostIo cap pc => F
+    | NVec ins => F
 End
 
 Definition wl_exit_def:
