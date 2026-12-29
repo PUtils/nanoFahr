@@ -1,6 +1,6 @@
 <h1><img src="../logo/nanofahr-mark.svg" alt="" height="32"> The optimizer</h1>
 
-**Status: design, with every pass measured on the prototype. No pass is proved yet.** The passes are for the native backends, Arm64
+**Status: design, with every pass measured on the prototype. Pass 6 is in the proved Arm64 code already; pass 1 is being proved.** The passes are for the native backends, Arm64
 first. Their aim is to match clang -O3 on the workloads below and then beat it. They keep what a program can observe exactly as
 [the translator](translator.md#what-has-to-be-preserved) does: the fuel left, every trap and where it happens, the registers, the
 memory, the pc and the status, for every program and every amount of fuel.
@@ -43,8 +43,10 @@ inner loop that counts down and leaves early.
 
 M1 Pro, macOS 26.3, Apple clang 21.0.0, 2026-12-29. CPU time on a performance core, best of 5 runs in each of 5 rounds, the
 configurations interleaved round by round. Load averages were 9 to 17 throughout. Every number in the table is measured, and every
-Arm64 number is the prototype's. No column comes from proved code yet. The shipped proved code, `nftr`, is within a millisecond of the
-prototype with no pass, as measured in [the translator](translator.md#backend-b-ntl-to-arm64-directly).
+Arm64 number but the last row's is the prototype's. The last row is the shipped proved code, `nftr`, from the earlier run in
+[the translator](translator.md#backend-b-ntl-to-arm64-directly), which covered the first four workloads only. It is level with the
+prototype with no pass on sieve, matmul and hash, and with the prototype's `tracecall` on fib, because its blocks already run on
+through `jal` (pass 6).
 
 Seconds a run. Each Arm64 row turns on the passes named, in addition to those of the rows above it. The C rows are `bench/native.c`
 compiled by Apple clang 21.0.0 with `-std=c11` and the flag shown.
@@ -60,6 +62,7 @@ compiled by Apple clang 21.0.0 with `-std=c11` and the flag shown.
 | Arm64, prototype, + `tracecall` (all passes) | 0.0250 | 0.0087 | 0.0474 | 0.0519 | 0.0006 | 0.0060 | 0.0065 |
 | C, clang `-O3` | 0.0258 | 0.0091 | 0.0277 | 0.0510 | 0.0005 | 0.0067 | 0.0037 |
 | All passes ÷ clang `-O3` | 0.97 | 0.96 | **1.71** | 1.02 | **1.2** | 0.90 | **1.76** |
+| Arm64, proved (`nftr`), earlier run | 0.044 | 0.025 | 0.047 | 0.051 | — | — | — |
 
 With every pass, the prototype is level with clang -O3 on sieve, matmul and hash, and ahead on hist. It is still behind on three
 workloads: **fib by 1.7 times, sort by 1.8 times**, and copy by a tenth of a millisecond (1.2 times, at the timer's resolution).
@@ -98,6 +101,8 @@ bounds, with no wrap between them. Then the T trips run with no charge and no ch
 entry.
 
 Gain: matmul 0.025 to 0.013 s, sieve 0.044 to 0.032, copy 0.020 to 0.009. Hist needs pass 4 first.
+
+Status: in progress, the Arm64 lowering with its guard, on its own branch. It ranks first.
 
 Proof: `hol/tr/ntlLoopScript.sml` already proves this for s = 1 (`guard_ok`, `guard_run`), and x86-64 lowers it (`lblock_correct`).
 Every guarded loop in the seven workloads has s = 1 except sieve's marking loop, so the first step is the Arm64 lowering of the
@@ -140,7 +145,9 @@ other edge go to the checked block. Only a block whose facts are empty is entere
 assume that memory is at least the file's `.mem` size: on entry and after every hand-over the code tests that, and otherwise
 `vm_step` runs every instruction.
 
-Gain: sieve 0.028 to 0.024 s, once pass 2 is in: its scan reads `mem[i]` with i < n = 65536. Hist 0.020 to 0.016.
+Gain: sieve 0.028 to 0.024 s, once pass 2 is in: its scan reads `mem[i]` with i < n = 65536. Hist 0.020 to 0.016. On its own, with no
+loop pass, measured the same way (best of 5 runs in each of 3 rounds): sieve 0.043 to 0.033 s, copy 0.019 to 0.012, hist 0.019 to
+0.016, the others unchanged. It is the largest gain that does not depend on pass 1.
 
 Proof: validated per program. An untrusted analysis writes the facts at each block entry; a proved checker accepts them when each
 edge's facts imply its target's, and each removed check is implied by its block's facts. That is the "validated per program" route
@@ -184,6 +191,9 @@ charge covers the caller's code and the callee's first block.
 
 Gain: fib 0.053 to 0.047 s. It is the only pass that changes fib.
 
+Status: proved and shipped. `a64Block`'s `path` follows the `XGoto` of a `jal` as it does a `jmp`'s, and `block_correct` covers
+it; `nftr`'s fib is 0.047 s.
+
 Proof: merging along `jal` is merging along a `goto` with an `NSetReg` before it, so it is `merge_step` with the target for i + 1.
 
 ### 7. Superoptimisation
@@ -221,11 +231,11 @@ weights, and the validator of pass 2 accepts or rejects it. It ranks after passe
 
 ## Order of work
 
-1. Pass 1 on Arm64, with `guard_run` for any step. The x86-64 lowering already exists to follow.
+1. Pass 1 on Arm64 (in progress), with `guard_run` for any step. The x86-64 lowering already exists to follow.
 2. Pass 2, rewrite by rewrite, wide stores and copies first, which are the largest.
 3. Pass 4, which extends pass 1's guard.
 4. Pass 3, the checker for facts on edges.
-5. Pass 5, then pass 6.
+5. Pass 5. Pass 6 is done.
 6. Unroll-and-jam, then the superoptimizer behind pass 2's validator.
 
 Each pass is proved for Arm64 first, then x86-64, whose backend B lowers the same NTL lemmas.
