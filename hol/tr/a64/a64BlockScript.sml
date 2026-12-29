@@ -204,31 +204,31 @@ End
 
 (* ---- Lengths do not depend on where the code is ---- *)
 
-Theorem ins_len[local]:
+Theorem ins_len:
   LENGTH (ins_code h c i ins) = LENGTH (ins_code 0 0 i ins)
 Proof
   Cases_on `ins` >> simp [ins_code_def, zero_code_def, guard_len]
 QED
 
-Theorem goto_len[local]:
+Theorem goto_len:
   LENGTH (goto_at h t) = 1
 Proof
   simp [goto_at_def, goto_code_def]
 QED
 
-Theorem jr_len[local]:
+Theorem jr_len:
   !rs h c h' c' loc'. LENGTH (jr_code nr loc n h c a rs) = LENGTH (jr_code nr loc' n h' c' a rs)
 Proof
   Induct >> rw [jr_code_def, goto_len] >> metis_tac []
 QED
 
-Theorem exit_len[local]:
+Theorem exit_len:
   LENGTH (exit_code nr loc lk n h c x) = LENGTH (exit_code nr (K 0) lk n 0 0 x)
 Proof
   Cases_on `x` >> rw [exit_code_def, goto_len, zero_code_def] >> metis_tac [jr_len]
 QED
 
-Theorem fused_len[local]:
+Theorem fused_len:
   LENGTH (fused_code cnd ins loc h j) = LENGTH (fused_code cnd ins loc' h' j)
 Proof
   Cases_on `ins` >> simp [fused_code_def, goto_len]
@@ -264,7 +264,7 @@ Definition chain_def:
        (ps <> [] ==> ?pc. SND (tr_instr i ins) = XGoto (HD ps) pc)) /\ chain p ps)
 End
 
-Theorem path_hd[local]:
+Theorem path_hd:
   path p k i <> [] ==> HD (path p k i) = i
 Proof
   Cases_on `k` >> rw [path_def] >> BasicProvers.EVERY_CASE_TAC >> fs []
@@ -293,7 +293,7 @@ Proof
 QED
 
 (* The operations do not read the fuel, so they may run with any. *)
-Theorem ops_fuel[local]:
+Theorem ops_fuel:
   ok_ins n i ins /\ nops_eval fo host p (FST (tr_instr i ins)) (s with fuel := f) w = (INL s1, w) ==>
   nops_eval fo host p (FST (tr_instr i ins)) (s with fuel := g) w = (INL (s1 with fuel := g), w) /\ s1.fuel = f /\ s1.stat = s.stat
 Proof
@@ -331,7 +331,7 @@ Definition hand_def:
   hand cx p base s ms <=> a64_rel cx p s ms /\ s.stat = Running /\ ms.PC = at base p_step /\ ms.REG 17w = n2w s.pc
 End
 
-Theorem li17[local]:
+Theorem li17:
   a64_ok ms /\ code_at ms.MEM ms.PC (li2_code 17w v) /\ v <+ 0x100000000w ==>
   ?ms'. RTC a64_next ms ms' /\ a64_same ms ms' /\ ms'.REG 17w = v /\ ms'.PC = ms.PC + 8w
 Proof
@@ -354,14 +354,14 @@ Proof
   >> asm_simp_tac std_ss [goto_pc_def, at_off26, arm8Theory.arm8_state_accfupds, combinTheory.K_THM]
 QED
 
-Theorem small_word[local]:
+Theorem small_word:
   i < 2 ** 25 ==> (n2w i : word64) <+ 0x100000000w
 Proof
   rw [wordsTheory.WORD_LO]
 QED
 
 (* The shared end of every hand-over. *)
-Theorem to_step[local]:
+Theorem to_step:
   low_base base /\ a64_rel cx p s ms /\ s.stat = Running /\ s.pc < 2 ** 25 /\ ms.PC = at base h /\ h + 2 < 2 ** 25 /\
   code_at ms.MEM ms.PC (li2_code 17w (n2w s.pc) ++ goto_at (h + 2) p_step) ==>
   ?ms'. RTC a64_next ms ms' /\ ms'.MEM = ms.MEM /\ hand cx p base s ms'
@@ -392,13 +392,13 @@ QED
 
 (* ---- The exits ---- *)
 
-Theorem off2[local]:
+Theorem off2:
   at base h + off19 2w = at base (h + 2)
 Proof
   inst_mp at_off19 [`t` |-> `h + 2`] >> impl_tac >- simp [] >> `h + 2 - h = 2` by decide_tac >> asm_rewrite_tac []
 QED
 
-Theorem branch_at_correct[local]:
+Theorem branch_at_correct:
   low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 2 < 2 ** 25 /\ t1 < 2 ** 25 /\ t2 < 2 ** 25 /\
   code_at ms.MEM ms.PC (zero_code a 2w ++ goto_at (h + 1) t1 ++ goto_at (h + 2) t2) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = at base (if s.regs a = 0w then t2 else t1)
@@ -420,7 +420,7 @@ QED
 
 (* jr: the block of the pc in the register, the table with it in x17, or the hand-over when it is no pc at all. *)
 (* Code at a position of the code, with no word sums. *)
-Theorem code_at_at[local]:
+Theorem code_at_at:
   (code_at m (at base h) (xs ++ ys) <=> code_at m (at base h) xs /\ code_at m (at base (h + LENGTH xs)) ys) /\
   (code_at m (at base h) (x :: xs) <=> word_at m (at base h) (enc x) /\ code_at m (at base (h + 1)) xs)
 Proof
@@ -428,7 +428,7 @@ Proof
 QED
 
 (* Facts a compare with a pc gives. *)
-Theorem tests_lt[local]:
+Theorem tests_lt:
   m < 2 ** 25 ==>
   !f x. (ConditionTest (2w, (sub_flags f x (n2w m)).N, (sub_flags f x (n2w m)).Z, (sub_flags f x (n2w m)).C, (sub_flags f x (n2w m)).V)
            <=> ~(w2n (x : word64) < m)) /\
@@ -440,7 +440,7 @@ Proof
   strip_tac >> rpt gen_tac >> irule cmp_tests >> fs []
 QED
 
-Theorem jr_correct[local]:
+Theorem jr_correct:
   !rs h ms. low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\
     h + LENGTH (jr_code nr loc n h c a rs) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
     n < 2 ** 25 /\ (!i. i < n ==> loc i < 2 ** 25) /\ (nr ==> c < 2 ** 18 /\ !i. i < n ==> loc i < 2 ** 18) /\
@@ -545,7 +545,7 @@ Proof
 QED
 
 (* cbnz to the first target, then b to the second, in code under 1 MB. *)
-Theorem cbnz_branch_correct[local]:
+Theorem cbnz_branch_correct:
   low_base base /\ a < 16 /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 1 < 2 ** 18 /\ t1 < 2 ** 18 /\ t2 < 2 ** 25 /\
   code_at ms.MEM ms.PC (cbnz_at a h t1 :: goto_at (h + 1) t2) ==>
   ?ms'. RTC a64_next ms ms' /\ a64_rel cx p s ms' /\ ms'.MEM = ms.MEM /\ ms'.PC = at base (if s.regs a = 0w then t2 else t1)
@@ -584,14 +584,14 @@ Proof
 QED
 
 (* The flags of a compare decide cnd; its opposite is cnd with the low bit flipped. *)
-Theorem cond_flip[local]:
+Theorem cond_flip:
   (cnd = 1w \/ cnd = 2w \/ cnd = 10w : word4) ==> (ConditionTest (cnd ?? 1w, n, z, c, v) <=> ~ConditionTest (cnd, n, z, c, v))
 Proof
   rw [] >> simp [arm8_stepTheory.ConditionTest]
 QED
 
 (* b.cnd to the first target when the compare's result is not 0, then b to the second. *)
-Theorem fused_branch_correct[local]:
+Theorem fused_branch_correct:
   low_base base /\ a64_rel cx p s ms /\ ms.PC = at base h /\ h + 1 < 2 ** 18 /\ t1 < 2 ** 18 /\ t2 < 2 ** 25 /\
   (ConditionTest (cnd ?? 1w, ms.PSTATE.N, ms.PSTATE.Z, ms.PSTATE.C, ms.PSTATE.V) <=> (v : word64) <> 0w) /\
   code_at ms.MEM ms.PC (bcond_at h t1 (cnd ?? 1w) :: goto_at (h + 1) t2) ==>
@@ -619,7 +619,7 @@ QED
 
 (* The exit of the last instruction of a path: s1 is the state its operations leave. A jr has none, so its hand-over finds the state
    the jr itself started from. *)
-Theorem exit_correct[local]:
+Theorem exit_correct:
   low_base base /\ ok_ins p.code_len i ins /\ a64_rel cx p s1 ms /\ s1.stat = Running /\ ms.PC = at base h /\
   h + LENGTH (exit_code nr loc lk p.code_len h c (SND (tr_instr i ins))) <= c /\ c < h + 2 ** 18 /\ c < 2 ** 25 /\
   p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) /\
@@ -697,13 +697,13 @@ Definition path_post_def:
                ((strict ==> 0 < j) /\ arrive cx p base loc s' ms' \/ hand cx p base s' ms')
 End
 
-Theorem run_1[local]:
+Theorem run_1:
   run fo host 1 p s w = step fo host p s w
 Proof
   rewrite_tac [arithmeticTheory.ONE, run_def] >> Cases_on `step fo host p s w` >> simp [run_def]
 QED
 
-Theorem post_hand_here[local]:
+Theorem post_hand_here:
   RTC a64_next ms ms1 /\ out cx p ms ms1 /\ RTC a64_next ms1 ms2 /\ ms2.MEM = ms1.MEM /\ hand cx p base s ms2 ==>
   path_post fo host cx p base loc s w ms b
 Proof
@@ -712,7 +712,7 @@ Proof
 QED
 
 (* A compare and the bnz on its result, which branches on the compare's flags: two steps of the machine. *)
-Theorem fused_post[local]:
+Theorem fused_post:
   fuses nr p ins [j] /\ fetch p i = SOME ins /\ ok_ins p.code_len i ins /\ i < p.code_len /\
   SND (tr_instr i ins) = XGoto j pc /\ chain p [j] /\ s.stat = Running /\ s.pc = i /\ mid cx p 2 s ms /\
   ms.PC = at base h /\ low_base base /\
@@ -780,7 +780,7 @@ Proof
   >> disj1_tac >> simp []
 QED
 
-Theorem body_correct[local]:
+Theorem body_correct:
   !ps h c s ms.
     ps <> [] /\ chain p ps /\ s.stat = Running /\ s.pc = HD ps /\ LENGTH ps < 4096 /\ mid cx p (LENGTH ps) s ms /\
     ms.PC = at base h /\ words_at ms.MEM base ws /\ code_safe cx p base ws /\ low_base base /\
@@ -865,18 +865,17 @@ QED
 
 (* ---- A block ---- *)
 
-(* From the start of the block of the state's pc: on to the code for another pc after at least one step, or to the hand-over, after any
-   number of steps, none included. *)
-Theorem block_correct:
-  s.stat = Running /\ s.pc < p.code_len /\ a64_rel cx p s ms /\ ms.PC = at base (loc s.pc) /\
+(* The block at any position h, so that it can follow other code. *)
+Theorem block_at_correct:
+  s.stat = Running /\ s.pc < p.code_len /\ a64_rel cx p s ms /\ ms.PC = at base h /\
   words_at ms.MEM base ws /\ code_safe cx p base ws /\ low_base base /\
-  sub_at ws (loc s.pc) (MAP enc (block nr loc lk cov p (loc s.pc) s.pc)) /\
-  LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ loc s.pc + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 25 /\
+  sub_at ws h (MAP enc (block nr loc lk cov p h s.pc)) /\
+  LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ h + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 25 /\
   p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) /\
-  (nr ==> loc s.pc + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ !i. i < p.code_len ==> loc i < 2 ** 18) ==>
+  (nr ==> h + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ !i. i < p.code_len ==> loc i < 2 ** 18) ==>
   path_post fo host cx p base loc s w ms T
 Proof
-  strip_tac >> qabbrev_tac `h = loc s.pc` >> qabbrev_tac `ps = path p (MIN (cov s.pc) 4095) s.pc` >>
+  strip_tac >> qabbrev_tac `ps = path p (MIN (cov s.pc) 4095) s.pc` >>
   `LENGTH (block nr loc lk cov p h s.pc) = LENGTH (block nr (K 0) lk cov p 0 s.pc)` by metis_tac [block_len] >>
   `code_at ms.MEM (at base h) (block nr loc lk cov p h s.pc)` by metis_tac [code_of_sub] >>
   Cases_on `ps = []`
@@ -928,4 +927,18 @@ Proof
   impl_tac >- (asm_rewrite_tac [] >> rpt strip_tac >> fs []) >>
   rewrite_tac [path_post_def] >> strip_tac >> qexistsl_tac [`j`, `s'`, `ms'`] >> asm_rewrite_tac [] >>
   chain_tac rtc_trans [out_same, out_trans]
+QED
+
+(* From the start of the block of the state's pc: on to the code for another pc after at least one step, or to the hand-over, after any
+   number of steps, none included. *)
+Theorem block_correct:
+  s.stat = Running /\ s.pc < p.code_len /\ a64_rel cx p s ms /\ ms.PC = at base (loc s.pc) /\
+  words_at ms.MEM base ws /\ code_safe cx p base ws /\ low_base base /\
+  sub_at ws (loc s.pc) (MAP enc (block nr loc lk cov p (loc s.pc) s.pc)) /\
+  LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ loc s.pc + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 25 /\
+  p.code_len < 2 ** 25 /\ (!i. i < p.code_len ==> loc i < 2 ** 25) /\
+  (nr ==> loc s.pc + LENGTH (block nr (K 0) lk cov p 0 s.pc) < 2 ** 18 /\ !i. i < p.code_len ==> loc i < 2 ** 18) ==>
+  path_post fo host cx p base loc s w ms T
+Proof
+  MATCH_ACCEPT_TAC block_at_correct
 QED
