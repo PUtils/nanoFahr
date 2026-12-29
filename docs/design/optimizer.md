@@ -206,6 +206,35 @@ and calls, not instruction selection. Inside a guarded round, though, a window i
 untrusted search (bounded, or stochastic for windows longer than the exhaustive bound) proposes a cheaper round under the cost model's
 weights, and the validator of pass 2 accepts or rejects it. It ranks after passes 1 to 5, because they make the windows it works on.
 
+#### Search beyond one window
+
+`hol/opt` searches every sequence up to a length K of two or three, so each window it rewrites is optimal up to K. A program
+rewritten window by window can still end at a local minimum. The windows are small, a greedy rewrite in one window can rule out a
+better one in the next, and the result depends on the order of the passes. Sliding the window by one instruction to the end, then
+going over each function again, finds some of what one pass misses, but each step is still greedy.
+
+The search is untrusted, whatever method it uses. Any method may propose a candidate, and a candidate is accepted only with a proved
+equivalence: today `peep_run` in `hol/tr/ntlOptScript.sml` for a straight-line run of register operations, with `bequiv` proved for
+that candidate by bit-blasting. None of the methods below adds to what is trusted. In order of fit:
+
+1. **Simulated annealing, or MCMC.** As in STOKE, the search sometimes accepts a worse candidate, with a probability that falls over
+   time. It reaches windows too large to enumerate, from 10 to 50 instructions or a small function. It fits best and comes first.
+2. **Beam search over the sliding window.** Each window keeps its k best rewrites, not one, and the next window starts from each of
+   them. It is cheap and deterministic.
+3. **Random restarts** over seeds and pass orders, keeping the best result that passes the check.
+4. **Genetic algorithms**, as in OpenTuner and Milepost, to tune the order and parameters of the passes offline against
+   `bench/programs`; and genetic improvement of the code itself.
+5. **Reinforcement learning**: learned policies for inlining and register allocation, as in MLGO, or for the order of the passes, as
+   in CompilerGym. It comes last, because it needs a corpus to train on.
+
+What these cost:
+
+- A result of a stochastic search is labelled *equivalent*, not *locally optimal up to length K*. Only an exhaustive window keeps
+  the optimality theorem.
+- Builds stay reproducible: the seeds are fixed and the results cached, so the same source gives the same binary.
+- The real limit is the checker. `peep_run` covers straight-line code over registers only. To search whole functions, with loads,
+  stores and branches, needs a proved equivalence check on NTL for memory and control flow. That proof is what enables the rest.
+
 ### Evaluated, and not pursued
 
 - **`bl` and `ret` for `jal` and `jr`**, so the return stack predicts returns: fib 0.054 to 0.056 s. The tests against the return
