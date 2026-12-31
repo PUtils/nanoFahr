@@ -20,7 +20,7 @@ HOLJ     = -j2
 # A clang with the WebAssembly target and linker: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 
-.PHONY: all proofs tools lib threads trust certificates test clean web web-test debug keygen-test reverse-test
+.PHONY: all proofs tools lib threads trust certificates test clean web web-test debug keygen-test reverse-test crypt-test
 
 all: proofs tools lib test
 
@@ -38,7 +38,7 @@ hol/vm/compiled/nfrun_compiled.S:
 hol/vm/compiled/api_compiled.S:
 	cd hol/vm/compiled && $(HOLMAKE) $(HOLJ)
 
-tools: $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/nfkeygen
+tools: $(BUILD)/nfas $(BUILD)/nfrun $(BUILD)/nfkeygen $(BUILD)/nfcrypt
 
 $(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h tools/nf_crypto.c tools/nf_crypto.h
 	mkdir -p $(BUILD)
@@ -48,6 +48,12 @@ $(BUILD)/nfas: tools/nfas.c tools/nf_file.c tools/nf_file.h tools/nf_crypto.c to
 $(BUILD)/nfkeygen: tools/nfkeygen.c
 	mkdir -p $(BUILD)
 	$(CC) -O2 -std=c11 -Wall -Wextra -o $@ tools/nfkeygen.c
+
+# The crypt lowering pass: rewrites a crypt region's secret ops into host FHE-capability calls
+# (NTL -> NTL, trusted, above the proved core). See docs/design/homomorphic.md.
+$(BUILD)/nfcrypt: tools/nfcrypt.c
+	mkdir -p $(BUILD)
+	$(CC) -O2 -std=c11 -Wall -Wextra -o $@ tools/nfcrypt.c
 
 # The bytes nfrun_compiled_correct is about, with the C side that moves bytes for them.
 $(BUILD)/nfrun: hol/vm/compiled/nfrun_compiled.S hol/vm/rt/nfrt.c
@@ -114,6 +120,9 @@ keygen-test: $(BUILD)/nfkeygen
 
 reverse-test: $(BUILD)/nfas
 	tests/reverse/run.sh
+
+crypt-test: $(BUILD)/nfcrypt $(BUILD)/nfas
+	tests/crypt/run.sh
 
 BUILT ?= $(CURDIR)/hol
 
