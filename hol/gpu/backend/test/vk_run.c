@@ -76,7 +76,14 @@ static void init(void) {
     fprintf(stderr, "float controls: %s, shaderRoundingModeRTEFloat32: %s\n", fc ? "yes" : "no", rte32 ? "yes" : "no");
     float pri = 1;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, 0, 0, qf, 1, &pri};
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, 0, 0, 1, &qci, 0, 0, nd, dext, 0};
+    // FAHRGPU_ROBUST=1 turns on robustBufferAccess. FahrGPU's kernels guard every access, so their words do not depend on it; it is
+    // for a driver that performs a guarded access the branch skips and faults on its address (SwiftShader: repro/swiftshader-*).
+    VkPhysicalDeviceFeatures feat = {0};
+    if (getenv("FAHRGPU_ROBUST") && *getenv("FAHRGPU_ROBUST") == '1') {
+        feat.robustBufferAccess = VK_TRUE;
+        fprintf(stderr, "robustBufferAccess: on\n");
+    }
+    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, 0, 0, 1, &qci, 0, 0, nd, dext, &feat};
     CK(vkCreateDevice(pd, &dci, 0, &dev));
     vkGetDeviceQueue(dev, qf, 0, &queue);
     VkCommandPoolCreateInfo pci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, 0, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, qf};

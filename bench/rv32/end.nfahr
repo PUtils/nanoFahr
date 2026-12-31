@@ -1,0 +1,7 @@
+; The last instruction falls through past the code. nftr-rv32 refuses this program: ok_ins takes an instruction that goes on to
+; the next only when there is a next.
+.mem 8
+.code
+        li r1, 3
+        li r2, 4
+        add r1, r1, r2

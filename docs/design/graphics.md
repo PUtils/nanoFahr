@@ -557,9 +557,10 @@ Correctness does not wait on it.
 | The translations to SPIR-V, MSL, WGSL and HLSL compute the definition | Proved, floats included, given each language's specification as its model reads it |
 | The MSL, WGSL and HLSL printers write the program the proof is about | Read and tested. SPIR-V's encoder is proved |
 | For dispatches that keep the rules, a language's memory model gives the results of interleavings | Assumed, from each specification |
-| Shader compilers, drivers and GPUs do what their specifications say | Their authors and the vendors |
+| A Metal device rounds float addition, subtraction and multiplication to nearest even; a Vulkan device has `shaderRoundingModeRTEFloat32` when it says so | The device, as the host measures it: Metal's rounding probe (the MSL specification also allows rounding toward zero), Vulkan's feature report. A device without it gets integer-only floats |
+| Shader compilers, drivers and GPUs do what their specifications say, on FahrGPU's kernels | Their authors and the vendors. Conformance (Khronos's CTS, cited per driver and GPU in [gpu-testing.md](gpu-testing.md#conformance-for-v1)) is evidence a driver implements its specification, not that it runs our kernels rightly: conformant drivers have computed them wrongly. A device uses a native backend only after its self-test passes, and otherwise runs the proved interpreter |
 | A program's own state does not depend on its display buffers | To prove, with the channel (step 3) |
-| The platform's pixel copy and display timing | A few trusted lines per port |
+| The host's dispatch code (binding, fences and copies around a dispatch) and the platform's pixel copy and display timing | Trusted host code, a few lines per port |
 
 We still test the vendors' side, because a bug is ours to notice even when it is theirs to fix, as
 [Testing across APIs and cards](#testing-across-apis-and-cards) describes.

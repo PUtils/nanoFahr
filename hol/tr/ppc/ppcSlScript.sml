@@ -191,3 +191,10 @@ Proof
   Induct >> rw [run_sl_def, run_alu_def, alu_ok_def] >> fs [alu_ok_def, optionTheory.IS_SOME_EXISTS] >>
   PairCases_on `x` >> drule sl_alu >> strip_tac >> fs [alu_upd_def]
 QED
+
+(* No cheat and no oracle, for every theorem of this theory. DISK_THM only marks a theorem read back from a stored theory. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          (DB.thms "-");

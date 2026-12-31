@@ -23,6 +23,13 @@ Code written by the HOL definitions themselves, the proved lowering and each bac
   limits is refused, and only one past what every API promises (128 threads, 16 KiB) may be. Its SPIR-V and MSL are written by
   fgtr, the translator compiled from HOL.
 
+**In CI, on every change to `hol/gpu`** (`.github/workflows/gpu-lavapipe-hol.yml`): all of these sets, as HOL printed them
+(`test/spirv-modules.tar.gz`), run on lavapipe built from the Mesa release the RADV and ANV compile check uses, at two llvmpipe
+vector widths. The words due come from FahrGPU's interpreter (`check_gpu.py --interp`), and the run fails if the Python port gives
+other words. The HOL-printed WGSL (the integer, float-operation and float sets of `test/webgpu`) runs through both WGSL compilers
+browsers ship, against the same interpreter (`.github/workflows/gpu-webgpu.yml`): naga (in wgpu-native) on lavapipe, and Dawn with
+Tint on SwiftShader, in headless Chrome through the WebGPU page, and on lavapipe, in Node (`test/dawn_run.mjs`).
+
 The SPIR-V modules and the HLSL and MSL kernels use the GPU's own float addition, subtraction and multiplication where their result
 is exact ([graphics.md](graphics.md#what-exactness-costs-on-a-gpu)), and the integer code elsewhere. WGSL uses the integer code
 throughout.
@@ -54,6 +61,15 @@ the HLSL rows above rest on the drivers rounding to nearest even by default, whi
 - **MoltenVK refused every float operation's kernel compiled from HLSL.** glslang names a buffer's type and the buffer alike, and the
   Metal code MoltenVK makes from that does not compile when two buffers share the type. Without the debug names
   (`spirv-opt --strip-debug`) the same modules run.
+- **SwiftShader performs guarded loads the branch skips.** Every FahrGPU access sits in a branch on the buffer's bound. Given a
+  load guarded so, at an index past the buffer (2^24 words or more), SwiftShader, as Chrome 158 (Subzero, Linux) and 159 (LLVM,
+  macOS) ship it, loads from that address anyway, and the process faults (`test/repro/swiftshader-guarded-load.spvasm`, a valid
+  module of two guarded accesses). Where the address is mapped it does not fault and the words are right: the lanes are masked,
+  the load is not. With `robustBufferAccess` on (`vk_run`'s `FAHRGPU_ROBUST`) it runs right. The SwiftShader CI job runs the
+  repro each time and says whether SwiftShader still faults; one of the Python port's random integer-only kernels with floats
+  (seed 7, kernel 3) has such a load. A driver that faults stops the
+  process rather than give wrong words, which a self-test cannot fall back from. Dawn, on SwiftShader, clamps indices itself
+  and runs the WGSL suite right.
 - **KosmicKrisp (Mesa 26.3.1) computes `(c - x) << 31` wrong.** One of the Python port's 500 integer kernels with seed 3 (kernel
   496) differs there alone: thread 1 stores 0x80000000 where 0 is due. Shrunk, it is four instructions,
   `OpISub %uint %c %x` and `OpShiftLeftLogical` of that by 31 (`test/repro/kosmickrisp-sub-shl31.spvasm`, `buf[i] = (1 - i) << 31`): every lane gets 0x80000000, where
@@ -191,6 +207,12 @@ kernel driver, so the compiler works as for that GPU and nothing runs (`gpu-drm-
 module the compiler refuses or crashes on; it cannot catch one it compiles wrongly. Every limit the modules rely on is the minimum
 every Vulkan device promises.
 
+A second build of the same Mesa has its assertions on and runs the compilers' own checkers on every module: NIR's validator after
+each pass, ACO's IR and register-allocation validators, and Intel's back-end validation. In it all 423 build, with no checker
+failing, on RADV's both back ends (ACO, and LLVM's AMDGPU) for the seven AMD generations, on ANV (brw) for the six Intel ones, and
+on hasvk (elk) for Haswell and Broadwell. A checker catches a malformed program anywhere in the vendor's pipeline; a well-formed
+but wrong instruction shows only when run, which none of this does.
+
 | Vendor | Driver | Khronos record | GPU | Vulkan, CTS | RTE32 | The vendor's compiler | Status |
 |---|---|---|---|---|---|---|---|
 | AMD | Mesa RADV, Linux; Mesa release not given | Submission 987, 2026-05-23 | AMD Steam Machine (`RADV_NAVI33`) | 1.4, 1.4.5.3 | Yes: none of RADV's reports says no | Mesa 26.3.2 RADV builds all 423 on Navi 33, Navi 31, Navi 21, Navi 10, Vega 10, Polaris 10 and GFX1201 | Not run by us: conformant per Khronos, kernels proved against the specification |
@@ -222,8 +244,21 @@ every Vulkan device promises.
 **What covers the rest.** A device uses a native backend only after it passes the host's self-test, on its own GPU and driver, and
 again after any driver, OS, host or translator change: every float operation on edge values, random kernels, two reductions across
 32 and 64 threads, a reduction and a rotation with barriers across the subgroups of 128-thread workgroups, and every atomic
-contended in both memory spaces. A device that fails runs the interpreter. Citation changes none
+contended in both memory spaces. A device that fails runs the interpreter. A self-test can only fall back from wrong words, not
+from a driver that stops the process, so the Vulkan backend also turns on `robustBufferAccess` and uses no device without it: a
+driver that performs a guarded access the branch skips (SwiftShader does, `test/repro/swiftshader-guarded-load.spvasm`) then reads
+inside the buffer and throws the value away, rather than fault on an address past it. On SwiftShader the repro faulted in 18 of
+40 runs without it and gave the right words in 40 of 40 through the host with it. Metal has no such switch. Citation changes none
 of this: a cited vendor's devices are gated exactly as an untested vendor's are ([below](#which-backend-a-device-may-use)).
+
+**AMD and Intel GPUs: what remains.** FahrGPU's kernels have not run on AMD or Intel hardware, and nothing here says they were
+tested there. Mesa's compilers for both (RADV, ANV) build every emitted module on thirteen GPU generations, but their machine code
+has never executed. Mesa's shared front end (SPIR-V to NIR and NIR's common passes) runs our kernels through lavapipe, Mesa's Vulkan
+on the CPU, compared word for word with the definition; each vendor's own NIR lowering and back end (ACO and LLVM for AMD, brw and
+elk for Intel) does not run there. Proprietary drivers (AMD's Windows driver, Intel's IGC) are not covered at all. A wrong-code bug
+in any of these would show on the user's device as a self-test failure: the native backend is then not used there, and the
+interpreter computes the result, correctly and more slowly. The self-test is a sample of kernel shapes, not a proof: a bug on a
+shape it does not include can pass it, which is what audit mode is for.
 
 ## What is tested, and what is not
 

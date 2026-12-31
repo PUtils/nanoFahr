@@ -23,6 +23,10 @@ The page copies the file into memory from `nfw_buffer`, calls `nfw_start`, then 
 `nfw_pause` to end the slice, as a window does to wait for the next frame. microFahr's `host/web/page.html` is such a page.
 
 `make web-test`, that is `web/test/run.sh`, checks it against the HOL4 reference (`NFHOL_REF`, as `hol/vm/test/run.sh` builds it):
-the 20,571 conformance vectors through `nf_vm.c` natively and compiled to WebAssembly under node, and against the proved Pancake VM
-too when `hol/vm/test/vmtest` is built; and 12,037 whole files through `nfweb.c` natively and through `build/web/nfweb.wasm` under
-node. It needs clang, emscripten and node.
+the conformance vectors, `sel` included, through `nf_vm.c` natively and compiled to WebAssembly under node; whole files, `sel`
+included, through `nfweb.c` natively and through `build/web/nfweb.wasm` under node; and the vectors against the proved Pancake VM
+too, `hol/vm/test/vmtest`, when it is built. It needs clang, emscripten and node.
+
+`web/test/run.sh --native` tests only the native C VM and needs just a C compiler, so `make test` runs it after building the
+reference: the C-VM conformance is in the normal flow, and the C and the machine cannot drift apart unnoticed.
+[../docs/design/c-vm-conformance.md](../docs/design/c-vm-conformance.md) states what is tested and what is proved here.

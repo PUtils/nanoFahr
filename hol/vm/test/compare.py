@@ -31,6 +31,10 @@ def main():
     # Two batches: generate's, whose every answer the reference cross-checks against the retired oracle's, and sel's, which that
     # oracle never knew and the reference answers alone.
     ok = batch("conformance", dirs + rand + loops, args)
+    if not conformance.oracle_knows_sel(args.ref):
+        print(f"FAIL sel: the reference {args.ref} rejects opcode 40, so it predates sel; rebuild it "
+              f"(hol/vm/test/run.sh writes build/hol/nfhol_ref_x64) before comparing sel")
+        return 1
     return 0 if batch("sel", conformance.sel_vectors(), args) and ok else 1
 
 

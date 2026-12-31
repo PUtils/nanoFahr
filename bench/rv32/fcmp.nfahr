@@ -1,0 +1,48 @@
+; flt, fle and feq on the cases the key decides apart: both zeros, signs, infinities, a NaN set only in its low half, a quiet NaN,
+; and the smallest denormals. The results go to r0 and r5 to r7 in turn: the check compares every register after each step.
+; Most operands live in the register block, and the last compare writes one of its own sources.
+.mem 8
+.code
+        li r1, 63
+        li r8, 0                ; +0
+        li r9, 1
+        shl r9, r9, r1          ; -0
+        li r1, 52
+        li r10, 1023
+        shl r10, r10, r1        ; 1.0
+        li r11, 3071
+        shl r11, r11, r1        ; -1.0
+        li r12, 2047
+        shl r12, r12, r1        ; +inf
+        li r14, 4095
+        shl r14, r14, r1        ; -inf
+        li r2, 1                ; the smallest denormal
+        or r13, r12, r2         ; a NaN set only in the low half
+        or r3, r9, r2           ; minus the smallest denormal
+        li r1, 48
+        li r15, 16376
+        shl r15, r15, r1        ; 1.5
+        li r4, 32760
+        shl r4, r4, r1          ; a quiet NaN
+        flt r5, r8, r9
+        fle r6, r8, r9
+        feq r7, r8, r9
+        flt r0, r11, r10
+        flt r5, r10, r11
+        fle r6, r10, r10
+        feq r7, r10, r15
+        flt r0, r10, r15
+        flt r5, r14, r11
+        flt r6, r12, r13
+        fle r7, r13, r13
+        feq r0, r13, r13
+        feq r5, r4, r4
+        flt r6, r2, r10
+        flt r7, r3, r2
+        flt r0, r3, r9
+        fle r5, r9, r3
+        flt r6, r14, r12
+        feq r7, r12, r12
+        flt r0, r11, r9
+        flt r10, r10, r15       ; 1.0 < 1.5, into one of its sources
+        halt r0

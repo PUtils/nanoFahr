@@ -20,12 +20,19 @@ bridge ../build/certificates/bridge-tr
 report ../build/certificates/hol/tr/ntl.art
 report ../build/certificates/hol/tr/ntlMerge.art
 
-# TODO(PR2): the L3 ARMv8 step model (arm8_step) and its ancestry, behind its own bridge, logged under the logging kernel in
-# $HOLOTDIR/examples/l3-machine-code/arm8/step. This is the one heavy external library in a64_run_correct's ancestry.
-#   interpretation? ../build/certificates/bridge-arm8/bridge.int
-#   bridge ../build/certificates/bridge-arm8
-#   articles arm8-step.txt
-#
+# The L3 ARMv8 step model (arm8_step) and its ancestry. First the model and the library it rests on, logged under the logging
+# kernel in $HOLOTDIR/src/{n-bit,update,monad/more_monads} and examples/l3-machine-code/arm8/model: the n-bit bitvector
+# theories (bitstring, alignment — both real-free, so no reals enter here), update/state_transformer, and arm8 itself. These
+# assume nothing the prefix above does not already prove, so they need no bridge of their own.
+articles arm8-model.txt
+# Then arm8_step, behind a bridge: arm8_step cites arm8's datatype facts (e.g. MemOp_STORE <> MemOp_LOAD) in a form arm8 states
+# the other way round, so the bridge — with arm8 now among the theorems before it — proves what arm8_step assumes and arm8 does
+# not state verbatim. This is the one heavy external library in a64_run_correct's ancestry; library.sh builds all of it from
+# arm8-model.txt and arm8-step.txt, as otknl-articles.patch's targets.
+interpretation? ../build/certificates/bridge-arm8/bridge.int
+bridge ../build/certificates/bridge-arm8
+articles arm8-step.txt
+
 # TODO(PR3): hol/tr/a64's theories, then a64_run_correct. `articles.sh tr/a64` writes these once arm8_step is logged.
 #   interpretation? ../build/certificates/bridge-a64/bridge.int
 #   bridge ../build/certificates/bridge-a64

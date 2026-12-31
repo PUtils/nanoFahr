@@ -1,0 +1,8 @@
+; A jr to a pc past the code, which traps BadPc.
+.mem 8
+.code
+        li r1, 3
+        li r9, 1000
+        add r1, r1, r9
+        jr r9
+        halt r1

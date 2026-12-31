@@ -2,4 +2,4 @@
    65536 * p at the third, in five bytes of signed LEB128. Written by nfrunWasmBytesScript.sml, whose theorem is about every p. */
 #define NFRUN_WASM_PAGES_AT 199
 #define NFRUN_WASM_MOST_PAGES_AT 202
-#define NFRUN_WASM_TOP_AT 1049
+#define NFRUN_WASM_TOP_AT 1050

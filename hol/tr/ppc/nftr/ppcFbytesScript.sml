@@ -15,14 +15,14 @@ Definition f_block_def:
     case ft i of
     | SOME ins =>
         if nat_ok n i ins then
-          let c = ins_code loc (h + 6) i ins in fuel_code 1 h (h + 6 + LENGTH c) ++ c ++ stub 28 (h + 6 + LENGTH c) i
+          let c = ins_code loc n (h + 6) i ins in fuel_code 1 h (h + 6 + LENGTH c) ++ c ++ stub 28 (h + 6 + LENGTH c) i
         else stub 28 h i
     | NONE => stub 28 h i
 End
 
 (* An instruction's code reads where blocks start only at pcs up to the code's length. *)
 Theorem ins_cong[local]:
-  nat_ok n i ins /\ (!t. t <= n ==> l t = l' t) ==> ins_code l h i ins = ins_code l' h i ins
+  nat_ok n i ins /\ (!t. t <= n ==> l t = l' t) ==> ins_code l n h i ins = ins_code l' n h i ins
 Proof
   Cases_on `ins` >> simp [nat_ok_def, ins_code_def]
 QED
@@ -31,7 +31,7 @@ Theorem f_block_eq[local]:
   ft i = machine$fetch p i /\ (!t. t <= p.code_len ==> l t = l' t) ==> f_block ft p.code_len l h i = block l' 28 p h i
 Proof
   strip_tac >> simp [f_block_def, block_def] >> Cases_on `machine$fetch p i` >> simp [] >>
-  rw [] >> `ins_code l (h + 6) i x = ins_code l' (h + 6) i x` by (irule ins_cong >> simp [] >> metis_tac []) >> simp []
+  rw [] >> `ins_code l p.code_len (h + 6) i x = ins_code l' p.code_len (h + 6) i x` by (irule ins_cong >> simp [] >> metis_tac []) >> simp []
 QED
 
 (* ---- The function ---- *)
@@ -233,9 +233,9 @@ Proof
   simp [stringTheory.ORD_CHR_RWT] >> Induct_on `bs` >> simp []
 QED
 
-(* No cheat and no oracle. *)
+(* No cheat and no oracle, for every theorem of this theory. DISK_THM only marks a theorem read back from a stored theory. *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
               val bad = List.filter (fn t => t <> "DISK_THM") oracles
           in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
-          [("f_bytes_thm", f_bytes_thm), ("s_parse_thm", s_parse_thm)];
+          (DB.thms "-");

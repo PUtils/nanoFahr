@@ -58,6 +58,7 @@ val res = translate add_code_def;
 val res = translate sub_code_def;
 val res = translate logic_code_def;
 val res = translate mul_code_def;
+val res = translate mulhu_code_def;
 val res = translate mask5_code_def;
 val res = translate shl_code_def;
 val res = translate shr_code_def;
@@ -70,6 +71,10 @@ val res = translate li_code_ml;
 val res = translate ea_code_def;
 val res = translate mask_code_def;
 val res = translate sel_code_def;
+val res = translate tlt_code_def;
+val res = translate nz_code_def;
+val res = translate nan_code_def;
+val res = translate fcmp_code_def;
 
 (* Memory. *)
 val res = translate li32_code_ml;

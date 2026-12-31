@@ -119,7 +119,8 @@ optimisation and backends.
 
 ## Optimisations, NTL to NTL
 
-Each is a function from NTL to NTL, with a theorem that the result runs exactly as its input does. The first ones:
+They are not passes from NTL to NTL. Each is an analysis of the program and lemmas about `run` on it, in `hol/tr`, shared by the
+backends; each backend lowers it to its own code, with a proof against those lemmas. The first ones:
 
 1. **Merge blocks.** A block ending in `goto` to a block nothing else enters becomes one block. `jr` can enter any pc, so a pc is only
    merged into its predecessor when a `jr` cannot reach it: when no register value reaching any `jr` can be that pc. Without that
@@ -134,12 +135,52 @@ Each is a function from NTL to NTL, with a theorem that the result runs exactly 
 5. **Registers in machine registers.** A matter for the backend, but NTL keeps each machine register a separate variable so that a
    backend can.
 
+**Loops settled on entry** (`hol/tr/ntlLoopScript.sml`, items 3 and 4 for one kind of loop). The loops it takes are a
+straight-line path ending in `bnz c` back to its first pc, where c is set by `ltu c, i, n`, i goes up once a trip by a register s,
+n is never written, and the base of each load and store is either never written or goes up once a trip by a register of its own.
+`guard_ok` says what a test on entry settles: when s is 1, i is below n and every access of the n − i trips is in memory
+(`range_ok`, one test per access), every trip is in bounds, c is nonzero after each trip but the last and zero after it.
+`guard_run` says that those n − i trips are then `run` for (n − i) × the trip's length steps, ending at the pc after the `bnz`. A
+backend lowers this as one charge and one test per access before the loop, and none in it.
+
 Two ways to make each one safe:
 
 - **Proved once**: the optimisation's theorem covers every input.
 - **Validated per program**: an unproved optimiser proposes, a proved checker accepts or rejects, and a rejected proposal falls back to
   the unoptimised NTL. Only the checker is proved. This is how larger optimisations, solver-driven ones included, can come in
   later without a proof each.
+
+The observational-equivalence base is proved in [`ntlOptScript.sml`](../../hol/tr/ntlOptScript.sml). `nrun_cong` reduces any pass to
+one step: block maps that step alike from every state run alike for every fuel. `peep_run` is a proved-once pass that replaces a
+block's straight-line register operations (`NLi`, `NMov`, `NExt`, `NAlu`, `NSel`) by any sequence leaving the same register file, with
+`prun` as that register effect and `peep_block` as the per-block side condition; fuel, bounds checks, zero checks, traps, loads,
+stores, host calls and every exit are untouched. So a register superoptimiser ([`superoptScript.sml`](../../hol/opt/superoptScript.sml))
+can feed the translator with no further proof. The higher-payoff passes above (one charge per block, loop fuel, redundant bounds
+checks) change where a run stops when the fuel runs out or an access faults, so they are not observational equivalences on their own;
+they are realised with a fallback at the backend, and their soundness reduces to `nrun_cong` together with a fuel-coverage side
+condition.
+
+The register superoptimiser is wired to the translator in [`ntlSuperoptScript.sml`](../../hol/tr/ntlSuperoptScript.sml). An
+untrusted external search ([`bench/ntl_superopt.py`](../../bench/ntl_superopt.py)) extracts a contiguous straight-line run of pure
+operations, finds a cheaper sequence with the same register file, and the kernel re-checks that register-file equality once per
+rewrite (`prun P = prun P'`); `superopt_peep` turns the checked rewrite into a `peep_block` and `superopt_run` discharges the whole
+block map through `peep_run`. What it optimises: contiguous runs of `NLi`/`NMov`/`NExt`/`NAlu`/`NSel`. What it leaves untouched:
+memory (`NCheck`/`NLoad`/`NStore`), control, division and its zero check, float operations, host calls, traps and the fuel charge —
+a run is split around each of these. The side condition is the **whole** register file, not the live-out set: a rewrite that
+changes a scratch register (the `x + x = x << 1` strength reduction of `superoptScript.sml`, which leaves its shift amount behind) is
+sound only under a liveness this layer does not have, and is not fed; `bequiv_all_prun` is the bridge that shows an all-register
+superoptimiser equivalence is exactly the register-file equality `peep_block` needs. The worked rewrites are real translated
+regions: matmul's entry run folds an accumulator to a constant (eleven operations to ten), and the mask set-up shared by sieve and
+hash folds and drops a dead load (three to two).
+
+One measured limit, stated plainly. With the per-instruction fuel charge (`NCharge`) that `translate` and block-merge emit, an
+`NCharge` sits between every original instruction, and no instruction emits two adjacent pure operations, so the longest contiguous
+pure run in a merged block is one — the pass is a sound no-op on that form. The straight-line pure regions that are worth rewriting
+(measured: up to eleven operations in matmul, fourteen in hash) are contiguous only once the charge is hoisted to one per block,
+which is optimisation 2 above. That hoist is not an observational equivalence (it moves where an out-of-fuel run stops), so it is
+realised at the backend with the fallback, and the superoptimiser's cross-instruction wins land there, on the hoisted block body,
+not on the charge-per-instruction NTL. The pass is off by default: the shipped `translate`/block-merge pipeline is unchanged, and
+turning it on composes the checked rewrites above.
 
 ## Backends
 
@@ -555,15 +596,19 @@ count positions in bytes, since an instruction is 1 to 15 of them, and Emit writ
 4. `x64InsScript.sml`: `ins_correct`, one lemma for every translated instruction.
 5. `x64BlockScript.sml`: `block_correct`, a block run from its pc to the code for another pc, after at least one step of `run`, or
    to the hand-over.
-6. `x64MemScript.sml`: the shared code's instructions: loads and stores in the frame and the control block at any 32-bit
+6. `x64LoopScript.sml`: `lblock_correct`, `block_correct` for `lblock`, the block at a pc where a loop `ntlLoop` takes starts. It
+   begins with a guard that tests what `guard_ok` needs, about ten instructions per access, and takes the fuel for every trip with
+   one `sub r10`; the trips then run with no charge and no check, and after the last a `jmp` goes to the block of the exit. When a
+   test fails, the guard jumps to the block that would be there without it.
+7. `x64MemScript.sml`: the shared code's instructions: loads and stores in the frame and the control block at any 32-bit
    displacement, `push`, `pop`, `lea` of rsp, `call rax`, `ret`, `jmp rax`, and the `lea`s of the `jr` table.
-7. `x64RunScript.sml`: the shared code (entry, limits, status, reload, the table's jump, the hand-over and the exit), its layout,
+8. `x64RunScript.sml`: the shared code (entry, limits, status, reload, the table's jump, the hand-over and the exit), its layout,
    and `x64_run_correct`: a call of `x64_bytes vloc cov p`, by the System V convention, on a control block that holds any machine
    state, returns with it holding the state `run` stops in after `SUC fuel` steps, the world `run` leaves, rip the return address,
    rsp above it, and rbx, rbp and r12 to r15 as they were. It is for any program, fuel, choice of blocks (`cov`) and of places
    (`vloc` with `vloc_ok`); the one assumption is `vm_call_ok`. A program whose blocks would put a branch beyond ±2 GB gets the
    shared code alone, which runs every instruction by `step`.
-8. `x64EmitScript.sml`: `x64_bytes_eval`, `x64_bytes` with the places of the blocks computed once, and `x64_vloc`, the first ten VM
+9. `x64EmitScript.sml`: `x64_bytes_eval`, `x64_bytes` with the places of the blocks computed once, and `x64_vloc`, the first ten VM
    registers in the pool and the other six in slots, with `x64_vloc_ok`. `emit/x64EmitLib.sml` evaluates `x64_bytes x64_vloc (K cov)`
    for a `.nfb` file in the logic and writes the bytes, so the bytes run are the right side of a theorem about `x64_bytes`.
 9. `nftr/`: `nftr-x64 < program.nfb > program.bin`, the program that writes the bytes, as Arm64's `nftr` is made.
@@ -576,12 +621,13 @@ count positions in bytes, since an instruction is 1 to 15 of them, and Emit writ
    `nftr_semantics`; `compiled/` compiles it to Arm64 in the logic and gives `nftr_compiled_correct`: the binary, run on such a file,
    writes those bytes on standard output, or stops early for lack of stack or heap, with the same assumptions as Arm64's.
 
-`CAKE=path/to/cake bench/run_x64.sh [COV]` emits the code for the seven programs in `bench/a64/` (`mem`, `div`, `jrbad`, `jrmid`,
-`end`, `loop` and `host`) with `cov` 32, links it with the VM built for x86-64 and the `nf_pk_step` CakeML compiles for x86-64, and
+`CAKE=path/to/cake bench/run_x64.sh [COV]` emits the code for eight programs in `bench/a64/` (`mem`, `div`, `jrbad`, `jrmid`,
+`end`, `loop`, `host`, and `lguard`, a loop the guard lets run and one whose guard falls back) with `cov` 32, links it with the VM built for x86-64 and the `nf_pk_step` CakeML compiles for x86-64, and
 compares each against `nf_run_slow` at every fuel from 0 to 59 (`bench/x64/check.c`): status, pc, fuel, registers and memory. On an
-M1 Pro under Rosetta 2 all seven agree at every fuel, 2026-12-08. Evaluating the bytes takes about a minute a program; the
+M1 Pro under Rosetta 2 all eight agree at every fuel, 2026-12-12. Evaluating the bytes takes a few minutes a program, and up to about half an hour for matmul; the
 encoder's definitions `e_*` and `Zsize_width` have to be in the compset, or evaluation leaves them unreduced and the terms grow
-without bound.
+without bound. So does `chain_compute` (`x64EmitScript.sml`), `ntlLoop`'s `chain` with a case for its existential, with
+`lp_ok`, `loop_at`, `lblock` and `blen` added again after it, since their equations in the compset hold the old one.
 
 The script also emits the four workloads. Under Rosetta 2 they leave the VM's state, but their times say more about Rosetta than
 about the code, so they are timed on x86-64 itself: `bench/x64/linux.sh DIR` builds the files `run_x64.sh` writes with the
@@ -589,35 +635,45 @@ machine's C compiler, runs the check above, and runs `bench/x64/bench_x64.c`, wh
 against `nf_run`'s whole final state, and again at ten amounts of fuel too small to finish. `bench/x64/kaggle/` runs it on a Kaggle
 CPU machine through `hol-remote`, together with the same four workloads written in Python and Lua (`bench/interp/`, the same
 loops over the same data, 64-bit arithmetic masked in Python and in a `uint64_t` in LuaJIT, each run's output checked against the
-VM's), timed by `bench/interp/run.py` in the interpreter's CPU time. On an Intel Xeon at 2.20 GHz (4 cores, gcc 13.3), 2026-12-08,
-with `x64_vloc` for every program and `cov` 32, all seven programs and all four workloads agree with the VM. Seconds, best of 5:
+VM's), timed by `bench/interp/run.py` in the interpreter's CPU time. On an Intel Xeon at 2.20 GHz (4 cores, gcc 13.3), 2026-12-13,
+with `x64_vloc` for every program and `cov` 32, all eight programs and all four workloads agree with the VM. Seconds, best of 5;
+"without guards" is the code `block` gives with no guarded loops, timed in the same run:
 
-| Workload | `vm_fast` | x86-64 | Native C | Times `vm_fast` | Times C |
-|---|---|---|---|---|---|
-| sieve | 1.547 | 0.150 | 0.041 | 10.3 | 3.7 |
-| matmul | 1.953 | 0.119 | 0.021 | 16.4 | 5.6 |
-| fib | 2.290 | 0.202 | 0.019 | 11.3 | 10.6 |
-| hash | 1.365 | 0.104 | 0.059 | 13.1 | 1.8 |
+| Workload | `vm_fast` | x86-64 | without guards | Native C | Times `vm_fast` | Times C |
+|---|---|---|---|---|---|---|
+| sieve | 1.530 | 0.151 | 0.148 | 0.040 | 10.1 | 3.8 |
+| matmul | 1.931 | 0.081 | 0.119 | 0.021 | 23.9 | 3.8 |
+| fib | 2.264 | 0.200 | 0.200 | 0.019 | 11.3 | 10.5 |
+| hash | 1.349 | 0.119 | 0.104 | 0.059 | 11.3 | 2.0 |
+
+Guarded loops make matmul's inner loops 1.47 times faster. Fib has no loop the guard takes. Sieve's guarded loop
+gains nothing measurable. Hash's guarded inner loop is the unguarded one with the fuel and bounds tests taken out, and its 14% in
+the table is where the code fell, not the guard. Timed again on the same machine, both versions placed at every even byte offset
+from a 64-byte boundary (0 to 62), each runs at one of two speeds by its place: 0.093 s or 0.104 to 0.121 s. The guarded code is at
+the fast one in 26 of the 32 places (median 0.094 s), the code without guards in 9 (median 0.120 s), and the best of each is the
+same. In the table above the code without guards fell at a fast place and the guarded code at a slow one.
 
 In the same run, CPython 3.13.18, Lua 5.4.6 and LuaJIT 2.1 (2.1.1703358377), with how many times faster the x86-64 code is:
 
 | Workload | Python | Lua 5.4 | LuaJIT | Times faster than Python | Than Lua | Than LuaJIT |
 |---|---|---|---|---|---|---|
-| sieve | 8.067 | 0.655 | 0.100 | 54 | 4.4 | 0.67 |
-| matmul | 12.140 | 1.209 | 0.087 | 102 | 10.2 | 0.73 |
-| fib | 2.028 | 0.875 | 0.114 | 10.0 | 4.3 | 0.56 |
-| hash | 13.029 | 0.625 | 0.064 | 125 | 6.0 | 0.62 |
+| sieve | 8.052 | 0.642 | 0.098 | 53 | 4.3 | 0.65 |
+| matmul | 11.525 | 1.196 | 0.086 | 142 | 14.8 | 1.06 |
+| fib | 1.997 | 0.869 | 0.115 | 10.0 | 4.3 | 0.58 |
+| hash | 12.753 | 0.614 | 0.064 | 107 | 5.2 | 0.54 |
 
-LuaJIT's trace compiler is faster than the code on all four: it charges no fuel and checks no bounds, and keeps a loop's values in
+LuaJIT's trace compiler is faster than the code on three of the four, and level on matmul: it charges no fuel and checks no bounds, and keeps a loop's values in
 registers across its iterations.
 
 **Places chosen per program.** `x64_vloc` puts VM registers 10 to 15 in slots, and fib's are r0, r1, r2, r8, r10 and r12 to r15. `vloc_by
 fib_order` (`x64EmitScript.sml`, with `fib_vloc_ok`) puts all nine in the pool, and `emit.sh` with `VLOC` writes fib's code for it,
-checked and timed in the same run as `fib*`: 0.211 s, against 0.202 s for `x64_vloc`. It gains nothing: an operand in a slot is
+checked and timed in the same run as `fib*`: 0.189 s, against 0.200 s for `x64_vloc` (0.211 against 0.202 on 2026-12-08). It gains little: an operand in a slot is
 an L1 load or store, which the Xeon overlaps with the rest. Fib's time most likely goes to its calls and returns: each `jal` is a
 jump and each `jr r15` a jump through the `jr` table, an indirect branch whose target changes from call to call, which the CPU's
 return-address predictor never sees, and each block charges fuel and goes through memory for the stack. Returns lowered to `call`
-and `ret` are what fib needs.
+and `ret` are what fib needs. On x86-64 they cost more than on Arm64: `call` moves rsp, which the frame is addressed from, so the
+frame is re-based on each one, and the machine's return stack is bounded, so a return that does not match its top goes through the
+`jr` table as it does now.
 
 ## Where it runs
 

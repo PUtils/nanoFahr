@@ -1,6 +1,6 @@
 (* A model of the SPIR-V subset the SPIR-V backend emits (docs/design/graphics.md, "Backends").
 
-   DRAFT for review. gpuSpirvProof proves the translation from the IR against it.
+   DRAFT for review (G1 model fidelity). gpuSpirvProof proves the translation from the IR against it.
 
    The module: SPIR-V 1.3, capability Shader, Logical addressing, the GLSL450 memory model, one GLCompute entry point. Every value is
    a 32-bit integer of one type, %uint; the signed operations are SPIR-V's own opcodes, which read the bits as two's complement. The
@@ -13,25 +13,92 @@
    each a label, its instructions, an optional merge instruction and a terminator; a thread is at a block and an instruction in it,
    with the values its ids have been given. Merge instructions are part of the module (spirv-val checks them) and do nothing.
 
-   Read from the SPIR-V specification and the Vulkan environment, as this model reads it:
-   - OpIAdd, OpISub, OpIMul wrap modulo 2^32; OpSNegate is 0 - x; comparisons give bool; OpSelect on a bool picks one of two values
-     already computed;
-   - OpShiftLeftLogical, OpShiftRightLogical, OpShiftRightArithmetic: undefined for a shift of 32 or more;
-   - OpUDiv, OpUMod by 0, OpSDiv, OpSRem by 0 or of INT_MIN by -1: undefined; OpSDiv truncates, OpSRem has the dividend's sign;
-   - OpFAdd, OpFSub, OpFMul on %float, in a module with the RoundingModeRTE execution mode for 32 bits (which needs the device's
-     shaderRoundingModeRTEFloat32) and decorated NoContraction: correctly rounded, to nearest even. Where an operand or the result
-     is not normal the device may flush it to zero, drop a zero's sign or assume no infinity or NaN, so the model leaves the step
-     undefined there (gpuHw's rte). The model's SFAdd, SFSub and SFMul are such an instruction between two OpBitcasts of the
-     operands to %float and one of the result back to %uint, which keep the bits;
-   - OpAccessChain into a runtime array or the Workgroup array: undefined outside it (robustBufferAccess not relied on);
-   - Workgroup memory without an initializer is undefined at entry;
-   - OpControlBarrier with Workgroup execution and memory scope, AcquireRelease | WorkgroupMemory, must be reached in dynamically
-     uniform control flow, and orders workgroup memory among the workgroup's invocations;
-   - OpAtomic* with Relaxed semantics are each indivisible on their word;
-   - the specialization constant has the value the pipeline is created with, and the built-ins have the dispatch's ids.
-   Undefined is a step to `sub`. What the model does not say, and the proofs assume: that the driver and GPU do what this reading
-   says, and that for dispatches that keep FahrGPU's rules, the Vulkan memory model gives the results of interleaving these steps.
-   The self-tests check those against the interpreter on three drivers. *)
+   ---- Specifications transcribed, and how this file cites them ----
+
+   [SPIR-V]  SPIR-V Specification, Unified, Revision for 1.3. https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html
+             Cited by the spec's own stable anchors: an opcode by its name (e.g. [SPIR-V OpIAdd]) and a section by its heading
+             anchor (Arithmetic Instructions #Arithmetic, Bit Instructions #Bit, Conversion Instructions #Conversion, Relational
+             and Logical Instructions #Relational_and_Logical, Memory Instructions #Memory, Atomic Instructions #Atomic, Barrier
+             Instructions #Barrier, Scope <id> #Scope_-id-, Memory Semantics <id> #Memory_Semantics_-id-, Structured Control Flow
+             #StructuredControlFlow). Opcode-name and heading anchors are stable across SPIR-V versions; numeric section numbers
+             are not, so they are not cited here.
+   [Vulkan]  Vulkan, Appendix "Vulkan Environment for SPIR-V".
+             https://registry.khronos.org/vulkan/specs/latest/html/vkspec.html  (per-appendix mirror: docs.vulkan.org/spec/latest/
+             appendices/spirvenv.html). Cited by appendix anchor: Precision and Operation of SPIR-V Instructions
+             #spirvenv-precision-operation, Precision of Individual Operations (and its "Correctly Rounded" subsections)
+             #spirvenv-op-prec, Evaluation of Expressions #spirvenv-evaluation-expressions, Runtime SPIR-V Validation
+             #spirvenv-module-validation-runtime, Standalone SPIR-V Validation #spirvenv-module-validation-standalone, Buffer
+             Indexing Calculations #spirvenv-buffer-indexing, Versions and Formats #_versions_and_formats. The target is the
+             Vulkan 1.1 environment, which requires SPIR-V 1.3 ([Vulkan] #_versions_and_formats); every opcode the model reads
+             exists in SPIR-V 1.3. Appendix anchors were read 2026-12-25.
+
+   ---- Clause by clause, what this model reads each construct as ----
+
+   Integer arithmetic ([SPIR-V] #Arithmetic):
+   - [SPIR-V OpIAdd], [SPIR-V OpISub], [SPIR-V OpIMul] -- the result is the low 32 bits of the exact result, i.e. wrap modulo 2^32
+     (the components are %uint, 32 bits). No NoSignedWrap/NoUnsignedWrap decoration is emitted, so overflow is defined (wrapping).
+   - [SPIR-V OpSNegate] -- signed negate, read as 0 - x (two's complement), which wraps.
+   - [SPIR-V OpUDiv], [SPIR-V OpUMod] -- unsigned division/remainder; [SPIR-V] leaves the result undefined when the divisor is 0.
+   - [SPIR-V OpSDiv] -- signed division truncating toward zero; undefined when the divisor is 0 ([SPIR-V]). The model also reads the
+     INT_MIN / -1 case as undefined: [SPIR-V] does not define it (the true quotient 2^31 is not a representable signed 32-bit value),
+     so this is a conservative reading, left to `sub`.
+   - [SPIR-V OpSRem] -- signed remainder whose sign follows the dividend; undefined when the divisor is 0 ([SPIR-V]), and (as OpSDiv)
+     the model reads INT_MIN / -1 conservatively as undefined. NOTE: the backend does not EMIT OpSRem; see "language vs. emitted
+     fragment" below. The constructor SSRem gives OpSRem's meaning for the model's own completeness.
+   Bitwise and shifts ([SPIR-V] #Bit):
+   - [SPIR-V OpBitwiseAnd], [SPIR-V OpBitwiseOr], [SPIR-V OpBitwiseXor] -- bitwise and/or/xor (SAnd/SOr/SXor).
+   - [SPIR-V OpNot] -- bitwise complement (SNot).
+   - [SPIR-V OpShiftLeftLogical], [SPIR-V OpShiftRightLogical], [SPIR-V OpShiftRightArithmetic] -- the Shift operand is consumed as
+     unsigned, and the result is undefined when it is >= the bit width (32). ShiftRightArithmetic sign-extends.
+   Comparisons ([SPIR-V] #Relational_and_Logical) -- each yields a %bool:
+   - [SPIR-V OpIEqual] (SIEq), [SPIR-V OpINotEqual] (SINe), [SPIR-V OpULessThan] (SULt), [SPIR-V OpSLessThan] (SSLt),
+     [SPIR-V OpULessThanEqual] (SULe), [SPIR-V OpSLessThanEqual] (SSLe).
+   - [SPIR-V OpSelect] -- picks Object 1 or Object 2 (both already computed) on a scalar %bool Condition; this 1.3 module uses the
+     pre-1.4 scalar-bool form (SSel).
+   Floating point ([SPIR-V] #Arithmetic; [Vulkan] #spirvenv-op-prec):
+   - [SPIR-V OpFAdd], [SPIR-V OpFSub], [SPIR-V OpFMul] on %float. [Vulkan] #spirvenv-op-prec (Table "Precision of Core SPIR-V
+     Instructions") makes these "correctly rounded"; with the RoundingModeRTE execution mode for 32-bit floats they round to nearest
+     even. RoundingModeRTE for 32 bits needs the device property shaderRoundingModeRTEFloat32 ([Vulkan]
+     #spirvenv-module-validation-runtime, VUID-RuntimeSpirv-shaderRoundingModeRTEFloat32-06303). The NoContraction decoration
+     forbids fusing these with other operations ([Vulkan] #spirvenv-evaluation-expressions). Where an operand or the result is not
+     normal the device may flush it to zero, drop a zero's sign or assume no infinity or NaN, so the model leaves the step undefined
+     there (gpuHw's `rte`). The model's SFAdd/SFSub/SFMul are such an instruction between two [SPIR-V OpBitcast]s (#Conversion,
+     bit-pattern preserving) of the operands to %float and one of the result back to %uint.
+   Memory ([SPIR-V] #Memory):
+   - [SPIR-V OpAccessChain] into a runtime array or the Workgroup array: defined only within bounds. [Vulkan]'s robustBufferAccess
+     (a device feature, in the Robustness chapter, not the SPIR-V appendix) is NOT relied on, so an out-of-bounds index is read as
+     undefined. (The info buffer's words are reached only through its own chain.)
+   - [SPIR-V OpLoad], [SPIR-V OpStore] -- load/store through a pointer in StorageBuffer or Workgroup.
+   - Workgroup memory without an initializer is undefined at entry (the prologue zeroes it behind a barrier; gpuPrologue).
+   Atomics ([SPIR-V] #Atomic):
+   - [SPIR-V OpAtomicIAdd] and the other OpAtomic* the backend uses, with Relaxed Memory Semantics ([SPIR-V] #Memory_Semantics_-id-,
+     Relaxed = no ordering), are each indivisible on their word.
+   Barrier ([SPIR-V] #Barrier):
+   - [SPIR-V OpControlBarrier] with Execution scope Workgroup, Memory scope Workgroup ([SPIR-V] #Scope_-id-, Workgroup = 2) and
+     Memory Semantics AcquireRelease | WorkgroupMemory. [Vulkan] #spirvenv-module-validation-standalone allows Workgroup execution
+     scope (VUID-StandaloneSpirv-None-04637) and Workgroup memory scope (VUID-StandaloneSpirv-None-07321) in the GLCompute model.
+     It must be reached in dynamically uniform control flow and orders workgroup memory among the workgroup's invocations.
+   Inputs and constants:
+   - LocalInvocationId, WorkgroupId, NumWorkgroups are read by [SPIR-V OpLoad] of %v3uint Input variables (BuiltIn-decorated) and
+     [SPIR-V OpCompositeExtract] of component 0; this 1-D module reads them as stid MOD/DIV the workgroup size and the group count.
+   - The workgroup size is specialization constant 0 (OpSpecConstant, WorkgroupSize-decorated): it has the value the pipeline is
+     created with.
+
+   ---- Language vs. the fragment we emit ----
+   The model gives each SPIR-V opcode above its own meaning, so it reads a spec-shaped subset slightly larger than what the backend
+   emits. The backend proof (gpuSpirvProof) is about the emitted fragment only. One case is load-bearing: the backend computes a
+   signed remainder as a - (a / b) * b via OpSDiv/OpIMul/OpISub, NOT OpSRem, because NVIDIA's compiler (580) miscompiles OpSRem of
+   %uint operands when one is negative (docs/design/gpu-testing.md). OpSRem's meaning stays in the model (SSRem) but is never emitted.
+
+   ---- What stays assumed, and the exit from DRAFT ----
+   Undefined is a step to `sub`. What this model does not establish, and the proofs assume:
+   - that the driver and GPU do what this reading says (item 5 of the trust table, graphics.md);
+   - (G2, gpu-g2-memmodel) that for dispatches that keep FahrGPU's rules, the Vulkan memory model gives the results of interleaving
+     these steps. This single sentence is G2's, not G1's; it is not transcribed here.
+   This file leaves DRAFT only when (a) the clauses above are cited [done], (b) an executable reference interpreter compiled from
+   this model's step function agrees with real drivers on the suite and on fuzz-transformed modules (G1b), and (c) a structural
+   validity predicate transcribing [SPIR-V] #StructuredControlFlow replaces reliance on spirv-val and the backend is proved to emit
+   only valid modules (G1c). Until then the self-tests check (a) against the interpreter on three drivers. *)
 Theory gpuSpirv
 Ancestors
   gpuMachine gpuLir gpuHw machine_ieee words
@@ -101,6 +168,9 @@ Datatype:
                sub : bool |>
 End
 
+(* Each case transcribes the like-named opcode; see the header's "Clause by clause" for the [SPIR-V]/[Vulkan] anchors. The
+   divide/remainder and shift cases give NONE exactly where the spec leaves the result undefined; sinstr_step turns NONE into a
+   step to `sub`. SSDiv/SSRem also give NONE for INT_MIN / -1 (conservative; [SPIR-V] does not define it). *)
 Definition sbinv_def:
   sbinv SIAdd x y = SOME (x + y) /\
   sbinv SISub x y = SOME (x - y) /\
@@ -159,7 +229,10 @@ Definition sbad_def:
   sbad th = th with sub := T
 End
 
-(* An instruction's step: a value for a pure one, an access for a memory one. *)
+(* An instruction's step: a value for a pure one, an access for a memory one. Each branch transcribes one opcode group; the
+   header's "Clause by clause" gives the [SPIR-V] opcode/section and [Vulkan] appendix anchor for each (SChainBuf/SChainSh are
+   [SPIR-V OpAccessChain] #Memory, out-of-bounds undefined with robustBufferAccess not relied on; SBarrier is
+   [SPIR-V OpControlBarrier] #Barrier). *)
 Definition sinstr_step_def:
   sinstr_step (sm : smodule) env th i c =
     let th' = th with sat := c in

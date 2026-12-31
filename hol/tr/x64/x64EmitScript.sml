@@ -5,9 +5,20 @@
    first ten in the ten registers of the pool and the other six in slots, and x64_vloc_ok says x64_run_correct holds for it. *)
 Theory x64Emit
 Ancestors
-  list rich_list indexedLists machine x64Step x64Ops x64Block x64Run
+  list rich_list indexedLists machine ntlLoop x64Step x64Ops x64Block x64Loop x64Run
 Libs
   wordsLib
+
+(* chain with its existential as a case, so that evaluation decides it. *)
+Theorem chain_compute:
+  chain p [] h c = F /\
+  chain p [q] h c = (q < p.code_len /\ fetch p q = SOME (Bnz c h) /\ q + 1 < p.code_len /\ h < p.code_len) /\
+  chain p (q :: q' :: qs) h c =
+    (q < p.code_len /\
+     (case fetch p q of NONE => F | SOME ins => (straight ins /\ q' = q + 1) \/ ins = Jmp q') /\ chain p (q' :: qs) h c)
+Proof
+  rw [ntlLoopTheory.chain_def] >> Cases_on `fetch p q` >> simp []
+QED
 
 Definition x64_vloc_def:
   x64_vloc j = if j < 10 then LReg (EL j pool) else LSlot j
@@ -65,11 +76,11 @@ Theorem x64_bytes_eval:
   x64_bytes vloc cov p =
     let l = locf vloc cov p (locs (b_pos vloc p.code_len) (GENLIST (blen vloc cov p) p.code_len)) in
       if l p.code_len < 2 ** 31 then
-        shared vloc p p.code_len l ++ FLAT (GENLIST (\i. block vloc l cov p (l i) i) p.code_len)
+        shared vloc p p.code_len l ++ FLAT (GENLIST (\i. lblock vloc l cov p (l i) i) p.code_len)
       else shared vloc p 0 (K 0)
 Proof
   rewrite_tac [locf_bloc, LET_THM] >> BETA_TAC >>
-  `blk_bytes vloc cov p = \i. block vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i` by simp [FUN_EQ_THM, blk_bytes_def] >>
+  `blk_bytes vloc cov p = \i. lblock vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i` by simp [FUN_EQ_THM, blk_bytes_def] >>
   asm_rewrite_tac [x64_bytes_def, fits_def] >> simp []
 QED
 

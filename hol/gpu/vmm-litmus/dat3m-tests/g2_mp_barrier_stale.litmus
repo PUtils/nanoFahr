@@ -1,0 +1,9 @@
+VULKAN g2_mp_barrier_stale
+"gpuVmm mp_barrier_stale: W x=1; Barrier || Barrier; R x.  The workgroup
+ AcquireRelease|WorkgroupMemory control barrier forbids the stale read of 0.
+ gpuVmm mp_barrier_stale_forbidden (~vmm_consistent)."
+{ P1:r0=0; x=0; }
+ P0@sg 0, wg 0, qf 0                  | P1@sg 1, wg 0, qf 0                  ;
+ st.nonpriv.sc0 x, 1                          | cbar.acq_rel.wg.semsc0.semav.semvis 1 ;
+ cbar.acq_rel.wg.semsc0.semav.semvis 1 | ld.nonpriv.sc0 r0, x                        ;
+~exists (P1:r0 == 0)

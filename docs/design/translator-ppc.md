@@ -212,14 +212,20 @@ word, so the 32-bit pointers the code loads are at k + 36, k + 44 and k + 52, an
 | 33 to 36 | the call of `vm_step` with k in r3, through CTR; then back to 4 |
 | 37 on | the table, a word for each pc; then the block of each pc |
 
-A block's branches reach 2^23 words. A program whose body would be longer gets the shared code alone, with no pc in the code, so
+A pc's block does its instruction natively when it can: `li`, `mov`, the extensions, the integer operations in the table below,
+`sel`, `jmp`, `jal`, `bnz` and `jr`. `bnz` ors the register's two words, compares with 0 and branches to the block of the next
+pc or of its target. `jr` checks that the register holds a pc of the code (high word 0, low word below the code's length) and
+branches to the jump at 21, which finds that pc's block in the table; when it does not, the block gives back the fuel it took and
+hands the instruction over, and `vm_step` traps it. Any other instruction, and any instruction the fuel does not cover, goes to the hand-over. A block's branches reach 2^23
+words. A program whose body would be longer gets the shared code alone, with no pc in the code, so
 every instruction is handed over.
 
 `ppc_run_correct` (`ppcRunTheory`): from word 0 with k in r3 and `vm_step` in r4, on a control block that holds a machine state and
 memory laid out as `lay_ok` says (the body, the control block, the register block and the VM's memory apart and inside the address
 space), the model's steps, with the calls of `vm_step` between them, reach the word after the body. The control block then holds
 the state `run` stops in with fuel + 1 steps, the world is the one that run leaves, the body is unchanged, and r1, r2 and r13 are as
-they were. It holds for every program and every fuel. The one assumption is `vm_call_ok`: a call of `vm_step` runs one machine step
+they were. It holds for every program and every fuel. The status codes are hol/vm's (`st_code`, those of `web/nf_vm.h`), so
+the facts the loop needs of them, 0 for `Running` and not 0 otherwise, are proved (`st_code_ok`). The one assumption is `vm_call_ok`: a call of `vm_step` runs one machine step
 on the control block, returns to LR, keeps what the ABI says a callee keeps, and leaves the body alone. The steps between are
 `PPC_NEXT`'s, and a call is a step of its own (`sys`), as in backend B.
 

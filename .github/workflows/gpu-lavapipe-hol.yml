@@ -1,0 +1,74 @@
+# The SPIR-V that HOL printed (test/spirv-modules.tar.gz: the operations, float, integer, fahrdraw and wide sets), run on lavapipe built
+# from the same Mesa release gpu-drm-shim.yml compiles them with for AMD and Intel, so the front end the three share (SPIR-V to NIR and
+# NIR's common passes) is the one that runs here. Every word of every buffer is compared with FahrGPU's interpreter: gpu.pnk compiled
+# by CakeML, proved against the definition. The Python port must give the same words, or the run fails. Each set runs at two vector
+# widths of llvmpipe (4 and 8 lanes), so its lowering runs at both.
+name: gpu-lavapipe-hol
+on:
+  push:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-lavapipe-hol.yml', '.github/actions/**']
+  pull_request:
+    paths: ['hol/gpu/**', '.github/workflows/gpu-lavapipe-hol.yml', '.github/actions/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  PYTHONUNBUFFERED: '1'
+  MESA: mesa-26.3.2
+  FAHRDRAW: 3119da79d542fb7a44ce5bde19c3f12148c7a64c  # the fahrdraw the fahrdraw set was printed from
+defaults:
+  run:
+    shell: bash
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        width: [128, 256]
+    env:
+      LP_NATIVE_VECTOR_WIDTH: ${{ matrix.width }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: PUtils/fahrdraw
+          ref: ${{ env.FAHRDRAW }}
+          path: fahrdraw
+      - name: Install the tools
+        run: |
+          sudo apt-get update -qq
+          sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential libvulkan-dev vulkan-tools spirv-tools python3-numpy
+      - uses: ./.github/actions/fahrgpu-interp
+      - uses: ./.github/actions/mesa-lavapipe
+        with:
+          mesa: ${{ env.MESA }}
+      - name: The runner, on lavapipe, and the modules
+        working-directory: hol/gpu/backend/test
+        run: |
+          cc -O2 vk_run.c -lvulkan -o /tmp/vk_run
+          /tmp/vk_run < /dev/null > /tmp/device 2>&1 || true
+          cat /tmp/device
+          grep -q llvmpipe /tmp/device
+          mkdir /tmp/m && tar -xzf spirv-modules.tar.gz -C /tmp/m
+          n=0; for f in /tmp/m/*/*.spirv; do spirv-val --target-env vulkan1.1 "$f" || { echo "spirv-val refused $f"; exit 1; }; n=$((n+1)); done
+          echo "spirv-val: $n modules, none refused"
+          F=$GITHUB_WORKSPACE/fahrdraw
+          mkdir -p "$F/build" && cp /tmp/fdinterp "$F/build/fdinterp"
+          rm -rf "$F/third_party/nanoFahr" && mkdir -p "$F/third_party" && ln -s "$GITHUB_WORKSPACE" "$F/third_party/nanoFahr"
+      - name: Float operations
+        working-directory: hol/gpu/backend/test
+        run: python3 check_gpu.py --target spirv --ops --count 3000 --code /tmp/m/ops-spirv --interp /tmp/fdinterp --run /tmp/vk_run
+      - name: Random kernels with floats
+        working-directory: hol/gpu/backend/test
+        run: python3 check_gpu.py --target spirv --floats --count 60 --seed 7 --code /tmp/m/fl-spirv --interp /tmp/fdinterp --run /tmp/vk_run
+      - name: Integer kernels
+        working-directory: hol/gpu/backend/test
+        run: python3 check_gpu.py --target spirv --count 300 --seed 7 --code /tmp/m/spirv --interp /tmp/fdinterp --run /tmp/vk_run
+      - name: fahrdraw's raster and tiled kernels
+        working-directory: hol/gpu/backend/test
+        run: python3 fahrdraw_gpu.py --fahrdraw "$GITHUB_WORKSPACE/fahrdraw" --target spirv --count 40 --code /tmp/m/fd-spirv --run /tmp/vk_run
+      - name: The wide set
+        working-directory: hol/gpu/backend/test
+        run: python3 check_gpu.py --target spirv --wide --interp /tmp/fdinterp --code /tmp/m/wide-spirv --run /tmp/vk_run

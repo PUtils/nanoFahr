@@ -18,7 +18,7 @@ case "$(uname -s)" in Darwin) ARCH="-arch x86_64" ;; *) ARCH= ;; esac
 cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
 cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=x64 --main_return=true < $B/api.pnk > $B/api.S
-T="mem div jrbad jrmid end loop host"
+T="mem div jrbad jrmid end loop host lguard"
 W="sieve matmul fib hash"
 for t in $T; do build/nfas bench/a64/$t.nfahr -o $B/t_$t.nfb; done
 for w in $W; do build/nfas bench/programs/$w.nfahr -o $B/$w.nfb; done

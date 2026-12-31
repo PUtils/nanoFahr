@@ -778,7 +778,7 @@ Theorem blocks_run:
   !f s g m (w : 'w).
     s.fuel = f /\ fits p /\ s.stat = Running /\ s.pc < p.code_len /\ g PPC_PC = at base (loc p s.pc) /\
     g (PPC_IR rr) = cx.cr /\ regs_in m cx.cr s.regs /\ fuel_of g = n2w s.fuel /\ s.fuel < dimword (:64) /\
-    words_at m base (ppc_words p) /\ lay_ok cx p base (ppc_words p) ==>
+    g (PPC_IR rtab) = at base 3 /\ words_at m base (ppc_words p) /\ lay_ok cx p base (ppc_words p) ==>
     ?j s' g' m'. run fo host j p s w = (s', w) /\ (!st. preach (g, st, m) g' m') /\ kept (rfh :: rfl :: scratch) g g' /\
                  (!z. ~in_rng cx.cr 128 z ==> m' z = m z) /\ g' PPC_PC = at base 28 /\ g' (PPC_IR t0) = n2w s'.pc /\
                  fuel_of g' = n2w s'.fuel /\ regs_in m' cx.cr s'.regs /\ s'.stat = Running /\ s'.mem = s.mem /\
@@ -793,6 +793,14 @@ Proof
     by metis_tac [words_block] >>
   `code_at m (at base (loc p s.pc)) (block (loc p) 28 p (loc p s.pc) s.pc)` by metis_tac [words_code] >>
   `!j. j < p.code_len ==> loc p j < 2 ** 23` by (rpt strip_tac >> mp_tac (Q.INST [`i` |-> `j`] loc_bounds) >> impl_tac >- simp [] >> strip_tac >> decide_tac) >>
+  `jt_ok base p.code_len (loc p) m (at base 3)` by (
+    rw [jt_ok_def] >>
+    `word_at m (at base (37 + j)) (n2w (4 * (loc p j - 3)))`
+      by (drule_all words_tab >> strip_tac >> drule_then (qspec_then `37 + j` mp_tac) words_el >>
+          simp [at_def, tab_def]) >>
+    `code_at m (at base 21) jump_code` by (drule words_parts >> simp []) >>
+    `37 + p.code_len <= loc p j` by metis_tac [loc_bounds] >>
+    mp_tac (Q.INST [`g` |-> `G`, `i` |-> `j`, `d` |-> `loc p j`] jump_run) >> impl_tac >- fs [lay_ok_def] >> simp []) >>
   mp_tac (INST [mk_var ("loc", ``:num -> num``) |-> ``loc p``]
            (Q.INST [`prot` |-> `in_rng base (4 * LENGTH (ppc_words p))`, `hs` |-> `28`, `h` |-> `loc p s.pc`, `r` |-> `cx.cr`]
              (INST_TYPE [alpha |-> ``:'w``] block_correct))) >>
@@ -806,6 +814,7 @@ Proof
   `s1.fuel + 1 <= s.fuel` by metis_tac [run_fuel, run_1r] >>
   `words_at m1 base (ppc_words p)` by metis_tac [code_out] >>
   `g1 (PPC_IR rr) = cx.cr` by (`~MEM rr (rfh :: rfl :: scratch)` by simp ([scratch_def, sbh_def, sbl_def, sch_def, scl_def, sah_def, sal_def] @ regs) >> metis_tac [kept_def]) >>
+  `g1 (PPC_IR rtab) = at base 3` by (`~MEM rtab (rfh :: rfl :: scratch)` by simp ([scratch_def, sbh_def, sbl_def, sch_def, scl_def, sah_def, sal_def] @ regs) >> metis_tac [kept_def]) >>
   qpat_x_assum `!m. m < f ==> _` (qspec_then `s1.fuel` mp_tac) >> impl_tac >- simp [] >>
   disch_then (qspecl_then [`s1`, `g1`, `m1`, `w`] mp_tac) >> impl_tac >- fs [] >>
   disch_then (qx_choosel_then [`j`, `s2`, `g2`, `m2`] strip_assume_tac) >>
@@ -1019,19 +1028,34 @@ QED
 (* A run of the body, from its first word with the control block in r3 and vm_step's address in r4, on a control block that
    holds any machine state, for any program and fuel, reaches the word after the body: the control block holds the state the
    machine stops in, the world is the one it leaves, the body is in place, and r1, r2 and r13 are as they were. *)
+(* The status codes in the control block: hol/vm's stat_code, which web/nf_vm.h uses too. *)
+Definition st_code_def:
+  st_code Running = 0w : word64 /\ st_code (Halted v) = 1w /\ st_code (Trapped BadPc) = 2w /\
+  st_code (Trapped Illegal) = 3w /\ st_code (Trapped MemFault) = 4w /\ st_code (Trapped DivZero) = 5w /\
+  st_code (Trapped BadCap) = 6w /\ st_code OutOfFuel = 7w /\ st_code (Trapped IoTooLarge) = 8w /\
+  st_code (Trapped HostFault) = 9w
+End
+
+Theorem st_code_ok:
+  st_code Running = 0w /\ !st. st <> Running ==> st_code st <> 0w
+Proof
+  simp [st_code_def] >> Cases >> simp [st_code_def] >> TRY (Cases_on `t`) >> simp [st_code_def]
+QED
+
 Theorem ppc_run_correct:
-  g PPC_PC = base /\ g (PPC_IR 3w) = cx.ck /\ g (PPC_IR 4w) = cx.cfn /\ cb sc cx p s m /\ Inv m /\
+  g PPC_PC = base /\ g (PPC_IR 3w) = cx.ck /\ g (PPC_IR 4w) = cx.cfn /\ cb st_code cx p s m /\ Inv m /\
   words_at m base (ppc_words p) /\ lay_ok cx p base (ppc_words p) /\ inv_ok cx Inv /\
-  sc Running = 0w /\ (!st. st <> Running ==> sc st <> 0w) /\ vm_call_ok ext sc fo host cx p base (ppc_words p) Inv ==>
+  vm_call_ok ext st_code fo host cx p base (ppc_words p) Inv ==>
   ?g' st' m'. RTC (sys ext) ((g, st, m), (w : 'w)) ((g', st', m'), SND (run fo host (SUC s.fuel) p s w)) /\
-              g' PPC_PC = base + n2w (4 * LENGTH (ppc_words p)) /\ cb sc cx p (FST (run fo host (SUC s.fuel) p s w)) m' /\
+              g' PPC_PC = base + n2w (4 * LENGTH (ppc_words p)) /\ cb st_code cx p (FST (run fo host (SUC s.fuel) p s w)) m' /\
               Inv m' /\ words_at m' base (ppc_words p) /\ !j. MEM j [1w; 2w; 13w] ==> g' (PPC_IR j) = g (PPC_IR j)
 Proof
   strip_tac >> drule words_parts >> strip_tac >> `al4 base` by fs [lay_ok_def] >>
   mp_tac (Q.INST [`g` |-> `g`] enter_run) >> impl_tac >- simp [at_def] >>
   disch_then (qx_choose_then `g1` strip_assume_tac) >>
   `?st'. RTC (sys ext) ((g, st, m), w) ((g1, st', m), w)` by (irule sys_preach >> simp []) >> pop_assum strip_assume_tac >>
-  mp_tac (Q.SPECL [`s.fuel`, `s`, `g1`, `st'`, `m`, `w`] loop_run) >> impl_tac >- simp [] >>
+  mp_tac (Q.SPECL [`s.fuel`, `s`, `g1`, `st'`, `m`, `w`] (Q.INST [`sc` |-> `st_code`] loop_run)) >>
+  impl_tac >- simp [st_code_ok] >>
   disch_then (qx_choosel_then [`g2`, `st2`, `m2`] strip_assume_tac) >>
   qexistsl_tac [`g2`, `st2`, `m2`] >> fs [at_def] >> conj_tac
   >- (MATCH_MP_TAC (Q.INST [`b` |-> `((g1, st', m), w)`] sys_trans) >> simp []) >>
@@ -1041,9 +1065,9 @@ Proof
   fs [kept_def] >> rw [] >> fs [clob_mem]
 QED
 
-(* No cheat and no oracle. DISK_THM only marks a theorem read back from a stored theory. *)
+(* No cheat and no oracle, for every theorem of this theory. DISK_THM only marks a theorem read back from a stored theory. *)
 val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
               val bad = List.filter (fn t => t <> "DISK_THM") oracles
           in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
-          [("ppc_run_correct", ppc_run_correct)];
+          (DB.thms "-");

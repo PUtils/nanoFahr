@@ -40,8 +40,31 @@ These are hypotheses of [`nfrun_compiled_correct`](hol/vm/compiled/nfrunCompiled
   calls, one after the other. They need the table apart from every word the VM reads (`tbl_ok`).
 - **Not proved:** that `nf_vm.c` puts the table where `tbl_ok` asks. It does so by construction, after the instance's memory, and the
   tests run every conformance vector through `nf_run`.
-- **Not proved:** that they keep doing it when C calls them. CakeML v3479 proves its compiler correct for a program run from `main`,
-  and has no theorem for calling an exported function from C. The library is compiled by the `cake` binary, not in the logic.
+- **Proved in the logic, each resting on a named re-entry hypothesis:** that they keep doing it when C calls them. `api.pnk` compiled
+  in the logic (`hol/capi`) gives a from-C theorem per entry — `nf_pk_step_from_c`, `nf_pk_run_from_c`, `nf_pk_run_slow_from_c` and
+  `nf_pk_sys_run_from_c` — that re-entering the export at its compiled address realises the entry's VM effect (`vm_step` /
+  `vm_prep`+`vm_fast` / `vm_run` / `vm_sys_run`), restores the callee-saved registers and the stack pointer, and keeps the CakeML
+  memory invariant; and `nf_pk_step_drives_run`, that a sequence of such calls realises `run`. The entry's Pancake theorem above is
+  the evidence that the source computes that effect, not a discharge of the re-entry hypothesis.
+- **Assumed — two hypotheses, and only two:** `cake_enter_ok` (the single-instance entries) and `cake_sys_enter_ok` (the system
+  entry), each that the emitted C-entry trampoline re-enters the export under the C ABI and returns as one VM step leaves it. CakeML
+  v3479 proves its compiler correct for a program run from `main` and has no theorem for an exported function called from C, so these
+  stay assumed — visible named antecedents on every from-C theorem — until that re-entry metatheory exists, which it does not yet.
+  Two points about these hypotheses are settled only at that discharge: a trivial memory invariant would satisfy them vacuously, so
+  the discharge fixes a concrete invariant and establishes it at start-up; and the trampoline's register-save area just below the
+  stack pointer must lie apart from the control block, the instance memory and the CakeML heap.
+- **Required of the caller, a different thing from the two hypotheses:** the from-C theorems also carry `lay_ok` (the function region
+  and its table apart from the VM's state); a re-entry capability (between calls the caller re-establishes an entry state — for a
+  sequence of steps by a path that leaves memory unchanged, for a sequence of distinct bound calls by writing a fresh pc, fuel and
+  status into the control-block head); and `inv_cb_apart` (the memory invariant does not read the 56-byte control block, so a head
+  write preserves it — the concrete invariant of the discharge satisfies it, since `lay_ok` keeps the control block apart from the
+  code and heap). These are what a correct embedding must do, stated as visible antecedents; a caller that breaks one is owed
+  nothing. They are caller obligations, not trusted assumptions, and are not among the two counted above.
+- **Ships the proved bytes:** `build/libnfvm.a` is linked from the in-logic `api_compiled.S`, the bytes `api_from_word_0` is
+  about, so the from-C theorems are about the bytes that ship. `check-pk` is a structural cross-check against the `cake` binary's
+  compile of the same sources on the exported entry surface — the four `cdecl(nf_pk_*)` trampolines, byte-identical, and the
+  exported symbol table, name, position and length, identical. Function bodies may differ: the two compiles allocate registers by
+  different passes that reach different, equally valid colourings.
 - **Not proved:** that `nf_vm.c` lays instances out as `rep` and `sys_layout` ask. It does so by construction, one block per instance
   allocated in the VM's own memory, and the tests run every conformance vector and `tests/system.py` through it.
 - **`nf_run_native`** runs Arm64 code `nftr` wrote. `nftr_compiled_correct` (`hol/tr/a64/nftr/compiled/nftrCompiledScript.sml`) says

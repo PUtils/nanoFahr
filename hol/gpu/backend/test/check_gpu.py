@@ -12,7 +12,9 @@ Test code only.
 --floats mixes float operations into the random kernels' expressions, checked against numpy's binary32. --ops runs instead one kernel
 for each float operation, over every pair of checkops.py's edge values and --count random pairs.
 --suite FILE with --code writes the kernels, their inputs and the expected outputs as JSON, for test/webgpu.
-Usage: check_gpu.py --target metal|wgsl|hlsl|spirv [--count N] [--seed S] [--floats | --ops] (--hol FILE --code DIR | --run 'runner command' [--code DIR])"""
+--interp VM takes the words due from FahrGPU's interpreter, proved against the definition, rather than from the Python port, and
+fails if the two differ.
+Usage: check_gpu.py --target metal|wgsl|hlsl|spirv [--count N] [--seed S] [--floats | --ops] [--interp VM] (--hol FILE --code DIR | --run 'runner command' [--code DIR])"""
 import argparse
 import json
 import os
@@ -185,6 +187,10 @@ def main():
                     'atomics, 16 KiB of workgroup memory, large buffers, 65535 workgroups; words due from FahrGPU\'s interpreter')
     ap.add_argument('--fahrdraw', default=os.path.join(HERE, '..', '..', '..', '..', '..', 'fahrdraw'),
                     help='with --wide, where build/fdinterp, the interpreter, is')
+    ap.add_argument('--interp', help='FahrGPU\'s interpreter (gpu.pnk compiled by CakeML, proved against the definition; see '
+                    'wide.py): the words due come from it, and the Python port must give the same ones. With --wide, it replaces '
+                    '--fahrdraw\'s build/fdinterp')
+    ap.add_argument('--report', help='append one line per dispatch to this file: its module, then pass, mismatch, refused or not-run')
     ap.add_argument('--fgtr', help='write the kernels with fgtr, the proved translator, rather than the Python ports (MSL and SPIR-V)')
     ap.add_argument('--suite', help='with --code, write the kernels, inputs and expected outputs as JSON for the WebGPU page')
     a = ap.parse_args()
@@ -199,7 +205,7 @@ def main():
     if a.wide:
         import wide
         ws = wide.tests(r)
-        for t, want in zip(ws, wide.interp(ws, os.path.join(a.fahrdraw, 'build', 'fdinterp'))):
+        for t, want in zip(ws, wide.interp(ws, a.interp or os.path.join(a.fahrdraw, 'build', 'fdinterp'))):
             path = os.path.join(a.code or tmp, 'w%d.%s' % (len(tests), a.target))
             if not a.code: write_kernel(a.target, path, lower.lower_k(t['body'], t['wsize'], len(t['handles']), a.target in holgen.HW),
                                         len(t['handles']), t, a.fgtr)
@@ -217,6 +223,15 @@ def main():
     if a.hol:
         open(a.hol, 'w').write(holgen.script(a.target, [(p, t) for t, _, p in tests]))
         return 0
+    if a.interp and not a.wide:
+        import wide
+        iw = wide.interp_small([t for t, _, _ in tests], a.interp)
+        dis = [p for (t, w, p), v in zip(tests, iw) if w != v]
+        if dis:
+            print('the Python port and the interpreter differ on %d dispatches, first %s' % (len(dis), dis[:3]))
+            return 1
+        tests = [(t, v, p) for (t, _, p), v in zip(tests, iw)]
+        print('words due from FahrGPU\'s interpreter, %d dispatches; the Python port gives the same' % len(tests))
     if a.suite:
         cases = []
         for t, want, p in tests:
@@ -228,20 +243,25 @@ def main():
     lines = [job(p, t, target=a.target, alias=a.alias) for t, _, p in tests]
     out = subprocess.run(a.run.split(), input='\n'.join(lines) + '\n', capture_output=True, text=True)
     got = [l for l in out.stdout.splitlines() if not l.startswith('time')]
+    report = open(a.report, 'a') if a.report else None
+    def verdict(path, v):
+        if report: report.write('%s\t%s\n' % (path, v))
     if len(got) != len(tests):
         print('the runner gave %d results for %d: %s' % (len(got), len(tests), out.stderr[-2000:]))
+        for i, (_, _, path) in enumerate(tests): verdict(path, 'not-run' if i >= len(got) else 'unchecked')
         return 1
     bad = refused = 0
     for (t, want, path), g in zip(tests, got):
         if g.startswith('refused'):
             # Only a dispatch past what every API promises may be refused, and only for the device's limits.
             core = not a.wide or __import__('wide').core(t)
-            if core: bad += 1; print('REFUSED within the promised limits', path, t.get('family'), t['gs'])
-            else: refused += 1
+            if core: bad += 1; print('REFUSED within the promised limits', path, t.get('family'), t['gs']); verdict(path, 'refused')
+            else: refused += 1; verdict(path, 'refused-past-limits')
             continue
         parts = [p.split() for p in g.split('|')][:len(t['handles'])]
         res = [[int(x, 16) for x in p] for p in parts]
         exp = [want[h] for h in t['handles']]
+        verdict(path, 'pass' if res == exp else 'mismatch')
         if res != exp:
             bad += 1
             if bad <= 3 and a.wide:

@@ -95,3 +95,75 @@ uint64_t native_hash(void)
     }
     return h;
 }
+
+#define COPY_N 65536
+static uint8_t copy_mem[2 * COPY_N];
+
+uint64_t native_copy(void)
+{
+    uint64_t x = 12345;
+    uint64_t i;
+    int rep;
+    for (i = 0; i < COPY_N; i = i + 1) {
+        x = x * 1103515245ULL + 1;
+        copy_mem[i] = (uint8_t)x;
+    }
+    for (rep = 400; rep > 0; rep = rep - 1) {
+        for (i = 0; i < COPY_N; i = i + 1) {
+            copy_mem[COPY_N + i] = copy_mem[i];
+        }
+        copy_mem[((uint64_t)rep * 7) & 65535] = (uint8_t)(copy_mem[COPY_N + rep] + 1);
+    }
+    return copy_mem[COPY_N + 54321];
+}
+
+#define HIST_N 65536
+static uint8_t hist_mem[HIST_N];
+static uint64_t hist_count[256];
+
+uint64_t native_hist(void)
+{
+    uint64_t x = 12345;
+    uint64_t i;
+    int rep;
+    for (i = 0; i < 256; i = i + 1) {
+        hist_count[i] = 0;
+    }
+    for (i = 0; i < HIST_N; i = i + 1) {
+        x = x * 1103515245ULL + 1;
+        hist_mem[i] = (uint8_t)x;
+    }
+    for (rep = 300; rep > 0; rep = rep - 1) {
+        for (i = 0; i < HIST_N; i = i + 1) {
+            hist_count[hist_mem[i]] = hist_count[hist_mem[i]] + 1;
+        }
+        hist_mem[rep] = (uint8_t)hist_count[rep & 255];
+    }
+    return hist_count[90];
+}
+
+#define SORT_N 1000
+static uint64_t sort_a[SORT_N];
+
+uint64_t native_sort(void)
+{
+    uint64_t x = 12345;
+    int rep;
+    for (rep = 40; rep > 0; rep = rep - 1) {
+        uint64_t i;
+        for (i = 0; i < SORT_N; i = i + 1) {
+            x = x * 1103515245ULL + 1;
+            sort_a[i] = x >> 16;
+        }
+        for (i = 1; i < SORT_N; i = i + 1) {
+            uint64_t key = sort_a[i];
+            uint64_t j = i;
+            while (j > 0 && key < sort_a[j - 1]) {
+                sort_a[j] = sort_a[j - 1];
+                j = j - 1;
+            }
+            sort_a[j] = key;
+        }
+    }
+    return sort_a[500];
+}

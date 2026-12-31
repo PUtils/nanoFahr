@@ -1,0 +1,46 @@
+# FahrGPU's interpreter (gpu.pnk, gpuops.pnk and gpuload.pnk with the test harness), compiled by CakeML's compiler from a pinned
+# release, at /tmp/fdinterp; then wide.py's self-check, which runs small copies of every wide family through the definition and it.
+# Run from the nanoFahr checkout's root (its path is the input).
+name: fahrgpu-interp
+inputs:
+  nanofahr:
+    description: path of the nanoFahr checkout
+    default: .
+  cakeml:
+    description: the CakeML release
+    default: v3479
+  cakeml-commit:
+    description: the CakeML commit that release must report
+    default: e8eca63affd1653105ca4b9cc2f5ca87a01cd0af
+runs:
+  using: composite
+  steps:
+    - name: Restore CakeML
+      id: cake
+      uses: actions/cache/restore@v4
+      with:
+        path: ~/cake
+        key: cakeml-x64-${{ inputs.cakeml }}
+    - name: Build CakeML's compiler
+      if: steps.cake.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh release download "${{ inputs.cakeml }}" -R CakeML/cakeml -p cake-x64-64.tar.gz -D /tmp
+        mkdir -p ~/cake && tar -xzf /tmp/cake-x64-64.tar.gz -C ~/cake --strip-components=1
+        cd ~/cake && make cake
+    - name: Save CakeML
+      if: steps.cake.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ~/cake
+        key: cakeml-x64-${{ inputs.cakeml }}
+    - name: Compile the interpreter, and check it against the definition
+      shell: bash
+      working-directory: ${{ inputs.nanofahr }}/hol/gpu
+      run: |
+        { ~/cake/cake --version || true; } > /tmp/cakever; cat /tmp/cakever; grep -q "${{ inputs.cakeml-commit }}" /tmp/cakever
+        cat interp/test/harness_load.pnk interp/gpu.pnk interp/gpuops.pnk interp/gpuload.pnk | ~/cake/cake --pancake --target=x64 > /tmp/fdinterp.S
+        cc -O2 -o /tmp/fdinterp /tmp/fdinterp.S interp/test/harness_ffi.c ~/cake/basis_ffi.c -lm
+        python3 backend/test/wide.py /tmp/fdinterp

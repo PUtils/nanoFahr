@@ -44,6 +44,8 @@ it until the next frame. Built with no C library it is a 7 KB module that import
 
 It rests on the C, on clang's WebAssembly backend and on the browser's engine, all tested and none proved. The browser's sandbox is
 around it, so a bug in the VM is bounded by what the page can do; it is not bounded by the capabilities the program was granted.
+[c-vm-conformance.md](c-vm-conformance.md) says exactly what is tested and what is proved for this route and for Plan 9's, and how
+the testing is kept honest.
 
 ### (b) CakeML's WebAssembly backend
 

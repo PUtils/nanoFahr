@@ -36,3 +36,10 @@ Proof
   simp [ppc_bytes_def, FLAT_APPEND, pro_words_def, be4_def] >>
   `!ws. LENGTH (FLAT (MAP be4 ws)) = 4 * LENGTH ws` by (Induct >> simp [be4_def]) >> simp []
 QED
+
+(* No cheat and no oracle, for every theorem of this theory. DISK_THM only marks a theorem read back from a stored theory. *)
+val _ = List.app (fn (n, th) =>
+          let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
+              val bad = List.filter (fn t => t <> "DISK_THM") oracles
+          in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
+          (DB.thms "-");
