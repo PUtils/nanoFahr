@@ -1,6 +1,6 @@
 # Discharging the C API's re-entry hypotheses
 
-**Status: scoping, 2026-12-27. Nothing here changes a theorem statement, a hypothesis or `TRUST.md`; the choices D1 to D5 at the
+**Status: scoping, 2026-12-27. Nothing here changes a theorem statement, a hypothesis or `TRUST.md`; the choices D1 to D4 at the
 end are open.**
 
 The from-C theorems in [`hol/capi/capiScript.sml`](../../hol/capi/capiScript.sml) hold modulo two hypotheses, stated in
@@ -29,7 +29,7 @@ The compiled image is CakeML's Pancake backend applied to `api.pnk`. Its parts, 
 | `cml_return` / `cake_return`: save `x28`/`x25`/`x27`, set `can_enter`, pop `x19`–`x30`, `ret` | the same | none |
 | `cake_ffi*` stubs into C | `ffi_asm`, assembly text | `ffi_interfer` in the target semantics |
 
-`pan_to_target_compile_semantics` (`pancake/proofs/pan_to_targetProofScript.sml`, line 1285) is
+`pan_to_target_compile_semantics` (`pancake/proofs/pan_to_targetProofScript.sml`, line 1257) is
 
 > `machine_sem mc ffi ms ⊆ extend_with_resource_limit' (stack bound) {semantics_decls s «main» pan_code}`
 
@@ -50,18 +50,26 @@ Four pieces, each with a statement that can be written now.
 
 ### T. The trampoline, over the ARMv8 model
 
-Give the stub, `cake_enter` and `cake_return` a logical referent: word lists `enter_code`, `return_code`, `stub_code name off`,
-and step theorems over `a64_next` in the style of `a64RunScript`'s `enter_correct` / `leave_correct`, using `a64ChainLib`:
+Give the stub, `cake_enter` and `cake_return` a logical referent: word lists, and step theorems over `a64_next` in the style of
+`a64RunScript`'s `enter_correct` / `leave_correct`. M1 does this in
+[`hol/tr/a64/a64TrampScript.sml`](../../hol/tr/a64/a64TrampScript.sml):
 
-- `stub_enter_correct`: from `a64_ok ms`, `PC` = the stub, the code at the image, `can_enter` = 1 in memory, the 384 bytes below
-  `SP` apart from the image's data, a run of `a64_next` reaches `PC` = the export's label with `x19`–`x30` at `SP − 384`,
-  `can_enter` = 0, `x28`/`x25`/`x27` = the saved words, `x30` = the return path, the argument registers unchanged.
-- `return_correct`: the converse, from the return path to `PC` = the saved `x30`, with `x19`–`x29`, `SP` restored and
-  `can_enter` = 1.
+- `stub_code l b` (`adr x10, label; b cake_enter`), `enter_code d e r` (`push_code ++ guard_code d e r`) and `return_code d`,
+  instruction lists for the model's encoder, with the offsets `l`, `b`, `d`, `e`, `r` as parameters, fixed when the image is laid
+  out;
+- `enter_correct`: from `a64_ok ms` at the stub, the stub and `enter_code` in memory, `can_enter` armed, the frame below `SP` and
+  the block `rb` apart from the code and from each other, a run of `a64_next` reaches the export's label with `x19`–`x30` in the
+  frame, `can_enter` cleared, `x28`/`x25`/`x27` loaded from `rb + 8`, `+ 16`, `+ 24`, `x30` = the return path, `x0`–`x3`
+  unchanged, and memory changed only in the frame and `rb`'s first word;
+- `return_correct`: from the return path, the saved `x30` reached with `x19`–`x30` restored from the frame, `SP` back, the base
+  registers saved in `rb` and `can_enter` set, memory changed only in `rb`'s 32 bytes.
 
-`_ldrel` is `adrp`+`add`, so the theorems are relative to the image base, which the bytes fix only at link time. This is the
-cheap, self-contained piece; it uses CakeML nothing. It is only worth something if the shipped trampoline is these words, which
-means emitting them in the logic rather than as CakeML's assembly text (D3).
+The words differ from the exporter's text in three ways the compiled body does not see: one 96-byte frame, a word a register,
+instead of twelve 32-byte pushes (so `cake_enter` writes 96 bytes below `SP`, not 384); the four words `can_enter`, `ret_base`,
+`ret_stack`, `ret_stackend` as one block reached by one `adr`, instead of four `adrp`/`add` pairs; and the return path as a
+parameter, so that it can be `_Halt0` (see C). `adr` reaches 1 MiB, so the block sits within 1 MiB of the trampoline;
+`adrp`/`add` would lift that, at the cost of two more step lemmas. The pieces use CakeML nothing. They are only worth something
+if the shipped trampoline is these words, which means emitting them from the logic rather than CakeML's assembly text (D3).
 
 ### C. Re-entry of CakeML-compiled code
 
@@ -80,16 +88,16 @@ and the size of their existing proofs in the pinned tree:
 
 | Layer | Proof script | Lines |
 |---|---|---:|
-| Pancake passes: `pan_simp`, `pan_globals`, `pan_structs`, `pan_to_crep` | `pan_*ProofScript` | 11 400 |
-| `crep_inline`, `crep_to_loop`, `crep_arith` | | 8 050 |
-| `loop_call`, `loop_live`, `loop_to_word` | | 3 900 |
-| `word_to_word`, `word_alloc` | | 14 100 |
-| `word_to_stack` | | 12 800 |
-| `stack_alloc`, `stack_remove`, `stack_names`, `stack_rawcall`, `stack_to_lab` | | 17 900 |
-| `lab_to_target` | | 11 400 |
-| `pan_to_target` (the composition) | | 2 600 |
+| Pancake passes: `pan_simp`, `pan_globals`, `pan_structs`, `pan_to_crep` | `pan_*ProofScript` | 11 350 |
+| `crep_inline`, `crep_to_loop`, `crep_arith` | | 8 080 |
+| `loop_call`, `loop_live`, `loop_to_word` | | 3 890 |
+| `word_to_word`, `word_alloc` | | 13 970 |
+| `word_to_stack` | | 12 410 |
+| `stack_alloc`, `stack_remove`, `stack_names`, `stack_rawcall`, `stack_to_lab` | | 17 590 |
+| `lab_to_target` | | 11 300 |
+| `pan_to_target` (the composition) | | 2 510 |
 
-About 82 000 lines are in the chain. The new work does not redo them, but it reaches into every one: the per-call lemmas carry
+About 81 000 lines are in the chain. The new work does not redo them, but it reaches into every one: the per-call lemmas carry
 side conditions (the stack frame's handler, bitmaps, `stack_size`, `clock`, the installed-code invariants) that the whole-program
 wrapper discharges once, at `main`, and that re-entry must discharge at each call from a state described only by `resumable`.
 
@@ -100,8 +108,14 @@ Two problems in C are not bookkeeping:
   `lab_to_target` relates `Loc`s to addresses through the label map only. So as emitted, the export's final return has no source
   meaning. One way through, if the trampoline is ours (D3): set `x30` to CakeML's own halt label inside the image instead. The
   export then returns to a real `Loc` that halts, `lab_to_target` already maps halt to `cake_exit`, and with `ret` on that is
-  `b cml_return`, which saves `x28`/`x25`/`x27` and falls into `cake_return`, exactly the path `main` already takes. This
-  needs checking against the halt label's own expectations of the stack before it is relied on.
+  `b cml_return`, which saves `x28`/`x25`/`x27` and falls into `cake_return`, exactly the path `main` already takes. It is
+  also how `main` itself is called: `stack_remove`'s start stub ends `init_code` with `LocValue 0 1 0` and tail-calls `main`
+  (`Call NONE (INL start) NONE`), so `main` returns to `Loc 1 0`, the `_Halt0` stub (`halt_inst 0w`: `x0` := 0, `Halt`), which
+  `labSem` ends as `Halt Success` and `lab_to_target` turns into the jump to `halt_pc`. An export entered with `x30` =
+  `_Halt0`'s address is in the situation `main` is in, with one difference: `_Halt0` sets `x0` to 0, so the export's return
+  value is lost, which `api.pnk` already accepts (each entry answers in memory). What M2 must still show is that the stack
+  layer's state at the call (the stack, its bitmaps, the three registers `k`, `k+1`, `k+2`, which `arm8_names` maps to `x25`,
+  `x27`, `x28`) is the state after `main` returned, not the state after `init_code`.
 - **The relation must be built from the machine.** At a C entry there is a machine state and `cml_inv`, nothing else. Every
   layer's source state has to exist. The usual answer is to define the invariant existentially, `resumable_mem M = ∃s. ...`, so
   that `cml_inv` is chosen as that predicate; it constrains memory only, which suffices because the three registers CakeML needs
@@ -131,6 +145,51 @@ the memory facts moved from Pancake memory to `cb` / `sys_cb` on machine memory.
 `cake_enter_ok` only in that last step (`sys_rep` to `sys_cb`, the schedule to `sched_cb`) and in the word `nf_pk_sys_run` writes
 before `ks`; once the single-instance case is done it is a small increment.
 
+### What the lower layers already give
+
+Read against the pinned tree, the passes nearest the machine are less whole-program than the top-level theorem:
+
+- `lab_to_target`'s `compile_correct` holds from **any** `labSem` state `state_rel`-related to a machine state, not only an initial
+  one: `evaluate s1 = (res, s2) ∧ res ≠ Error ∧ state_rel (mc_conf, code2, labs, p) s1 t1 ms1 ⇒ ∃k ms2. evaluate mc_conf s1.ffi
+  (s1.clock + k) ms1 = (res, ms2, s2.ffi)`.
+- `stack_to_lab`'s `flatten_call_correct` is a tail call `Call NONE (INL start) NONE` to **any** label `start`, from any
+  `state_rel`-related state, ending either in `Halt` or in a `Result (Loc n 0)` whose label `n` halts with 0. That is the export
+  call with `x30` = `_Halt0` (`n` = 1), as the layer already states it. `flatten_semantics` likewise takes `start` as a parameter.
+- Every Pancake-side pass has a `state_rel_imp_semantics` from a related state with a `start`.
+
+What they do not give is the state at the end. `compile_correct` concludes the result and the FFI state, not `ms2`'s memory;
+`flatten_call_correct` concludes `t2.ffi = s2.ffi`, not memory. The per-instruction proofs carry `state_rel` through every step,
+so the final relation is there inside the inductions, but the statements drop it at the terminal cases (`Halt`, `Result`). So C
+splits into two kinds of work:
+
+- **Strengthening terminal cases**: restate each layer's top call lemma to keep `state_rel` (or the memory part of it) at
+  `Halt` / `Result`. The inductions pass the new conjunct through unchanged in every recursive case; only the terminal cases need
+  new proof. This edits CakeML proof scripts, so it needs D4.
+- **Building the relation at entry**: `state_rel` at the call, from `cml_inv₀` and the trampoline's registers, as above.
+
+A closer reading of the two lowest layers, done as the first part of M2, sharpens this:
+
+- **`stack_to_lab` needs no edit.** Under `flatten_call_correct` sits `flatten_correct` (line 1207), the general lemma over any
+  `stackSem` program. Its conclusion keeps `state_rel s2 t2` in every non-halting case. That includes `Result (Loc n1 n2)`, where it
+  also gives `t2.pc` = the label's address. An export entered with the return label set to `_Halt0` is exactly that case. So the
+  re-entry lemma at this layer is a new wrapper: `flatten_correct` for the call, then the two `_Halt0` instructions. Neither
+  instruction touches memory. Estimate: 200–400 new lines, with no change to the existing proof.
+- **`lab_to_target` needs one new conjunct.** In `compile_correct`'s `Halt` case (line 9282) the proof already derives `s1 = s2`,
+  and it has `target_state_rel mc_conf.target t1 ms2` with the PC at `halt_pc`. The statement already binds a `t2` it never uses.
+  The change is to add `res = Halt Success ⇒ target_state_rel mc_conf.target t2 ms2 ∧ t2.mem = …`. The `Halt` case proves it from
+  facts it already has. The other nine cases pass it through their induction hypothesis at their 21 witness sites. Every other
+  terminal result (time-out, FFI outcome, resource limit) makes the conjunct vacuous. Estimate: 100–300 changed lines in one
+  theorem of an 11 300-line file. This edits CakeML, so it needs D4, or a copy of the theorem kept in this tree.
+
+So of M2's two halves, strengthening the terminal cases is small. The large and uncertain half is building `state_rel` at entry.
+At `lab_to_target` that relation is mostly static configuration that held at start-up and still holds (`mc_conf`, the code bytes,
+`labs`, the FFI and cache-flush clauses). Only the register and memory parts of `target_state_rel` are fresh at a re-entry. The
+layers above `stack_to_lab` (`word_to_stack`, `stack_alloc` with its GC invariant, `word_alloc`) are where the real cost sits.
+They are M3, not M2.
+
+This is the reason M2 starts at `lab_to_target` and `stack_to_lab`: if strengthening their terminal cases is local, as the
+statements suggest, the same shape repeats up the chain and Route A's estimate moves to the low end of its range.
+
 ## Findings about the statements as they stand
 
 These are observations, not proposed wording.
@@ -138,12 +197,10 @@ These are observations, not proposed wording.
 1. **Vacuity.** `cml_inv` is a parameter, so `cake_enter_ok` holds trivially with `cml_inv = (λM. F)`. A discharge is meaningful
    only as: some concrete `cml_inv₀` makes the hypothesis true **and** start-up establishes `cml_inv₀`. The closing theorem should
    say both.
-2. **`nf_pk_run` and `base`.** The comment above `nf_pk_run_from_c` says the caller instantiates `base := pt`, the table
-   `vm_prep` rewrites, as "the allowed-change region". The conclusion keeps the region at `base` unchanged, so with that
-   instantiation the hypothesis is false whenever the table's contents change. The from-C theorem is not wrong, it is conditional;
-   but a discharge must instantiate `base` with a region the call keeps (the code, as `vm_call_ok` does) and leave the table among
-   the writable memory. The comment reads the other way.
-3. **The stack below `SP`.** `cake_enter` writes the 384 bytes below `SP_EL0`. Neither hypothesis has a premise keeping that
+2. **`nf_pk_run` and `base`.** Settled. `base` is the compiled function region the call leaves unchanged, the same as for the other
+   entries. The dispatch table `vm_prep` rewrites at `pt` is writable memory, apart from the VM state, not `base`. The comment above
+   `nf_pk_run_from_c` that said `base := pt` was wrong and is corrected. No statement changes.
+3. **The stack below `SP`.** `cake_enter` writes the 384 bytes below `SP_EL0` (96 with the M1 trampoline). Neither hypothesis has a premise keeping that
    region apart from the control block, the instance's memory or CakeML's heap, and `lay_ok` constrains only the 96 bytes above.
    A state where they overlap falsifies the hypothesis. A discharge can absorb this by putting the address fact inside `cml_inv₀`
    (it mentions only addresses fixed at instantiation), or it can be stated as a caller obligation next to `lay_ok`.
@@ -202,14 +259,79 @@ extra: the backend theories are heavy and their builds go to the remote checker.
 
 Route A's range is wide because no one has yet proved re-entry through this backend; M2 exists to narrow it.
 
+## What "discharged" would say (draft for D1)
+
+A draft of the closing statements, in the repository's notation. It adds theorems and changes none: `cake_enter_ok`,
+`cake_sys_enter_ok` and the from-C theorems stay as they are, and the closing theorems prove the hypotheses at one concrete
+invariant.
+
+**The layout `L`.** One record fixed when `nf_init` runs: the image base `code_base` (the compiled bytes, `api_bytes`, at
+`code_base`), the trampoline base `tb` and its words (`enter_code`, `return_code`, a `stub_code` per export, from
+`hol/tr/a64/a64TrampScript.sml`), the re-entry block `rb` (`can_enter`, `ret_base`, `ret_stack`, `ret_stackend`), CakeML's heap
+`[hp, hp + hn)` and stack `[sp0, sp0 + sn)`, and the bound `stack_max` from `compile_prog_max`. `layout_ok L` says these are aligned,
+low and pairwise apart, that the trampoline's offsets reach (`adr`, `b`, `cbz`), and `stack_max ≤ sn`.
+
+**The invariant `cml_inv₀ L`**, a predicate on memory only:
+
+```
+cml_inv₀ L M ⇔
+  code_at M code_base api_bytes ∧ tramp_at M L ∧            (the image and the trampoline in place)
+  mem_dword M L.rb ≠ 0w ∧                                    (can_enter armed)
+  ∃s. resumable L s M                                         (some Pancake state of api.pnk, after main, that M represents)
+```
+
+where `resumable L s M` is C's relation at rest: the Pancake memory `s.memory` over `s.memaddrs` is the heap's bytes, and the saved
+words at `rb + 8`, `rb + 16`, `rb + 24` are the base registers CakeML's code expects for `s`, with the CakeML stack at its depth
+after `main`. It mentions no register: the trampoline reloads the three it needs from `rb`.
+
+**The caller obligations**, next to `lay_ok`, not trusted:
+
+- `in_heap L cx p`: the control block, its registers and its memory are inside the Pancake memory (`nf_vm.c` allocates them there);
+- `c_stack_ok L sp`: the 96 bytes below the C stack pointer are apart from the image, the trampoline, `rb` and the heap;
+- `host_ok ext L fo host`: from a machine state at a `cake_ffi*` stub, with its arguments, `ext` reaches the state CakeML's
+  `ffi_interfer` gives, with the world advanced as the Pancake theorems' oracle advances it.
+
+**The closing theorems:**
+
+```
+capi_reentry_discharged:
+  layout_ok L ∧ host_ok ext L fo host ∧ in_heap L cx p ∧ lay_ok cx p code_base ws ∧ ws = api_words ∧
+  c_stack_ok L cx.cx_sp ⇒
+    cake_enter_ok ext sc cx p code_base ws (cml_inv₀ L) (entry L "nf_pk_step") (machine$step fo host p) ∧
+    cake_enter_ok ext sc cx p code_base ws (cml_inv₀ L) (entry L "nf_pk_run_slow") (λs w. machine$run fo host (SUC s.fuel) p s w) ∧
+    cake_enter_ok ext sc cx p code_base ws (cml_inv₀ L) (entry L "nf_pk_run") (λs w. machine$run fo host (SUC s.fuel) p s w)
+
+capi_sys_reentry_discharged:
+  layout_ok L ∧ host_ok ext L fo host ∧ (∀i. i < n ⇒ in_heap L (cxf i) (pf i) ∧ lay_ok (cxf i) (pf i) code_base ws) ∧
+  ws = api_words ∧ c_stack_ok L cx_sp ∧ <ks, the schedule and the word before ks in the heap> ⇒
+    cake_sys_enter_ok ext sc ks n cxf pf sched sp cx_sp code_base ws (cml_inv₀ L) (entry L "nf_pk_sys_run")
+      (λss w. machine$sys_run fo host pf sched ss w)
+
+capi_start_establishes:
+  layout_ok L ∧ host_ok ext L fo host ∧ nf_init_state L ms ⇒
+    ∃ms'. RTC (sys ext) (ms, w) (ms', w') ∧ ms'.PC = ms.REG 30w ∧ cml_inv₀ L ms'.MEM
+```
+
+`entry L nm` is the stub's address for `nm`, so `base` is the image, kept by every call (finding 2); the table `nf_pk_run` writes is
+heap memory, which the hypothesis lets change. `nf_init_state L ms` is the machine at `cml_main`'s call from `nf_init`: the image and
+trampoline loaded, `rb` as the exporter's data section starts it, the heap and stack registers as `nf_init` sets them.
+`capi_start_establishes` is what rules out the vacuous instance: `cml_inv₀ L` holds of a state the real start-up reaches.
+
+Two consequences of this draft that need a decision with it:
+
+- `entry L nm` is the **stub**, not the body's position in `api_bytes`: C calls the stub. The from-C theorems take
+  `code_base + n2w (api_entry nm)`, the body. Either the from-C theorems are restated at the stub address, or the closing theorem
+  takes the stub and a lemma equates the two uses; the second leaves today's statements as they are.
+- `in_heap` and `c_stack_ok` are new caller obligations. `nf_vm.c` already meets the first; the second is a fact about the C
+  stack at each call, which the C side does not check today.
+
 ## Choices
 
-- **D1. What "discharged" means.** The closing theorem: a concrete `cml_inv₀` for which both hypotheses hold, under a host
-  contract on `ext` and, if not absorbed into `cml_inv₀`, the stack-below-`SP` layout fact; together with start-up establishing
-  `cml_inv₀`. Proposed: the host contract and the layout fact as caller obligations, alongside `lay_ok`.
+- **D1. What "discharged" means.** The draft above: `cml_inv₀ L`, the three caller obligations `in_heap`, `c_stack_ok` and
+  `host_ok` next to `lay_ok`, the two closing theorems, and `capi_start_establishes` against vacuity; with the stub-or-body choice
+  for `entry`.
 - **D2. Route A or Route B**, decided after M2.
 - **D3. The trampoline in the logic.** Emit the stub, `cake_enter` and `cake_return` as encoded words from the logic rather than
   CakeML's assembly text, and, for the foreign-return problem, have `cake_enter` return through CakeML's halt label. This departs
   from what the upstream exporter emits.
 - **D4. Where Route A's lemmas live**: a CakeML fork pinned with the repository, or upstream.
-- **D5. The `nf_pk_run` comment** (finding 2): which instantiation of `base` is meant.
