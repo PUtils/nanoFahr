@@ -20,7 +20,7 @@ HOLJ     = -j2
 # A clang with the WebAssembly target and linker: emscripten's has both.
 WASM_CC ?= $(shell em-config LLVM_ROOT 2>/dev/null)/clang
 
-.PHONY: all proofs tools lib threads trust certificates test clean web web-test debug keygen-test reverse-test
+.PHONY: all proofs tools lib threads trust certificates test clean web web-test debug keygen-test reverse-test crypt-test
 
 all: proofs tools lib test
 
@@ -93,6 +93,9 @@ keygen-test: $(BUILD)/nfkeygen
 
 reverse-test: $(BUILD)/nfas
 	tests/reverse/run.sh
+
+crypt-test: $(BUILD)/nfcrypt $(BUILD)/nfas
+	tests/crypt/run.sh
 
 BUILT ?= $(CURDIR)/hol
 
