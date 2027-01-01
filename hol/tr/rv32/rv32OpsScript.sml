@@ -892,6 +892,270 @@ Proof
   simp [fcmp_code_def, tlt_code_def, nz_code_def, nan_code_def, mv_def, plain_def]
 QED
 
+(* ---- ftoi ---- *)
+
+(* f_to_long on the bits: m * 2 ** 11 is the mantissa with its leading 1 at bit 63, and one right shift by 1086 - e gives the magnitude
+   for every exponent in range. A NaN's exponent is taken as 0, so it falls in the class that gives 0. d is written only once a has
+   been read in full, so d may be a. *)
+Definition ftoi_a_def:
+  ftoi_a (al, ah : word5) =
+    [Shift SLLI S2 ah 1w; Shift SRLI S2 S2 1w; Op SLTU S3 0w al; Op ADD S2 S2 S3; Lui S3 0x7FF00w; Op SLTU S2 S3 S2;
+     Shift SRLI S1 ah 20w; Op SUB S2 0w S2; OpImm ANDI S2 S2 0x7FFw; Op XOR S1 S1 S2;
+     Shift SLLI S2 ah 11w; Shift SRLI S3 al 21w; Op OR S2 S2 S3; Lui S3 0x80000w; Op OR S2 S2 S3; Shift SLLI S3 al 11w;
+     OpImm ANDI S4 S1 0x7FFw; OpImm ADDI S4 S4 0xBC2w; Op SUB S4 0w S4]
+End
+
+Definition ftoi_b_def:
+  ftoi_b (dl, dh : word5) =
+    [Op SRL dh S2 S4; Op SRL dl S3 S4; Shift SLLI S3 S2 1w; OpImm XORI S2 S4 0xFFFw; Op SLL S3 S3 S2; Op OR dl dl S3;
+     Shift SLLI S2 S4 26w; Shift SRAI S2 S2 31w;
+     Op XOR S3 dl dh; Op AND S3 S3 S2; Op XOR dl dl S3; Op AND S3 dh S2; Op XOR dh dh S3]
+End
+
+Definition ftoi_c_def:
+  ftoi_c (dl, dh : word5) =
+    [Shift SLLI S2 S1 20w; Shift SRAI S2 S2 31w;
+     Op XOR dl dl S2; Op XOR dh dh S2; Shift SRLI S3 S2 31w; Op ADD dl dl S3; Op SLTU S3 dl S3; Op ADD dh dh S3;
+     OpImm ANDI S3 S1 0x7FFw; OpImm SLTIU S4 S3 1023w; OpImm ADDI S4 S4 0xFFFw; Op AND dl dl S4; Op AND dh dh S4;
+     OpImm SLTIU S4 S3 1086w; OpImm ADDI S4 S4 0xFFFw;
+     OpImm XORI S1 S2 0xFFFw; Op XOR S3 dl S1; Op AND S3 S3 S4; Op XOR dl dl S3;
+     Shift SRLI S1 S1 1w; Shift SLLI S3 S2 31w; Op OR S1 S1 S3;
+     Op XOR S3 dh S1; Op AND S3 S3 S4; Op XOR dh dh S3]
+End
+
+(* a: the exponent with the sign above it into s1 (a NaN's exponent as 0), the mantissa at the top of s2:s3, the shift into s4.
+   b: the 64-bit shift right into d. c: the sign, then 0 below the range and the saturated value above it. *)
+Definition ftoi_code_def:
+  ftoi_code d b = ftoi_a b ++ ftoi_b d ++ ftoi_c d
+End
+
+(* f_to_long with the exponent as a word and the mantissa scaled to the top of the word. *)
+Definition ftoi_w_def:
+  ftoi_w (x : word64) =
+    let e = (x >>> 52) && 0x7FFw ; mag = ((x << 11) || 0x8000000000000000w) >>>~ (1086w - e) in
+    if f_is_nan x then 0w
+    else if e <+ 1023w then 0w
+    else if 1086w <=+ e then (if word_msb x then INT_MINw else INT_MAXw)
+    else if word_msb x then -mag else mag
+End
+
+Theorem low11_rv[local]:
+  !y : word64. w2n (y && 0x7FFw) = w2n y MOD 2 ** 11
+Proof
+  gen_tac >> `0x7FFw : word64 = n2w (2 ** 11 - 1)` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  Cases_on `y` >> simp [wordsTheory.WORD_AND_EXP_SUB1] >> fs [wordsTheory.dimword_64] >>
+  `n MOD 2048 < 18446744073709551616` by
+     (irule arithmeticTheory.LESS_TRANS >> qexists_tac `2048` >> simp []) >> simp []
+QED
+
+Theorem low52_rv[local]:
+  !y : word64. w2n (y && 0xFFFFFFFFFFFFFw) = w2n y MOD 2 ** 52
+Proof
+  gen_tac >> `0xFFFFFFFFFFFFFw : word64 = n2w (2 ** 52 - 1)` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  Cases_on `y` >> simp [wordsTheory.WORD_AND_EXP_SUB1] >> fs [wordsTheory.dimword_64] >>
+  `n MOD 4503599627370496 < 18446744073709551616` by
+     (irule arithmeticTheory.LESS_TRANS >> qexists_tac `4503599627370496` >> simp []) >> simp []
+QED
+
+Theorem v_rv[local]:
+  w2n ((x << 11) || 0x8000000000000000w : word64) = (w2n x MOD 2 ** 52 + 2 ** 52) * 2 ** 11
+Proof
+  `(x << 11) || 0x8000000000000000w = ((x && 0xFFFFFFFFFFFFFw) + 0x10000000000000w) << 11` by BBLAST_TAC >>
+  pop_assum SUBST1_TAC >> Cases_on `x` >> rename1 `n < dimword _` >>
+  `0xFFFFFFFFFFFFFw : word64 = n2w (2 ** 52 - 1)` by EVAL_TAC >> pop_assum SUBST1_TAC >>
+  rewrite_tac [wordsTheory.WORD_AND_EXP_SUB1, wordsTheory.word_add_n2w, wordsTheory.word_lsl_n2w] >>
+  `n MOD 2 ** 52 < 2 ** 52` by simp [] >>
+  `2048 * (n MOD 4503599627370496 + 4503599627370496) < 18446744073709551616` by
+     (`n MOD 4503599627370496 < 4503599627370496` by simp [] >> pop_assum mp_tac >>
+      qspec_tac (`n MOD 4503599627370496`, `m`) >> rpt strip_tac >> decide_tac) >>
+  fs [wordsTheory.dimword_64, arithmeticTheory.LESS_MOD]
+QED
+
+Theorem pos_rv[local]:
+  w2n (x : word64) < 2 ** 63 <=> ~word_msb x
+Proof
+  `word_msb x <=> ~(x <+ 0x8000000000000000w)` by BBLAST_TAC >>
+  asm_rewrite_tac [wordsTheory.WORD_LO] >> simp_tac (srw_ss()) []
+QED
+
+Theorem sub_rv[local]:
+  w2n (e : word64) < 1086 ==> w2n (1086w - e) = 1086 - w2n e
+Proof
+  strip_tac >> `w2n (1086w : word64) = 1086` by EVAL_TAC >>
+  `e <=+ 1086w` by (asm_rewrite_tac [wordsTheory.WORD_LS] >> decide_tac) >> drule wordsTheory.word_sub_w2n >> asm_rewrite_tac []
+QED
+
+Theorem div_a[local]:
+  !m j. (m * 2 ** 11) DIV 2 ** (j + 11) = m DIV 2 ** j
+Proof
+  rpt gen_tac >>
+  `0 < (2:num) ** 11 /\ 0 < (2:num) ** j` by simp [] >>
+  `(2:num) ** (j + 11) = 2 ** 11 * 2 ** j` by (rewrite_tac [arithmeticTheory.EXP_ADD] >> MATCH_ACCEPT_TAC arithmeticTheory.MULT_COMM) >>
+  pop_assum SUBST1_TAC >>
+  `(m * 2 ** 11) DIV 2 ** 11 = m` by (irule arithmeticTheory.MULT_DIV >> asm_rewrite_tac []) >>
+  `(m * 2 ** 11) DIV 2 ** 11 DIV 2 ** j = (m * 2 ** 11) DIV (2 ** 11 * 2 ** j)` by
+     (irule arithmeticTheory.DIV_DIV_DIV_MULT >> asm_rewrite_tac []) >>
+  metis_tac []
+QED
+
+Theorem div_b[local]:
+  !m i j. i + j = 11 ==> (m * 2 ** 11) DIV 2 ** j = m * 2 ** i
+Proof
+  rpt strip_tac >>
+  qpat_x_assum `_ = 11` (fn th => rewrite_tac [GSYM th]) >>
+  rewrite_tac [arithmeticTheory.EXP_ADD, arithmeticTheory.MULT_ASSOC] >> irule arithmeticTheory.MULT_DIV >> simp []
+QED
+
+Theorem i2w_rv[local]:
+  i2w (&n) = n2w n : word64 /\ i2w (-&n) = -n2w n : word64
+Proof
+  rw [integer_wordTheory.i2w_def] >> gvs []
+QED
+
+Theorem ftoi_w_thm[local]:
+  f_to_long x = ftoi_w x
+Proof
+  simp_tac bool_ss [f_to_long_def, ftoi_w_def, LET_THM] >>
+  Cases_on `f_is_nan x` >> asm_rewrite_tac [] >>
+  qabbrev_tac `e = (x >>> 52) && 0x7FFw : word64` >>
+  `(w2n x DIV 2 ** 52) MOD 2 ** 11 = w2n e` by simp [Abbr `e`, low11_rv, wordsTheory.w2n_lsr] >>
+  pop_assum (fn th => rewrite_tac [th]) >>
+  rewrite_tac [pos_rv, wordsTheory.WORD_LO, wordsTheory.WORD_LS] >>
+  `w2n (1023w : word64) = 1023 /\ w2n (1086w : word64) = 1086` by EVAL_TAC >> asm_rewrite_tac [] >>
+  Cases_on `w2n e < 1023` >> asm_rewrite_tac [] >>
+  Cases_on `1086 <= w2n e` >> asm_rewrite_tac [] >- (Cases_on `word_msb x` >> asm_rewrite_tac []) >>
+  `w2n e < 1086` by decide_tac >>
+  `w2n (((x << 11) || 0x8000000000000000w) >>>~ (1086w - e)) =
+     ((w2n x MOD 2 ** 52 + 2 ** 52) * 2 ** 11) DIV 2 ** (1086 - w2n e)` by
+     (rewrite_tac [wordsTheory.word_lsr_bv_def, wordsTheory.w2n_lsr, v_rv] >> simp [sub_rv]) >>
+  qabbrev_tac `mag = ((x << 11) || 0x8000000000000000w) >>>~ (1086w - e)` >>
+  `mag = n2w (((w2n x MOD 2 ** 52 + 2 ** 52) * 2 ** 11) DIV 2 ** (1086 - w2n e))` by metis_tac [wordsTheory.n2w_w2n] >>
+  pop_assum SUBST1_TAC >> rewrite_tac [i2w_rv] >>
+  Cases_on `w2n e < 1075` >> asm_rewrite_tac []
+  >- (`1086 - w2n e = (1075 - w2n e) + 11` by decide_tac >> asm_rewrite_tac [div_a] >>
+      Cases_on `word_msb x` >> asm_rewrite_tac [])
+  >> qspecl_then [`w2n x MOD 2 ** 52 + 2 ** 52`, `w2n e - 1075`, `1086 - w2n e`] mp_tac div_b >>
+  impl_tac >- decide_tac >> disch_then (fn th => rewrite_tac [th]) >>
+  Cases_on `word_msb x` >> asm_rewrite_tac []
+QED
+
+(* The values the three parts leave. *)
+Definition ftoi_s1_def:
+  ftoi_s1 (xl : word32) (xh : word32) =
+    (xh >>> 20) ?? ((0w - (if 0x7FF00000w <+ ((xh << 1) >>> 1) + (if 0w <+ xl then 1w else 0w) then 1w else 0w)) && 0x7FFw)
+End
+
+Definition ftoi_vh_def:
+  ftoi_vh (xl : word32) (xh : word32) = ((xh << 11) || (xl >>> 21)) || 0x80000000w
+End
+
+Definition ftoi_s4_def:
+  ftoi_s4 (ex : word32) = 0w - (ex + 0xFFFFFBC2w)
+End
+
+Definition ftoi_fin_def:
+  ftoi_fin (s1 : word32) (r : word64) =
+    if 1086w <=+ (s1 && 0x7FFw) then (if word_bit 11 s1 then INT_MINw else INT_MAXw)
+    else if (s1 && 0x7FFw) <+ 1023w then 0w
+    else if word_bit 11 s1 then -r else r
+End
+
+Theorem cat_halves[local]:
+  (!(x : word32) (y : word32). (31 >< 0) ((x @@ y) : word64) : word32 = y) /\ (!(x : word32) (y : word32). (63 >< 32) ((x @@ y) : word64) : word32 = x) /\
+  (!w : word64. ((63 >< 32) w : word32) @@ ((31 >< 0) w : word32) = w)
+Proof
+  rpt conj_tac >> rpt gen_tac >> BBLAST_TAC
+QED
+
+Theorem ftoi_a_run[local]:
+  al <> 0w /\ ah <> 0w /\ ~scratch al /\ ~scratch ah ==>
+  ?t'. rv32_seq (ftoi_a (al, ah)) t = SOME t' /\ t'.mem = t.mem /\ (!r. ~scratch r ==> rx t' r = rx t r) /\
+       rx t' S1 = ftoi_s1 (rx t al) (rx t ah) /\ rx t' S2 = ftoi_vh (rx t al) (rx t ah) /\ rx t' S3 = rx t al << 11 /\
+       rx t' S4 = ftoi_s4 (ftoi_s1 (rx t al) (rx t ah) && 0x7FFw)
+Proof
+  rw [scratch_def] >> simp (seq_rw @ [ftoi_a_def]) >>
+  simp [ftoi_s1_def, ftoi_vh_def, ftoi_s4_def] >> rpt conj_tac >> BBLAST_TAC
+QED
+
+Theorem ftoi_b_run[local]:
+  dl <> 0w /\ dh <> 0w /\ dl <> dh /\ ~scratch dl /\ ~scratch dh ==>
+  ?t'. rv32_seq (ftoi_b (dl, dh)) t = SOME t' /\ t'.mem = t.mem /\ (!r. r <> dl /\ r <> dh /\ ~scratch r ==> rx t' r = rx t r) /\
+       rx t' S1 = rx t S1 /\
+       rx t' dl = (31 >< 0) (((rx t S2 @@ rx t S3) : word64) >>>~ (w2w (rx t S4) && 63w)) /\
+       rx t' dh = (63 >< 32) (((rx t S2 @@ rx t S3) : word64) >>>~ (w2w (rx t S4) && 63w))
+Proof
+  rewrite_tac [SIMP_RULE std_ss [LET_THM] shr_fact] >> rewrite_tac [cat_halves] >>
+  rw [scratch_def] >> simp (seq_rw @ [ftoi_b_def]) >>
+  simp (sh5 :: bv_rw) >> rewrite_tac [lsr_split, lsl_split] >> BBLAST_TAC
+QED
+
+Theorem ftoi_c_run[local]:
+  dl <> 0w /\ dh <> 0w /\ dl <> dh /\ ~scratch dl /\ ~scratch dh ==>
+  ?t'. rv32_seq (ftoi_c (dl, dh)) t = SOME t' /\ t'.mem = t.mem /\ (!r. r <> dl /\ r <> dh /\ ~scratch r ==> rx t' r = rx t r) /\
+       rx t' dl = (31 >< 0) (ftoi_fin (rx t S1) (rx t dh @@ rx t dl)) /\ rx t' dh = (63 >< 32) (ftoi_fin (rx t S1) (rx t dh @@ rx t dl))
+Proof
+  rw [scratch_def] >> simp (seq_rw @ [ftoi_c_def]) >>
+  rewrite_tac [ftoi_fin_def, EVAL ``INT_MINw : word64``, EVAL ``INT_MAXw : word64``] >>
+  rpt conj_tac >> TRY (rw [combinTheory.UPDATE_APPLY] >> NO_TAC) >> rpt IF_CASES_TAC >>
+  qabbrev_tac `s1 = t.x 1w` >> qabbrev_tac `l = t.x dl` >> qabbrev_tac `h = t.x dh` >>
+  rpt (qpat_x_assum `Abbrev _` kall_tac) >> rpt (qpat_x_assum `_ <> (_ : word5)` kall_tac) >>
+  rpt (pop_assum mp_tac) >> BBLAST_TAC
+QED
+
+(* ftoi_w in the values the parts leave. *)
+Theorem ftoi_w_fin[local]:
+  ftoi_w y =
+  ftoi_fin (ftoi_s1 ((31 >< 0) y) ((63 >< 32) y))
+    (((ftoi_vh ((31 >< 0) y) ((63 >< 32) y) @@ (((31 >< 0) y : word32) << 11)) : word64) >>>~
+     (w2w (ftoi_s4 (ftoi_s1 ((31 >< 0) y) ((63 >< 32) y) && 0x7FFw)) && 63w))
+Proof
+  simp_tac bool_ss [ftoi_w_def, ftoi_fin_def, LET_THM] >>
+  qabbrev_tac `e = (y >>> 52) && 0x7FFw : word64` >>
+  `ftoi_s1 ((31 >< 0) y) ((63 >< 32) y) && 0x7FFw = if f_is_nan y then 0w else w2w e` by
+     (rewrite_tac [ftoi_s1_def, nan_rv] >> qunabbrev_tac `e` >>
+      Cases_on `0w <+ ((31 >< 0) y : word32)` >> asm_rewrite_tac [] >>
+      rpt IF_CASES_TAC >> rpt (pop_assum mp_tac) >> BBLAST_TAC) >>
+  `word_bit 11 (ftoi_s1 ((31 >< 0) y) ((63 >< 32) y)) <=> word_msb y` by (rewrite_tac [ftoi_s1_def] >> BBLAST_TAC) >>
+  `ftoi_vh ((31 >< 0) y) ((63 >< 32) y) @@ (((31 >< 0) y : word32) << 11) = (y << 11) || 0x8000000000000000w : word64` by
+     (rewrite_tac [ftoi_vh_def] >> BBLAST_TAC) >>
+  `e <+ 2048w` by (qunabbrev_tac `e` >> BBLAST_TAC) >>
+  asm_rewrite_tac [] >>
+  Cases_on `f_is_nan y` >> asm_rewrite_tac []
+  >- rewrite_tac [EVAL ``1086w <=+ (0w : word32)``, EVAL ``(0w : word32) <+ 1023w``] >>
+  `(1086w <=+ (w2w e : word32) <=> 1086w <=+ e) /\ ((w2w e : word32) <+ 1023w <=> e <+ 1023w)` by
+     (qpat_x_assum `e <+ 2048w` mp_tac >> BBLAST_TAC) >>
+  asm_rewrite_tac [] >>
+  Cases_on `e <+ 1023w` >> asm_rewrite_tac []
+  >- (`~(1086w <=+ e)` by (qpat_x_assum `e <+ 1023w` mp_tac >> BBLAST_TAC) >> asm_rewrite_tac []) >>
+  Cases_on `1086w <=+ e` >> asm_rewrite_tac [] >>
+  `w2w (ftoi_s4 (w2w e)) && 63w = 1086w - e : word64` by
+     (rewrite_tac [ftoi_s4_def] >> qpat_x_assum `e <+ 2048w` mp_tac >> qpat_x_assum `~(e <+ _)` mp_tac >>
+      qpat_x_assum `~(_ <=+ e)` mp_tac >> BBLAST_TAC) >>
+  asm_rewrite_tac []
+QED
+
+Theorem ftoi_correct:
+  pr_ok d /\ pr_ok b /\ apart d b /\ holds t b y ==>
+  ?t'. rv32_seq (ftoi_code d b) t = SOME t' /\ holds t' d (f_to_long y) /\ kept t t' d
+Proof
+  PairCases_on `b` >> PairCases_on `d` >> rewrite_tac [pr_ok_def, holds_def] >> strip_tac >>
+  mp_tac (Q.INST [`al` |-> `b0`, `ah` |-> `b1`] ftoi_a_run) >> impl_tac >- asm_rewrite_tac [scratch_def] >>
+  disch_then (qx_choose_then `t1` strip_assume_tac) >>
+  mp_tac (Q.INST [`dl` |-> `d0`, `dh` |-> `d1`, `t` |-> `t1`] ftoi_b_run) >> impl_tac >- asm_rewrite_tac [scratch_def] >>
+  disch_then (qx_choose_then `t2` strip_assume_tac) >>
+  mp_tac (Q.INST [`dl` |-> `d0`, `dh` |-> `d1`, `t` |-> `t2`] ftoi_c_run) >> impl_tac >- asm_rewrite_tac [scratch_def] >>
+  disch_then (qx_choose_then `t3` strip_assume_tac) >>
+  qexists_tac `t3` >>
+  `rv32_seq (ftoi_code (d0, d1) (b0, b1)) t = SOME t3` by asm_simp_tac (srw_ss()) [ftoi_code_def, rv32_seq_append] >>
+  asm_rewrite_tac [holds_def, kept_def, cat_halves, ftoi_w_thm, ftoi_w_fin] >> rpt strip_tac >> metis_tac []
+QED
+
+Theorem ftoi_plain:
+  EVERY plain (ftoi_code d b)
+Proof
+  PairCases_on `b` >> PairCases_on `d` >> simp [ftoi_code_def, ftoi_a_def, ftoi_b_def, ftoi_c_def, plain_def]
+QED
+
 Theorem codes_plain:
   EVERY plain (add_code d a b) /\ EVERY plain (sub_code d a b) /\ EVERY plain (logic_code g d a b) /\
   EVERY plain (mul_code d a b) /\ EVERY plain (mulhu_code d a b) /\ EVERY plain (cmp_code g d a b) /\ EVERY plain (eq_code d a b) /\
