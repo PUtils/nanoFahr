@@ -385,7 +385,7 @@ function itself, made into a program as `nftr` is, and nothing runs HOL when a f
 prototype measured. Translation validation stays for later optimisations that a once-for-all proof would make costly, such as
 registers across blocks or SIMD, as for NTL to NTL.
 
-**The proof.** In `hol/tr/a64/`, nine theories, with no cheats or oracles:
+**The proof.** In `hol/tr/a64/`, ten theories, with no cheats or oracles:
 
 1. `a64StepScript.sml`: what each instruction the backend uses does, as the L3 model has it. One lemma per instruction, with its
    register fields as variables other than 31: placed at the pc by the model's own `Encode`, `NextStateARM8` takes it to a named
@@ -427,7 +427,12 @@ registers across blocks or SIMD, as for NTL to NTL.
    From the block's start the processor reaches the code for the machine's new pc after at least one machine step, or a hand-over
    with the machine's state in place. The bounds, and the likely targets a `jr` compares with before it uses the table, are
    variables in the theorem, so whatever chooses them needs no proof.
-8. `a64MemScript.sml` and `a64RunScript.sml`: the whole function, `a64_words`, and the run theorem below.
+8. `a64LoopScript.sml`: the structured-loop lowering, for a pc where a loop `ntlLoop` takes starts. `loop_at` recognises such a
+   loop; the guard's code (`g_head`, `g_chk`, `g_fuel`, laid out by `lay`) and `lblock` — the block that runs the guarded loop,
+   falling back to the ordinary block when a test fails — are defined. `fast_ins` is proved: one body instruction, with no fuel
+   charge and no bounds check, simulates its native code and advances the pc by its length. The loop-level theorem for `lblock`, as
+   on x86-64 below, is in progress, and `a64_run_correct` does not yet call `lblock`.
+9. `a64MemScript.sml` and `a64RunScript.sml`: the whole function, `a64_words`, and the run theorem below.
 
 **The run theorem.** `a64_words` is the function's code as 32-bit words: the shared code that enters, loads the registers, calls
 `vm_step` and returns; then the `jr` table; then a block for every pc. `a64_run_correct` is about a call of it, with x0 the control
