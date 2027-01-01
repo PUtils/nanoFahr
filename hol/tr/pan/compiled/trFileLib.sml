@@ -31,7 +31,7 @@ fun compile {name, block, bytes} =
     val _ = computeLib.add_persistent_funs [file ^ "_def"]
     val decls = list_mk_comb (prim_mk_const {Name = "tr_decls", Thy = "trCode"},
                               [numSyntax.term_of_int block, prim_mk_const {Name = file, Thy = current_theory ()}])
-    val _ = panCompileLib.compile {name = name, decls = decls, file = name ^ "_compiled.S"}
+    val _ = panCompileLib.compile {name = name, decls = decls, file = name ^ "_compiled.S", exports = NONE, faithful = false}
     val f = BinIO.openOut (name ^ ".nfb")
   in List.app (fn i => BinIO.output1 (f, Word8.fromInt i)) ints; BinIO.closeOut f end;
 end
