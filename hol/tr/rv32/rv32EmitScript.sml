@@ -89,6 +89,7 @@ Definition f_ins_def:
     | Alu f a b c => alu_ins (alu_fn f) vp a b c
     | Sel a b c d => sel_ins vp a b c d
     | FCmp f a b c => alu_ins (fcmp_code f) vp a b c
+    | FUn f a b => un_ins ftoi_code vp a b
     | Load wd a b iv =>
         let m = LENGTH (acc_pre vp b iv) in load_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
     | Store wd a b iv =>

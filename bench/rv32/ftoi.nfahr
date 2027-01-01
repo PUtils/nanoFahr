@@ -1,0 +1,50 @@
+; ftoi on each class f_to_long tells apart: both zeros, under 1.0, exponents below and above 1075 (the right and the left shift),
+; negatives, the largest in range, out of range (both signs), the infinities and a NaN. The check compares every register after
+; each step. Most operands live in the register block, and the last ftoi writes its own source.
+.mem 8
+.code
+        li r1, 52
+        li r8, 1
+        li r2, 63
+        shl r9, r8, r2          ; -0
+        li r10, 1022
+        shl r10, r10, r1        ; 0.5
+        li r11, 16376
+        li r2, 48
+        shl r11, r11, r2        ; 1.5
+        li r12, 3074
+        shl r12, r12, r1
+        or r12, r12, r8         ; -(8 + 2^-49): sign set, exponent 1026
+        li r13, 1076
+        shl r13, r13, r1
+        or r13, r13, r8         ; 2^53 + 2, exponent 1076: a left shift
+        li r14, 1085
+        shl r14, r14, r1
+        li r3, -1
+        shr r3, r3, r2          ; 0xFFFF
+        or r14, r14, r3         ; just under 2^63
+        li r15, 1086
+        shl r15, r15, r1        ; 2^63: out of range
+        li r4, 3134
+        shl r4, r4, r1          ; -2^63
+        li r5, 2047
+        shl r5, r5, r1          ; +inf
+        li r6, 4095
+        shl r6, r6, r1          ; -inf
+        or r7, r5, r8           ; a NaN
+        li r0, 0
+        ftoi r0, r0
+        ftoi r1, r9
+        ftoi r2, r10
+        ftoi r3, r11
+        ftoi r0, r12
+        ftoi r1, r13
+        ftoi r2, r14
+        ftoi r3, r15
+        ftoi r0, r4
+        ftoi r1, r5
+        ftoi r2, r6
+        ftoi r3, r7
+        ftoi r11, r11           ; into its own source
+        ftoi r0, r12
+        halt r0

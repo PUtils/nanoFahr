@@ -75,6 +75,10 @@ val res = translate tlt_code_def;
 val res = translate nz_code_def;
 val res = translate nan_code_def;
 val res = translate fcmp_code_def;
+val res = translate ftoi_a_def;
+val res = translate ftoi_b_def;
+val res = translate ftoi_c_def;
+val res = translate ftoi_code_def;
 
 (* Memory. *)
 val res = translate li32_code_ml;

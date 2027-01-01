@@ -16,7 +16,7 @@ cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 # nftr-rv32 refuses a memory under 8 bytes, and sel.nfahr asks for none: it gets 8.
 { echo '.mem 8'; cat bench/a64/sel.nfahr; } > $B/sel.nfahr
-for t in alu mem ctrl jrbad fcmp sel; do
+for t in alu mem ctrl jrbad fcmp ftoi sel; do
   if [ $t = sel ]; then src=$B/sel.nfahr; else src=bench/rv32/$t.nfahr; fi
   build/nfas $src -o $B/t_$t.nfb
   "$NFTR" rv32_t_$t < $B/t_$t.nfb > $B/t_$t.S
@@ -37,4 +37,4 @@ if ! grep -q '^#error' $B/t_end.S; then echo "bench/rv32/end.nfahr: translated, 
 echo "bench/rv32/end.nfahr: refused, as expected (its last instruction falls through)"
 cc -O2 -std=c11 -Ihol/vm/rt -Itools -I"$UC/include" -o $B/check_rv32 bench/rv32/check.c hol/vm/rt/nf_vm.c tools/nf_file.c $B/api.S \
   -L"$UC/lib" -lunicorn
-$B/check_rv32 $B alu mem ctrl jrbad fcmp sel
+$B/check_rv32 $B alu mem ctrl jrbad fcmp ftoi sel

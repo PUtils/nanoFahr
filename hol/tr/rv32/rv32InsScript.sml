@@ -1128,6 +1128,7 @@ Definition ok_ins_def:
     | Alu f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n /\ alu_body f <> NONE
     | Sel a b c d => a < 16 /\ b < 16 /\ c < 16 /\ d < 16 /\ i + 1 < n
     | FCmp f a b c => a < 16 /\ b < 16 /\ c < 16 /\ i + 1 < n
+    | FUn f a b => f = FToI /\ a < 16 /\ b < 16 /\ i + 1 < n
     | Load wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
     | Store wd a b iv => a < 16 /\ b < 16 /\ i + 1 < n
     | Jmp t => t < n
@@ -1152,6 +1153,7 @@ Definition ins_code_def:
     | Alu f a b c => alu_ins (THE (alu_body f)) vp a b c
     | Sel a b c d => sel_ins vp a b c d
     | FCmp f a b c => alu_ins (fcmp_code f) vp a b c
+    | FUn f a b => un_ins ftoi_code vp a b
     | Load wd a b iv =>
         let m = LENGTH (acc_pre vp b iv) in load_ins vp wd a b iv (jd g (m + 1)) (jd g (m + 4))
     | Store wd a b iv =>
@@ -1185,11 +1187,23 @@ Proof
   rw [listTheory.EVERY_MEM] >> res_tac >> simp [flows_def]
 QED
 
+Theorem ftoi_ins_correct:
+  vrel vp kp R p s (C, t) /\ a < 16 /\ b < 16 ==>
+  ?t'. lseq R C (un_ins ftoi_code vp a b) t = SOME t' /\
+       vrel vp kp R p (set_r s a (f_to_long (s.regs b))) (FOLDL l3_upd C (un_ins ftoi_code vp a b), t')
+Proof
+  strip_tac >> mp_tac (Q.INST [`body` |-> `ftoi_code`, `g` |-> `f_to_long`] un_ins_correct) >> impl_tac
+  >- (asm_rewrite_tac [] >> conj_tac
+      >- (rpt strip_tac >> drule_all ftoi_correct >> simp [])
+      >> rpt gen_tac >> PairCases_on `d` >> PairCases_on `b'` >> simp [ftoi_code_def, ftoi_a_def, ftoi_b_def, ftoi_c_def, simple_def, wreg_def, pr_ok_def, scratch_def])
+  >> simp []
+QED
+
 Theorem ins_flows[local]:
-  EVERY flows (li_ins vp a iv) /\ EVERY flows (un_ins mov_code vp a b) /\ EVERY flows (un_ins (ext_code f) vp a b) /\
+  EVERY flows (li_ins vp a iv) /\ EVERY flows (un_ins mov_code vp a b) /\ EVERY flows (un_ins (ext_code f) vp a b) /\ EVERY flows (un_ins ftoi_code vp a b) /\
   (body_ok body g /\ vp_ok vp /\ a < 16 ==> EVERY flows (alu_ins body vp a b c))
 Proof
-  rw [li_ins_def, un_ins_def, alu_ins_def, st_a0, ld_flows, plain_flows, codes_plain] >>
+  rw [li_ins_def, un_ins_def, alu_ins_def, st_a0, ld_flows, plain_flows, codes_plain, ftoi_plain] >>
   irule simple_flows >> `pr_ok (opr vp (28w, 29w) a)` by metis_tac [opr_ok] >> metis_tac [body_ok_def]
 QED
 
@@ -1276,6 +1290,7 @@ Theorem tr_ops_thm[local]:
   FST (tr_instr i (Li a iv)) = [NLi a iv] /\ FST (tr_instr i (Mov a b)) = [NMov a b] /\
   FST (tr_instr i (Ext f a b)) = [NExt f a b] /\ FST (tr_instr i (Alu g a b d)) = [NAlu g a b d] /\
   FST (tr_instr i (Sel a b c d)) = [NSel a b c d] /\ FST (tr_instr i (FCmp ff a b d)) = [NFCmp ff a b d] /\
+  FST (tr_instr i (FUn fu a b)) = [NFUn fu a b] /\
   FST (tr_instr i (Load wd a b iv)) = [NCheck b iv (width_bytes wd) i; NLoad wd a b iv] /\
   FST (tr_instr i (Store wd a b iv)) = [NCheck b iv (width_bytes wd) i; NStore wd a b iv] /\
   FST (tr_instr i (Jal a u)) = [NSetReg a (n2w (i + 1))] /\
@@ -1321,6 +1336,9 @@ Proof
   >- (`EVERY flows (alu_ins (fcmp_code f) vp a b c)` by metis_tac [ins_flows, fcmp_body_ok] >>
       irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>
       irule alu_ins_correct >> simp [fcmp_body_ok])
+  >~ [`FUn f a b`]
+  >- (irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def, ins_flows, fun1_eval_def] >>
+      irule ftoi_ins_correct >> asm_rewrite_tac [])
   >~ [`Sel a b c d`]
   >- (`EVERY flows (sel_ins vp a b c d)` by metis_tac [sel_flows] >>
       irule lseq_post >> fs [ins_code_def, nops_eval_def, nop_eval_def] >>
