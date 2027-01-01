@@ -3,7 +3,7 @@
 **Status: design, 2026-12-08. The HOL4 circuit language and the range-certificate checker are proved (`hol/fhe/`, stages 1–2),
 and the TFHE-rs costs are measured on one CPU ([hol/fhe/host/](../../hol/fhe/host/RESULTS.md), stage 3). This page says what
 homomorphic execution is for in nanoFahr, compares the schemes with measured numbers, states the honest limits, and gives the
-design and a staged plan. Open points are in [Decisions](#decisions).**
+design and a staged plan. The design decisions are in [Decisions](#decisions).**
 
 The goal is **anti-piracy for the ENOUGH! engine**, done with real fully homomorphic encryption. A program is compiled once, on a
 machine the developer controls and trusts, and ships encrypted under a key the developer keeps. It then runs on a machine whose
@@ -430,20 +430,21 @@ Each stage ends in something measured or proved. The heavy, measured work (stage
 
 ## Decisions
 
-Fahr-family syntax and semantics are the project's call; the language rows here are proposals. Decisions 1, 3, 5, 6 and 7 are settled
-(marked **Decided** below); 2 and 4 are open.
+Fahr-family syntax and semantics are the project's call; the language rows here are proposals. Decisions 1–7 are all settled
+(marked **Decided** below).
 
 1. **The revealing boundary.** **Decided: reveal only through the `reverse{}`-hardened decrypter.** The alternatives — a trusted
    enclave where one exists (Mac has none programmable) or obfuscation for a secret core (toy scale today) — are not taken. This
    decides item 4 of the design.
-2. **The noise proof:** a worst-case bound (simpler, never fails, larger parameters, slower by an amount stage 5 measures) or the
-   variance model (what the libraries use, faster parameters, needs probability in HOL4). Either is sound; the variance model is
-   the default if the worst-case penalty is large.
+2. **The noise proof:** **Decided: the worst-case (deterministic) bound** — simpler, never fails, at the cost of larger parameters
+   and the slowdown stage 5 measures. It is already proved in `hol/fhe/fheNoiseScript.sml` as `noise_plan_sound`. The variance model
+   (what the libraries use, faster parameters) is sound too, but proves a tail bound and needs probability in HOL4; it is not taken.
 3. **How much is encrypted:** **Decided: start with secret constants in public code** — immediates, tables and state encrypted,
    instructions public, at the per-op costs already measured. A secret choice among k programs and a fully encrypted secret core on
    the universal machine are later, higher-cost scopes the same mechanisms extend to.
-4. **Delivery:** lowering to host calls on an FHE capability, so every backend runs it (recommended), or a separate whole-circuit
-   compiler that emits TFHE-rs code directly. The second schedules better; the lazy host gets most of that back.
+4. **Delivery:** **Decided: lowering to host calls on an FHE capability, so every backend runs it.** The alternative — a separate
+   whole-circuit compiler that emits TFHE-rs code directly — schedules better, but the lazy host gets most of that back; it is not
+   taken.
 5. **What the language says about secrecy.** **Decided: a `secret` qualifier on types** (e.g. `secret u64`) — local, explicit, and
    the form the proved secrecy checker verifies most directly against frc's labels. A secret capability for inputs and secrecy
    inferred from which inputs are encrypted are not taken.
