@@ -603,20 +603,21 @@ count positions in bytes, since an instruction is 1 to 15 of them, and Emit writ
 7. `x64MemScript.sml`: the shared code's instructions: loads and stores in the frame and the control block at any 32-bit
    displacement, `push`, `pop`, `lea` of rsp, `call rax`, `ret`, `jmp rax`, and the `lea`s of the `jr` table.
 8. `x64RunScript.sml`: the shared code (entry, limits, status, reload, the table's jump, the hand-over and the exit), its layout,
-   and `x64_run_correct`: a call of `x64_bytes vloc cov p`, by the System V convention, on a control block that holds any machine
+   and `x64_run_correct`: a call of `x64_bytes gl vloc cov p`, by the System V convention, on a control block that holds any machine
    state, returns with it holding the state `run` stops in after `SUC fuel` steps, the world `run` leaves, rip the return address,
-   rsp above it, and rbx, rbp and r12 to r15 as they were. It is for any program, fuel, choice of blocks (`cov`) and of places
+   rsp above it, and rbx, rbp and r12 to r15 as they were. It is for either kind of block (`gl`: with guarded loops, or plain blocks only, `x64_bytes_plain`), any program, fuel, choice of blocks (`cov`) and of places
    (`vloc` with `vloc_ok`); the one assumption is `vm_call_ok`. A program whose blocks would put a branch beyond ±2 GB gets the
    shared code alone, which runs every instruction by `step`.
 9. `x64EmitScript.sml`: `x64_bytes_eval`, `x64_bytes` with the places of the blocks computed once, and `x64_vloc`, the first ten VM
-   registers in the pool and the other six in slots, with `x64_vloc_ok`. `emit/x64EmitLib.sml` evaluates `x64_bytes x64_vloc (K cov)`
+   registers in the pool and the other six in slots, with `x64_vloc_ok`. `emit/x64EmitLib.sml` evaluates `x64_bytes T x64_vloc (K cov)`, with guarded loops,
    for a `.nfb` file in the logic and writes the bytes, so the bytes run are the right side of a theorem about `x64_bytes`.
 9. `nftr/`: `nftr-x64 < program.nfb > program.bin`, the program that writes the bytes, as Arm64's `nftr` is made.
-   `x64FbytesScript.sml` reads the file and lays out the blocks from its instructions; `f_bytes_thm` says they give `x64_bytes`.
+   `x64FbytesScript.sml` reads the file and lays out the blocks from its instructions; `f_bytes_thm` says they give `x64_bytes_plain`: nftr-x64 writes plain blocks only, and the guarded loops are
+   `x64_bytes T`'s, from `emit/`.
    The model's `encode` works on 2- to 4-bit words, which CakeML's translator does not take, so `x64ZencScript.sml` writes each
    instruction the code uses as its bytes, from the register's number, the slot and the immediate's bytes, and proves each is the
    model's `encode` of it; `z_bytes_thm` says the result is `f_bytes` for `x64_vloc`. `x64NftrScript.sml`: `nftr_thm`, for a file
-   the machine's `parse` accepts with no limits set and the float module allowed, the output is `x64_bytes x64_vloc (K 32)` for the
+   the machine's `parse` accepts with no limits set and the float module allowed, the output is `x64_bytes_plain x64_vloc (K 32)` for the
    file's program, and `nftr_accepts`, every such file gets one. `x64NftrProgScript.sml` is the CakeML program and
    `nftr_semantics`; `compiled/` compiles it to Arm64 in the logic and gives `nftr_compiled_correct`: the binary, run on such a file,
    writes those bytes on standard output, or stops early for lack of stack or heap, with the same assumptions as Arm64's.

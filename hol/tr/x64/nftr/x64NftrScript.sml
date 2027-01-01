@@ -1,7 +1,7 @@
 (* Backend B on x86-64 (docs/design/translator.md): nftr-x64, a .nfb file to the bytes of its x86-64 code, as a function CakeML's
    translator takes.
 
-   nftr_thm: for a file the machine's parse accepts, nftr's output is the bytes of x64_bytes x64_vloc (K 32) for the file's program,
+   nftr_thm: for a file the machine's parse accepts, nftr's output is the bytes of x64_bytes_plain x64_vloc (K 32) for the file's program,
    the code x64_run_correct is about. nftr_accepts: every such file gets an output. *)
 Theory x64Nftr
 Ancestors
@@ -15,10 +15,10 @@ Definition nftr_def:
         INR (out_bytes (z_bytes (\i. 32) (ft_of (Vector (GENLIST (s_fetch s off ms) n))) n m))
 End
 
-(* What nftr-x64 writes, for a file the machine's parse accepts: the bytes of x64_bytes x64_vloc (K 32) for the file's program. *)
+(* What nftr-x64 writes, for a file the machine's parse accepts: the bytes of x64_bytes_plain x64_vloc (K 32) for the file's program. *)
 Theorem nftr_thm:
   nftr s = INR res ==>
-  ?im. parse no_limits (sbytes s) = Accepted im /\ sbytes res = x64_bytes x64_vloc (K 32) (loaded_prog (sbytes s) im)
+  ?im. parse no_limits (sbytes s) = Accepted im /\ sbytes res = x64_bytes_plain x64_vloc (K 32) (loaded_prog (sbytes s) im)
 Proof
   strip_tac >> fs [nftr_def] >> mp_tac s_parse_thm >> Cases_on `s_parse s` >> fs [] >> PairCases_on `y` >>
   rename1 `s_parse s = INR (n, off, ms, m)` >> fs [] >> strip_tac >> fs [] >> rw [sbytes_out] >>

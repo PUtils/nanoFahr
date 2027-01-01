@@ -61,11 +61,11 @@ Proof
 QED
 
 Definition locf_def:
-  locf vloc cov p l i = if i < LENGTH l then EL i l else bloc vloc cov p i
+  locf vloc cov p l i = if i < LENGTH l then EL i l else bloc T vloc cov p i
 End
 
 Theorem locf_bloc:
-  locf vloc cov p (locs (b_pos vloc p.code_len) (GENLIST (blen vloc cov p) p.code_len)) = bloc vloc cov p
+  locf vloc cov p (locs (b_pos vloc p.code_len) (GENLIST (blen T vloc cov p) p.code_len)) = bloc T vloc cov p
 Proof
   simp [FUN_EQ_THM, locf_def, locs_len] >> rpt strip_tac >> rw [] >>
   `x <= p.code_len` by decide_tac >> simp [locs_el, bloc_def, listTheory.TAKE_GENLIST, arithmeticTheory.MIN_DEF] >>
@@ -73,14 +73,14 @@ Proof
 QED
 
 Theorem x64_bytes_eval:
-  x64_bytes vloc cov p =
-    let l = locf vloc cov p (locs (b_pos vloc p.code_len) (GENLIST (blen vloc cov p) p.code_len)) in
+  x64_bytes T vloc cov p =
+    let l = locf vloc cov p (locs (b_pos vloc p.code_len) (GENLIST (blen T vloc cov p) p.code_len)) in
       if l p.code_len < 2 ** 31 then
         shared vloc p p.code_len l ++ FLAT (GENLIST (\i. lblock vloc l cov p (l i) i) p.code_len)
       else shared vloc p 0 (K 0)
 Proof
   rewrite_tac [locf_bloc, LET_THM] >> BETA_TAC >>
-  `blk_bytes vloc cov p = \i. lblock vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i` by simp [FUN_EQ_THM, blk_bytes_def] >>
+  `blk_bytes T vloc cov p = \i. lblock vloc (bloc T vloc cov p) cov p (bloc T vloc cov p i) i` by simp [FUN_EQ_THM, blk_bytes_def, xblock_def] >>
   asm_rewrite_tac [x64_bytes_def, fits_def] >> simp []
 QED
 

@@ -1,7 +1,7 @@
 (* Backend B on x86-64 (docs/design/translator.md): what nftr-x64 writes for a .nfb file, as functions of the file.
 
    The functions take the program as its instructions (ft), its length and its memory's size, not as a prog, and the layout as a
-   vector of block starts; f_bytes_thm says they give x64_bytes. They still build code with the model's encode; x64Zenc gives the
+   vector of block starts; f_bytes_thm says they give x64_bytes_plain, the function with plain blocks (no guarded loops). They still build code with the model's encode; x64Zenc gives the
    same bytes from functions CakeML's translator takes. s_parse reads the header as the machine's parse does. *)
 Theory x64Fbytes
 Ancestors
@@ -164,26 +164,26 @@ Proof
 QED
 
 Theorem bloc_past[local]:
-  !m. bloc vloc cov p (p.code_len + m) = bloc vloc cov p p.code_len + 15 * m
+  !m. bloc F vloc cov p (p.code_len + m) = bloc F vloc cov p p.code_len + 15 * m
 Proof
   Induct >> simp [bloc_def, GENLIST, SUM_SNOC, arithmeticTheory.ADD_CLAUSES] >>
-  fs [bloc_def] >> simp [blen_def, block_def, path_past, goto_len, movi_n_len]
+  fs [bloc_def] >> simp [blen_def, xblock_def, block_def, path_past, goto_len, movi_n_len]
 QED
 
 (* The bytes are x64_bytes. *)
 Theorem f_bytes_thm:
   n = p.code_len /\ msz = p.mem_size /\ (!i. i < n ==> ft i = machine$fetch p i) ==>
-  f_bytes vloc cov ft n msz = x64_bytes vloc cov p
+  f_bytes vloc cov ft n msz = x64_bytes F vloc cov p
 Proof
   strip_tac >> rpt BasicProvers.VAR_EQ_TAC >>
   rewrite_tac [f_bytes_def, LET_THM] >> BETA_TAC >>
   qmatch_goalsub_abbrev_tac `Vector (loc_list _ bl)` >>
-  `bl = GENLIST (blen vloc cov p) p.code_len`
-    by (qunabbrev_tac `bl` >> irule GENLIST_CONG >> simp [blen_def] >> rpt strip_tac >>
+  `bl = GENLIST (blen F vloc cov p) p.code_len`
+    by (qunabbrev_tac `bl` >> irule GENLIST_CONG >> simp [blen_def, xblock_def] >> rpt strip_tac >>
         `(\t : num. 0n) = K 0` by simp [FUN_EQ_THM] >> pop_assum SUBST1_TAC >> simp [f_block_eq]) >>
-  `f_loc (Vector (loc_list (b_pos vloc p.code_len) bl)) p.code_len = bloc vloc cov p`
+  `f_loc (Vector (loc_list (b_pos vloc p.code_len) bl)) p.code_len = bloc F vloc cov p`
     by (simp [FUN_EQ_THM, f_loc_def] >> gen_tac >>
-        `!t. t <= p.code_len ==> loc_at (Vector (loc_list (b_pos vloc p.code_len) bl)) t = bloc vloc cov p t`
+        `!t. t <= p.code_len ==> loc_at (Vector (loc_list (b_pos vloc p.code_len) bl)) t = bloc F vloc cov p t`
           by (rpt strip_tac >> asm_simp_tac std_ss [loc_at_def, length_def, sub_def, loc_list_len, loc_list_el, LENGTH_GENLIST] >>
               `t < p.code_len + 1` by decide_tac >> asm_simp_tac std_ss [loc_list_el, LENGTH_GENLIST, bloc_def] >>
               `MIN t p.code_len = t` by simp [arithmeticTheory.MIN_DEF] >> simp [TAKE_GENLIST]) >>
@@ -191,9 +191,9 @@ Proof
         pop_assum (fn th => CONV_TAC (RAND_CONV (ONCE_REWRITE_CONV [th]))) >> simp [bloc_past]) >>
   pop_assum SUBST1_TAC >>
   rewrite_tac [x64_bytes_def, fits_def, f_shared_eq] >>
-  `FLAT (GENLIST (\i. f_block vloc (bloc vloc cov p) cov ft p.code_len (bloc vloc cov p i) i) p.code_len) =
-   FLAT (GENLIST (blk_bytes vloc cov p) p.code_len)`
-    by (AP_TERM_TAC >> irule GENLIST_CONG >> simp [f_block_eq, blk_bytes_def]) >>
+  `FLAT (GENLIST (\i. f_block vloc (bloc F vloc cov p) cov ft p.code_len (bloc F vloc cov p i) i) p.code_len) =
+   FLAT (GENLIST (blk_bytes F vloc cov p) p.code_len)`
+    by (AP_TERM_TAC >> irule GENLIST_CONG >> simp [f_block_eq, blk_bytes_def, xblock_def]) >>
   pop_assum SUBST1_TAC >> rewrite_tac []
 QED
 

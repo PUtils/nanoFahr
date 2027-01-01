@@ -1,5 +1,5 @@
 (* The function's bytes for a .nfb file, as x64Emit's x64_bytes_eval gives them, evaluated in the logic: the bytes written are the right
-   side of a theorem whose left side is x64_bytes x64_vloc (K cov) (loaded_prog f im), where parse accepts f as im. *)
+   side of a theorem whose left side is x64_bytes T x64_vloc (K cov) (loaded_prog f im), where parse accepts f as im. *)
 structure x64EmitLib :> x64EmitLib =
 struct
 open HolKernel boolLib bossLib wordsLib fileTheory x64EmitTheory;
