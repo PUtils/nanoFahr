@@ -314,7 +314,10 @@ Theorem step_ins:
 Proof
   strip_tac >> drule_all (Q.GEN `g` ops_fuel) >> disch_then (qspec_then `s.fuel - 1` strip_assume_tac) >>
   `cost ins = 1` by (qpat_x_assum `ok_ins _ _ _` mp_tac >> Cases_on `ins` >> simp [ok_ins_def, cost_def, opcode_cost_def]) >>
-  `~(s.fuel < 1)` by decide_tac >> Cases_on `tr_instr s.pc ins` >> rewrite_tac [GSYM translate_step] >>
+  `~is_q64 ins` by (qpat_x_assum `ok_ins _ _ _` mp_tac >> Cases_on `ins` >> simp [ok_ins_def, isolationTheory.is_q64_def]) >>
+  `~(s.fuel < 1)` by decide_tac >> Cases_on `tr_instr s.pc ins` >>
+  `step fo host p s w = nstep fo host p (translate p) s w` by (irule (GSYM nstep_step_fetch) >> simp []) >>
+  pop_assum SUBST1_TAC >>
   fs [nstep_def, translate_def, tr_block_def, nops_eval_def, nop_eval_def]
 QED
 

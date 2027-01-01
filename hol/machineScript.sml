@@ -186,7 +186,7 @@ End
    opcode. Opcodes outside a defined range decode to NONE regardless, so whichever bit gates them they still trap. *)
 Definition module_on_def:
   module_on (ms:word64) (op:num) <=>
-    op < 96 \/ (96 <= op /\ op < 112 /\ word_bit 0 ms) \/ (112 <= op /\ word_bit 1 ms)
+    op < 96 \/ (96 <= op /\ op < 112 /\ word_bit 0 ms) \/ (112 <= op /\ op < 128 /\ word_bit 1 ms)
 End
 
 (* Little-endian: b4 is the low byte. *)

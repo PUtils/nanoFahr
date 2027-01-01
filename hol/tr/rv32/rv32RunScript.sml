@@ -1206,7 +1206,12 @@ Proof
   `vrel vp kp R p s (C, t)` by fs [arrive_def] >>
   mp_tac (Q.INST [`w` |-> `w : 'w`] block_correct) >> impl_tac >- asm_rewrite_tac [] >>
   disch_then (qx_choosel_then [`C1`, `t1`, `s1`] strip_assume_tac) >>
-  `step fo host p s w = (s1, w)` by (qpat_x_assum `nstep _ _ _ _ _ _ = _` mp_tac >> rewrite_tac [translate_step]) >>
+  `!qi. fetch p s.pc = SOME qi ==> ~is_q64 qi` by
+    (rpt strip_tac >>
+     `(?a. qi = Halt a /\ a < 16) \/ ok_ins p.code_len s.pc qi` by metis_tac [prog_ok_def] >>
+     Cases_on `qi` >> gvs [ok_ins_def, isolationTheory.is_q64_def]) >>
+  `nstep fo host p (translate p) s w = step fo host p s w` by (irule nstep_step >> metis_tac []) >>
+  `step fo host p s w = (s1, w)` by metis_tac [] >>
   `run fo host (SUC n) p s w = run fo host n p s1 w` by (rewrite_tac [run_def] >> asm_rewrite_tac [] >> simp []) >>
   pop_assum SUBST1_TAC >>
   reverse (Cases_on `s1.stat = Running`)

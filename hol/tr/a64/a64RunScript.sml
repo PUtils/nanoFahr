@@ -1198,7 +1198,11 @@ Theorem falls_off_step:
   nops_eval fo host p ops s w = (INL s1, w1) ==>
   step fo host p s w = (s1 with <| pc := s.pc; stat := Trapped BadPc |>, w1)
 Proof
-  rpt strip_tac >> rewrite_tac [GSYM translate_step] >>
+  rpt strip_tac >>
+  `SND (tr_block p s.pc) = XGoto (s.pc + 1) s.pc` by (qpat_x_assum `tr_block _ _ = _` (fn th => rewrite_tac [th]) >> simp []) >>
+  drule tr_block_goto_fetch >> strip_tac >>
+  `step fo host p s w = nstep fo host p (translate p) s w` by (irule (GSYM nstep_step_fetch) >> simp []) >>
+  pop_assum SUBST1_TAC >>
   simp [nstep_def, translate_def, nexit_eval_def, jump_def, stop_def]
 QED
 
