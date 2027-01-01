@@ -2,12 +2,13 @@
 
    x64_bytes is the function: the shared code first, which saves the caller's registers, keeps the control block's address, the
    hand-over's and the bounds limits in its frame, finds the block for the pc and calls vm_step for a hand-over; then the table for jr;
-   then the code that loads and stores the VM's registers, the call and the exit; then a block for every pc. A program too large for
+   then the code that loads and stores the VM's registers, the call and the exit; then a block for every pc: with guarded loops
+   (lblock) when gl holds, the plain block otherwise. A program too large for
    32-bit branches gets the shared code alone, with an empty table, which then runs every instruction by vm_step.
 
    x64_run_correct: a call of it, by the System V convention, with a control block that holds a machine state, returns with one that
    holds the state the machine stops in, the same world, and the caller's registers and stack as they were. It is for any program, any
-   fuel, any choice of blocks (cov) and any places for the VM's registers (vloc). The steps are the model's own, NextStateX64. The one
+   fuel, either kind of block (gl), any choice of blocks (cov) and any places for the VM's registers (vloc). The steps are the model's own, NextStateX64. The one
    thing assumed is vm_call_ok: that a call of the address in rsi runs one machine step on the control block, as vm_step does. *)
 Theory x64Run
 Ancestors
@@ -125,30 +126,55 @@ End
 
 (* ---- The function ---- *)
 
+(* The block for pc i: with guarded loops (lblock) when gl holds, else the plain block. *)
+Definition xblock_def:
+  xblock gl vloc loc cov p h i = if gl then lblock vloc loc cov p h i else block vloc loc cov p h i
+End
+
+Theorem xblock_len:
+  LENGTH (xblock gl vloc loc cov p h i) = LENGTH (xblock gl vloc (K 0) cov p 0 i)
+Proof
+  rw [xblock_def] >- MATCH_ACCEPT_TAC lblock_len >> MATCH_ACCEPT_TAC block_len
+QED
+
+Theorem xblock_correct:
+  s.stat = Running /\ s.pc < p.code_len /\ x64_rel vloc cx p s ms /\ ms.RIP = at base (loc s.pc) /\
+  bytes_at ms.MEM base bs /\ code_safe cx p base bs /\
+  sub_at bs (loc s.pc) (xblock gl vloc loc cov p (loc s.pc) s.pc) /\
+  loc s.pc + LENGTH (xblock gl vloc (K 0) cov p 0 s.pc) < 2 ** 31 /\
+  p.code_len < 2 ** 31 /\ (!i. i < p.code_len ==> loc i < 2 ** 31) ==>
+  path_post fo host vloc cx p base loc s w ms
+Proof
+  Cases_on `gl` >> rewrite_tac [xblock_def] >> strip_tac >- metis_tac [lblock_correct] >> metis_tac [block_at_correct]
+QED
+
 Definition blen_def:
-  blen vloc cov p i = LENGTH (lblock vloc (K 0) cov p 0 i)
+  blen gl vloc cov p i = LENGTH (xblock gl vloc (K 0) cov p 0 i)
 End
 
 (* Where the block for pc i starts. *)
 Definition bloc_def:
-  bloc vloc cov p i = b_pos vloc p.code_len + SUM (GENLIST (blen vloc cov p) i)
+  bloc gl vloc cov p i = b_pos vloc p.code_len + SUM (GENLIST (blen gl vloc cov p) i)
 End
 
 (* Whether every branch reaches. *)
 Definition fits_def:
-  fits vloc cov p <=> bloc vloc cov p p.code_len < 2 ** 31
+  fits gl vloc cov p <=> bloc gl vloc cov p p.code_len < 2 ** 31
 End
 
 Definition blk_bytes_def:
-  blk_bytes vloc cov p i = lblock vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i
+  blk_bytes gl vloc cov p i = xblock gl vloc (bloc gl vloc cov p) cov p (bloc gl vloc cov p i) i
 End
 
 Definition x64_bytes_def:
-  x64_bytes vloc cov p =
-    if fits vloc cov p then
-      shared vloc p p.code_len (bloc vloc cov p) ++ FLAT (GENLIST (blk_bytes vloc cov p) p.code_len)
+  x64_bytes gl vloc cov p =
+    if fits gl vloc cov p then
+      shared vloc p p.code_len (bloc gl vloc cov p) ++ FLAT (GENLIST (blk_bytes gl vloc cov p) p.code_len)
     else shared vloc p 0 (K 0)
 End
+
+(* With plain blocks only, no guarded loops: what nftr-x64 writes. *)
+Overload x64_bytes_plain = ``x64_bytes F``
 
 (* ---- The control block, the layout, and the call of vm_step ---- *)
 
@@ -1389,15 +1415,15 @@ QED
 
 (* The table's length and the blocks' places the shared code is built with: none when the branches do not reach. *)
 Definition xn_def:
-  xn vloc cov p = if fits vloc cov p then p.code_len else 0
+  xn gl vloc cov p = if fits gl vloc cov p then p.code_len else 0
 End
 
 Definition xbl_def:
-  xbl vloc cov p = if fits vloc cov p then bloc vloc cov p else K 0
+  xbl gl vloc cov p = if fits gl vloc cov p then bloc gl vloc cov p else K 0
 End
 
 Theorem sub_shared:
-  sub_at (x64_bytes vloc cov p) 0 (shared vloc p (xn vloc cov p) (xbl vloc cov p))
+  sub_at (x64_bytes gl vloc cov p) 0 (shared vloc p (xn gl vloc cov p) (xbl gl vloc cov p))
 Proof
   rw [x64_bytes_def, xn_def, xbl_def, sub_at_def] >> qexistsl_tac [`[]`] >> simp []
 QED
@@ -1409,25 +1435,25 @@ Proof
 QED
 
 Theorem blk_len[local]:
-  (\i. LENGTH (blk_bytes vloc cov p i)) = blen vloc cov p
+  (\i. LENGTH (blk_bytes gl vloc cov p i)) = blen gl vloc cov p
 Proof
-  rw [FUN_EQ_THM, blk_bytes_def, blen_def] >> metis_tac [lblock_len]
+  rw [FUN_EQ_THM, blk_bytes_def, blen_def] >> metis_tac [xblock_len]
 QED
 
 Theorem bytes_len:
-  fits vloc cov p ==> LENGTH (x64_bytes vloc cov p) = bloc vloc cov p p.code_len
+  fits gl vloc cov p ==> LENGTH (x64_bytes gl vloc cov p) = bloc gl vloc cov p p.code_len
 Proof
   rw [x64_bytes_def, shared_len, flat_len, blk_len, bloc_def]
 QED
 
 Theorem sub_block[local]:
-  fits vloc cov p /\ i < p.code_len ==>
-  sub_at (x64_bytes vloc cov p) (bloc vloc cov p i) (lblock vloc (bloc vloc cov p) cov p (bloc vloc cov p i) i)
+  fits gl vloc cov p /\ i < p.code_len ==>
+  sub_at (x64_bytes gl vloc cov p) (bloc gl vloc cov p i) (xblock gl vloc (bloc gl vloc cov p) cov p (bloc gl vloc cov p i) i)
 Proof
   rw [x64_bytes_def, sub_at_def] >>
-  `?rest. FLAT (GENLIST (blk_bytes vloc cov p) p.code_len) =
-          FLAT (GENLIST (blk_bytes vloc cov p) i) ++ blk_bytes vloc cov p i ++ rest` by metis_tac [flat_split] >>
-  qexistsl_tac [`shared vloc p p.code_len (bloc vloc cov p) ++ FLAT (GENLIST (blk_bytes vloc cov p) i)`, `rest`] >>
+  `?rest. FLAT (GENLIST (blk_bytes gl vloc cov p) p.code_len) =
+          FLAT (GENLIST (blk_bytes gl vloc cov p) i) ++ blk_bytes gl vloc cov p i ++ rest` by metis_tac [flat_split] >>
+  qexistsl_tac [`shared vloc p p.code_len (bloc gl vloc cov p) ++ FLAT (GENLIST (blk_bytes gl vloc cov p) i)`, `rest`] >>
   asm_rewrite_tac [GSYM blk_bytes_def] >> simp [shared_len, flat_len, blk_len, bloc_def]
 QED
 
@@ -1438,21 +1464,21 @@ Proof
 QED
 
 Theorem loc_bounds[local]:
-  fits vloc cov p /\ i < p.code_len ==>
-  b_pos vloc p.code_len <= bloc vloc cov p i /\ bloc vloc cov p i + blen vloc cov p i < 2 ** 31 /\ p.code_len < 2 ** 31
+  fits gl vloc cov p /\ i < p.code_len ==>
+  b_pos vloc p.code_len <= bloc gl vloc cov p i /\ bloc gl vloc cov p i + blen gl vloc cov p i < 2 ** 31 /\ p.code_len < 2 ** 31
 Proof
   strip_tac >> fs [fits_def] >>
-  `SUM (GENLIST (blen vloc cov p) i) + blen vloc cov p i <= SUM (GENLIST (blen vloc cov p) p.code_len)` by metis_tac [sum_mono] >>
+  `SUM (GENLIST (blen gl vloc cov p) i) + blen gl vloc cov p i <= SUM (GENLIST (blen gl vloc cov p) p.code_len)` by metis_tac [sum_mono] >>
   `p.code_len <= b_pos vloc p.code_len` by simp [b_pos_def, l_pos_def, s_pos_def, r_pos_def] >>
   fs [bloc_def]
 QED
 
 Theorem bpos_small[local]:
-  LENGTH (x64_bytes vloc cov p) < 2 ** 31 ==>
-  b_pos vloc (xn vloc cov p) < 2 ** 31 /\ l_pos vloc (xn vloc cov p) < 2 ** 31
+  LENGTH (x64_bytes gl vloc cov p) < 2 ** 31 ==>
+  b_pos vloc (xn gl vloc cov p) < 2 ** 31 /\ l_pos vloc (xn gl vloc cov p) < 2 ** 31
 Proof
-  strip_tac >> `b_pos vloc (xn vloc cov p) <= LENGTH (x64_bytes vloc cov p)` by metis_tac [sub_shared, sub_len, shared_len, arithmeticTheory.ADD_CLAUSES] >>
-  `l_pos vloc (xn vloc cov p) <= b_pos vloc (xn vloc cov p)` by simp [b_pos_def] >> decide_tac
+  strip_tac >> `b_pos vloc (xn gl vloc cov p) <= LENGTH (x64_bytes gl vloc cov p)` by metis_tac [sub_shared, sub_len, shared_len, arithmeticTheory.ADD_CLAUSES] >>
+  `l_pos vloc (xn gl vloc cov p) <= b_pos vloc (xn gl vloc cov p)` by simp [b_pos_def] >> decide_tac
 QED
 
 (* lay_sp for the first k bytes of the stack. *)
@@ -1548,32 +1574,32 @@ QED
 (* From any pc's code to a hand-over, after some steps of the machine: every block on the way takes at least one, so it ends. *)
 Theorem blocks_correct[local]:
   !f s ms (w : 'w).
-    s.fuel = f /\ arrive vloc cx p base (bloc vloc cov p) s ms /\ fits vloc cov p /\
-    bytes_at ms.MEM base (x64_bytes vloc cov p) /\ lay_ok cx p base (LENGTH (x64_bytes vloc cov p)) ==>
+    s.fuel = f /\ arrive vloc cx p base (bloc gl vloc cov p) s ms /\ fits gl vloc cov p /\
+    bytes_at ms.MEM base (x64_bytes gl vloc cov p) /\ lay_ok cx p base (LENGTH (x64_bytes gl vloc cov p)) ==>
     ?j s' ms'. RTC x64_next ms ms' /\ out cx p ms ms' /\ run fo host j p s w = (s', w) /\ hand vloc cx p base s' ms'
 Proof
   completeInduct_on `f` >> rpt strip_tac >> `s.stat = Running /\ s.pc < p.code_len /\ x64_rel vloc cx p s ms` by fs [arrive_def] >>
-  `b_pos vloc p.code_len <= bloc vloc cov p s.pc /\ bloc vloc cov p s.pc + blen vloc cov p s.pc < 2 ** 31 /\
+  `b_pos vloc p.code_len <= bloc gl vloc cov p s.pc /\ bloc gl vloc cov p s.pc + blen gl vloc cov p s.pc < 2 ** 31 /\
    p.code_len < 2 ** 31` by metis_tac [loc_bounds] >>
-  `?ms1. RTC x64_next ms ms1 /\ x64_rel vloc cx p s ms1 /\ ms1.MEM = ms.MEM /\ ms1.RIP = at base (bloc vloc cov p s.pc)`
+  `?ms1. RTC x64_next ms ms1 /\ x64_rel vloc cx p s ms1 /\ ms1.MEM = ms.MEM /\ ms1.RIP = at base (bloc gl vloc cov p s.pc)`
     by (qpat_assum `arrive _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [arrive_def])
         >- (qexists_tac `ms` >> asm_rewrite_tac [relationTheory.RTC_REFL]) >>
-        `sub_at (x64_bytes vloc cov p) 0 (shared vloc p p.code_len (bloc vloc cov p))`
+        `sub_at (x64_bytes gl vloc cov p) 0 (shared vloc p p.code_len (bloc gl vloc cov p))`
           by (mp_tac sub_shared >> asm_rewrite_tac [xn_def, xbl_def]) >>
-        `parts vloc p p.code_len (bloc vloc cov p) ms.MEM base` by metis_tac [bytes_parts] >>
-        mp_tac (Q.INST [`n` |-> `p.code_len`, `bl` |-> `bloc vloc cov p`] table_jump) >>
+        `parts vloc p p.code_len (bloc gl vloc cov p) ms.MEM base` by metis_tac [bytes_parts] >>
+        mp_tac (Q.INST [`n` |-> `p.code_len`, `bl` |-> `bloc gl vloc cov p`] table_jump) >>
         impl_tac >- (asm_rewrite_tac [] >> fs [x64_rel_def, x64_st_def]) >>
         strip_tac >> qexists_tac `ms'` >> asm_rewrite_tac [] >> conj_tac >- metis_tac [rel_same] >> fs [x64_same_def]) >>
-  `code_safe cx p base (x64_bytes vloc cov p)` by metis_tac [safe] >>
-  `bytes_at ms1.MEM base (x64_bytes vloc cov p)` by asm_rewrite_tac [] >>
-  inst_mp (INST_TYPE [alpha |-> ``:'w``] lblock_correct) [`ms` |-> `ms1`, `loc` |-> `bloc vloc cov p`, `bs` |-> `x64_bytes vloc cov p`] >>
+  `code_safe cx p base (x64_bytes gl vloc cov p)` by metis_tac [safe] >>
+  `bytes_at ms1.MEM base (x64_bytes gl vloc cov p)` by asm_rewrite_tac [] >>
+  inst_mp (INST_TYPE [alpha |-> ``:'w``] xblock_correct) [`ms` |-> `ms1`, `loc` |-> `bloc gl vloc cov p`, `bs` |-> `x64_bytes gl vloc cov p`] >>
   impl_tac
   >- (rewrite_tac [GSYM blen_def] >> rpt conj_tac >> TRY (first_assum ACCEPT_TAC) >> TRY (irule sub_block >> fs [] >> NO_TAC) >>
       rpt strip_tac >> imp_res_tac loc_bounds >> decide_tac) >>
   rewrite_tac [path_post_def] >> disch_then (qx_choosel_then [`j`, `s1`, `ms2`] strip_assume_tac)
   >- (`s1.stat = Running` by fs [arrive_def] >> imp_res_tac run_fuel >> `s1.fuel < f` by decide_tac >>
       `out cx p ms ms2` by metis_tac [out_same, out_trans] >>
-      `bytes_at ms2.MEM base (x64_bytes vloc cov p)` by metis_tac [bytes_out] >>
+      `bytes_at ms2.MEM base (x64_bytes gl vloc cov p)` by metis_tac [bytes_out] >>
       first_x_assum (qspec_then `s1.fuel` mp_tac) >> asm_rewrite_tac [] >>
       disch_then (qspecl_then [`s1`, `ms2`, `w`] mp_tac) >> asm_rewrite_tac [] >>
       disch_then (qx_choosel_then [`j2`, `s2`, `ms3`] strip_assume_tac) >>
@@ -1603,7 +1629,7 @@ QED
 
 Theorem loop_correct[local]:
   !f s ms (w : 'w).
-    s.fuel = f /\ at_status sc cx p base bs Inv sav ret s ms /\ bs = x64_bytes vloc cov p /\ vloc_ok vloc /\
+    s.fuel = f /\ at_status sc cx p base bs Inv sav ret s ms /\ bs = x64_bytes gl vloc cov p /\ vloc_ok vloc /\
     lay_ok cx p base (LENGTH bs) /\ inv_ok cx p Inv /\ sc Running = 0w /\ (!st. st <> Running ==> sc st <> 0w) /\
     vm_call_ok ext sc fo host cx p base bs Inv ==>
     ?ms'. RTC (sys ext) (ms, w) (ms', SND (run fo host (SUC s.fuel) p s w)) /\
@@ -1611,30 +1637,30 @@ Theorem loop_correct[local]:
 Proof
   completeInduct_on `f` >> rpt strip_tac >> qpat_x_assum `s.fuel = f` (SUBST_ALL_TAC o SYM) >>
   qpat_x_assum `bs = _` SUBST_ALL_TAC >>
-  `LENGTH (x64_bytes vloc cov p) < 2 ** 31` by fs [lay_ok_def] >>
-  `b_pos vloc (xn vloc cov p) < 2 ** 31 /\ l_pos vloc (xn vloc cov p) < 2 ** 31` by metis_tac [bpos_small] >>
-  `sub_at (x64_bytes vloc cov p) 0 (shared vloc p (xn vloc cov p) (xbl vloc cov p))` by rewrite_tac [sub_shared] >>
-  `keep cx base (x64_bytes vloc cov p) Inv sav ret ms.MEM /\ cb sc cx p s ms.MEM /\ frame cx p ms.MEM /\ x64_ok ms /\
+  `LENGTH (x64_bytes gl vloc cov p) < 2 ** 31` by fs [lay_ok_def] >>
+  `b_pos vloc (xn gl vloc cov p) < 2 ** 31 /\ l_pos vloc (xn gl vloc cov p) < 2 ** 31` by metis_tac [bpos_small] >>
+  `sub_at (x64_bytes gl vloc cov p) 0 (shared vloc p (xn gl vloc cov p) (xbl gl vloc cov p))` by rewrite_tac [sub_shared] >>
+  `keep cx base (x64_bytes gl vloc cov p) Inv sav ret ms.MEM /\ cb sc cx p s ms.MEM /\ frame cx p ms.MEM /\ x64_ok ms /\
    ms.RIP = at base p_status /\ ms.REG RSP = cx.cx_sp` by fs [at_status_def] >>
-  `bytes_at ms.MEM base (x64_bytes vloc cov p)` by fs [keep_def] >>
-  `parts vloc p (xn vloc cov p) (xbl vloc cov p) ms.MEM base` by metis_tac [bytes_parts] >>
+  `bytes_at ms.MEM base (x64_bytes gl vloc cov p)` by fs [keep_def] >>
+  `parts vloc p (xn gl vloc cov p) (xbl gl vloc cov p) ms.MEM base` by metis_tac [bytes_parts] >>
   reverse (Cases_on `s.stat = Running`)
   >- (`sc s.stat <> 0w` by metis_tac [] >> drule_all stopped_correct >> strip_tac >> qexists_tac `ms'` >>
       asm_simp_tac std_ss [run_stopped] >> irule sys_lift >> asm_rewrite_tac []) >>
   drule_all status_correct >> asm_rewrite_tac [] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   `s.pc < dimword (:64)` by fs [cb_def] >>
   `ctl cx p ms.MEM` by fs [cb_def, ctl_def] >>
-  inst_mp reload_correct [`ms` |-> `ms1`, `n` |-> `xn vloc cov p`, `bl` |-> `xbl vloc cov p`, `bs` |-> `x64_bytes vloc cov p`] >>
+  inst_mp reload_correct [`ms` |-> `ms1`, `n` |-> `xn gl vloc cov p`, `bl` |-> `xbl gl vloc cov p`, `bs` |-> `x64_bytes gl vloc cov p`] >>
   impl_tac >- asm_rewrite_tac [] >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   `out cx p ms ms2` by (rw [out_def, mine_def] >> metis_tac []) >>
-  `keep cx base (x64_bytes vloc cov p) Inv sav ret ms2.MEM /\ ctl cx p ms2.MEM` by metis_tac [keep_out, ctl_out] >>
+  `keep cx base (x64_bytes gl vloc cov p) Inv sav ret ms2.MEM /\ ctl cx p ms2.MEM` by metis_tac [keep_out, ctl_out] >>
   `RTC x64_next ms ms2` by chain_tac rtc_trans [] >>
-  `?j s1 ms4. RTC x64_next ms ms4 /\ keep cx base (x64_bytes vloc cov p) Inv sav ret ms4.MEM /\ ctl cx p ms4.MEM /\
+  `?j s1 ms4. RTC x64_next ms ms4 /\ keep cx base (x64_bytes gl vloc cov p) Inv sav ret ms4.MEM /\ ctl cx p ms4.MEM /\
               run fo host j p s w = (s1, w) /\ hand vloc cx p base s1 ms4 /\ s1.pc < dimword (:64)`
-    by (Cases_on `s.pc < xn vloc cov p`
-        >- (`fits vloc cov p /\ xn vloc cov p = p.code_len` by (Cases_on `fits vloc cov p` >> fs [xn_def]) >>
-            `arrive vloc cx p base (bloc vloc cov p) s ms2` by (rw [arrive_def] >> fs []) >>
-            `bytes_at ms2.MEM base (x64_bytes vloc cov p)` by fs [keep_def] >>
+    by (Cases_on `s.pc < xn gl vloc cov p`
+        >- (`fits gl vloc cov p /\ xn gl vloc cov p = p.code_len` by (Cases_on `fits gl vloc cov p` >> fs [xn_def]) >>
+            `arrive vloc cx p base (bloc gl vloc cov p) s ms2` by (rw [arrive_def] >> fs []) >>
+            `bytes_at ms2.MEM base (x64_bytes gl vloc cov p)` by fs [keep_def] >>
             mp_tac (Q.SPECL [`s.fuel`, `s`, `ms2`, `w`] blocks_correct) >> impl_tac >- asm_rewrite_tac [] >>
             disch_then (qx_choosel_then [`j`, `s1`, `ms4`] strip_assume_tac) >> qexistsl_tac [`j`, `s1`, `ms4`] >>
             asm_rewrite_tac [] >> rpt conj_tac >- chain_tac rtc_trans [] >- metis_tac [keep_out] >- metis_tac [ctl_out] >>
@@ -1642,8 +1668,8 @@ Proof
             `p.code_len < 2 ** 31` by metis_tac [loc_bounds] >> fs [])
         >> qexistsl_tac [`0`, `s`, `ms2`] >> asm_rewrite_tac [run_def, hand_def] >> fs []) >>
   `s1.stat = Running` by fs [hand_def] >> imp_res_tac run_fuel >>
-  inst_mp call_correct [`s` |-> `s1`, `ms` |-> `ms4`, `n` |-> `xn vloc cov p`, `bl` |-> `xbl vloc cov p`,
-                       `bs` |-> `x64_bytes vloc cov p`] >>
+  inst_mp call_correct [`s` |-> `s1`, `ms` |-> `ms4`, `n` |-> `xn gl vloc cov p`, `bl` |-> `xbl gl vloc cov p`,
+                       `bs` |-> `x64_bytes gl vloc cov p`] >>
   impl_tac >- asm_rewrite_tac [] >>
   `?s2 w2. step fo host p s1 w = (s2, w2)` by metis_tac [pairTheory.pair_CASES] >> asm_simp_tac std_ss [] >>
   disch_then (qx_choose_then `ms5` strip_assume_tac) >>
@@ -1657,8 +1683,8 @@ Proof
   reverse (Cases_on `s2.stat = Running`)
   >- (`run fo host (SUC s.fuel) p s2 w2 = (s2, w2)` by metis_tac [run_stopped] >>
       `sc s2.stat <> 0w` by metis_tac [] >>
-      inst_mp stopped_correct [`s` |-> `s2`, `ms` |-> `ms5`, `n` |-> `xn vloc cov p`, `bl` |-> `xbl vloc cov p`,
-                              `bs` |-> `x64_bytes vloc cov p`] >>
+      inst_mp stopped_correct [`s` |-> `s2`, `ms` |-> `ms5`, `n` |-> `xn gl vloc cov p`, `bl` |-> `xbl gl vloc cov p`,
+                              `bs` |-> `x64_bytes gl vloc cov p`] >>
       impl_tac >- asm_rewrite_tac [] >>
       disch_then (qx_choose_then `ms6` strip_assume_tac) >> qexists_tac `ms6` >> asm_simp_tac std_ss [] >>
       irule sys_trans >> qexists_tac `(ms5, w2)` >> asm_rewrite_tac [] >> irule sys_lift >> asm_rewrite_tac []) >>
@@ -1676,22 +1702,22 @@ QED
    and places of the VM's registers, returns: the control block holds the state the machine stops in, the world is the one it leaves,
    rip is the return address, rsp is above it, and rbx, rbp and r12 to r15 are the caller's. *)
 Theorem x64_run_correct:
-  at_entry sc cx p base (x64_bytes vloc cov p) Inv s ms /\ vloc_ok vloc /\
-  lay_ok cx p base (LENGTH (x64_bytes vloc cov p)) /\ inv_ok cx p Inv /\
+  at_entry sc cx p base (x64_bytes gl vloc cov p) Inv s ms /\ vloc_ok vloc /\
+  lay_ok cx p base (LENGTH (x64_bytes gl vloc cov p)) /\ inv_ok cx p Inv /\
   sc Running = 0w /\ (!st. st <> Running ==> sc st <> 0w) /\
-  vm_call_ok ext sc fo host cx p base (x64_bytes vloc cov p) Inv ==>
+  vm_call_ok ext sc fo host cx p base (x64_bytes gl vloc cov p) Inv ==>
   ?ms'. RTC (sys ext) (ms, w : 'w) (ms', SND (run fo host (SUC s.fuel) p s w)) /\
         cb sc cx p (FST (run fo host (SUC s.fuel) p s w)) ms'.MEM /\ Inv ms'.MEM /\ x64_ok ms' /\
         ms'.RIP = read_mem64 ms.MEM (ms.REG RSP) /\ ms'.REG RSP = ms.REG RSP + 8w /\
         !r. MEM r callee ==> ms'.REG r = ms.REG r
 Proof
   strip_tac >>
-  mp_tac (Q.INST [`ms0` |-> `ms`, `bs` |-> `x64_bytes vloc cov p`, `n` |-> `xn vloc cov p`, `bl` |-> `xbl vloc cov p`]
+  mp_tac (Q.INST [`ms0` |-> `ms`, `bs` |-> `x64_bytes gl vloc cov p`, `n` |-> `xn gl vloc cov p`, `bl` |-> `xbl gl vloc cov p`]
             enter_correct) >>
   impl_tac >- asm_rewrite_tac [sub_shared] >> disch_then (qx_choose_then `ms1` strip_assume_tac) >>
   qpat_x_assum `at_entry _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [at_entry_def]) >>
   mp_tac (Q.SPECL [`s.fuel`, `s`, `ms1`, `w`]
-            (Q.INST [`bs` |-> `x64_bytes vloc cov p`, `sav` |-> `MAP ms.REG callee`,
+            (Q.INST [`bs` |-> `x64_bytes gl vloc cov p`, `sav` |-> `MAP ms.REG callee`,
                      `ret` |-> `read_mem64 ms.MEM (cx.cx_sp + 232w)`] loop_correct)) >>
   impl_tac >- asm_rewrite_tac [] >> disch_then (qx_choose_then `ms2` strip_assume_tac) >>
   qpat_x_assum `at_end _ _ _ _ _ _ _ _` (strip_assume_tac o REWRITE_RULE [at_end_def]) >>

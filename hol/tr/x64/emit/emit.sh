@@ -1,5 +1,5 @@
 #!/bin/sh
-# emit.sh COV OUTDIR FILE.nfb...: for each file, writes OUTDIR/NAME.bin, the bytes of x64_bytes x64_vloc (K COV) for its program,
+# emit.sh COV OUTDIR FILE.nfb...: for each file, writes OUTDIR/NAME.bin, the bytes of x64_bytes T x64_vloc (K COV) for its program, with guarded loops,
 # evaluated in the logic; with VLOC set to a HOL term such as "vloc_by fib_order", for those places instead of x64_vloc's.
 # Run from this directory, after Holmake (through hol-one where that is the rule).
 HOL=${HOL:-$(dirname "$(command -v Holmake)")/hol}

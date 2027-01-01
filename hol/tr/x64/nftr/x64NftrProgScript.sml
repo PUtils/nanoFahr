@@ -1,5 +1,5 @@
 (* Backend B on x86-64 (docs/design/translator.md): nftr-x64, the program. It reads a .nfb file on standard input and writes the bytes
-   of x64_bytes x64_vloc (K 32) for its program on standard output. nftr_whole_prog_spec: what it writes is what the HOL function nftr
+   of x64_bytes_plain x64_vloc (K 32) for its program on standard output. nftr_whole_prog_spec: what it writes is what the HOL function nftr
    says. *)
 Theory x64NftrProg
 Ancestors
