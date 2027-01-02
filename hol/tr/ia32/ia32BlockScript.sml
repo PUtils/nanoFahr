@@ -356,14 +356,15 @@ QED
 (* ---- One step of a coded instruction ---- *)
 
 Theorem step_native:
-  s.stat = Running /\ s.pc < p.code_len /\ fetch p s.pc = SOME ins /\ ~(s.fuel < 1) ==>
+  s.stat = Running /\ s.pc < p.code_len /\ fetch p s.pc = SOME ins /\ ~is_q64 ins /\ ~(s.fuel < 1) ==>
   step fo host p s w =
     case nops_eval fo host p (FST (tr_instr s.pc ins)) (s with fuel := s.fuel - 1) w of
     | (INL s', w') => (nexit_eval p s' (SND (tr_instr s.pc ins)), w')
     | (INR s', w') => (s', w')
 Proof
-  strip_tac >> rewrite_tac [GSYM translate_step] >>
-  Cases_on `tr_instr s.pc ins` >>
+  strip_tac >> Cases_on `tr_instr s.pc ins` >>
+  `step fo host p s w = nstep fo host p (translate p) s w` by (irule (GSYM nstep_step_fetch) >> simp []) >>
+  pop_assum SUBST1_TAC >>
   asm_simp_tac (srw_ss ()) [nstep_def, translate_def, tr_block_def, nops_eval_def, nop_eval_def, cost_def,
                             opcode_cost_def, LET_THM]
 QED
@@ -840,7 +841,8 @@ mp_tac (Q.INST [`d` |-> `n2w c - n2w (h + 22)`] charge_in) >> impl_tac >- asm_re
   impl_tac >- (asm_rewrite_tac [] >> qunabbrev_tac `x` >> asm_rewrite_tac []) >> strip_tac >>
   rename1 `arun n base cs A1 = SOME A2` >>
   `step fo host p s w = after fo host p s.pc ins (s with fuel := s.fuel - 1) w` by
-    (rewrite_tac [after_def] >> irule step_native >> asm_rewrite_tac []) >>
+    (rewrite_tac [after_def] >> irule step_native >> asm_rewrite_tac [] >>
+     qpat_x_assum `ok_ins _ _ _` mp_tac >> Cases_on `ins` >> simp [ok_ins_def, isolationTheory.is_q64_def]) >>
   fs [ends_def]
   >- (`ia_st p s A2 (n2w s.fuel - 1w)` by
         (`ia_st p (s with fuel := s.fuel - 1) A2 (n2w (s.fuel - 1))` by fs [ia_rel_def] >>

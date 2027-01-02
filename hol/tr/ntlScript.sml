@@ -8,7 +8,7 @@
    translate gives one block per instruction, and translate_step says one block is one step of the machine. *)
 Theory ntl
 Ancestors
-  machine
+  machine isolation
 Libs
   wordsLib intLib
 
@@ -166,6 +166,10 @@ Definition tr_instr_def:
     | Jr a => ([], XJump a i)
     | Host cap => ([NHost cap i], XGoto (i + 1) i)
     | HostIo cap => ([NHostIo cap i], XGoto (i + 1) i)
+    | QBin f a b c => ([], XTrap Illegal i)
+    | QCmp f a b c => ([], XTrap Illegal i)
+    | QNorm a b => ([], XTrap Illegal i)
+    | QRound a b c => ([], XTrap Illegal i)
 End
 
 Definition tr_block_def:
@@ -201,17 +205,58 @@ val fuel_split = TRY (qmatch_goalsub_rename_tac `if s.fuel < cc then _ else _` >
   simp[jump_def] >> rw[] >> gvs[stop_def, state_component_equality];
 
 Theorem translate_step:
+  ~word_bit 1 p.modules ==>
   nstep fo host p (translate p) s w = step fo host p s w
 Proof
+  strip_tac >>
   simp[nstep_def, step_def, translate_def, step_cost_def] >> Cases_on `s.stat = Running` >> simp[] >>
   reverse (Cases_on `s.pc < p.code_len`) >> simp[] >>
   simp[tr_block_def] >> Cases_on `fetch p s.pc` >> simp ev_ss >- (rw[] >> simp[stop_def, state_component_equality]) >>
-  rename1 `fetch p s.pc = SOME ins` >> Cases_on `ins` >> simp (tr_instr_def :: ev_ss) >> fuel_split
+  rename1 `fetch p s.pc = SOME ins` >>
+  `~is_q64 ins` by metis_tac[fetch_module_off_q64] >>
+  Cases_on `ins` >> gvs[is_q64_def] >> simp (tr_instr_def :: ev_ss) >> fuel_split
+QED
+
+(* One step, for a single instruction the fetch gives that is not a q64 op: the translated block steps the machine the same, with
+   no module hypothesis, because a q64 op cannot arise here (every native backend's ok_ins rejects it, so callers discharge
+   ~is_q64 from ok_ins). This is what the per-backend step_ins lemmas use in place of the module-guarded translate_step. *)
+Theorem nstep_step_fetch:
+  s.stat = Running /\ s.pc < p.code_len /\ fetch p s.pc = SOME ins /\ ~is_q64 ins ==>
+  nstep fo host p (translate p) s w = step fo host p s w
+Proof
+  strip_tac >>
+  asm_simp_tac (srw_ss()) [nstep_def, step_def, translate_def, step_cost_def, tr_block_def] >>
+  Cases_on `ins` >> gvs[is_q64_def] >> simp (tr_instr_def :: ev_ss) >> fuel_split
+QED
+
+(* One step, general: the translated blocks step the machine the same whenever every fetched instruction is non-q64, with no
+   module hypothesis.  Unlike nstep_step_fetch this does not require the fetch to succeed (a missing fetch traps identically on
+   both sides), so loop_correct-style callers discharge the ~is_q64 side from prog_ok over the whole code. *)
+Theorem nstep_step:
+  (!ins. fetch p s.pc = SOME ins ==> ~is_q64 ins) ==>
+  nstep fo host p (translate p) s w = step fo host p s w
+Proof
+  strip_tac >>
+  simp[nstep_def, step_def, translate_def, step_cost_def] >> Cases_on `s.stat = Running` >> simp[] >>
+  reverse (Cases_on `s.pc < p.code_len`) >> simp[] >>
+  simp[tr_block_def] >> Cases_on `fetch p s.pc` >> simp ev_ss >- (rw[] >> simp[stop_def, state_component_equality]) >>
+  rename1 `fetch p s.pc = SOME ins` >>
+  `~is_q64 ins` by (first_x_assum irule >> simp[]) >>
+  Cases_on `ins` >> gvs[is_q64_def] >> simp (tr_instr_def :: ev_ss) >> fuel_split
+QED
+
+(* A block whose exit is a plain goto came from a fetched, non-q64 instruction: a missing fetch or a q64 op both translate to an
+   XTrap Illegal exit, so a goto rules them out. The fall-off lemmas use this to reach nstep_step_fetch. *)
+Theorem tr_block_goto_fetch:
+  SND (tr_block p i) = XGoto t pc ==> ?ins. fetch p i = SOME ins /\ ~is_q64 ins
+Proof
+  strip_tac >> Cases_on `fetch p i` >> gvs[tr_block_def] >>
+  rename1 `fetch p i = SOME ins` >> Cases_on `ins` >> gvs[tr_instr_def, is_q64_def]
 QED
 
 (* So a run of the translated blocks is a run of the machine, state and world alike. *)
 Theorem translate_run:
-  !n s w. nrun fo host p (translate p) n s w = run fo host n p s w
+  ~word_bit 1 p.modules ==> !n s w. nrun fo host p (translate p) n s w = run fo host n p s w
 Proof
-  Induct >> simp[nrun_def, run_def, translate_step]
+  strip_tac >> Induct >> asm_simp_tac (srw_ss()) [nrun_def, run_def, translate_step]
 QED

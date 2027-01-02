@@ -22,6 +22,11 @@ Definition encode_def:
   encode (FCmp FEq a b c) = (102, a, b, c, 0w) /\ encode (FUn FSqrt a b) = (104, a, b, 0, 0w) /\
   encode (FUn IToF a b) = (105, a, b, 0, 0w) /\ encode (FUn FToI a b) = (106, a, b, 0, 0w) /\
   encode (FUn FToS a b) = (107, a, b, 0, 0w) /\ encode (FUn SToF a b) = (108, a, b, 0, 0w) /\
+  encode (QBin QAdd a b c) = (112, a, b, c, 0w) /\ encode (QBin QSub a b c) = (113, a, b, c, 0w) /\
+  encode (QBin QMul a b c) = (114, a, b, c, 0w) /\ encode (QBin QDiv a b c) = (115, a, b, c, 0w) /\
+  encode (QCmp QLt a b c) = (116, a, b, c, 0w) /\ encode (QCmp QLe a b c) = (117, a, b, c, 0w) /\
+  encode (QCmp QEq a b c) = (118, a, b, c, 0w) /\ encode (QNorm a b) = (119, a, b, 0, 0w) /\
+  encode (QRound a b c) = (120, a, b, c, 0w) /\
   encode (Load W8 a b imm) = (32, a, b, 0, imm) /\ encode (Load W64 a b imm) = (33, a, b, 0, imm) /\
   encode (Store W8 a b imm) = (34, a, b, 0, imm) /\ encode (Store W64 a b imm) = (35, a, b, 0, imm) /\
   encode (Load W16 a b imm) = (36, a, b, 0, imm) /\ encode (Load W32 a b imm) = (37, a, b, 0, imm) /\
@@ -44,6 +49,9 @@ Definition instr_wf_def:
   instr_wf (Remu a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\ instr_wf (Divs a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
   instr_wf (Rems a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\ instr_wf (FBin _ a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
   instr_wf (FCmp _ a b c) = (is_reg a /\ is_reg b /\ is_reg c) /\
+  instr_wf (QBin _ a b c) = (is_pair a /\ is_pair b /\ is_pair c) /\
+  instr_wf (QCmp _ a b c) = (is_reg a /\ is_pair b /\ is_pair c) /\
+  instr_wf (QNorm a b) = (is_pair a /\ is_pair b) /\ instr_wf (QRound a b c) = (is_pair a /\ is_pair b /\ is_reg c) /\
   instr_wf (Jmp t) = (t < 2 ** 32) /\ instr_wf (Host cap) = (cap < 2 ** 32) /\ instr_wf (HostIo cap) = (cap < 2 ** 32)
 End
 
@@ -63,19 +71,20 @@ Definition dec_ok_def:
   dec_ok op a b c imm <=> case decode op a b c imm of NONE => T | SOME x => encode x = (op, a, b, c, imm) /\ instr_wf x
 End
 
-(* Each opcode below 109 by itself, as separate theorems: one simplification of all of them at once takes minutes. *)
-val each = List.tabulate (109, fn k =>
+(* Each opcode below 121 by itself, as separate theorems: one simplification of all of them at once takes minutes. 121 covers the q64
+   opcodes 112-120; 109-111 decode to nothing, so dec_ok holds there vacuously. *)
+val each = List.tabulate (121, fn k =>
   prove (``dec_ok ^(numSyntax.term_of_int k) a b c imm``,
-         simp[dec_ok_def, decode_def, alu_of_opcode_def] >> rw[encode_def, instr_wf_def, alu_opcode_def, w2n_32, is_reg_def]));
+         simp[dec_ok_def, decode_def, alu_of_opcode_def] >> rw[encode_def, instr_wf_def, alu_opcode_def, w2n_32, is_reg_def, is_pair_def]));
 
 Theorem decode_small[local]:
-  !op. op < 109 ==> dec_ok op a b c imm
+  !op. op < 121 ==> dec_ok op a b c imm
 Proof
   rpt (CONV_TAC (numLib.BOUNDED_FORALL_CONV (SIMP_CONV bool_ss [])) >> rewrite_tac each) >> simp[]
 QED
 
 Theorem decode_large[local]:
-  109 <= op ==> dec_ok op a b c imm
+  121 <= op ==> dec_ok op a b c imm
 Proof
   rw[dec_ok_def, decode_def, alu_of_opcode_def]
 QED
@@ -84,7 +93,7 @@ QED
 Theorem encode_decode:
   decode op a b c imm = SOME i ==> encode i = (op, a, b, c, imm) /\ instr_wf i
 Proof
-  strip_tac >> `dec_ok op a b c imm` by (Cases_on `op < 109` >> simp[decode_small, decode_large]) >> gvs[dec_ok_def]
+  strip_tac >> `dec_ok op a b c imm` by (Cases_on `op < 121` >> simp[decode_small, decode_large]) >> gvs[dec_ok_def]
 QED
 
 (* The else register of a sel rides in the immediate; being a register it is below 16, so it survives the round trip. *)
@@ -95,18 +104,23 @@ Proof
 QED
 
 (* Every well-formed instruction decodes from its encoding. *)
+(* The q64 constructors carry a qbin / qcmp field (QBin, QCmp); those are cased alongside the ext / fbin / fcmp / width fields. The
+   exact fresh field-variable names are build-dependent, so the extra Cases_on below are confirmed on the Kaggle build. *)
 Theorem decode_encode:
   instr_wf i /\ encode i = (op, a, b, c, imm) ==> decode op a b c imm = SOME i
 Proof
-  Cases_on `i` >> TRY (Cases_on `e`) >> TRY (Cases_on `f`) >> TRY (Cases_on `a'`) >> TRY (Cases_on `w`) >>
-  rw[encode_def, instr_wf_def, is_reg_def] >> simp[decode_def, alu_of_opcode_def, alu_opcode_def, is_reg_def, w2n_n2w_reg] >>
+  Cases_on `i` >> TRY (Cases_on `e`) >> TRY (Cases_on `f`) >> TRY (Cases_on `q`) >> TRY (Cases_on `q'`) >>
+  TRY (Cases_on `a'`) >> TRY (Cases_on `w`) >>
+  rw[encode_def, instr_wf_def, is_reg_def, is_pair_def] >>
+  simp[decode_def, alu_of_opcode_def, alu_opcode_def, is_reg_def, is_pair_def, w2n_n2w_reg] >>
   TRY (Cases_on `a'` >> simp[alu_opcode_def, alu_of_opcode_def] >> NO_TAC)
 QED
 
 Theorem decode_op:
   decode op a b c imm = SOME i ==> encode_op i = op
 Proof
-  strip_tac >> drule encode_decode >> Cases_on `i` >> TRY (Cases_on `e`) >> TRY (Cases_on `f`) >> TRY (Cases_on `w`) >>
+  strip_tac >> drule encode_decode >> Cases_on `i` >> TRY (Cases_on `e`) >> TRY (Cases_on `f`) >>
+  TRY (Cases_on `q`) >> TRY (Cases_on `q'`) >> TRY (Cases_on `w`) >>
   rw[encode_def, encode_op_def]
 QED
 

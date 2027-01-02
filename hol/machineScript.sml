@@ -5,7 +5,7 @@
    by accident. Where this file and a document or VM disagree, the document or the VM is wrong. *)
 Theory machine
 Ancestors
-  words integer_word list rich_list
+  words integer_word list rich_list gcd
 Libs
   wordsLib intLib
 
@@ -56,6 +56,14 @@ End
 Datatype: fun1 = FSqrt | IToF | FToI | FToS | SToF
 End
 
+(* The q64 exact-rationals module. A value is a register pair: the even register r(N) is the signed numerator and the odd r(N+1) the
+   unsigned denominator. qbin are the arithmetic operations, qcmp the three-valued comparisons. *)
+Datatype: qbin = QAdd | QSub | QMul | QDiv
+End
+
+Datatype: qcmp = QLt | QLe | QEq
+End
+
 Datatype:
   instr = Halt num
         | Li num word32
@@ -70,6 +78,12 @@ Datatype:
         | FBin fbin num num num
         | FCmp fcmp num num num
         | FUn fun1 num num
+        (* q64. QBin a b c: pair a := pair b (op) pair c. QCmp a b c: single register a := compare(pair b, pair c), in {0,1,2}.
+           QNorm a b: pair a := canonical(pair b). QRound a b c: pair a := round(pair b) to denominator at most the single register c. *)
+        | QBin qbin num num num
+        | QCmp qcmp num num num
+        | QNorm num num
+        | QRound num num num
         | Load width num num word32
         | Store width num num word32
         | Jmp num
@@ -98,6 +112,12 @@ End
 
 Definition is_reg_def:
   is_reg (r:num) <=> r < 16
+End
+
+(* A rational operand names a register pair by its even register; the odd partner r+1 is then also below 16. An odd register operand
+   traps Illegal, so decode rejects it. *)
+Definition is_pair_def:
+  is_pair (r:num) <=> r < 16 /\ EVEN r
 End
 
 (* Every instruction has exactly one encoding: fields an instruction does not use must be zero, and opcode 0 is illegal, so zeroed code
@@ -131,6 +151,17 @@ Definition decode_def:
     else if op = 106 then (if r2z then SOME (FUn FToI a b) else NONE)
     else if op = 107 then (if r2z then SOME (FUn FToS a b) else NONE)
     else if op = 108 then (if r2z then SOME (FUn SToF a b) else NONE)
+    (* q64: 112-115 arithmetic over three register pairs; 116-118 compare two pairs into a single result register; 119 normalise a pair;
+       120 round a pair with the bound in a single register. Any odd pair operand, or a nonzero unused field, traps Illegal. *)
+    else if op = 112 then (if is_pair a /\ is_pair b /\ is_pair c /\ imm = 0w then SOME (QBin QAdd a b c) else NONE)
+    else if op = 113 then (if is_pair a /\ is_pair b /\ is_pair c /\ imm = 0w then SOME (QBin QSub a b c) else NONE)
+    else if op = 114 then (if is_pair a /\ is_pair b /\ is_pair c /\ imm = 0w then SOME (QBin QMul a b c) else NONE)
+    else if op = 115 then (if is_pair a /\ is_pair b /\ is_pair c /\ imm = 0w then SOME (QBin QDiv a b c) else NONE)
+    else if op = 116 then (if is_reg a /\ is_pair b /\ is_pair c /\ imm = 0w then SOME (QCmp QLt a b c) else NONE)
+    else if op = 117 then (if is_reg a /\ is_pair b /\ is_pair c /\ imm = 0w then SOME (QCmp QLe a b c) else NONE)
+    else if op = 118 then (if is_reg a /\ is_pair b /\ is_pair c /\ imm = 0w then SOME (QCmp QEq a b c) else NONE)
+    else if op = 119 then (if is_pair a /\ is_pair b /\ c = 0 /\ imm = 0w then SOME (QNorm a b) else NONE)
+    else if op = 120 then (if is_pair a /\ is_pair b /\ is_reg c /\ imm = 0w then SOME (QRound a b c) else NONE)
     else if op = 32 then (if r2 then SOME (Load W8 a b imm) else NONE)
     else if op = 33 then (if r2 then SOME (Load W64 a b imm) else NONE)
     else if op = 34 then (if r2 then SOME (Store W8 a b imm) else NONE)
@@ -150,10 +181,12 @@ Definition decode_def:
          | NONE => NONE
 End
 
-(* Opcode 96 and up belong to the f64 module, bit 0. A program without it has no float instruction at all: those bytes decode to
-   nothing, so they trap Illegal like any other unknown opcode. *)
+(* Optional modules, one bit each: opcodes 96-111 are the f64 module (bit 0), opcodes 112 and up the q64 module (bit 1). A program
+   without a module has none of its instructions at all: those bytes decode to nothing, so they trap Illegal like any other unknown
+   opcode. Opcodes outside a defined range decode to NONE regardless, so whichever bit gates them they still trap. *)
 Definition module_on_def:
-  module_on (ms:word64) (op:num) <=> op < 96 \/ word_bit 0 ms
+  module_on (ms:word64) (op:num) <=>
+    op < 96 \/ (96 <= op /\ op < 112 /\ word_bit 0 ms) \/ (112 <= op /\ op < 128 /\ word_bit 1 ms)
 End
 
 (* Little-endian: b4 is the low byte. *)
@@ -186,6 +219,9 @@ Definition encode_op_def:
   encode_op (FBin FDiv _ _ _) = 99 /\ encode_op (FCmp FLt _ _ _) = 100 /\ encode_op (FCmp FLe _ _ _) = 101 /\
   encode_op (FCmp FEq _ _ _) = 102 /\ encode_op (FUn FSqrt _ _) = 104 /\ encode_op (FUn IToF _ _) = 105 /\
   encode_op (FUn FToI _ _) = 106 /\ encode_op (FUn FToS _ _) = 107 /\ encode_op (FUn SToF _ _) = 108 /\
+  encode_op (QBin QAdd _ _ _) = 112 /\ encode_op (QBin QSub _ _ _) = 113 /\ encode_op (QBin QMul _ _ _) = 114 /\
+  encode_op (QBin QDiv _ _ _) = 115 /\ encode_op (QCmp QLt _ _ _) = 116 /\ encode_op (QCmp QLe _ _ _) = 117 /\
+  encode_op (QCmp QEq _ _ _) = 118 /\ encode_op (QNorm _ _) = 119 /\ encode_op (QRound _ _ _) = 120 /\
   encode_op (Load W8 _ _ _) = 32 /\ encode_op (Load W64 _ _ _) = 33 /\ encode_op (Store W8 _ _ _) = 34 /\
   encode_op (Store W64 _ _ _) = 35 /\ encode_op (Load W16 _ _ _) = 36 /\ encode_op (Load W32 _ _ _) = 37 /\
   encode_op (Store W16 _ _ _) = 38 /\ encode_op (Store W32 _ _ _) = 39 /\ encode_op (Jmp _) = 48 /\
@@ -339,6 +375,110 @@ Definition fun1_eval_def:
   fun1_eval fo FToS x = fo.f_to_single x /\ fun1_eval fo SToF x = fo.f_of_single x
 End
 
+(* ---- q64: exact rationals ---- *)
+
+(* The outcome of a rational operation: QBad carries an Undefined reason (1 overflow, 2 divide-by-zero, 3 invalid input), QOk a
+   canonical value. q_store lays it back into a register pair, an Undefined being the reason in the numerator over a zero denominator. *)
+Datatype: qresult = QBad num | QOk int num
+End
+
+Definition q_store_def:
+  q_store (QBad r) = (n2w r : word64, 0w : word64) /\
+  q_store (QOk p q) = (i2w p, n2w q)
+End
+
+(* Reads a register pair. An operand is at fault when its denominator word is zero (it is already Undefined, and its stored reason is
+   the numerator) or when its numerator is -2^63 (not a canonical numerator, so invalid input, reason 3). Otherwise it is the value
+   w2i (numerator) over w2n (denominator), a strictly positive denominator read unsigned. *)
+Definition q_fault_def:
+  q_fault (nw:word64) (dw:word64) =
+    if dw = 0w then SOME (w2n nw)
+    else if nw = INT_MINw then SOME 3n
+    else NONE
+End
+
+(* Reduces a mathematical rational n/d (d > 0) to canonical form: lowest terms, positive denominator, zero as 0/1 (gcd 0 d = d gives
+   numerator 0, denominator 1), and never the numerator -2^63. A numerator or denominator that no longer fits is overflow, reason 1. *)
+Definition q_reduce_def:
+  q_reduce (n:int) (d:num) =
+    let a = Num (ABS n) ; g = gcd a d in
+    let p = (if n < 0 then -&(a DIV g) else &(a DIV g)) ; q = d DIV g in
+      if -&(2 ** 63) < p /\ p < &(2 ** 63) /\ 0 < q /\ q < 2 ** 64 then QOk p q else QBad 1
+End
+
+(* The arithmetic, on two good values p1/q1 and p2/q2 (q1, q2 > 0). Each forms the exact result over a positive denominator, then
+   reduces. qdiv by the rational zero (numerator 0) is divide-by-zero; otherwise the divisor's sign moves to the numerator. *)
+Definition q_bin_val_def:
+  q_bin_val QAdd p1 q1 p2 q2 = q_reduce (p1 * &q2 + p2 * &q1) (q1 * q2) /\
+  q_bin_val QSub p1 q1 p2 q2 = q_reduce (p1 * &q2 - p2 * &q1) (q1 * q2) /\
+  q_bin_val QMul p1 q1 p2 q2 = q_reduce (p1 * p2) (q1 * q2) /\
+  q_bin_val QDiv p1 q1 p2 q2 =
+    (if p2 = 0 then QBad 2 else q_reduce ((if p2 < 0 then -p1 else p1) * &q2) (q1 * Num (ABS p2)))
+End
+
+(* Undefined spreads, reading the left operand first, so the first reason wins. *)
+Definition q_bin_def:
+  q_bin op nw1 dw1 nw2 dw2 =
+    case q_fault nw1 dw1 of
+      SOME r => QBad r
+    | NONE => (case q_fault nw2 dw2 of
+                 SOME r => QBad r
+               | NONE => q_bin_val op (w2i nw1) (w2n dw1) (w2i nw2) (w2n dw2))
+End
+
+(* Comparison is three-valued: 2 when either input is at fault. qlt and qle order the values by cross-multiplication, exact whatever the
+   inputs' form. qeq compares the stored pair, so two equal values that have not been through qnorm can still compare unequal. *)
+Definition q_cmp_def:
+  q_cmp f nw1 dw1 nw2 dw2 : word64 =
+    case q_fault nw1 dw1 of
+      SOME _ => 2w
+    | NONE => (case q_fault nw2 dw2 of
+                 SOME _ => 2w
+               | NONE =>
+                   (case f of
+                      QLt => (if w2i nw1 * &(w2n dw2) < w2i nw2 * &(w2n dw1) then 1w else 0w)
+                    | QLe => (if w2i nw1 * &(w2n dw2) <= w2i nw2 * &(w2n dw1) then 1w else 0w)
+                    | QEq => (if nw1 = nw2 /\ dw1 = dw2 then 1w else 0w)))
+End
+
+Definition q_norm_op_def:
+  q_norm_op nw dw =
+    case q_fault nw dw of SOME r => QBad r | NONE => q_reduce (w2i nw) (w2n dw)
+End
+
+(* qround. A candidate is a canonical fraction p/q with a positive denominator at most m. q_closer is a strict total order on candidates:
+   nearer to the value n/d wins (distances compared by |p*d - n*q| scaled by the other denominator); on a tie the even numerator wins
+   (ties-to-even, as f64); any remaining tie is broken by the smaller denominator, then the smaller numerator, so the choice is unique. *)
+Definition q_cand_def:
+  q_cand (m:num) (a:int # num) <=> 0 < SND a /\ SND a <= m /\ gcd (Num (ABS (FST a))) (SND a) = 1
+End
+
+Definition q_closer_def:
+  q_closer (n:int) (d:num) (a:int # num) (b:int # num) <=>
+    let (p,q) = a ; (p',q') = b in
+    let da = ABS (p * &d - n * &q) ; db = ABS (p' * &d - n * &q') in
+      da * &q' < db * &q \/
+      (da * &q' = db * &q /\
+         ((EVEN (Num (ABS p)) /\ ~EVEN (Num (ABS p'))) \/
+          (EVEN (Num (ABS p)) = EVEN (Num (ABS p')) /\ (q < q' \/ (q = q' /\ p < p')))))
+End
+
+(* With m = 0 no denominator is allowed, so the request is invalid. Otherwise the result is the unique closest canonical fraction; if its
+   numerator no longer fits it is overflow. The denominator is at most m < 2^64, so it always fits. *)
+Definition q_round_val_def:
+  q_round_val (n:int) (d:num) (m:num) =
+    if m = 0 then QBad 3
+    else
+      let best = @a. q_cand m a /\ !b. q_cand m b ==> a = b \/ q_closer n d a b in
+      let (p,q) = best in
+        if -&(2 ** 63) < p /\ p < &(2 ** 63) then QOk p q else QBad 1
+End
+
+Definition q_round_op_def:
+  q_round_op nw dw (m:num) =
+    case q_fault nw dw of SOME r => QBad r | NONE => q_round_val (w2i nw) (w2n dw) m
+End
+
 (* What the instruction at i costs. With less fuel than this it does not run at all, so the machine stops before an instruction it cannot
    pay for, with nothing changed. A bad pc or an illegal word has no instruction to price, and costs 1. *)
 Definition step_cost_def:
@@ -373,6 +513,17 @@ Definition exec_def:
     | FBin f a b c => (next a (fbin_eval fo f (r b) (r c)), w)
     | FCmp f a b c => (next a (fcmp_eval f (r b) (r c)), w)
     | FUn f a b => (next a (fun1_eval fo f (r b)), w)
+    (* q64. A pair result writes the numerator into r a and the denominator into r (a+1). The three-valued comparison writes one word. *)
+    | QBin f a b c =>
+        let (nw, dw) = q_store (q_bin f (r b) (r (b + 1)) (r c) (r (c + 1))) in
+          (goto p (set_reg (set_reg r a nw) (a + 1) dw) m s (s.pc + 1), w)
+    | QCmp f a b c => (next a (q_cmp f (r b) (r (b + 1)) (r c) (r (c + 1))), w)
+    | QNorm a b =>
+        let (nw, dw) = q_store (q_norm_op (r b) (r (b + 1))) in
+          (goto p (set_reg (set_reg r a nw) (a + 1) dw) m s (s.pc + 1), w)
+    | QRound a b c =>
+        let (nw, dw) = q_store (q_round_op (r b) (r (b + 1)) (w2n (r c))) in
+          (goto p (set_reg (set_reg r a nw) (a + 1) dw) m s (s.pc + 1), w)
     | Load wd a b imm =>
         let ea = w2n (r b + sw2sw imm) in
         if in_bounds p ea (width_bytes wd) then (next a (load_le m ea (width_bytes wd)), w)

@@ -204,10 +204,19 @@ QED
 
 (* ---- Floats ---- *)
 
-(* Without the f64 module, an opcode of 96 or above traps Illegal, whatever its operands. *)
+(* Without the f64 module, an opcode in 96-111 traps Illegal, whatever its operands. *)
 Theorem module_off_traps:
   s.stat = Running /\ step_cost p s.pc <= s.fuel /\ s.pc < p.code_len /\ ~word_bit 0 p.modules /\
-  96 <= w2n (p.code_byte (s.pc * 8 + 0)) ==>
+  96 <= w2n (p.code_byte (s.pc * 8 + 0)) /\ w2n (p.code_byte (s.pc * 8 + 0)) < 112 ==>
+  (FST (step fo host p s w)).stat = Trapped Illegal
+Proof
+  rw[step_running] >> simp[fetch_def, module_on_def, charged_def]
+QED
+
+(* Without the q64 module, an opcode of 112 or above traps Illegal, whatever its operands. *)
+Theorem q64_module_off_traps:
+  s.stat = Running /\ step_cost p s.pc <= s.fuel /\ s.pc < p.code_len /\ ~word_bit 1 p.modules /\
+  112 <= w2n (p.code_byte (s.pc * 8 + 0)) ==>
   (FST (step fo host p s w)).stat = Trapped Illegal
 Proof
   rw[step_running] >> simp[fetch_def, module_on_def, charged_def]
@@ -217,11 +226,23 @@ Definition is_float_def:
   is_float (FBin _ _ _ _) = T /\ is_float (FCmp _ _ _ _) = T /\ is_float (FUn _ _ _) = T /\ is_float _ = F
 End
 
-(* Every float instruction is decoded from an opcode of 96 or above. *)
+(* The q64 instructions. Like floats, they are the only thing a module bit gates, so isolating them needs the same two facts: they
+   come only from opcodes 112 and up, and without the bit none of their opcodes decode. *)
+Definition is_q64_def:
+  is_q64 (QBin _ _ _ _) = T /\ is_q64 (QCmp _ _ _ _) = T /\ is_q64 (QNorm _ _) = T /\ is_q64 (QRound _ _ _) = T /\ is_q64 _ = F
+End
+
+(* Every float instruction is decoded from an opcode in 96-111; every q64 instruction from one of 112 and up. *)
 Theorem decode_float_op:
-  decode op a b c imm = SOME x /\ is_float x ==> 96 <= op
+  decode op a b c imm = SOME x /\ is_float x ==> 96 <= op /\ op < 112
 Proof
   strip_tac >> drule decode_op >> Cases_on `x` >> gvs[is_float_def] >> TRY (Cases_on `f`) >> rw[encode_op_def]
+QED
+
+Theorem decode_q64_op:
+  decode op a b c imm = SOME x /\ is_q64 x ==> 112 <= op
+Proof
+  strip_tac >> drule decode_op >> Cases_on `x` >> gvs[is_q64_def] >> TRY (Cases_on `q`) >> rw[encode_op_def]
 QED
 
 Theorem fetch_module_off:
@@ -230,7 +251,14 @@ Proof
   rw[fetch_def, module_on_def] >> CCONTR_TAC >> gvs[] >> drule_all decode_float_op >> simp[]
 QED
 
-(* So without the module, no float function can affect anything. *)
+Theorem fetch_module_off_q64:
+  ~word_bit 1 p.modules /\ fetch p i = SOME x ==> ~is_q64 x
+Proof
+  rw[fetch_def, module_on_def] >> CCONTR_TAC >> gvs[] >> drule_all decode_q64_op >> simp[]
+QED
+
+(* So without the f64 module no float function can affect anything. Without q64, step is already independent of the float functions on
+   q64 opcodes, so the interesting direction is that the q64 opcodes simply never decode: fetch_module_off_q64. *)
 Theorem step_floats_unreachable:
   ~word_bit 0 p.modules ==> step f1 host p s w = step f2 host p s w
 Proof
@@ -242,4 +270,4 @@ val _ = List.app (fn (n, th) =>
           let val (oracles, axioms) = Tag.dest_tag (Thm.tag th)
               val bad = List.filter (fn t => t <> "DISK_THM") oracles
           in if null bad andalso null axioms then () else raise Fail (n ^ " rests on " ^ String.concatWith ", " (bad @ axioms)) end)
-          [("host_unreachable_without_capability", host_unreachable_without_capability), ("run_host_independent", run_host_independent), ("granted_call_is_exact", granted_call_is_exact), ("ungranted_call_traps", ungranted_call_traps), ("hostio_exact", hostio_exact), ("hostio_denied", hostio_denied), ("hostio_out_of_bounds", hostio_out_of_bounds), ("hostio_too_large", hostio_too_large), ("hostio_bad_host_writes_nothing", hostio_bad_host_writes_nothing), ("hostio_write_confined", hostio_write_confined), ("read_bytes_exact", read_bytes_exact), ("read_confinement", read_confinement), ("run_read_confinement", run_read_confinement), ("module_off_traps", module_off_traps), ("step_floats_unreachable", step_floats_unreachable)];
+          [("host_unreachable_without_capability", host_unreachable_without_capability), ("run_host_independent", run_host_independent), ("granted_call_is_exact", granted_call_is_exact), ("ungranted_call_traps", ungranted_call_traps), ("hostio_exact", hostio_exact), ("hostio_denied", hostio_denied), ("hostio_out_of_bounds", hostio_out_of_bounds), ("hostio_too_large", hostio_too_large), ("hostio_bad_host_writes_nothing", hostio_bad_host_writes_nothing), ("hostio_write_confined", hostio_write_confined), ("read_bytes_exact", read_bytes_exact), ("read_confinement", read_confinement), ("run_read_confinement", run_read_confinement), ("module_off_traps", module_off_traps), ("step_floats_unreachable", step_floats_unreachable), ("q64_module_off_traps", q64_module_off_traps), ("decode_q64_op", decode_q64_op), ("fetch_module_off_q64", fetch_module_off_q64)];
