@@ -44,6 +44,7 @@ Theorem exec_mem_outside:
   p.mem_size <= x ==> (FST (exec fo host p s w i)).mem x = s.mem x
 Proof
   strip_tac >> Cases_on `i` >> simp[exec_def] >> rw[] >> gvs[in_bounds_def] >>
+  TRY (rw[mem_write_def] >> NO_TAC) >>
   TRY (pairarg_tac >> gvs[] >> rw[] >> gvs[]) >>
   TRY (irule mem_write_outside >> simp[]) >>
   TRY (pairarg_tac >> gvs[]) >> rw[] >> TRY (irule write_bytes_outside >> simp[])

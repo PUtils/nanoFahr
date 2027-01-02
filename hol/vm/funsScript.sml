@@ -155,14 +155,16 @@ QED
 
 Definition known_ops_def:
   known_ops = [1n; 2; 3; 4; 5; 6; 7; 16; 17; 18; 19; 20; 21; 22; 23; 24; 25; 26; 27; 28; 29; 30; 31; 32; 33; 34; 35; 36; 37; 38; 39; 40;
-               48; 49; 50; 51; 64; 65; 80; 81; 82; 83; 96; 97; 98; 99; 100; 101; 102; 104; 105; 106; 107; 108]
+               48; 49; 50; 51; 64; 65; 80; 81; 82; 83; 96; 97; 98; 99; 100; 101; 102; 104; 105; 106; 107; 108; 128; 129; 130; 131;
+               132; 133]
 End
 
 (* is_op's test, as the evaluation leaves it. *)
 Definition is_known_def:
   is_known (op : word64) <=>
     (1w <=+ op /\ op <=+ 7w) \/ (16w <=+ op /\ op <=+ 40w) \/ (48w <=+ op /\ op <=+ 51w) \/ (64w <=+ op /\ op <=+ 65w) \/
-    (80w <=+ op /\ op <=+ 83w) \/ (96w <=+ op /\ op <=+ 102w) \/ (104w <=+ op /\ op <=+ 108w)
+    (80w <=+ op /\ op <=+ 83w) \/ (96w <=+ op /\ op <=+ 102w) \/ (104w <=+ op /\ op <=+ 108w) \/
+    (128w <=+ op /\ op <=+ 133w)
 End
 
 (* For a byte, the test is membership: checked for each of the 256. *)
@@ -178,12 +180,22 @@ Proof
   Cases >> fs[w2w_def, w2n_n2w, is_known_256]
 QED
 
+(* The vector decoder knows only its six opcodes. Shown without unfolding its cases, which would multiply out. *)
+Theorem vdecode_other[local]:
+  op <> 128 /\ op <> 129 /\ op <> 130 /\ op <> 131 /\ op <> 132 /\ op <> 133 ==> vdecode op a b c imm = NONE
+Proof
+  strip_tac >> rewrite_tac[vdecode_def, LET_THM] >> BETA_TAC >> asm_rewrite_tac[] >> rw[]
+QED
+
 (* Any other byte decodes to nothing, whatever its fields. *)
 Theorem decode_unknown:
   ~MEM op known_ops ==> decode op a b c imm = NONE
 Proof
   rewrite_tac[known_ops_def, listTheory.MEM, DE_MORGAN_THM] >> strip_tac >>
-  asm_rewrite_tac[decode_def, LET_THM, alu_of_opcode_def] >> BETA_TAC >> asm_rewrite_tac[] >> rw[]
+  `vdecode op a b c imm = NONE` by (irule vdecode_other >> asm_rewrite_tac[]) >>
+  asm_rewrite_tac[decode_def, LET_THM, alu_of_opcode_def] >> BETA_TAC >> asm_rewrite_tac[] >>
+  (* Plain rewriting: rw[] would hand the sixty inequalities and 128 <= op to the arithmetic decision procedure. *)
+  rewrite_tac[optionTheory.option_case_def, COND_ID]
 QED
 
 Theorem fetch_unknown:

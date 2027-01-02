@@ -21,7 +21,7 @@ G="i686-w64-mingw32"
 $G-gcc -m32 -O2 -ffreestanding -fno-builtin -nostdlib -fno-asynchronous-unwind-tables -mgeneral-regs-only -c bench/ia32/guest.c -o $B/guest.o
 $G-ld --image-base=0 -T bench/ia32/link.ld -o $B/guest.pe $B/guest.o
 $G-objcopy -O binary -j .text -j .data $B/guest.pe $B/guest.bin
-cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/vec.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 cc -O2 -std=c11 -Wall -Wextra -D_DARWIN_C_SOURCE -Ihol/vm/rt -Itools -o $B/run bench/ia32/run.c hol/vm/rt/nf_vm.c tools/nf_file.c $B/api.S
 S=$(mktemp -d /tmp/nfia32.XXXXXX)  # a socket's path must be short

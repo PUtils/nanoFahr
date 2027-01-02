@@ -6,7 +6,7 @@ set -e
 B=build/check
 mkdir -p $B
 cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
-cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/all.pnk
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/vec.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/all.pnk
 for p in mem div jrbad jrmid end loop; do
   build/nfas bench/check/$p.nfahr -o $B/$p.nfb
   python3 bench/ntl_proto.py $B/$p.nfb $p >> $B/all.pnk

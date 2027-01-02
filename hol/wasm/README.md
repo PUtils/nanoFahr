@@ -16,7 +16,7 @@ the tested C in `web/`.
 | `wasmDecodeScript.sml` | The binary format, as a decoder: the module that a file's bytes are, and the state an instance of it starts in |
 | `panToWasmModuleScript.sml` | A whole program as a module: its functions, its imports, and its starting state, whose memory is all 0. `module_call`: calling a function of the module does what the Pancake does |
 | `panToWasmChecksScript.sml` | Fails the build if any theorem here rests on a cheat, an oracle or an axiom |
-| `runner/` | The runner's module. `nfrunWasmCodeScript.sml` compiles `nfrun.pnk`, the VM, the f64 module and the prepared interpreter, 48 functions, by evaluation. `nfrunWasmBytesScript.sml` writes its bytes and proves what they decode to. `nfrunWasmScript.sml` proves `nfrun_wasm_correct` and `nfrun_file_correct` |
+| `runner/` | The runner's module. `nfrunWasmCodeScript.sml` compiles `nfrun.pnk`, the VM, the f64 module, the prepared interpreter and the v128 module, 57 functions, by evaluation. `nfrunWasmBytesScript.sml` writes its bytes and proves what they decode to. `nfrunWasmScript.sml` proves `nfrun_wasm_correct` and `nfrun_file_correct` |
 | `test/` | The semantics run against node's engine on random programs: `test/semantics.py`. The module run by node on whole files: `test/run.sh` |
 
 `compile_prog_correct` starts from related states: `glob` (memory, host and code match, Pancake's addresses in memory are
@@ -33,7 +33,7 @@ program's fuel is, and an engine has none.
 every size of memory from 0 to 65,535 pages of 64 KiB, and with any custom sections after them, such as the one that holds a
 program. The size is in the bytes in three places of a fixed length, twice as the memory's size and once as the address `TopAddr`
 is compiled to, and `runner/nfrun_wasm.h` says where, so a file for another size is this one with those bytes changed.
-`runner/nfrun.wasm`, for one page, is 16,478 bytes. What writes the bytes is not trusted, since the theorem is about what it
+`runner/nfrun.wasm`, for one page, is 20,140 bytes. What writes the bytes is not trusted, since the theorem is about what it
 wrote. What is trusted is that `dec_module` reads the format as a browser does, and that the bytes in the file are the ones in the
 theorem. `test/run.sh` runs the module under node, with the size set for each file, on 12,037 whole files, and every answer is the
 HOL4 reference's.

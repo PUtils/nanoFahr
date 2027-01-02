@@ -1,8 +1,8 @@
-(* The runner, nfrun.pnk with the VM, the f64 module and the prepared interpreter, compiled to WebAssembly in the logic. nw is the number
+(* The runner, nfrun.pnk with the VM, the f64 module, the prepared interpreter and the v128 module, compiled to WebAssembly in the logic. nw is the number
    of words of memory the module has: it is in the code, as what TopAddr is compiled to. *)
 Theory nfrunWasmCode
 Ancestors
-  panSem panLang panToWasm panToWasmModule wasmLang wasmDecode vmProg vmFloatProg fastProg nfrunProg
+  panSem panLang panToWasm panToWasmModule wasmLang wasmDecode vmProg vmFloatProg fastProg nfrunProg vmVecProg
 Libs
   preamble wordsLib
 
@@ -11,10 +11,10 @@ Definition nfrun_imports_def:
 End
 
 Definition nfrun_funs_def:
-  nfrun_funs = nfrun_code ++ core_code ++ float_code ++ fast_code
+  nfrun_funs = nfrun_code ++ core_code ++ float_code ++ fast_code ++ vec_code
 End
 
-val code_defs = [nfrun_funs_def, nfrun_code_def, core_code_def, float_code_def, fast_code_def];
+val code_defs = [nfrun_funs_def, nfrun_code_def, core_code_def, float_code_def, fast_code_def, vec_code_def];
 
 Theorem nfrun_funs_names:
   ALL_DISTINCT (MAP FST nfrun_funs)
@@ -28,7 +28,7 @@ val _ = print ("functions: " ^ term_to_string names ^ "\n");
 (* The module's functions, by evaluation, one at a time. Each becomes a constant, NAME_wasm nw, holding its code. *)
 val ctxt = rhs (concl (EVAL “module_ctxt nfrun_imports ^names nb”));
 val body_defs = List.concat (map (fn thy => List.mapPartial (fn (n, th) => if String.isSuffix "_body_def" n then SOME th else NONE)
-                                              (DB.definitions thy)) ["vmProg", "vmFloatProg", "fastProg", "nfrunProg"]);
+                                              (DB.definitions thy)) ["vmProg", "vmFloatProg", "fastProg", "nfrunProg", "vmVecProg"]);
 val ctxt_tm = “module_ctxt nfrun_imports ^names nb”;
 val entries = fst (listSyntax.dest_list (rhs (concl (REWRITE_CONV (listTheory.APPEND :: code_defs) “nfrun_funs”))));
 fun compile_one e =

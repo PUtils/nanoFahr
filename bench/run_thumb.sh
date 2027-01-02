@@ -11,7 +11,7 @@ UC=${UNICORN:-$(brew --prefix unicorn 2>/dev/null || echo /usr/local)}
 B=build/bench/thumb
 mkdir -p $B
 cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
-cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/vec.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 for t in mem div jrbad jrmid end loop host sel; do
   build/nfas bench/a64/$t.nfahr -o $B/t_$t.nfb

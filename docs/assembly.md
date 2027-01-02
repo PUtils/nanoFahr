@@ -79,6 +79,37 @@ A float is the 64 bits of its IEEE encoding, in the ordinary registers, so `li`,
 f32 answer. **A float instruction needs the `f64` module**, and `nfas` declares it when the code
 uses one. Without the module the same bytes trap `Illegal`.
 
+### Vectors
+
+The `v128` module adds sixteen vector registers `v0`–`v15` of 128 bits, which start as zeros. A
+program reaches them only through these instructions, and the host never sees them. The lane type
+follows the mnemonic: `.i8x16 .i16x8 .i32x4 .i64x2` for integers, `.f32x4 .f64x2` for floats.
+Each instruction works lane by lane, lane 0 in the lowest bytes.
+
+| Instructions | Meaning |
+|---|---|
+| `vadd vsub .iNxM vA, vB, vC` | Wrapping |
+| `vmul.i16x8 vmul.i32x4 vA, vB, vC` | The low half of each product |
+| `vshl vshr vsra .iNxM vA, vB, n` | Shift each lane by n, less than the lane width; `vsra` keeps the sign |
+| `veq vlts vltu .iNxM vA, vB, vC` | All ones in the lane if true, else zero; `vlts` signed |
+| `vadd vsub vmul vdiv .f32x4 .f64x2 vA, vB, vC` | As the scalar instructions, lane by lane |
+| `vsqrt .f32x4 .f64x2 vA, vB` | Square root |
+| `vlt vle veq .f32x4 .f64x2 vA, vB, vC` | All ones if true, else zero; false if either is a NaN |
+| `vand vor vxor vandn vA, vB, vC` | 128-bit; `vandn` is `vB and not vC` |
+| `vsel vA, vB, vC` | `vA := (vB and vA) or (vC and not vA)`: the mask is the destination |
+| `vmov vA, vB` | Copy |
+| `splat.L vA, rB` | Every lane `:=` the low bytes of `rB` |
+| `extract.L rA, vB, n` | `rA :=` lane n, zero-extended |
+| `insert.L vA, rB, n` | Lane n `:=` the low bytes of `rB` |
+| `shuf vA, vB, sel` | 32-bit lane k `:=` lane `(sel >> 2k) & 3` of `vB` |
+| `swz vA, vB, vC` | Byte k `:=` byte `vC[k]` of `vB`, or 0 if that is 16 or more |
+| `vload vA, rB, imm` | `vA :=` the 16 bytes at `rB + imm` |
+| `vstore vA, rB, imm` | the 16 bytes at `rB + imm := vA` |
+
+`.L` is one of the integer lane types. f32 lanes are computed as the scalar instructions would
+compute them: widened, the f64 operation, narrowed. **A vector instruction needs the `v128` module,
+and a float one the `f64` module too**; `nfas` declares both as the code needs them.
+
 **Capabilities are not declared.** `host` and `hostio` name theirs in the instruction, so
 `nfas` requests exactly the ones the code uses.
 
@@ -95,7 +126,7 @@ Every number is little endian. [fileScript.sml](../hol/fileScript.sml) is the de
 | 24 | 8 | I/O buffer size, in bytes |
 | 32 | 8 | Capabilities requested |
 | 40 | 8 | Data length, in bytes |
-| 48 | 8 | Optional modules it needs, one bit each: 1 is `f64`, 2 is `q64` |
+| 48 | 8 | Optional modules it needs, one bit each: 1 is `f64`, 2 is `q64`, 4 is `v128` |
 | 56 | 4 each | Capabilities, strictly increasing |
 | | 8 each | Code |
 | | | Data |

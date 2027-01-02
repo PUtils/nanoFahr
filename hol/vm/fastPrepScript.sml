@@ -38,10 +38,18 @@ val _ = List.app (fn n => ignore (save_thm ("prep_one_op" ^ Int.toString n, prov
 
 (* Every other opcode gets (0, 0): a byte decode does not know fetches nothing, and each of the 27 it knows has no entry. *)
 val slow_nums = [1, 4, 5, 6, 7, 26, 27, 30, 31, 64, 65, 80, 81, 82, 83, 96, 97, 98, 99, 100, 101, 102, 104, 105, 106, 107, 108];
+(* What the vector decoder gives never has an entry. *)
+val vdecode_entry = GEN_ALL (prove(``vdecode op a b c imm = SOME x ==> entry_of n i x = (NONE : (word64 # word64) option)``,
+  rw[vdecode_def] >> every_case_tac >> gvs[entry_of_def]));
 val byte_eq = prove(``w2n (b : word8) = n ==> b = n2w n``, rw[] >> simp[]);
 val slow_thms = map (fn n => prove (``w2n (p.code_byte (8 * i)) = ^(numSyntax.term_of_int n) ==> prep_entry p i = (0w, 0w)``,
   strip_tac >> imp_res_tac byte_eq >> simp[prep_entry_def, fetch_def, LET_THM, module_on_def] >> rw[] >>
-  simp[decode_def, LET_THM, alu_of_opcode_def, is_reg_def] >> rw[] >> simp[entry_of_def, alu_kind_def])) slow_nums;
+  simp[decode_def, LET_THM, alu_of_opcode_def, is_reg_def] >> rw[] >> simp[entry_of_def, alu_kind_def])) slow_nums @
+  (* The v128 module's: whatever they decode to, a vector instruction has no entry. *)
+  map (fn n => prove (``w2n (p.code_byte (8 * i)) = ^(numSyntax.term_of_int n) ==> prep_entry p i = (0w, 0w)``,
+  strip_tac >> imp_res_tac byte_eq >> simp[prep_entry_def, fetch_def, LET_THM, module_on_def] >> rw[] >>
+  simp[decode_def, LET_THM] >> every_case_tac >> imp_res_tac vdecode_entry >> fs[] >> fs[entry_of_def]))
+    [128, 129, 130, 131, 132, 133];
 
 Theorem prep_entry_slow:
   ~MEM (w2n (p.code_byte (8 * i))) fast_ops ==> prep_entry p i = (0w, 0w)

@@ -46,13 +46,13 @@ void ffinext(unsigned char *c, long clen, unsigned char *a, long alen) {
       fprintf(stderr, "bad instance: %s\n", rest); exit(2);
     }
     uint64_t n = strcmp(hex, "-") == 0 ? 0 : strlen(hex) / 2, clen = n / 8;
-    uint64_t k = alloc(128), r = alloc(128), tb = alloc(64 * 8), sb = alloc(24 + 32), ob = alloc(16 + 32);
+    uint64_t k = alloc(128), r = alloc(128), tb = alloc(64 * 8), sb = alloc(24 + 32), ob = alloc(16 + 32), vr = alloc(256);
     uint64_t cd = alloc(clen * 8), mm = alloc(m);
     for (uint64_t i = 0; i < clen * 8; i++) { unsigned v; sscanf(hex + 2 * i, "%2x", &v); img[cd + i] = (unsigned char)v; }
     uint64_t tn = 0;
     for (int j = 0; j < 64; j++) if ((mask >> j) & 1) { put64(img + tb + 8 * tn, (uint64_t)j); tn++; }
-    uint64_t w[15] = {0, fuel, 0, 0, base + r, base + mm, m, base + cd, clen, mods, base + tb, tn, 32, base + sb, base + ob};
-    for (int i = 0; i < 15; i++) put64(img + k + 8 * i, w[i]);
+    uint64_t w[16] = {0, fuel, 0, 0, base + r, base + mm, m, base + cd, clen, mods, base + tb, tn, 32, base + sb, base + ob, base + vr};
+    for (int i = 0; i < 16; i++) put64(img + k + 8 * i, w[i]);
     kb[count] = k; rb[count] = r; mb[count] = mm; msz[count] = m;
     count++;
     rest = next;

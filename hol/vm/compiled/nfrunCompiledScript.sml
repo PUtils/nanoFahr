@@ -99,7 +99,7 @@ Theorem nfrun_semantics:
   le64 ab 48 = LENGTH fb /\ le64 ab 56 = LENGTH allow /\ LENGTH allow < 2 ** 56 /\ LENGTH fb < 2 ** 56 /\
   320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
   (!i. parse (args_lims ab) fb = Accepted i ==>
-       i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+       ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
        320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count + 8 * ((i.i_io_cap + 31) DIV 8) +
          8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw) ==>
   ?ffi0. ffi0.oracle = s.ffi.oracle /\ semantics_decls s «main» nfrun_decls = nfrun_behaviour ab allow fb ffi0
@@ -177,7 +177,7 @@ Theorem nfrun_compiled_correct:
     (* The file, and what it asks for, fit in the heap. *)
     320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) <= 8 * nw /\
     (!i. parse (args_lims ab) fb = Accepted i ==>
-         i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
+         ~word_bit 2 i.i_modules /\ i.i_io_cap < 2 ** 32 /\ i.i_mem_size < 2 ** 56 /\
          320 + 8 * ((LENGTH allow + 7) DIV 8) + 8 * ((LENGTH fb + 7) DIV 8) + 8 * i.i_cap_count +
            8 * ((i.i_io_cap + 31) DIV 8) + 8 * ((i.i_io_cap + 23) DIV 8) + 8 * ((i.i_mem_size + 7) DIV 8) + 16 * i.i_code_len <= 8 * nw) ==>
     ?ffi0. ffi0.oracle = s.ffi.oracle /\

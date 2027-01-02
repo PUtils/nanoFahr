@@ -12,7 +12,7 @@ UC=${UNICORN:-$(brew --prefix unicorn 2>/dev/null || echo /usr/local)}
 B=build/bench/rv32
 mkdir -p $B
 cc -O2 -std=c11 -Itools -o build/nfas tools/nfas.c tools/nf_file.c tools/nf_crypto.c
-cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
+cat hol/vm/vm.pnk hol/vm/float.pnk hol/vm/vec.pnk hol/vm/sys.pnk hol/vm/fast.pnk hol/vm/api.pnk > $B/api.pnk
 "$CAKE/cake" --pancake --target=arm8 --main_return=true < $B/api.pnk > $B/api.S
 # nftr-rv32 refuses a memory under 8 bytes, and sel.nfahr asks for none: it gets 8.
 { echo '.mem 8'; cat bench/a64/sel.nfahr; } > $B/sel.nfahr

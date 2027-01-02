@@ -45,7 +45,8 @@ enum {
 
 /* Optional parts of the machine. An opcode whose module is off traps NF_TRAP_ILLEGAL. */
 #define NF_MODULE_F64 1ULL
-#define NF_MODULES_BUILT NF_MODULE_F64
+#define NF_MODULE_V128 4ULL
+#define NF_MODULES_BUILT (NF_MODULE_F64 | NF_MODULE_V128)
 
 #define NF_NUM_REGS 16
 #define NF_INSTR_BYTES 8

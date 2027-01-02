@@ -299,7 +299,7 @@ static void find_ops(nft_sys *sys, prog *p) {
 static nft_thread *new_thread(nft_sys *sys, prog *p, int core) {
     vmcopy *v = &copies[core];
     uint64_t sb = SCRATCH, ob = sb + words(24 + p->io_cap), tb = ob + words(16 + p->io_cap), cd = tb + p->caps_len * 8,
-             mm = cd + p->code_len * 8, pt = mm + words(p->mem_size), end = pt + p->code_len * 16;
+             mm = cd + p->code_len * 8, pt = mm + words(p->mem_size), vr = pt + p->code_len * 16, end = vr + 256;
     nft_thread *t = calloc(1, sizeof *t);
     if (t == NULL) return NULL;
     uint8_t *b = take(v, end);
@@ -318,6 +318,7 @@ static nft_thread *new_thread(nft_sys *sys, prog *p, int core) {
     put64(k + 96, p->io_cap);
     put64(k + 104, (uint64_t)(uintptr_t)(b + sb));
     put64(k + 112, (uint64_t)(uintptr_t)(b + ob));
+    put64(k + 120, (uint64_t)(uintptr_t)(b + vr));
     for (uint64_t i = 0; i < p->caps_len; i++) put64(b + tb + 8 * i, p->caps[i]);
     memcpy(b + cd, p->code, (size_t)(8 * p->code_len));
     for (uint64_t i = 0; i < p->code_len; i++) if (p->is_op[i]) b[cd + 8 * i] = 0;

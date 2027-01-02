@@ -66,6 +66,7 @@ that costs nothing, `hostio` writing past its limit, and a step of one instance 
 | `hostio_bad_host_writes_nothing` | A host that answers with more than it was allowed writes nothing at all |
 | `read_confinement`, `run_read_confinement` | Memory outside the block cannot influence a program, even through what it reads |
 | `module_off_traps`, `step_floats_unreachable` | Without the f64 module a float opcode traps, and no float function can affect anything |
+| `v128_off_traps`, `run_vregs_unreachable`, `run_vregs_unchanged` | Without the v128 module a vector opcode traps, and the vector registers are neither read nor written |
 
 `encodingScript.sml` proves `encode_decode` (whatever decodes is the only encoding of its instruction) and `decode_encode` (every
 well-formed instruction decodes from its encoding). They go opcode by opcode: for a fixed opcode the decoder collapses to one branch at

@@ -19,7 +19,7 @@ Libs
 (* The theory's HTML rendering would print every constant below in full. eval_cake_compileLib turns it off too. *)
 val _ = Feedback.set_trace "TheoryPP.include_html_docs" 0;
 
-val _ = add_bodies ["vmProg", "vmFloatProg", "fastProg", "vmSysProg", "apiProg"];
+val _ = add_bodies ["vmProg", "vmFloatProg", "vmVecProg", "fastProg", "vmSysProg", "apiProg"];
 (* The exported names come from the compiler's own exports over the export:=T declarations.
    The declaration definitions go in the compset so exports reduces over the concrete Function
    records: without api_fdecl_def each api_fdecl application stays opaque, matches none of
@@ -28,7 +28,7 @@ val _ = add_bodies ["vmProg", "vmFloatProg", "fastProg", "vmSysProg", "apiProg"]
 val _ = computeLib.add_funs
   [pan_to_targetTheory.exports_def, apiCodeTheory.api_decls_def, apiCodeTheory.api_fdecl_def,
    apiCodeTheory.is_api_export_def, apiProgTheory.api_code_def, vmProgTheory.core_code_def,
-   vmFloatProgTheory.float_code_def, fastProgTheory.fast_code_def, vmSysProgTheory.sys_code_def];
+   vmFloatProgTheory.float_code_def, vmVecProgTheory.vec_code_def, fastProgTheory.fast_code_def, vmSysProgTheory.sys_code_def];
 val api_exports = EVAL ``pan_to_target$exports api_decls`` |> concl |> rhs;
 val _ = (can listSyntax.dest_list api_exports andalso
          List.length (fst (listSyntax.dest_list api_exports)) = 4)
